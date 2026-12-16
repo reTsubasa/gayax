@@ -387,10 +387,16 @@ async function measureMovement(page) {
             rafAt,
             wallAt: performance.now(),
             at: Number.isFinite(movement.at) ? movement.at : rafAt,
+            predictionAt: Number.isFinite(movement.predictionAt)
+              ? movement.predictionAt
+              : null,
             x: movement.x,
             y: movement.y,
             authoritativeX: movement.authoritativeX,
             authoritativeY: movement.authoritativeY,
+            predictedX: movement.predictedX,
+            predictedY: movement.predictedY,
+            predictionError: movement.predictionError,
             speed: movement.speed,
             terrainCollisionUsable: movement.terrainCollisionUsable === true,
             loop: canvas?.__gayaxLoopTimings
@@ -474,6 +480,10 @@ function summarizeMovementCapture(measurement, samples) {
   let eligibleFrameCount = 0;
   let skippedFrameCount = 0;
   const positiveSpeeds = [];
+  const speedSamples = [];
+  let maxPredictionClockLeadMs = 0;
+  let predictionClockSamples = 0;
+  let predictionClockAligned = true;
   for (let index = 1; index < gameFrames.length; index += 1) {
     const previous = gameFrames[index - 1];
     const current = gameFrames[index];
@@ -491,10 +501,45 @@ function summarizeMovementCapture(measurement, samples) {
     pathDistance += distance;
     if (distance > 0.01) {
       movingFrameCount += 1;
-      positiveSpeeds.push((distance / dt) * 1_000);
+      const speed = (distance / dt) * 1_000;
+      positiveSpeeds.push(speed);
+      speedSamples.push({
+        speed: round(speed, 2),
+        dt: round(dt, 2),
+        distance: round(distance, 3),
+        x: round(current.x, 3),
+        y: round(current.y, 3),
+        previousX: round(previous.x, 3),
+        previousY: round(previous.y, 3),
+        authoritativeX: round(current.authoritativeX, 3),
+        authoritativeY: round(current.authoritativeY, 3),
+        previousAuthoritativeX: round(previous.authoritativeX, 3),
+        previousAuthoritativeY: round(previous.authoritativeY, 3),
+        predictionError: round(current.predictionError, 3),
+        previousPredictionError: round(previous.predictionError, 3),
+        rafAt: round(current.rafAt, 2),
+        previousRafAt: round(previous.rafAt, 2),
+        at: round(current.at, 2),
+        previousAt: round(previous.at, 2),
+        predictionAt: round(current.predictionAt, 2),
+        previousPredictionAt: round(previous.predictionAt, 2),
+      });
     }
   }
+  for (const sample of gameFrames) {
+    if (
+      !Number.isFinite(sample?.at)
+      || !Number.isFinite(sample?.predictionAt)
+    ) {
+      continue;
+    }
+    predictionClockSamples += 1;
+    const leadMs = sample.predictionAt - sample.at;
+    maxPredictionClockLeadMs = Math.max(maxPredictionClockLeadMs, leadMs);
+    if (leadMs > 0.5) predictionClockAligned = false;
+  }
   positiveSpeeds.sort((left, right) => left - right);
+  speedSamples.sort((left, right) => right.speed - left.speed);
   const authoritativeSpeeds = Array.from(new Set(
     samples.map((sample) => sample.speed).filter(Number.isFinite),
   ));
@@ -530,6 +575,10 @@ function summarizeMovementCapture(measurement, samples) {
     authoritativeSpeeds,
     terrainCollisionUsable: samples.length > 0
       && samples.every((sample) => sample.terrainCollisionUsable === true),
+    fastestFrameSamples: speedSamples.slice(0, 8),
+    maxPredictionClockLeadMs: round(maxPredictionClockLeadMs, 2),
+    predictionClockAligned: predictionClockSamples > 0
+      && predictionClockAligned,
     frames: windowSummary,
     lastMovement: samples.at(-1) ?? null,
   };
@@ -589,7 +638,11 @@ function buildMarkdown(report) {
     `- 首输入延迟：\`${movement.waitedForMotionMs} ms\``,
     `- 输出帧数 \`${movement.frames.frameCount}\`，平均 \`${movement.frames.averageFps}\` FPS`,
     `- 逐帧速度 P05 / P50 / P95 / max：\`${movement.movingFrameSpeedP05} / ${movement.medianMovingFrameSpeed} / ${movement.movingFrameSpeedP95} / ${movement.movingFrameSpeedMax}\``,
+    `- 最快帧样本：\`${(movement.fastestFrameSamples ?? []).slice(0, 3).map((sample) => (
+      `${sample.speed} @ ${sample.dt}ms (err ${sample.predictionError})`
+    )).join(' / ')}\``,
     `- 移速均值：\`${movement.averageSpeed}\`，权威速度 \`${movement.authoritativeSpeeds.join(',')}\``,
+    `- 预测时钟最大超前：\`${movement.maxPredictionClockLeadMs} ms\`，与渲染时钟同源 \`${movement.predictionClockAligned}\``,
     `- 移动帧比：\`${movement.movingFrameRatio}\`，丢帧 \`${movement.skippedFrameCount}\``,
     `- 输出帧间隔 p50 / p95 / max：\`${movement.frames.frameGapMs.p50} / ${movement.frames.frameGapMs.p95} / ${movement.frames.frameGapMs.max} ms\``,
     `- 原始 rAF 间隔 \`${movement.frames.rawRafFrameCount}\` 帧，p50 / p95 / max：\`${movement.frames.rawRafGapMs.p50} / ${movement.frames.rawRafGapMs.p95} / ${movement.frames.rawRafGapMs.max} ms\`，原始 \`${movement.frames.rawRafAverageFps}\` FPS`,
@@ -828,6 +881,7 @@ try {
       && movement.authoritativeSpeeds.length === 1
       && movement.authoritativeSpeeds[0] === 100
     ),
+    movementPredictionClockAligned: movement.predictionClockAligned,
     movementFramePacingHealthy: (
       movement.waitedForMotionMs <= 180
       && movement.frames.averageFps >= 80

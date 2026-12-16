@@ -5703,6 +5703,9 @@ export function createWorldRenderer({
     maxPumpMs: 0,
     lastUploadMs: 0,
     maxUploadMs: 0,
+    lazyTextures: 0,
+    lazyTextureMs: 0,
+    lazyTextureMaxMs: 0,
     lastKind: null,
     lastSource: null,
     sources: {},
@@ -5782,6 +5785,11 @@ export function createWorldRenderer({
     faceTextures: 0,
     faceLoading: 0,
     faceTextureErrors: {},
+    runtimePrimitiveEvaluations: 0,
+    runtimeBillboardEvaluations: 0,
+    runtimePathEvaluations: 0,
+    runtimeUvEvaluations: 0,
+    runtimeAlphaEvaluations: 0,
     byModel: {},
     fallbackReasons: {},
   };
@@ -7268,7 +7276,15 @@ export function createWorldRenderer({
     if (imageRecord?.status !== 'ready' || !imageRecord.image) {
       return null;
     }
+    const createStartedAt = monotonicNow();
     const gpuTexture = createCharacterTextureGpu(gl, imageRecord.image, batch);
+    const createDurationMs = Math.max(0, monotonicNow() - createStartedAt);
+    gpuUploadStats.lazyTextures += 1;
+    gpuUploadStats.lazyTextureMs += createDurationMs;
+    gpuUploadStats.lazyTextureMaxMs = Math.max(
+      gpuUploadStats.lazyTextureMaxMs,
+      createDurationMs,
+    );
     characterTextureGpuCache.set(key, gpuTexture);
     if (overrideCache) {
       overrideCache.set(overrideCacheKey, gpuTexture);
@@ -9265,6 +9281,14 @@ export function createWorldRenderer({
         vertexCount: record.renderData?.vertexCount ?? 0,
         triangleCount: record.renderData?.triangleCount ?? 0,
         hasGpu: Boolean(record.gpu),
+        runtimeAnimationReady: Boolean(record.runtimeAnimationIndex),
+        runtimeBillboardNodes: record.runtimeAnimationIndex?.billboards?.size ?? 0,
+        runtimePathControllers:
+          record.runtimeAnimationIndex?.pathControllers?.size ?? 0,
+        runtimeUvControllers:
+          record.runtimeAnimationIndex?.uvControllers?.size ?? 0,
+        runtimeAlphaControllers:
+          record.runtimeAnimationIndex?.alphaControllers?.size ?? 0,
         failedAt: record.failedAt || null,
       }),
     );
@@ -10002,6 +10026,11 @@ export function createWorldRenderer({
       faceTextures: 0,
       faceLoading: 0,
       faceTextureErrors: {},
+      runtimePrimitiveEvaluations: 0,
+      runtimeBillboardEvaluations: 0,
+      runtimePathEvaluations: 0,
+      runtimeUvEvaluations: 0,
+      runtimeAlphaEvaluations: 0,
       byModel: {},
       fallbackReasons: {},
     };
@@ -12136,11 +12165,25 @@ export function createWorldRenderer({
     timestamp = 0,
   ) {
     if (entries.length === 0) {
-      return { overlayActors: 0, overlayLayers: 0, overlayDrawCalls: 0 };
+      return {
+        overlayActors: 0,
+        overlayLayers: 0,
+        overlayDrawCalls: 0,
+        runtimePrimitiveEvaluations: 0,
+        runtimeBillboardEvaluations: 0,
+        runtimePathEvaluations: 0,
+        runtimeUvEvaluations: 0,
+        runtimeAlphaEvaluations: 0,
+      };
     }
     const overlayEntries = new Set();
     let overlayLayers = 0;
     let overlayDrawCalls = 0;
+    let runtimePrimitiveEvaluations = 0;
+    let runtimeBillboardEvaluations = 0;
+    let runtimePathEvaluations = 0;
+    let runtimeUvEvaluations = 0;
+    let runtimeAlphaEvaluations = 0;
     const palette = activePalette;
     const uniforms = resources.characterModelUniforms;
     gl.useProgram(resources.characterModelProgram);
@@ -12477,6 +12520,13 @@ export function createWorldRenderer({
               sub.indexOffset * 2,
             );
           }
+          if (runtimeResult) {
+            runtimePrimitiveEvaluations += 1;
+            if (runtimeResult.isBillboard) runtimeBillboardEvaluations += 1;
+            runtimePathEvaluations += runtimeResult.pathResults?.length ?? 0;
+            if (runtimeResult.uvResult) runtimeUvEvaluations += 1;
+            if (runtimeResult.alphaResult) runtimeAlphaEvaluations += 1;
+          }
         }
       }
     }
@@ -12485,6 +12535,11 @@ export function createWorldRenderer({
       overlayActors: overlayEntries.size,
       overlayLayers,
       overlayDrawCalls,
+      runtimePrimitiveEvaluations,
+      runtimeBillboardEvaluations,
+      runtimePathEvaluations,
+      runtimeUvEvaluations,
+      runtimeAlphaEvaluations,
     };
   }
 
@@ -12529,6 +12584,11 @@ export function createWorldRenderer({
       faceTextures: 0,
       faceLoading: 0,
       faceTextureErrors: {},
+      runtimePrimitiveEvaluations: 0,
+      runtimeBillboardEvaluations: 0,
+      runtimePathEvaluations: 0,
+      runtimeUvEvaluations: 0,
+      runtimeAlphaEvaluations: 0,
       byModel: {},
       fallbackReasons: {},
     };
@@ -12911,13 +12971,20 @@ export function createWorldRenderer({
     gl.disable(gl.CULL_FACE);
     drawProxyActors(proxyEntries, cameraEye, viewProjection);
     const characterEntries = [...realEntries, ...attachmentEntries];
-    drawCharacterModelPass(
+    const mainPassStats = drawCharacterModelPass(
       characterEntries,
       false,
       cameraEye,
       viewProjection,
       timestamp,
     );
+    stats.runtimePrimitiveEvaluations +=
+      mainPassStats.runtimePrimitiveEvaluations;
+    stats.runtimeBillboardEvaluations +=
+      mainPassStats.runtimeBillboardEvaluations;
+    stats.runtimePathEvaluations += mainPassStats.runtimePathEvaluations;
+    stats.runtimeUvEvaluations += mainPassStats.runtimeUvEvaluations;
+    stats.runtimeAlphaEvaluations += mainPassStats.runtimeAlphaEvaluations;
 
     const blended = characterEntries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -12936,6 +13003,15 @@ export function createWorldRenderer({
       stats.appearanceOverlayActors = blendedPassStats.overlayActors;
       stats.appearanceOverlayLayers = blendedPassStats.overlayLayers;
       stats.appearanceOverlayDrawCalls = blendedPassStats.overlayDrawCalls;
+      stats.runtimePrimitiveEvaluations +=
+        blendedPassStats.runtimePrimitiveEvaluations;
+      stats.runtimeBillboardEvaluations +=
+        blendedPassStats.runtimeBillboardEvaluations;
+      stats.runtimePathEvaluations +=
+        blendedPassStats.runtimePathEvaluations;
+      stats.runtimeUvEvaluations += blendedPassStats.runtimeUvEvaluations;
+      stats.runtimeAlphaEvaluations +=
+        blendedPassStats.runtimeAlphaEvaluations;
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }

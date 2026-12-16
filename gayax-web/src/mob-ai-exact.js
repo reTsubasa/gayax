@@ -35,7 +35,9 @@ export const MOB_AI_EXACT_BOUNDARIES = Object.freeze({
   wimpyFlags:
     'spawn+0x1b8 bit1 来源及 spawn+0x170/0xb54 其余状态位尚未闭合',
   finalModifier:
-    'get_hate_hv_mod_final 的全部字段含义尚未闭合；statusMod/finalMod 由调用方显式提供',
+    'get_hate_hv_mod_final 公式与常量已闭合；NPCBase+0x42 属性字节的业务命名、statusMod 与 spawn+0xb50 来源字段的运行时映射仍需显式传入',
+  hostileHateIncrement:
+    'npc_memory_spawn_hostile_action 的直接伤害增量公式已闭合；spawn+0xe78 的运行时字段映射尚未定位，调用方以 attackerHateBonus 显式传入，普通玩家暂按 0',
   magicWords:
     'npc_say_the_magic_words 下游距离限制、表现与技能效果尚未接入',
   magicNumberSlotOrder:
@@ -44,6 +46,8 @@ export const MOB_AI_EXACT_BOUNDARIES = Object.freeze({
 
 export const DEFAULT_INITIAL_HATE = 10;
 export const HATE_FINAL_CAP = 200_000_000;
+export const HATE_RAW_DAMAGE_BASE = 100;
+export const HATE_RAW_DAMAGE_DIVISOR = 100;
 export const HATE_DECAY_TICK_INTERVAL = 60;
 export const CAST_PHASE_TICK_INTERVAL = 5;
 export const NEIGHBOR_TICK_INTERVAL = 20;
@@ -240,8 +244,11 @@ function normalizeHateNode(node, label) {
 export function recordHostileAction({
   targetId,
   hates = [],
-  rawIncrement = 0,
-  auxiliaryIncrement = 0,
+  rawIncrement = null,
+  auxiliaryIncrement = null,
+  totalDamage = null,
+  appliedDamage = null,
+  attackerHateBonus = 0,
 } = {}) {
   if (targetId === null || targetId === undefined || targetId === '') {
     throw new RangeError('targetId 不能为空');
@@ -249,11 +256,20 @@ export function recordHostileAction({
   if (!Array.isArray(hates)) {
     throw new TypeError('hates 必须是数组');
   }
-  const rawDelta = requireFinite(rawIncrement, 'rawIncrement');
-  const auxiliaryDelta = requireFinite(auxiliaryIncrement, 'auxiliaryIncrement');
-  if (rawDelta !== 0 || auxiliaryDelta !== 0) {
-    throw new RangeError('NON_ZERO_HATE_INCREMENT_UNRESOLVED');
-  }
+  const attackerBonus = requireFinite(attackerHateBonus, 'attackerHateBonus');
+  const rawDelta = rawIncrement !== null
+    ? Math.round(requireNonNegative(rawIncrement, 'rawIncrement'))
+    : totalDamage !== null
+      ? computeHateRawIncrement({
+          totalDamage,
+          attackerHateBonus: attackerBonus,
+        })
+      : 0;
+  const auxiliaryDelta = auxiliaryIncrement !== null
+    ? Math.round(requireNonNegative(auxiliaryIncrement, 'auxiliaryIncrement'))
+    : appliedDamage !== null
+      ? Math.round(requireNonNegative(appliedDamage, 'appliedDamage'))
+      : 0;
   const normalized = hates.map((node, index) => (
     normalizeHateNode(node, `hates[${index}]`)
   ));
@@ -262,31 +278,102 @@ export function recordHostileAction({
   );
   if (existingIndex >= 0) {
     const existing = normalized[existingIndex];
+    const nextRawHate = existing.rawHate + rawDelta;
+    const nextAuxiliaryHate = existing.auxiliaryHate + auxiliaryDelta;
+    normalized[existingIndex] = {
+      ...existing,
+      rawHate: nextRawHate,
+      auxiliaryHate: nextAuxiliaryHate,
+    };
     return {
       targetId,
       created: false,
-      changed: false,
-      rawHate: existing.rawHate,
+      changed: rawDelta !== 0 || auxiliaryDelta !== 0,
+      rawIncrement: rawDelta,
+      auxiliaryIncrement: auxiliaryDelta,
+      rawHate: nextRawHate,
       finalHate: existing.finalHate,
-      auxiliaryHate: existing.auxiliaryHate,
+      auxiliaryHate: nextAuxiliaryHate,
       hates: normalized,
       evidenceSource: MOB_AI_EXACT_SOURCE,
     };
   }
   const created = {
     targetId,
-    rawHate: DEFAULT_INITIAL_HATE,
+    rawHate: DEFAULT_INITIAL_HATE + rawDelta,
     finalHate: DEFAULT_INITIAL_HATE,
-    auxiliaryHate: 0,
+    auxiliaryHate: auxiliaryDelta,
   };
   return {
     targetId,
     created: true,
     changed: true,
+    rawIncrement: rawDelta,
+    auxiliaryIncrement: auxiliaryDelta,
     rawHate: created.rawHate,
     finalHate: created.finalHate,
     auxiliaryHate: created.auxiliaryHate,
     hates: [...normalized, created],
+    evidenceSource: MOB_AI_EXACT_SOURCE,
+  };
+}
+
+export function computeHateRawIncrement({
+  totalDamage,
+  attackerHateBonus = 0,
+} = {}) {
+  const damage = requireNonNegative(totalDamage, 'totalDamage');
+  const bonus = requireFinite(attackerHateBonus, 'attackerHateBonus');
+  return Math.round(
+    ((bonus + HATE_RAW_DAMAGE_BASE) / HATE_RAW_DAMAGE_DIVISOR) * damage,
+  );
+}
+
+export function computeHateHvModFinal({
+  isCurrentTarget = false,
+  attributeByte = 0,
+  currentHp = 0,
+  maxHp,
+  targetLevel = 0,
+  distance = 0,
+} = {}) {
+  if (typeof isCurrentTarget !== 'boolean') {
+    throw new TypeError('isCurrentTarget 必须是布尔值');
+  }
+  const statByte = clamp(
+    requireNonNegative(attributeByte, 'attributeByte'),
+    0,
+    200,
+  );
+  const targetCurrentHp = requireNonNegative(currentHp, 'currentHp');
+  const targetMaxHp = requirePositive(maxHp, 'maxHp');
+  const level = requireNonNegative(targetLevel, 'targetLevel');
+  const targetDistance = requireNonNegative(distance, 'distance');
+  const currentTargetFactor = isCurrentTarget
+    ? clamp(2 - statByte / 400, 1, 2)
+    : 1;
+  const hpFactor = clamp(
+    1.5 - (targetCurrentHp + 1) / (2 * targetMaxHp),
+    1,
+    1.5,
+  );
+  const levelFactor = clamp(100 / (50 + level), 0.5, 1.5);
+  const distanceFactor = clamp(150 / (50 + targetDistance), 0.5, 1);
+  const finalModifier = Math.round(
+    100
+      * (
+        currentTargetFactor
+        + hpFactor
+        + levelFactor
+        + distanceFactor
+      ),
+  );
+  return {
+    currentTargetFactor,
+    hpFactor,
+    levelFactor,
+    distanceFactor,
+    finalModifier,
     evidenceSource: MOB_AI_EXACT_SOURCE,
   };
 }
@@ -350,6 +437,15 @@ function candidateFinalHate(candidate, index) {
   return requireNonNegative(value, `candidates[${index}].finalHate`);
 }
 
+function candidateRawHate(candidate, index) {
+  const value = candidate.hate?.rawHate
+    ?? candidate.rawHate
+    ?? candidate.hate?.finalHate
+    ?? candidate.finalHate
+    ?? 0;
+  return requireNonNegative(value, `candidates[${index}].rawHate`);
+}
+
 function candidateDistance(self, candidate, index) {
   const x = requireFinite(candidate.x, `candidates[${index}].x`);
   const y = requireFinite(candidate.y, `candidates[${index}].y`);
@@ -364,6 +460,8 @@ export function findMaxHateTarget({
   candidates = [],
   self = null,
   spawnB50 = 0,
+  scaledAggroRange = null,
+  scaledChaseRange = null,
   rejectedFlagMask = DISALLOWED_BATTLE_FLAG,
   isFlagEligible = null,
 } = {}) {
@@ -372,12 +470,23 @@ export function findMaxHateTarget({
   }
   const threshold = requireFinite(spawnB50, 'spawnB50');
   const flagMask = requireInteger(rejectedFlagMask, 'rejectedFlagMask');
+  const aggroRange = scaledAggroRange === null
+    ? null
+    : requireNonNegative(scaledAggroRange, 'scaledAggroRange');
+  const chaseRange = scaledChaseRange === null
+    ? null
+    : requireNonNegative(scaledChaseRange, 'scaledChaseRange');
   if (isFlagEligible !== null && typeof isFlagEligible !== 'function') {
     throw new TypeError('isFlagEligible 必须是函数或 null');
   }
   const mode = threshold > 0 ? 'hate' : 'distance';
   let selfPoint = null;
-  if (self !== null || mode === 'distance') {
+  if (
+    self !== null
+    || mode === 'distance'
+    || aggroRange !== null
+    || chaseRange !== null
+  ) {
     const point = requireObject(self, 'self');
     selfPoint = {
       x: requireFinite(point.x, 'self.x'),
@@ -400,6 +509,12 @@ export function findMaxHateTarget({
       ? Boolean(isFlagEligible(candidate))
       : (flags & flagMask) === 0;
     if (!flagAllowed) continue;
+    const rawDistance = candidateDistance(selfPoint, candidate, index);
+    if (chaseRange !== null && rawDistance > chaseRange) continue;
+    if (aggroRange !== null) {
+      const rawHate = candidateRawHate(candidate, index);
+      if (rawDistance > aggroRange && rawHate === 0) continue;
+    }
     eligibleCount += 1;
     if (mode === 'hate') {
       const finalHate = candidateFinalHate(candidate, index);
@@ -410,7 +525,6 @@ export function findMaxHateTarget({
       }
       continue;
     }
-    const rawDistance = candidateDistance(selfPoint, candidate, index);
     if (selected === null) {
       selected = candidate;
       selectedIndex = index;

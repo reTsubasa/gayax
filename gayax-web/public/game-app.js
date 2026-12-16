@@ -2120,7 +2120,7 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
       if (wasDead || player.dead === false) self.ry = nextY;
     }
     if (nextX !== null || nextY !== null) {
-      resetSelfPrediction(self, performance.now());
+      resetSelfPrediction(self);
     }
   }
   if (syncLifecycle && typeof player.dead === 'boolean') {
@@ -3301,7 +3301,7 @@ function resetActorMotion(
 
 function resetSelfPrediction(
   actor,
-  at = performance.now(),
+  at = predictionClockTimestamp(),
   position = actor,
 ) {
   if (!actor) return;
@@ -3312,6 +3312,11 @@ function resetSelfPrediction(
   });
   actor.rx = actor.prediction.x;
   actor.ry = actor.prediction.y;
+}
+
+function predictionClockTimestamp(fallback = performance.now()) {
+  const lastFrameAt = finiteNumberOrNull(state.lastFrameAt);
+  return lastFrameAt !== null && lastFrameAt > 0 ? lastFrameAt : fallback;
 }
 
 function updateSelfPrediction(actor, timestamp) {
@@ -3333,19 +3338,13 @@ function updateSelfPrediction(actor, timestamp) {
 function reconcileSelfPrediction(actor, incoming, receivedAt) {
   if (!actor || !incoming) return;
   if (!actor.prediction) {
-    resetSelfPrediction(actor, receivedAt, incoming);
+    resetSelfPrediction(
+      actor,
+      predictionClockTimestamp(receivedAt),
+      incoming,
+    );
   }
   const [dirX, dirY] = movementVector();
-  stepPrediction(actor.prediction, {
-    timestamp: receivedAt,
-    dirX,
-    dirY,
-    speed: finiteNumberOrNull(actor.moveSpeed)
-      ?? finiteNumberOrNull(incoming.moveSpeed)
-      ?? 100,
-    world: state.world,
-    radius: state.characterRadius,
-  });
   const active = !state.dead
     && !state.menuOpen
     && Math.hypot(dirX, dirY) > 0.001;
@@ -3500,6 +3499,7 @@ async function startGameSession(payload) {
   state.respawnCause = null;
   state.gameActive = true;
   state.gameReady = false;
+  state.lastFrameAt = performance.now();
   state.selfId = payload.selfId;
   state.playerInfo = payload.player;
   state.world = payload.world;
@@ -3548,7 +3548,7 @@ async function startGameSession(payload) {
     };
     resetActorMotion(actor, performance.now());
     if (sameActorId(player.id, state.selfId)) {
-      resetSelfPrediction(actor, performance.now(), player);
+      resetSelfPrediction(actor, predictionClockTimestamp(), player);
     }
     state.players.set(player.id, actor);
   }
@@ -3761,7 +3761,11 @@ function applyWorldSnapshot(payload) {
       resetActorMotion(actor, receivedAt);
       recordActorMotionSample(actor, incoming, receivedAt);
       if (sameActorId(incoming.id, state.selfId)) {
-        resetSelfPrediction(actor, receivedAt, incoming);
+        resetSelfPrediction(
+          actor,
+          predictionClockTimestamp(receivedAt),
+          incoming,
+        );
       }
       state.players.set(incoming.id, actor);
     }
@@ -4082,6 +4086,11 @@ function publishCharacterAssetDiagnostics(timestamp) {
     vertices: entry.vertexCount,
     triangles: entry.triangleCount,
     hasGpu: entry.hasGpu,
+    runtimeAnimationReady: entry.runtimeAnimationReady,
+    runtimeBillboardNodes: entry.runtimeBillboardNodes,
+    runtimePathControllers: entry.runtimePathControllers,
+    runtimeUvControllers: entry.runtimeUvControllers,
+    runtimeAlphaControllers: entry.runtimeAlphaControllers,
     error: entry.error?.code ?? null,
   }));
   const portalModels = Object.fromEntries((assets.portalModels ?? []).map((model) => [
@@ -4277,6 +4286,7 @@ function startGameLoop() {
     const selfActor = state.players.get(state.selfId);
     gameCanvas.__gayaxMovementState = selfActor ? {
       at: timestamp,
+      predictionAt: selfActor.prediction?.at ?? null,
       x: selfActor.rx,
       y: selfActor.ry,
       authoritativeX: selfActor.x,

@@ -13,7 +13,7 @@ export const ART_COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
   visualKind: 'original-art-stage-png-and-wav',
   originalAssetStatus: 'ART_STAGE_PNG_AND_WAV_INTEGRATED',
   note:
-    '按服务端 Art 阶段播放原版 magic PNG 帧与 sounds.grs WAV；阶段排期为显式标注的 Web fallback，无 Art 时回退到临时 VFX。',
+    '按服务端 500ms 脉冲与客户端 Art visual 起点/持续时间播放原版 magic PNG 帧与 sounds.grs WAV；start/charge/end 阶段基线仍显式标注 Web fallback，无 Art 时回退到临时 VFX。',
 });
 
 export const COMBAT_FLOAT_CAPACITY = 24;
@@ -75,6 +75,8 @@ const VFX_VIEWPORT_MARGIN_X = 40;
 const VFX_VIEWPORT_MARGIN_TOP = 78;
 const VFX_VIEWPORT_MARGIN_BOTTOM = 88;
 const PROJECTILE_VIEWPORT_MARGIN = 28;
+const ART_VISUAL_MAX_DURATION_MS = 30000;
+const ART_TIMING_MAX_MS = 60000;
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -294,7 +296,10 @@ function safeArtVisual(visual) {
     visualId,
     slot: finiteNumber(visual.slot, 0),
     status: visual.status === 'resolved' ? 'resolved' : 'missing',
-    durationMs: Math.max(120, Math.min(3000, Math.round(
+    startMs: Math.max(0, Math.min(30000, Math.round(
+      finiteNumber(visual.startMs, 0),
+    ))),
+    durationMs: Math.max(120, Math.min(30000, Math.round(
       finiteNumber(visual.durationMs, 300),
     ))),
     frameDurationMs: frameDurationMs === null
@@ -392,6 +397,7 @@ function buildArtFeedback(
         visualSlot: visual.slot,
         start: finiteNumber(rawVisual.start, 0),
         end: finiteNumber(rawVisual.end, 0),
+        startMs: visual.startMs,
         delaySource: normalizeText(stage.delaySource, 40),
       };
       attachArtVisual(entry, visualResolver, {
@@ -768,7 +774,7 @@ function delayValue(value, fallback = 0) {
 
 function artDelayValue(value, fallback = 0) {
   const number = finiteNumber(value, fallback);
-  return Math.max(0, Math.min(10000, Math.round(number)));
+  return Math.max(0, Math.min(ART_TIMING_MAX_MS, Math.round(number)));
 }
 
 function setCssVariable(element, name, value) {
@@ -1163,10 +1169,14 @@ export function createCombatFeedbackRuntime({
       effect.durationMs,
       VFX_DEFAULT_DURATION[type] ?? 400,
       120,
-      3000,
+      ART_VISUAL_MAX_DURATION_MS,
     );
     const delayMs = effect.art
-      ? artDelayValue(effect.delayMs, 0)
+      ? artDelayValue(
+          artDelayValue(effect.delayMs, 0)
+          + artDelayValue(effect.art.startMs, 0),
+          0,
+        )
       : delayValue(effect.delayMs, 0);
     const { element } = slot;
     const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;

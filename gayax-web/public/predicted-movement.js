@@ -84,11 +84,12 @@ export function stepPrediction(state, {
 } = {}) {
   if (!state || typeof state !== 'object') return null;
   const now = finiteNumber(timestamp, state.at);
+  const previousAt = finiteNumber(state.at, now);
   const elapsedSeconds = Math.max(
     0,
     Math.min(
       PREDICTION_MAX_STEP_SECONDS,
-      (now - finiteNumber(state.at, now)) / 1000,
+      (now - previousAt) / 1000,
     ),
   );
   let resolvedDirX = finiteNumber(dirX);
@@ -111,7 +112,7 @@ export function stepPrediction(state, {
   }
   state.x = nextX;
   state.y = nextY;
-  state.at = now;
+  state.at = Math.max(previousAt, now);
   state.lastDirX = resolvedDirX;
   state.lastDirY = resolvedDirY;
   return state;

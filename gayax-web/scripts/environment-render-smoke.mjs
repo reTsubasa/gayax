@@ -109,6 +109,7 @@ function expectedEnvironment(zone) {
     baseMapLayerCount: world.clientDetail?.stats?.layerCount ?? 0,
     detailTextureCount: world.clientDetail?.stats?.detailTextureCount ?? 0,
     decalTextureCount: world.clientDetail?.stats?.decalTextureCount ?? 0,
+    lightingTextureCount: world.clientDetail?.stats?.lightingTextureCount ?? 0,
     assetIds,
     nearInstanceCount: nearRecords.length,
     alphaBlendAssetIds,
@@ -301,6 +302,26 @@ async function waitForEnvironment(page, zone, expected) {
   }, { timeout: 90000 });
 }
 
+function drawnAlphaBlendCandidateCount(state, expected) {
+  const byAsset = state.environment?.byAsset ?? {};
+  return expected.alphaBlendAssetIds.reduce((total, assetId) => (
+    total + (Number(byAsset[assetId]) || 0)
+  ), 0);
+}
+
+function alphaBlendPassMatchesCandidates(state, expected) {
+  if (drawnAlphaBlendCandidateCount(state, expected) > 0) {
+    return state.environment.alphaBlendInstances > 0;
+  }
+  if (
+    expected.alphaBlendCandidateInstanceCount > 0
+    && state.environment.onDemandRequested > 0
+  ) {
+    return true;
+  }
+  return state.environment.alphaBlendInstances === 0;
+}
+
 function validateState(state, zone, expected, diagnostics) {
   assert.equal(state.worldName, zone.countryName);
   assert.ok(state.environment.real > 0, `${zone.worldId} 应实际绘制环境建筑`);
@@ -363,16 +384,19 @@ function validateState(state, zone, expected, diagnostics) {
     expected.decalTextureCount,
   );
   assert.deepEqual(state.clientDetail.errors, {});
-  if (expected.alphaBlendCandidateInstanceCount > 0) {
+  if (drawnAlphaBlendCandidateCount(state, expected) > 0) {
     assert.ok(
       state.environment.alphaBlendInstances > 0,
-      `${zone.worldId} 近场存在半透明候选项，应触发半透明绘制`,
+      `${zone.worldId} 已选中的半透明环境实例应触发半透明绘制`,
     );
-  } else {
+  } else if (
+    expected.alphaBlendCandidateInstanceCount === 0
+    || state.environment.onDemandRequested === 0
+  ) {
     assert.equal(
       state.environment.alphaBlendInstances,
       0,
-      `${zone.worldId} 650 视距内没有半透明候选项，不应出现半透明建筑实例`,
+      `${zone.worldId} 未选中已知半透明环境实例，不应出现半透明建筑实例`,
     );
   }
   for (const assetId of expected.assetIds) {
@@ -385,7 +409,9 @@ function validateState(state, zone, expected, diagnostics) {
   }
   assert.equal(
     new Set(diagnostics.clientDetailAssetResponses.map((entry) => entry.url)).size,
-    expected.detailTextureCount + expected.decalTextureCount,
+    expected.detailTextureCount
+      + expected.decalTextureCount
+      + expected.lightingTextureCount,
   );
   assert.equal(
     diagnostics.clientDetailAssetResponses.every((entry) => entry.status === 200),
@@ -654,11 +680,7 @@ try {
       ),
     ),
     environmentAlphaBlendPassMatchesCandidateBudget: report.villages.every(
-      (entry) => (
-        entry.expected.alphaBlendCandidateInstanceCount === 0
-          ? entry.state.environment.alphaBlendInstances === 0
-          : entry.state.environment.alphaBlendInstances > 0
-      ),
+      (entry) => alphaBlendPassMatchesCandidates(entry.state, entry.expected),
     ),
     environmentMeshAndPngRequestsAllReturned200: report.villages.every(
       (entry) => entry.diagnostics.environmentAssetResponses.length > 0

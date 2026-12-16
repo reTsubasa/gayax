@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   PREDICTION_HARD_CORRECTION_DISTANCE,
@@ -31,6 +32,37 @@ test('stepPrediction clamps long-frame steps to prevent teleport spikes', () => 
     speed: 100,
   });
   assert.equal(state.x, 25);
+  assert.equal(state.at, 5000);
+});
+
+test('stepPrediction 不因快照与 rAF 时间戳交错而回拨预测时钟', () => {
+  const state = createPredictionState({ x: 0, y: 0, at: 1000 });
+  stepPrediction(state, {
+    timestamp: 1100,
+    dirX: 1,
+    dirY: 0,
+    speed: 100,
+  });
+  assert.equal(state.x, 10);
+  assert.equal(state.at, 1100);
+
+  stepPrediction(state, {
+    timestamp: 1090,
+    dirX: 1,
+    dirY: 0,
+    speed: 100,
+  });
+  assert.equal(state.x, 10);
+  assert.equal(state.at, 1100);
+
+  stepPrediction(state, {
+    timestamp: 1200,
+    dirX: 1,
+    dirY: 0,
+    speed: 100,
+  });
+  assert.equal(state.x, 20);
+  assert.equal(state.at, 1200);
 });
 
 test('stepPrediction uses the same obstacle and boundary geometry as the server', () => {
@@ -90,6 +122,36 @@ test('reconcilePrediction preserves a small active-input lead', () => {
   });
   assert.equal(result.hardCorrection, false);
   assert.equal(state.x, 129.4);
+});
+
+test('预测校正不推进帧时钟，下一帧仅按帧间隔移动', () => {
+  const state = createPredictionState({ x: 0, y: 0, at: 100 });
+  reconcilePrediction(state, {
+    x: 10,
+    y: 0,
+    active: true,
+  });
+  assert.equal(state.at, 100);
+  stepPrediction(state, {
+    timestamp: 110,
+    dirX: 1,
+    dirY: 0,
+    speed: 100,
+  });
+  assert.ok(Math.abs(state.x - 1.3) < 1e-9);
+  assert.equal(state.at, 110);
+});
+
+test('快照校正只复用当前帧时钟，不再次消费 performance.now()', () => {
+  const source = fs.readFileSync(
+    new URL('../public/game-app.js', import.meta.url),
+    'utf8',
+  );
+  const body = source.match(/function reconcileSelfPrediction\([\s\S]*?\n}\n/)?.[0];
+  assert.ok(body);
+  assert.match(body, /reconcilePrediction\(/);
+  assert.doesNotMatch(body, /\bstepPrediction\s*\(/);
+  assert.match(body, /predictionClockTimestamp\(/);
 });
 
 test('reconcilePrediction settles idle residual drift toward the server', () => {

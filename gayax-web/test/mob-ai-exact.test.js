@@ -23,6 +23,8 @@ import {
   NEIGHBOR_TICK_INTERVAL,
   casterTypeCastingProbability,
   checkNpcAggro2,
+  computeHateHvModFinal,
+  computeHateRawIncrement,
   findMaxHateTarget,
   helpHealSlot,
   integerHpPercent,
@@ -191,7 +193,7 @@ test('checkNpcAggro2 保留阵营阈值、consider 过滤、等级与截断边�
   }), /self\.maxHp/);
 });
 
-test('recordHostileAction 新建初始 10 仇恨，已有目标零增量保持 final/modified', () => {
+test('recordHostileAction 新建初始 10 仇恨并按原版公式累加直接伤害仇恨', () => {
   const existing = {
     targetId: 'player:1',
     rawHate: 25,
@@ -210,6 +212,8 @@ test('recordHostileAction 新建初始 10 仇恨，已有目标零增量保持 f
   assert.equal(unchanged.rawHate, 25);
   assert.equal(unchanged.finalHate, 17);
   assert.equal(unchanged.auxiliaryHate, 3);
+  assert.equal(unchanged.rawIncrement, 0);
+  assert.equal(unchanged.auxiliaryIncrement, 0);
   assert.deepEqual(unchanged.hates[0].marker, '保留');
   assert.deepEqual(hatesBefore, snapshot);
 
@@ -222,15 +226,107 @@ test('recordHostileAction 新建初始 10 仇恨，已有目标零增量保持 f
   assert.equal(created.rawHate, 10);
   assert.equal(created.finalHate, 10);
   assert.equal(created.auxiliaryHate, 0);
+  assert.equal(created.rawIncrement, 0);
+  assert.equal(created.auxiliaryIncrement, 0);
   assert.equal(created.hates.length, 2);
   assert.deepEqual(hatesBefore, snapshot);
-  assert.throws(() => recordHostileAction({
+
+  const firstDamage = recordHostileAction({
     targetId: 'player:2',
-    rawIncrement: 1,
-  }), /NON_ZERO_HATE_INCREMENT_UNRESOLVED/);
+    hates: [],
+    totalDamage: 17,
+    appliedDamage: 13,
+    attackerHateBonus: 50,
+  });
+  assert.equal(firstDamage.created, true);
+  assert.equal(firstDamage.rawIncrement, 26);
+  assert.equal(firstDamage.auxiliaryIncrement, 13);
+  assert.equal(firstDamage.rawHate, 36);
+  assert.equal(firstDamage.finalHate, 10);
+  assert.equal(firstDamage.auxiliaryHate, 13);
+
+  const repeatedDamage = recordHostileAction({
+    targetId: 'player:2',
+    hates: firstDamage.hates,
+    totalDamage: 20,
+    appliedDamage: 16,
+  });
+  assert.equal(repeatedDamage.created, false);
+  assert.equal(repeatedDamage.changed, true);
+  assert.equal(repeatedDamage.rawIncrement, 20);
+  assert.equal(repeatedDamage.auxiliaryIncrement, 16);
+  assert.equal(repeatedDamage.rawHate, 56);
+  assert.equal(repeatedDamage.finalHate, 10);
+  assert.equal(repeatedDamage.auxiliaryHate, 29);
+
+  const direct = recordHostileAction({
+    targetId: 'player:2',
+    hates: repeatedDamage.hates,
+    rawIncrement: 7,
+    auxiliaryIncrement: 5,
+  });
+  assert.equal(direct.rawHate, 63);
+  assert.equal(direct.auxiliaryHate, 34);
+
+  assert.equal(computeHateRawIncrement({
+    totalDamage: 37,
+    attackerHateBonus: 25,
+  }), 46);
   assert.throws(() => recordHostileAction({
     targetId: '',
   }), /targetId/);
+  assert.throws(() => recordHostileAction({
+    targetId: 'player:3',
+    totalDamage: -1,
+  }), /totalDamage/);
+});
+
+test('computeHateHvModFinal 复现当前目标、血量、等级与距离四因子', () => {
+  const current = computeHateHvModFinal({
+    isCurrentTarget: true,
+    attributeByte: 100,
+    currentHp: 49,
+    maxHp: 100,
+    targetLevel: 50,
+    distance: 100,
+  });
+  assert.equal(current.currentTargetFactor, 1.75);
+  assert.equal(current.hpFactor, 1.25);
+  assert.equal(current.levelFactor, 1);
+  assert.equal(current.distanceFactor, 1);
+  assert.equal(current.finalModifier, 500);
+
+  const nonCurrent = computeHateHvModFinal({
+    isCurrentTarget: false,
+    attributeByte: 200,
+    currentHp: 100,
+    maxHp: 100,
+    targetLevel: 100,
+    distance: 200,
+  });
+  assert.equal(nonCurrent.currentTargetFactor, 1);
+  assert.equal(nonCurrent.hpFactor, 1);
+  assert.equal(nonCurrent.levelFactor, 0.6666666666666666);
+  assert.equal(nonCurrent.distanceFactor, 0.6);
+  assert.equal(nonCurrent.finalModifier, 327);
+
+  const saturated = computeHateHvModFinal({
+    isCurrentTarget: true,
+    attributeByte: 999,
+    currentHp: 0,
+    maxHp: 1000,
+    targetLevel: 0,
+    distance: 0,
+  });
+  assert.equal(saturated.currentTargetFactor, 1.5);
+  assert.equal(saturated.hpFactor, 1.4995);
+  assert.equal(saturated.levelFactor, 1.5);
+  assert.equal(saturated.distanceFactor, 1);
+  assert.equal(saturated.finalModifier, 550);
+
+  assert.throws(() => computeHateHvModFinal({
+    maxHp: 0,
+  }), /maxHp/);
 });
 
 test('reduceHateOverTime 应用 MET 衰减并在超限时复现写错字段缺陷', () => {
@@ -337,6 +433,67 @@ test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离�
   });
   assert.equal(noTarget.selected, null);
   assert.equal(noTarget.selectedId, null);
+});
+
+test('findMaxHateTarget 按缩放追击/警戒范围和原始仇恨过滤候选', () => {
+  const candidates = [
+    {
+      id: 'aggro-near',
+      x: 30,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: 0,
+      rawHate: 0,
+      finalHate: 10,
+    },
+    {
+      id: 'hate-far',
+      x: 80,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: 0,
+      rawHate: 5,
+      finalHate: 500,
+    },
+    {
+      id: 'too-far',
+      x: 141,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: 0,
+      rawHate: 20,
+      finalHate: 900,
+    },
+    {
+      id: 'zero-hate-outside-aggro',
+      x: 90,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: 0,
+      rawHate: 0,
+      finalHate: 800,
+    },
+  ];
+  const result = findMaxHateTarget({
+    candidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 100,
+    scaledAggroRange: 50,
+    scaledChaseRange: 140,
+  });
+  assert.equal(result.selectedId, 'hate-far');
+  assert.equal(result.eligibleCount, 2);
+  assert.equal(result.bestHate, 500);
+  assert.throws(() => findMaxHateTarget({
+    candidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 100,
+    scaledAggroRange: -1,
+  }), /scaledAggroRange/);
 });
 
 test('planLinkMobHelp 固定 8 槽、无距离检查且已战斗成员仍补仇恨', () => {

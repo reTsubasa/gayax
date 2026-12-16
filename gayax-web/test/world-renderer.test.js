@@ -2157,3 +2157,62 @@ test('静态环境整批绘制仅统计 batch，角色覆盖与动画路径仍�
     /if \(staticBatchDraw\) \{[\s\S]*?gl\.uniform1f\(uniforms\.uSkinned, 0\);[\s\S]*?batch\.materialOnly[\s\S]*?gl\.drawElements\(\s*gl\.TRIANGLES,\s*batch\.indexCount,\s*gl\.UNSIGNED_SHORT,\s*0,\s*\);\s*continue;/,
   );
 });
+
+test('角色模型运行时控制器计数贯穿绘制统计与客户端装备诊断', () => {
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  const runtimeStats = [
+    'runtimePrimitiveEvaluations',
+    'runtimeBillboardEvaluations',
+    'runtimePathEvaluations',
+    'runtimeUvEvaluations',
+    'runtimeAlphaEvaluations',
+  ];
+  const equipmentDiagnostics = [
+    'runtimeAnimationReady',
+    'runtimeBillboardNodes',
+    'runtimePathControllers',
+    'runtimeUvControllers',
+    'runtimeAlphaControllers',
+  ];
+
+  for (const field of runtimeStats) {
+    assert.match(
+      rendererScript,
+      new RegExp(`${field}: 0,`),
+      `缺少角色统计初值 ${field}`,
+    );
+    assert.match(
+      rendererScript,
+      new RegExp(`stats\\.${field} \\+=\\s*mainPassStats\\.${field}`),
+      `主绘制阶段未累计 ${field}`,
+    );
+    assert.match(
+      rendererScript,
+      new RegExp(`stats\\.${field} \\+=\\s*blendedPassStats\\.${field}`),
+      `透明绘制阶段未累计 ${field}`,
+    );
+  }
+  assert.match(
+    rendererScript,
+    /if \(runtimeResult\) \{\s*runtimePrimitiveEvaluations \+= 1;[\s\S]*?runtimePathEvaluations \+= runtimeResult\.pathResults\?\.length \?\? 0;[\s\S]*?if \(runtimeResult\.uvResult\) runtimeUvEvaluations \+= 1;[\s\S]*?if \(runtimeResult\.alphaResult\) runtimeAlphaEvaluations \+= 1;/,
+  );
+  assert.match(
+    rendererScript,
+    /hasGpu: Boolean\(record\.gpu\),\s*runtimeAnimationReady: Boolean\(record\.runtimeAnimationIndex\),\s*runtimeBillboardNodes: record\.runtimeAnimationIndex\?\.billboards\?\.size \?\? 0,\s*runtimePathControllers:[\s\S]*?runtimeUvControllers:[\s\S]*?runtimeAlphaControllers:/,
+  );
+
+  for (const field of equipmentDiagnostics) {
+    assert.match(
+      gameScript,
+      new RegExp(`${field}: entry\\.${field},`),
+      `客户端数据集未映射 ${field}`,
+    );
+  }
+});

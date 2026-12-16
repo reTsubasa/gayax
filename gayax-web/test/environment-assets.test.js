@@ -39,6 +39,7 @@ import {
   ENVIRONMENT_MESH_PACKAGE_FORMAT,
   ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
   ENVIRONMENT_WORLD_SCALE,
+  synthesizeRotatingParticleGeometry,
 } from '../src/environment-mesh.js';
 import {
   collectSceneLods,
@@ -777,6 +778,219 @@ test('16 个 NIF 块表缺口按环境扩展块严格恢复且不污染全局观
   );
 });
 
+test('NiRotatingParticles 真实烟雾恢复 29 个活跃粒子并合成透明三平面卡片', () => {
+  const archive = getEnvironmentAssetArchive();
+  const asset = archive.assets.find((candidate) => candidate.id === 'object-ge-smoke');
+  assert.ok(asset);
+  assert.equal(asset.role, 'scatter');
+  assert.equal(asset.source.normalizedEntryName, 'ge_smoke.nif');
+  assert.equal(asset.summary.sourceBlocks, 18);
+  assert.equal(asset.summary.outputShapes, 1);
+  assert.equal(asset.summary.textureCount, 1);
+  assert.equal(asset.summary.vertexCount, 348);
+  assert.equal(asset.summary.triangleCount, 174);
+  assert.deepEqual(asset.source.failedComponents, []);
+
+  const { buffer: packageBuffer, index } = readGrsFile(
+    path.join(clientDir, asset.source.packagePath),
+  );
+  const entry = index.entries.find((candidate) => (
+    candidate.name.replaceAll('\\', '/').split('/').pop().toLowerCase()
+    === asset.source.normalizedEntryName
+  ));
+  assert.ok(entry);
+  const nifBuffer = decodeGrsResource(
+    packageBuffer,
+    index,
+    entry,
+    createKeyStream(),
+  );
+  const defaultParsed = parseNif(nifBuffer);
+  assert.equal(defaultParsed.blockCount, 18);
+  assert.equal(defaultParsed.shapes.length, 0);
+  assert.equal(defaultParsed.geometries.length, 0);
+  for (const type of ['NiRotatingParticles', 'NiRotatingParticlesData']) {
+    const block = defaultParsed.blocks.find((candidate) => candidate.type === type);
+    assert.ok(block, type);
+    assert.equal(block.parsed, false, type);
+  }
+
+  const parseRotating = (buffer) => parseNif(buffer, {
+    extraBlockTypes: ENVIRONMENT_EXTRA_BLOCK_TYPES,
+    parsedExtraBlockTypes: ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
+  });
+  const parsed = parseRotating(nifBuffer);
+  assert.equal(parsed.blockCount, 18);
+  assert.equal(parsed.typeCounts.NiRotatingParticles, 1);
+  assert.equal(parsed.typeCounts.NiRotatingParticlesData, 1);
+  assert.equal(parsed.typeCounts.NiParticleSystemController, 1);
+  assert.equal(parsed.typeCounts.NiParticleGrowFade, 1);
+  assert.equal(parsed.shapes.length, 1);
+  assert.equal(parsed.geometries.length, 1);
+  const shapeBlock = parsed.blocks.find(
+    (block) => block.type === 'NiRotatingParticles',
+  );
+  const dataBlock = parsed.blocks.find(
+    (block) => block.type === 'NiRotatingParticlesData',
+  );
+  assert.equal(shapeBlock.parsed, true);
+  assert.equal(dataBlock.parsed, true);
+  assert.equal(shapeBlock.dataRef, dataBlock.index);
+  assert.equal(
+    parsed.blocks.find((block) => block.type === 'NiParticleSystemController').parsed,
+    false,
+  );
+  assert.equal(
+    parsed.blocks.find((block) => block.type === 'NiParticleGrowFade').parsed,
+    false,
+  );
+  const particleSystem = dataBlock.particleSystem;
+  assert.equal(particleSystem.kind, 'rotating-particles');
+  assert.equal(particleSystem.particleRadius, 35);
+  assert.equal(particleSystem.activeParticleCount, 29);
+  assert.equal(particleSystem.hasParticleSizes, true);
+  assert.equal(particleSystem.sizes.length, 79);
+  assert.equal(particleSystem.hasParticleRotations, true);
+  assert.equal(particleSystem.rotations.length, 79 * 4);
+  assert.equal(dataBlock.vertexCount, 79);
+  assert.equal(dataBlock.triangleCount, 0);
+
+  const sceneShape = collectSceneLods(parsed)[0].shapes[0];
+  assert.equal(sceneShape.name, 'SuperSpray');
+  assert.equal(sceneShape.textureInfo.base.file.pngFileName, 'ge_smoke_00.png');
+  near(sceneShape.material.alpha, 0.2, 1e-6, 'smoke material alpha');
+  assert.equal(sceneShape.alpha.flags, 4333);
+  assert.equal(sceneShape.alpha.decoded.blend, true);
+  assert.equal(sceneShape.alpha.decoded.sourceBlend, 6);
+  assert.equal(sceneShape.alpha.decoded.destinationBlend, 7);
+
+  const activeCountOffset = dataBlock.endOffset
+    - (1 + dataBlock.vertexCount * 4 * 4 + 1 + dataBlock.vertexCount * 4 + 2);
+  const malformedActiveCount = Buffer.from(nifBuffer);
+  malformedActiveCount.writeUInt16LE(dataBlock.vertexCount + 1, activeCountOffset);
+  assert.throws(
+    () => parseRotating(malformedActiveCount),
+    /activeParticleCount=80，超过粒子槽位 79/,
+  );
+  const malformedRadius = Buffer.from(nifBuffer);
+  malformedRadius.writeFloatLE(-1, activeCountOffset - 4);
+  assert.throws(
+    () => parseRotating(malformedRadius),
+    /particleRadius 无效：-1/,
+  );
+
+  const mesh = getEnvironmentMeshPackage('object-ge-smoke');
+  assert.ok(mesh);
+  assert.equal(mesh.summary.outputShapes, 1);
+  assert.equal(mesh.summary.vertexCount, 348);
+  assert.equal(mesh.summary.triangleCount, 174);
+  assert.equal(mesh.bounds.min[1], 0);
+  near(mesh.bounds.max[1], 582.025, 1e-3, 'smoke bounds height');
+  assert.deepEqual(mesh.coordinateSystem.normalization, {
+    policy: 'preserve-xz-bottom-y',
+    translation: [0, -8.192, 0],
+  });
+  const primitive = mesh.lods[0].primitives[0];
+  assert.equal(primitive.name, 'SuperSpray');
+  assert.equal(primitive.textureId, 'ge_smoke_00');
+  assert.equal(primitive.texture.fileName, 'ge_smoke_00.png');
+  assert.equal(primitive.texture.width, 64);
+  assert.equal(primitive.texture.height, 64);
+  assert.equal(primitive.sourceVertexCount, 79);
+  assert.equal(primitive.sourceTriangleCount, 0);
+  assert.equal(primitive.vertexCount, 348);
+  assert.equal(primitive.triangleCount, 174);
+  assert.equal(primitive.material.doubleSided, true);
+  near(primitive.material.opacity, 0.2, 1e-6, 'smoke opacity');
+  assert.deepEqual(primitive.alpha, {
+    flags: 4333,
+    threshold: 0,
+    thresholdNormalized: 0,
+    test: false,
+    blend: true,
+    sourceBlend: 6,
+    destinationBlend: 7,
+  });
+  assert.deepEqual(primitive.particleSnapshot, {
+    synthesis: 'active-particle-three-plane-static-cards',
+    kind: 'rotating-particles',
+    sourceSlotCount: 79,
+    activeParticleCount: 29,
+    particleRadius: 35,
+    hasParticleSizes: true,
+    hasParticleRotations: true,
+    cardsPerParticle: 3,
+  });
+  assert.deepEqual(mesh.sourceShapes[0].particleSnapshot, primitive.particleSnapshot);
+  assert.equal(mesh.sourceShapes[0].sourceTriangles, 0);
+  assert.equal(mesh.sourceShapes[0].outputTriangles, 174);
+  assert.equal(mesh.sourceShapes[0].textureFile, 'ge_smoke_00.png');
+  assert.equal(mesh.sourceShapes[0].samplingMode, 'texture');
+
+  const decoded = decodeCharacterModelPackage(mesh);
+  const decodedPrimitive = decoded.lods[0].primitives[0];
+  const valid = validatePrimitiveGeometry(
+    decodedPrimitive,
+    decodedPrimitive.geometry,
+  );
+  assert.equal(valid.vertexCount, 348);
+  assert.equal(valid.triangleCount, 174);
+  assert.equal(decodedPrimitive.alpha.blend, true);
+});
+
+test('活跃粒子按 NIF wxyz 四元数顺序合成三平面卡片', () => {
+  const baseGeometry = {
+    vertexCount: 1,
+    hasVertices: true,
+    positions: new Float32Array([10, 20, 30]),
+    particleSystem: {
+      kind: 'rotating-particles',
+      particleRadius: 5,
+      activeParticleCount: 1,
+      hasParticleSizes: true,
+      sizes: new Float32Array([2]),
+      hasParticleRotations: true,
+    },
+  };
+  const identity = synthesizeRotatingParticleGeometry({
+    ...baseGeometry,
+    particleSystem: {
+      ...baseGeometry.particleSystem,
+      rotations: new Float32Array([1, 0, 0, 0]),
+    },
+  });
+  assert.ok(identity);
+  assert.equal(identity.vertexCount, 12);
+  assert.deepEqual(Array.from(identity.positions.slice(0, 3)), [0, 10, 30]);
+  assert.deepEqual(Array.from(identity.positions.slice(3, 6)), [20, 10, 30]);
+  assert.deepEqual(Array.from(identity.normals.slice(0, 3)), [0, 0, 1]);
+
+  const half = Math.SQRT1_2;
+  const quarterTurn = synthesizeRotatingParticleGeometry({
+    ...baseGeometry,
+    particleSystem: {
+      ...baseGeometry.particleSystem,
+      rotations: new Float32Array([half, 0, 0, half]),
+    },
+  });
+  assert.ok(quarterTurn);
+  const first = Array.from(quarterTurn.positions.slice(0, 3));
+  assert.ok(Math.abs(first[0] - 20) < 1e-5);
+  assert.ok(Math.abs(first[1] - 10) < 1e-5);
+  assert.ok(Math.abs(first[2] - 30) < 1e-5);
+  assert.ok(Math.abs(quarterTurn.normals[0]) < 1e-6);
+  assert.ok(Math.abs(quarterTurn.normals[1]) < 1e-6);
+  assert.ok(Math.abs(quarterTurn.normals[2] - 1) < 1e-6);
+
+  assert.equal(
+    synthesizeRotatingParticleGeometry({
+      ...baseGeometry,
+      hasVertices: false,
+    }),
+    null,
+  );
+});
+
 test('环境形状可见性按 APP_CULLED 与 collision 分支分类，不误伤 ncol 分支', () => {
   assert.equal(
     classifyEnvironmentShapeCollision({ flags: 132, ancestorNames: ['Scene Root', 'ncol'] }),
@@ -1185,36 +1399,38 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       sourceShapes: archive.summary.sourceShapes,
       skippedCollisionShapes: archive.summary.skippedCollisionShapes,
       skippedUntexturedShapes: archive.summary.skippedUntexturedShapes,
+      skippedEmptyShapes: archive.summary.skippedEmptyShapes,
       materialColoredShapes: archive.summary.materialColoredShapes,
       vertices: archive.summary.vertices,
       triangles: archive.summary.triangles,
       failedMeshComponents: archive.summary.failedMeshComponents,
     },
     {
-      assets: 625,
+      assets: 626,
       modelAssets: 240,
-      scatterOnlyAssets: 259,
+      scatterOnlyAssets: 260,
       scatterSharedAssets: 115,
-      scatterAssets: 374,
+      scatterAssets: 375,
       groupAssets: 40,
       vegetationAssets: 86,
       buildingAssets: 280,
       failedModelAssets: 0,
-      failedScatterAssets: 1,
-      failedMeshAssets: 1,
-      scatterFailedModelAssets: 1,
-      scatterFailedInstances: 18,
-      scatterDrawableInstances: 6108,
+      failedScatterAssets: 0,
+      failedMeshAssets: 0,
+      scatterFailedModelAssets: 0,
+      scatterFailedInstances: 0,
+      scatterDrawableInstances: 6126,
       failedGroupAssets: 0,
       failedVegetationAssets: 0,
-      textures: 1233,
-      outputShapes: 11189,
-      sourceShapes: 54139,
+      textures: 1269,
+      outputShapes: 11270,
+      sourceShapes: 54221,
       skippedCollisionShapes: 42950,
       skippedUntexturedShapes: 0,
-      materialColoredShapes: 21,
-      vertices: 1017747,
-      triangles: 695080,
+      skippedEmptyShapes: 1,
+      materialColoredShapes: 25,
+      vertices: 1039923,
+      triangles: 706168,
       failedMeshComponents: 0,
     },
   );
@@ -1268,10 +1484,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     2,
   );
 
-  assert.deepEqual(
-    archive.failures.meshFailures.map((failure) => failure.assetId).sort(),
-    ['object-ge-smoke'],
-  );
+  assert.deepEqual(archive.failures.meshFailures, []);
+  assert.deepEqual(archive.failures.scatterMeshFailures, []);
   const scatterFailureIds = new Set(
     archive.failures.scatterMeshFailures.map((failure) => failure.assetId),
   );
@@ -1293,8 +1507,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     }
   }
   assert.equal(scatterRecordCount, 6126);
-  assert.equal(scatterFailedRecordCount, 18);
-  assert.equal(scatterRecordCount - scatterFailedRecordCount, 6108);
+  assert.equal(scatterFailedRecordCount, 0);
+  assert.equal(scatterRecordCount - scatterFailedRecordCount, 6126);
 
   const deepTower = archive.assets.find(
     (asset) => asset.id === 'building-ge-tru-ston05',
@@ -1319,9 +1533,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     (asset) => asset.id === 'object-ge-fire02',
   );
   assert.equal(fire.role, 'model');
-  assert.equal(fire.summary.outputShapes, 1);
+  assert.equal(fire.summary.outputShapes, 4);
+  assert.equal(fire.summary.texturedShapes, 3);
   assert.equal(fire.summary.materialColoredShapes, 1);
-  assert.equal(fire.summary.triangleCount, 4);
+  assert.equal(fire.summary.triangleCount, 358);
   assert.equal(fire.summary.skippedCollisionShapes, 0);
 
   for (const [assetId, materialShapes] of [
@@ -1509,6 +1724,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   let totalVertices = 0;
   let totalTriangles = 0;
   let totalPrimitives = 0;
+  let totalParticlePrimitives = 0;
+  const particleAssetIds = [];
   for (const asset of archive.assets) {
     assert.equal(asset.meshUrl, `/api/environment-assets/meshes/${asset.id}.json`);
     const meshPath = path.join(projectRoot, asset.meshPath);
@@ -1523,6 +1740,13 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     assert.equal(mesh.placementStatus.collisionApplied, false);
     assert.equal(mesh.coordinateSystem.clientUnitsPerWorldUnit, 20);
     assert.equal(mesh.coordinateSystem.worldScale, 0.05);
+    const particlePrimitives = mesh.lods[0].primitives.filter(
+      (primitive) => primitive.particleSnapshot,
+    );
+    if (particlePrimitives.length > 0) {
+      particleAssetIds.push(asset.id);
+      totalParticlePrimitives += particlePrimitives.length;
+    }
     const decoded = decodeCharacterModelPackage(mesh);
     for (const primitive of decoded.lods[0].primitives) {
       const valid = validatePrimitiveGeometry(primitive, primitive.geometry);
@@ -1551,6 +1775,9 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(totalVertices, archive.summary.vertices);
   assert.equal(totalTriangles, archive.summary.triangles);
   assert.equal(totalPrimitives, archive.summary.outputShapes);
+  assert.equal(particleAssetIds.length, 28);
+  assert.equal(totalParticlePrimitives, 81);
+  assert.equal(particleAssetIds.includes('object-ge-smoke'), true);
 
   const house = getEnvironmentMeshPackage('group-el-house01');
   assert.equal(house.source.kind, 'building-group');
@@ -1577,10 +1804,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(scatterLayout199.unresolvedRecordCount, 8);
   assert.equal(scatterScene199.records.length, 2561);
   assert.equal(scatterScene199.unresolvedRecords.length, 8);
-  assert.equal(scatterScene199.summary.failedMeshAssetCount, 1);
-  assert.equal(scatterScene199.summary.failedMeshInstanceCount, 18);
-  assert.equal(scatterScene199.summary.drawableInstanceCount, 2543);
-  assert.deepEqual(scatterScene199.failedAssetIds, ['object-ge-smoke']);
+  assert.equal(scatterScene199.summary.failedMeshAssetCount, 0);
+  assert.equal(scatterScene199.summary.failedMeshInstanceCount, 0);
+  assert.equal(scatterScene199.summary.drawableInstanceCount, 2561);
+  assert.deepEqual(scatterScene199.failedAssetIds, []);
   assert.deepEqual(
     scatterScene199.failedAssetIds,
     [...scatterScene199.failedAssetIds].sort(),
@@ -1640,11 +1867,11 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
     );
     const manifest = JSON.parse(manifestBytes.toString('utf8'));
     assert.equal(manifest.status, 'ready');
-    assert.equal(manifest.summary.assets, 625);
+    assert.equal(manifest.summary.assets, 626);
     assert.equal(manifest.summary.scatterMappedRecords, 6126);
     assert.equal(manifest.summary.scatterOutOfBoundsRecords, 2);
     assert.equal(manifest.summary.scatterUnresolvedReferences, 8);
-    assert.equal(manifest.summary.scatterDrawableInstances, 6108);
+    assert.equal(manifest.summary.scatterDrawableInstances, 6126);
     assert.equal(manifest.summary.type6NoconvertRecords, 10);
     assert.equal(manifest.summary.type10ColorEffectRecords, 636);
     assert.equal(manifest.summary.modernBuildingRecordsInBounds, 1098);
@@ -1752,7 +1979,7 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
     assert.equal(mesh.id, 'group-el-house01');
     assert.equal(mesh.category, 'environment');
     assert.equal(mesh.packageFormat, ENVIRONMENT_MESH_PACKAGE_FORMAT);
-    assert.equal(decodeCharacterModelPackage(mesh).lods[0].primitives.length, 56);
+    assert.equal(decodeCharacterModelPackage(mesh).lods[0].primitives.length, 59);
 
     const meshHead = await fetch(
       `${baseUrl}/api/environment-assets/meshes/group-el-house01.json`,
@@ -1840,7 +2067,7 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
 
 test('六区 world.scatterScene 独立暴露散布布局、失败边界与未决记录', () => {
   const expected = {
-    199: [2561, 2385, 176, 2543],
+    199: [2561, 2385, 176, 2561],
     299: [2198, 1556, 642, 2198],
     399: [539, 380, 159, 539],
     410: [13, 6, 7, 13],
@@ -1909,7 +2136,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'meshes',
         ),
       ).length,
-      625,
+      626,
     );
     assert.equal(
       fs.readdirSync(
@@ -1920,7 +2147,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'textures',
         ),
       ).length,
-      1233,
+      1269,
     );
   } finally {
     const resolvedTemp = path.resolve(outputRoot);

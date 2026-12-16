@@ -39,6 +39,8 @@ export const ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiPalette',
   'NiGeomMorpherController',
   'NiMorphData',
+  'NiRotatingParticles',
+  'NiRotatingParticlesData',
 ]);
 
 function inverseTranspose3(matrix) {
@@ -150,7 +152,172 @@ function mergeBounds(boundsList) {
   };
 }
 
+function rotateVectorByQuaternion(quaternion, vector) {
+  const [x, y, z, w] = quaternion;
+  const [vx, vy, vz] = vector;
+  const xx = x * x;
+  const yy = y * y;
+  const zz = z * z;
+  const xy = x * y;
+  const xz = x * z;
+  const yz = y * z;
+  const wx = w * x;
+  const wy = w * y;
+  const wz = w * z;
+  return [
+    (1 - 2 * (yy + zz)) * vx + 2 * (xy - wz) * vy + 2 * (xz + wy) * vz,
+    2 * (xy + wz) * vx + (1 - 2 * (xx + zz)) * vy + 2 * (yz - wx) * vz,
+    2 * (xz - wy) * vx + 2 * (yz + wx) * vy + (1 - 2 * (xx + yy)) * vz,
+  ];
+}
+
+function normalizeQuaternion(rotations, index) {
+  if (!rotations || rotations.length < (index + 1) * 4) {
+    return [0, 0, 0, 1];
+  }
+  const offset = index * 4;
+  const w = rotations[offset];
+  const x = rotations[offset + 1];
+  const y = rotations[offset + 2];
+  const z = rotations[offset + 3];
+  const length = Math.hypot(x, y, z, w);
+  if (!Number.isFinite(length) || length < 1e-8) {
+    return [0, 0, 0, 1];
+  }
+  return [x / length, y / length, z / length, w / length];
+}
+
+export function synthesizeRotatingParticleGeometry(geometry) {
+  const system = geometry?.particleSystem;
+  if (system?.kind !== 'rotating-particles') return null;
+  const activeParticleCount = Math.min(
+    geometry.vertexCount,
+    Math.max(0, system.activeParticleCount ?? 0),
+  );
+  if (
+    activeParticleCount === 0
+    || geometry.hasVertices !== true
+    || geometry.positions.length < geometry.vertexCount * 3
+  ) {
+    return null;
+  }
+  const cardPlanes = [
+    { u: [1, 0, 0], v: [0, 1, 0], normal: [0, 0, 1] },
+    { u: [1, 0, 0], v: [0, 0, 1], normal: [0, -1, 0] },
+    { u: [0, 1, 0], v: [0, 0, 1], normal: [1, 0, 0] },
+  ];
+  const cards = [];
+  for (let particle = 0; particle < activeParticleCount; particle += 1) {
+    const positionOffset = particle * 3;
+    const center = [
+      geometry.positions[positionOffset],
+      geometry.positions[positionOffset + 1],
+      geometry.positions[positionOffset + 2],
+    ];
+    if (!center.every(Number.isFinite)) continue;
+    const size = system.hasParticleSizes && Number.isFinite(system.sizes[particle])
+      ? system.sizes[particle]
+      : 1;
+    const halfExtent = system.particleRadius * size;
+    if (!Number.isFinite(halfExtent) || halfExtent <= 0) continue;
+    const quaternion = system.hasParticleRotations
+      ? normalizeQuaternion(system.rotations, particle)
+      : [0, 0, 0, 1];
+    cards.push({ center, halfExtent, quaternion });
+  }
+  if (cards.length === 0) return null;
+
+  const vertexCount = cards.length * cardPlanes.length * 4;
+  if (vertexCount > 65_535) return null;
+  const triangleCount = cards.length * cardPlanes.length * 2;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  const indices = new Uint16Array(triangleCount * 3);
+  let vertexOffset = 0;
+  let indexOffset = 0;
+  for (const card of cards) {
+    for (const plane of cardPlanes) {
+      const u = rotateVectorByQuaternion(card.quaternion, plane.u);
+      const v = rotateVectorByQuaternion(card.quaternion, plane.v);
+      const normal = rotateVectorByQuaternion(card.quaternion, plane.normal);
+      const corners = [
+        [-1, -1, 0, 0],
+        [1, -1, 1, 0],
+        [-1, 1, 0, 1],
+        [1, 1, 1, 1],
+      ];
+      const baseVertex = vertexOffset;
+      for (const [uSign, vSign, uCoord, vCoord] of corners) {
+        const sourceOffset3 = vertexOffset * 3;
+        for (let axis = 0; axis < 3; axis += 1) {
+          positions[sourceOffset3 + axis] =
+            card.center[axis]
+            + (u[axis] * uSign + v[axis] * vSign) * card.halfExtent;
+          normals[sourceOffset3 + axis] = normal[axis];
+        }
+        const sourceOffset2 = vertexOffset * 2;
+        uvs[sourceOffset2] = uCoord;
+        uvs[sourceOffset2 + 1] = vCoord;
+        vertexOffset += 1;
+      }
+      indices.set([
+        baseVertex,
+        baseVertex + 1,
+        baseVertex + 2,
+        baseVertex + 1,
+        baseVertex + 3,
+        baseVertex + 2,
+      ], indexOffset);
+      indexOffset += 6;
+    }
+  }
+  return {
+    vertexCount,
+    hasVertices: true,
+    positions,
+    invalidPositionFloatCount: 0,
+    invalidPositionVertexIndices: [],
+    hasNormals: true,
+    normals,
+    invalidNormalFloatCount: 0,
+    hasVertexColors: false,
+    vertexColors: null,
+    invalidVertexColorFloatCount: 0,
+    dataFlags: 1,
+    uvSetCount: 1,
+    uvSets: [uvs],
+    invalidUvFloatCount: 0,
+    triangleCount,
+    trianglePointCount: indices.length,
+    indices,
+  };
+}
+
+function describeParticleGeometry(geometry) {
+  const system = geometry?.particleSystem;
+  if (system?.kind !== 'rotating-particles') return null;
+  return {
+    synthesis: 'active-particle-three-plane-static-cards',
+    kind: system.kind,
+    sourceSlotCount: geometry.vertexCount,
+    activeParticleCount: Math.min(
+      geometry.vertexCount,
+      Math.max(0, system.activeParticleCount ?? 0),
+    ),
+    particleRadius: system.particleRadius,
+    hasParticleSizes: Boolean(system.hasParticleSizes),
+    hasParticleRotations: Boolean(system.hasParticleRotations),
+    cardsPerParticle: 3,
+  };
+}
+
 function buildGeometry(geometry, worldMatrix, uvSetIndex) {
+  if (geometry?.particleSystem?.kind === 'rotating-particles') {
+    const synthesized = synthesizeRotatingParticleGeometry(geometry);
+    if (!synthesized) return null;
+    return buildGeometry(synthesized, worldMatrix, 0);
+  }
   const vertexCount = geometry.vertexCount;
   const invalidVertices = new Set(geometry.invalidPositionVertexIndices ?? []);
   const uvSet = geometry.uvSets?.[uvSetIndex] ?? geometry.uvSets?.[0] ?? null;
@@ -489,6 +656,7 @@ export function buildEnvironmentMeshPackage({
             componentMatrix,
             shape.worldMatrix,
           );
+          const particleSnapshot = describeParticleGeometry(shape.geometry);
           const built = buildGeometry(
             shape.geometry,
             combinedMatrix,
@@ -557,6 +725,7 @@ export function buildEnvironmentMeshPackage({
             sourceTriangleCount: shape.geometry.triangleCount,
             vertexCount: built.vertexCount,
             triangleCount: built.triangleCount,
+            ...(particleSnapshot ? { particleSnapshot } : {}),
             built,
           });
           sourceShapes.push({
@@ -571,6 +740,7 @@ export function buildEnvironmentMeshPackage({
             textureFile: texture?.fileName ?? null,
             materialColor,
             samplingMode: materialOnly ? 'material-color' : 'texture',
+            ...(particleSnapshot ? { particleSnapshot } : {}),
           });
         }
       }

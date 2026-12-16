@@ -12,6 +12,8 @@ export const COMBAT_ART_METADATA_PATH = path.join(
 );
 
 export const ART_TIMING_TICK_MS = 100;
+export const ART_HEARTBEAT_PULSE_MS = 500;
+export const ART_HEARTBEAT_PULSE_TICKS = 5;
 export const ART_BULLET_DISTANCE_FACTOR = 200;
 export const DEFAULT_COMMON_ART_ID = 3001;
 
@@ -85,24 +87,48 @@ export const COMBAT_ART_TIMING_EVIDENCE = Object.freeze({
   tickMs: ART_TIMING_TICK_MS,
   heartbeat: {
     address: '0x080632b0',
-    note: 'perform_cast / perform_bullet / perform_recast 每 500ms 执行一次，每次推进 5 tick。',
+    pulseMs: ART_HEARTBEAT_PULSE_MS,
+    pulseTicks: ART_HEARTBEAT_PULSE_TICKS,
+    order: ['perform_cast', 'perform_bullet', 'perform_recast'],
+    note: 'perform_cast / perform_bullet / perform_recast 每 500ms 依次执行一次，每次推进 5 tick。',
   },
   casting: {
     address: '0x080a16c8',
-    note: 'Art.castingtime 经施法速度修正后按 100ms 的 5-tick 脉冲推进。',
+    note: 'Art.castingtime 经 get_casting_adj 修正后按 5-tick 脉冲推进；目标为 0 时仍在首个 heartbeat 完成，因此请求相位给出 500ms 窗口。',
   },
   cooldown: {
     addresses: ['0x080a2dec', '0x080a2ef8', '0x080a3a14'],
-    note: 'Art.downtime / recastingtime 沿用服务端 100ms tick 单位。',
+    note: 'Art.downtime / recastingtime 沿用 100ms tick 单位；recast 在创建的同一 heartbeat 的 perform_recast 中先减 5。',
   },
   bullet: {
     addresses: ['0x08100a94', '0x08100d00'],
     formula: 'travelTicks = round(200 * distance / bulletspeed)',
-    note: 'bullet 每 500ms 推进 5 tick，到达后执行命中 Arts。',
+    note: 'bullet 创建当次 heartbeat 在 perform_cast 后立即由 perform_bullet 推进 0→5，额外脉冲时间为 (ceil(travelTicks / 5) - 1) * 500ms。',
   },
   stageOrder: {
-    status: 'web-replica-ordered-fallback',
-    note: 'start/charge/cast/bullet/hit/end 的相对排期用于 Web 渲染；Art visualstart/visualend 仅保留原值，不解释为 PNG 帧号。',
+    status: 'mixed-client-event-and-server-pulse-with-ordered-fallback',
+    selectorAddress: '0x004a1690',
+    selectors: {
+      start: 0,
+      charge: 1,
+      cast: 2,
+      bullet: 3,
+      hit: 4,
+      end: 5,
+    },
+    clientEventAddresses: [
+      '0x0046c4a0',
+      '0x0042feb0',
+      '0x0046d860',
+      '0x004a0c70',
+      '0x004a06e0',
+      '0x0049f470',
+    ],
+    visualTiming: {
+      addresses: ['0x004a06e0', '0x0049f470', '0x0049fb80'],
+      note: 'Art visualstart 按 0.1s 乘算并加到事件基线时间；visualend 作为持续时间写入效果对象，elapsed > duration 时移除，不是 PNG 帧号或结束绝对时间。',
+    },
+    note: 'hit/bullet 的服务端 500ms 脉冲上界、客户端 visual start/duration 与 selector 已闭合；start/charge/end 的阶段事件基线仍显式保留 Web ordered fallback。',
   },
 });
 
@@ -898,40 +924,79 @@ function nifDurationMs(asset) {
 }
 
 function visualDuration(visual, asset, rawEnd) {
-  const rawSpanMs = rawEnd > visual.start
-    ? (rawEnd - visual.start) * ART_TIMING_TICK_MS
+  const rawStartMs = Math.max(0, visual.start) * ART_TIMING_TICK_MS;
+  const rawDurationMs = rawEnd > 0
+    ? rawEnd * ART_TIMING_TICK_MS
     : null;
   const nifMs = nifDurationMs(asset);
   const frameCount = asset?.pngFrames?.length ?? 0;
-  if (rawSpanMs && rawSpanMs > 0) {
+  if (rawDurationMs && rawDurationMs > 0) {
     return {
-      durationMs: clamp(rawSpanMs, 120, 3000),
-      source: 'art-start-end-span-fallback',
+      startMs: clamp(rawStartMs, 0, 30000),
+      durationMs: clamp(rawDurationMs, 120, 30000),
+      source: 'client-art-visual-duration-ticks',
     };
   }
   if (nifMs) {
     return {
-      durationMs: clamp(nifMs, 120, 3000),
+      startMs: clamp(rawStartMs, 0, 30000),
+      durationMs: clamp(nifMs, 120, 30000),
       source: 'nif-keyframe-duration',
     };
   }
   return {
-    durationMs: clamp(Math.max(1, frameCount) * 120, 120, 3000),
+    startMs: clamp(rawStartMs, 0, 30000),
+    durationMs: clamp(Math.max(1, frameCount) * 120, 120, 30000),
     source: 'frame-count-fallback',
+  };
+}
+
+function buildCastCompletionWindow(castingTicks) {
+  const ticks = Math.max(0, finiteInteger(castingTicks, 0));
+  const pulses = Math.max(1, Math.ceil(ticks / ART_HEARTBEAT_PULSE_TICKS));
+  return {
+    rawTicks: ticks,
+    pulses,
+    quantizedTicks: pulses * ART_HEARTBEAT_PULSE_TICKS,
+    earliestMs: (pulses - 1) * ART_HEARTBEAT_PULSE_MS,
+    latestMs: pulses * ART_HEARTBEAT_PULSE_MS,
+    source: 'server-perform-cast-500ms-pulse-window',
+  };
+}
+
+function buildRecastWindow(recastTicks) {
+  const ticks = Math.max(0, finiteInteger(recastTicks, 0));
+  const pulses = ticks > 0
+    ? Math.ceil(ticks / ART_HEARTBEAT_PULSE_TICKS)
+    : 0;
+  const elapsedMs = pulses > 0
+    ? (pulses - 1) * ART_HEARTBEAT_PULSE_MS
+    : 0;
+  return {
+    rawTicks: ticks,
+    pulses,
+    quantizedTicks: pulses * ART_HEARTBEAT_PULSE_TICKS,
+    earliestMs: elapsedMs,
+    latestMs: elapsedMs,
+    source: 'server-perform-recast-same-heartbeat',
   };
 }
 
 function resolveStageSchedule({
   stages,
   castingMs,
-  travelMs,
+  hitWindow,
   durationsByStage,
+  spansByStage,
 }) {
   const present = new Set(stages.filter((stage) => (
     stage.animationId > 0
     || stage.soundId > 0
     || stage.visuals.length > 0
   )).map((stage) => stage.name));
+  const stageSpan = (name, fallback = 300) => (
+    spansByStage.get(name) ?? durationsByStage.get(name) ?? fallback
+  );
   const startDelay = 0;
   const chargeDelay = present.has('charge')
     ? (
@@ -942,8 +1007,8 @@ function resolveStageSchedule({
     : 0;
   const castDelay = present.has('cast') ? castingMs : 0;
   const bulletDelay = present.has('bullet') ? castingMs : 0;
-  const hitDelay = castingMs + travelMs;
-  const hitDuration = durationsByStage.get('hit') ?? 450;
+  const hitDelay = hitWindow.latestMs;
+  const hitDuration = stageSpan('hit', 450);
   const endDelay = present.has('end') ? hitDelay + hitDuration : 0;
   const delays = {
     start: startDelay,
@@ -961,7 +1026,7 @@ function resolveStageSchedule({
     totalMs: Math.max(
       hitDelay + hitDuration,
       ...stages.map((stage) => (
-        delays[stage.name] + (durationsByStage.get(stage.name) ?? 300)
+        delays[stage.name] + stageSpan(stage.name)
       )),
     ),
   };
@@ -1043,22 +1108,37 @@ export function buildCombatArtPlan(
   const minTimeTicks = finiteInteger(row.mintime, 0);
   const maxTimeTicks = finiteInteger(row.maxtime, 0);
   const castingMs = castingTicks * ART_TIMING_TICK_MS;
+  const castCompletionWindow = buildCastCompletionWindow(castingTicks);
+  const recastWindow = buildRecastWindow(recastTicks);
   const bulletSpeed = finiteInteger(row.bulletspeed, 0);
   const numericDistance = Number(distance);
   const safeDistance = Number.isFinite(numericDistance) && numericDistance >= 0
     ? numericDistance
     : null;
+  const bulletTravelActive = bulletSpeed > 0 && safeDistance !== null;
   const travelTicks = (
-    bulletSpeed > 0
-    && safeDistance !== null
+    bulletTravelActive
   )
     ? Math.round(
         (ART_BULLET_DISTANCE_FACTOR * safeDistance) / bulletSpeed,
       )
     : 0;
+  const travelPulses = travelTicks > 0
+    ? Math.ceil(travelTicks / ART_HEARTBEAT_PULSE_TICKS)
+    : 0;
+  const travelPulseExtraMs = travelPulses > 0
+    ? (travelPulses - 1) * ART_HEARTBEAT_PULSE_MS
+    : 0;
   const travelMs = travelTicks * ART_TIMING_TICK_MS;
+  const hitWindow = {
+    earliestMs: castCompletionWindow.earliestMs + travelPulseExtraMs,
+    latestMs: castCompletionWindow.latestMs + travelPulseExtraMs,
+    pulseMs: ART_HEARTBEAT_PULSE_MS,
+    source: 'server-500ms-heartbeat-window',
+  };
 
   const durationsByStage = new Map();
+  const spansByStage = new Map();
   const unresolved = [];
   const enrichedStages = rawStages.map((rawStage) => {
     const visuals = (rawStage.visuals ?? []).map((visual) => {
@@ -1079,7 +1159,11 @@ export function buildCombatArtPlan(
         visualId: visual.visualId,
         start: visual.start,
         end: visual.end,
-        startEndSemantics: 'raw-table-values-not-png-frame-indices',
+        startMs: duration.startMs,
+        endMs: duration.startMs + duration.durationMs,
+        startEndSemantics:
+          'raw-start-delay-and-raw-end-duration-not-png-frame-indices',
+        startSource: 'client-art-visual-start-ticks',
         status: assetResolved ? 'resolved' : 'missing',
         durationMs: duration.durationMs,
         durationSource: duration.source,
@@ -1109,7 +1193,11 @@ export function buildCombatArtPlan(
             ? clamp(travelMs, 120, 3000)
             : 300
         );
+    const rawSpan = visuals.length > 0
+      ? Math.max(...visuals.map((visual) => visual.startMs + visual.durationMs))
+      : rawDuration;
     durationsByStage.set(rawStage.name, rawDuration);
+    spansByStage.set(rawStage.name, rawSpan);
     return {
       name: rawStage.name,
       order: rawStage.order,
@@ -1140,8 +1228,9 @@ export function buildCombatArtPlan(
   const schedule = resolveStageSchedule({
     stages: enrichedStages,
     castingMs,
-    travelMs,
+    hitWindow,
     durationsByStage,
+    spansByStage,
   });
   const hostileKey = enumLabel(resolvedCatalog.columns ?? [], 'hostile', row.hostile)
     ?? normalized.hostileKey;
@@ -1150,10 +1239,17 @@ export function buildCombatArtPlan(
   const stages = enrichedStages.map((stage) => ({
     ...stage,
     delayMs: schedule.delays[stage.name],
-    delaySource: 'web-replica-ordered-fallback',
+    delaySource: stage.name === 'hit'
+      ? 'server-500ms-pulse-upper-bound'
+      : stage.name === 'bullet'
+        ? schedule.present.has('bullet')
+          ? 'server-cast-ticks-nominal-delay'
+          : 'web-replica-empty-bullet-placeholder'
+        : 'web-replica-ordered-fallback',
     durationMs: stage.name === 'bullet' && travelMs > 0
       ? clamp(travelMs, 120, 3000)
       : durationsByStage.get(stage.name) ?? 300,
+    spanMs: spansByStage.get(stage.name) ?? durationsByStage.get(stage.name) ?? 300,
     ...resolveStagePresentation(stage, {
       styleKey,
       hostileKey,
@@ -1189,6 +1285,8 @@ export function buildCombatArtPlan(
     timing: {
       unit: '100ms',
       tickMs: ART_TIMING_TICK_MS,
+      pulseMs: ART_HEARTBEAT_PULSE_MS,
+      pulseTicks: ART_HEARTBEAT_PULSE_TICKS,
       rawTicks: {
         casting: castingTicks,
         recasting: recastTicks,
@@ -1201,6 +1299,8 @@ export function buildCombatArtPlan(
       downtimeMs: downtimeTicks * ART_TIMING_TICK_MS,
       minTimeMs: minTimeTicks * ART_TIMING_TICK_MS,
       maxTimeMs: maxTimeTicks * ART_TIMING_TICK_MS,
+      castCompletionWindow,
+      recastWindow,
       evidence: COMBAT_ART_TIMING_EVIDENCE,
     },
     travel: {
@@ -1208,25 +1308,33 @@ export function buildCombatArtPlan(
       bulletSpeed,
       ticks: travelTicks,
       ms: travelMs,
+      pulses: travelPulses,
+      pulseExtraMs: travelPulseExtraMs,
       formula: 'round(200 * distance / bulletspeed) * 100ms',
-      active: bulletSpeed > 0 && safeDistance !== null,
+      pulseFormula:
+        '(ceil(travelTicks / 5) - 1) * 500ms additional heartbeat time',
+      active: bulletTravelActive,
     },
     timeline: {
       castStartMs: 0,
       castEndMs: schedule.castEndMs,
       hitAtMs: schedule.hitAtMs,
+      hitAtSemantics: 'latest-server-heartbeat-bound',
+      hitAtSource: 'server-500ms-pulse-upper-bound',
+      castCompletionWindow,
+      hitWindow,
       totalMs: schedule.totalMs,
-      hitAtSource: 'web-replica-ordered-fallback',
       stages: stages.map((stage) => ({
         name: stage.name,
         delayMs: stage.delayMs,
         durationMs: stage.durationMs,
+        spanMs: stage.spanMs,
       })),
     },
     stages,
     unresolved,
     provenance: {
-      confidence: 'A-table-and-runtime-evidence',
+      confidence: 'A-table-server-pulse-and-client-visual-evidence-B-stage-order',
       table: 'Art.frm/Art.MYD + art.dat',
       defaultBookAddresses: ['0x08077340', '0x08077418'],
       selectionAddresses: [
@@ -1238,8 +1346,21 @@ export function buildCombatArtPlan(
         '0x0809cd64',
       ],
       timingEvidence: COMBAT_ART_TIMING_EVIDENCE,
-      stageTiming: 'web-replica-ordered-fallback',
-      startEndSemantics: 'raw-table-values-not-png-frame-indices',
+      clientEventAddresses: [
+        '0x0046c4a0',
+        '0x0042feb0',
+        '0x0046d860',
+        '0x004a0c70',
+        '0x004a06e0',
+        '0x0049f470',
+        '0x0049fb80',
+      ],
+      stageTiming:
+        'mixed-client-event-and-server-pulse-with-ordered-fallback',
+      stageOrderFallbackStages: ['start', 'charge', 'end'],
+      startEndSemantics:
+        'raw-start-delay-and-raw-end-duration-not-png-frame-indices',
+      visualTiming: 'client-art-start-offset-plus-duration-ticks',
       visualMapping: 'visual-id-to-four-digit-magic-resource-stem',
     },
   };

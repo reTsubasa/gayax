@@ -133,6 +133,21 @@ const AV_OBJECT_TYPES = new Set([
 ]);
 const SHAPE_TYPES = new Set(['NiTriShape', 'NiTriStrips']);
 const GEOMETRY_TYPES = new Set(['NiTriShapeData', 'NiTriStripsData']);
+
+function isShapeBlock(block) {
+  return SHAPE_TYPES.has(block.type)
+    || (
+      block.type === 'NiRotatingParticles'
+      && block.parsed === true
+      && Number.isInteger(block.dataRef)
+    );
+}
+
+function geometryTypeForShape(block) {
+  if (block.type === 'NiRotatingParticles') return 'NiRotatingParticlesData';
+  return block.type === 'NiTriShape' ? 'NiTriShapeData' : 'NiTriStripsData';
+}
+
 const PROPERTY_TYPES = new Set([
   'NiAlphaProperty',
   'NiMaterialProperty',
@@ -888,6 +903,59 @@ function parseTriShapeData(reader) {
   };
 }
 
+function parseRotatingParticlesData(reader) {
+  const geometry = parseTriGeometryHead(reader);
+  const { vertexCount } = geometry;
+  const particleRadius = reader.f32('particleRadius');
+  if (!Number.isFinite(particleRadius) || particleRadius < 0) {
+    throw new NifError(
+      `块 #${reader.blockIndex} NiRotatingParticlesData particleRadius 无效：${particleRadius}`,
+    );
+  }
+  const activeParticleCount = reader.u16('activeParticleCount');
+  if (activeParticleCount > vertexCount) {
+    throw new NifError(
+      `块 #${reader.blockIndex} activeParticleCount=${activeParticleCount}，`
+        + `超过粒子槽位 ${vertexCount}`,
+    );
+  }
+  const hasParticleSizes = reader.bool('hasParticleSizes');
+  const sizes = new Float32Array(hasParticleSizes ? vertexCount : 0);
+  if (hasParticleSizes) {
+    for (let index = 0; index < vertexCount; index += 1) {
+      sizes[index] = reader.f32(`particleSizes[${index}]`);
+    }
+    assertFiniteArray(sizes, `块 #${reader.blockIndex} particleSizes`);
+  }
+  const hasParticleRotations = reader.bool('hasParticleRotations');
+  const rotations = new Float32Array(hasParticleRotations ? vertexCount * 4 : 0);
+  if (hasParticleRotations) {
+    for (let index = 0; index < vertexCount * 4; index += 1) {
+      rotations[index] = reader.f32(`particleRotations[${index}]`);
+    }
+    assertFiniteArray(rotations, `块 #${reader.blockIndex} particleRotations`);
+  }
+  return {
+    ...geometry,
+    triangleCount: 0,
+    trianglePointCount: 0,
+    indices: new Uint16Array(0),
+    matchGroupCount: 0,
+    matchGroups: [],
+    matchGroupIndexIssueCount: 0,
+    matchGroupMaximumIndex: -1,
+    particleSystem: {
+      kind: 'rotating-particles',
+      particleRadius,
+      activeParticleCount,
+      hasParticleSizes,
+      sizes,
+      hasParticleRotations,
+      rotations,
+    },
+  };
+}
+
 function parseTriStripsData(reader) {
   const geometry = parseTriGeometryHead(reader);
   const { vertexCount } = geometry;
@@ -1417,6 +1485,8 @@ const EXTRA_BLOCK_PARSERS = new Map([
   ['NiUVData', parseUvData],
   ['NiVisController', parseDataController],
   ['NiVisData', parseVisData],
+  ['NiRotatingParticles', parseTriShape],
+  ['NiRotatingParticlesData', parseRotatingParticlesData],
 ]);
 
 function parseHeader(buffer) {
@@ -1602,14 +1672,12 @@ function validateReferences(blocks) {
           PROPERTY_TYPES,
         );
       }
-    } else if (SHAPE_TYPES.has(block.type)) {
+    } else if (isShapeBlock(block)) {
       assertBlockRef(
         blocks,
         block.dataRef,
         `块 #${block.index} dataRef`,
-        new Set([
-          block.type === 'NiTriShape' ? 'NiTriShapeData' : 'NiTriStripsData',
-        ]),
+        new Set([geometryTypeForShape(block)]),
       );
       if (block.skinInstanceRef !== NIF_NULL_REF) {
         assertBlockRef(
@@ -1923,9 +1991,12 @@ export function parseNif(buffer, {
   for (const block of blocks) {
     typeCounts[block.type] = (typeCounts[block.type] ?? 0) + 1;
   }
-  const shapes = blocks.filter((block) => SHAPE_TYPES.has(block.type));
+  const shapes = blocks.filter(isShapeBlock);
   const nodes = blocks.filter((block) => NODE_TYPES.has(block.type));
-  const geometries = blocks.filter((block) => GEOMETRY_TYPES.has(block.type));
+  const geometries = blocks.filter((block) => (
+    GEOMETRY_TYPES.has(block.type)
+    || (block.type === 'NiRotatingParticlesData' && block.parsed === true)
+  ));
   const materials = blocks.filter((block) => block.type === 'NiMaterialProperty');
   const texturingProperties = blocks.filter(
     (block) => block.type === 'NiTexturingProperty',
@@ -2064,7 +2135,7 @@ export function collectSceneLods(parsed) {
     if (!block || !AV_OBJECT_TYPES.has(block.type)) {
       throw new NifError(`场景图子节点 #${nodeRef} 不是 AVObject`);
     }
-    if (!SHAPE_TYPES.has(block.type) && !Array.isArray(block.children)) {
+    if (!isShapeBlock(block) && !Array.isArray(block.children)) {
       return;
     }
     const localMatrix = nifTransformToMatrix4(block);
@@ -2100,7 +2171,7 @@ export function collectSceneLods(parsed) {
         translation: block.translation,
       }
       : billboardNode;
-    if (SHAPE_TYPES.has(block.type)) {
+    if (isShapeBlock(block)) {
       shapeList.push({
         blockIndex: block.index,
         worldMatrix,

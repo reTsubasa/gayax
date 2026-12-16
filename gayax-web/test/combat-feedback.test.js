@@ -860,7 +860,7 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
     selectionSource: 'default-class',
     name: '舞动的火花',
     hitAtMs: 2500,
-    stageTiming: 'web-replica-ordered-fallback',
+    stageTiming: 'server-500ms-pulse-upper-bound',
     visualCount: 3,
     audioCount: 2,
     resolvedVisualCount: 3,
@@ -889,6 +889,7 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
       type: entry.type,
       actorId: entry.actorId,
       delayMs: entry.delayMs,
+      startMs: entry.art.startMs,
       durationMs: entry.durationMs,
       artStage: entry.art.stage,
       visualId: entry.art.visualId,
@@ -899,7 +900,8 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
         type: 'burst',
         actorId: 'p-1',
         delayMs: 0,
-        durationMs: 1600,
+        startMs: 400,
+        durationMs: 2000,
         artStage: 'start',
         visualId: 65,
         frames: ['0065_00.png'],
@@ -908,7 +910,8 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
         type: 'burst',
         actorId: 'p-1',
         delayMs: 350,
-        durationMs: 3000,
+        startMs: 400,
+        durationMs: 4800,
         artStage: 'charge',
         visualId: 26,
         frames: ['0026_00.png'],
@@ -917,7 +920,8 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
         type: 'burst',
         actorId: 'm-2',
         delayMs: 2500,
-        durationMs: 2200,
+        startMs: 400,
+        durationMs: 2600,
         artStage: 'hit',
         visualId: 27,
         frames: ['0027_00.png', '0027_01.png', '0027_02.png'],
@@ -1176,15 +1180,16 @@ test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 
   const hitVfx = layer.vfx[2].element;
   assert.equal(startVfx.dataset.artStage, 'start');
   assert.equal(startVfx.dataset.artVisualId, '65');
-  assert.equal(startVfx.style.getPropertyValue('--fx-delay'), '0ms');
+  assert.equal(startVfx.style.getPropertyValue('--fx-delay'), '400ms');
+  assert.equal(startVfx.style.getPropertyValue('--fx-duration'), '2000ms');
   assert.equal(chargeVfx.dataset.artStage, 'charge');
   assert.equal(chargeVfx.dataset.artVisualId, '26');
-  assert.equal(chargeVfx.style.getPropertyValue('--fx-delay'), '350ms');
-  assert.equal(chargeVfx.style.getPropertyValue('--fx-duration'), '3000ms');
+  assert.equal(chargeVfx.style.getPropertyValue('--fx-delay'), '750ms');
+  assert.equal(chargeVfx.style.getPropertyValue('--fx-duration'), '4800ms');
   assert.equal(hitVfx.dataset.artStage, 'hit');
   assert.equal(hitVfx.dataset.artVisualId, '27');
-  assert.equal(hitVfx.style.getPropertyValue('--fx-delay'), '2500ms');
-  assert.equal(hitVfx.style.getPropertyValue('--fx-duration'), '2200ms');
+  assert.equal(hitVfx.style.getPropertyValue('--fx-delay'), '2900ms');
+  assert.equal(hitVfx.style.getPropertyValue('--fx-duration'), '2600ms');
   assert.equal(hitVfx.dataset.magicAsset, '0027_00.png');
 
   const activationJobs = Array.from(scheduler.jobs.entries());
@@ -1211,9 +1216,12 @@ test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 
   assert.equal(played[1].stage, 'charge');
 
   const hitFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
-    !job.cancelled && job.delay === 3000
+    !job.cancelled && job.delay === 3400
   ));
-  assert.ok(hitFrameTimer, '命中 3 帧应在 2500ms 延迟后按 500ms 推进');
+  assert.ok(
+    hitFrameTimer,
+    '命中 3 帧应在 2500ms 命中基线 + 400ms visual 起点后按 500ms 推进',
+  );
   assert.equal(scheduler.fire(hitFrameTimer[0]), true);
   assert.equal(hitVfx.dataset.magicFrameIndex, '1');
   assert.equal(hitVfx.dataset.magicAsset, '0027_01.png');

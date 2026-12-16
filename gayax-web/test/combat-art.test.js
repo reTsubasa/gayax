@@ -606,6 +606,8 @@ test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合
   assert.equal(plan.name, '舞动的火花');
   assert.equal(plan.timing.unit, '100ms');
   assert.equal(plan.timing.tickMs, 100);
+  assert.equal(plan.timing.pulseMs, 500);
+  assert.equal(plan.timing.pulseTicks, 5);
   assert.deepEqual(plan.timing.rawTicks, {
     casting: 25,
     recasting: 0,
@@ -614,22 +616,52 @@ test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合
     max: 0,
   });
   assert.equal(plan.timing.castingMs, 2500);
+  assert.deepEqual(plan.timing.castCompletionWindow, {
+    rawTicks: 25,
+    pulses: 5,
+    quantizedTicks: 25,
+    earliestMs: 2000,
+    latestMs: 2500,
+    source: 'server-perform-cast-500ms-pulse-window',
+  });
   assert.equal(plan.timeline.castStartMs, 0);
   assert.equal(plan.timeline.castEndMs, 2500);
   assert.equal(plan.timeline.hitAtMs, 2500);
-  assert.equal(plan.timeline.totalMs, 4700);
-  assert.equal(plan.timeline.hitAtSource, 'web-replica-ordered-fallback');
-  assert.equal(plan.provenance.stageTiming, 'web-replica-ordered-fallback');
+  assert.equal(plan.timeline.totalMs, 5550);
+  assert.equal(
+    plan.timeline.hitAtSource,
+    'server-500ms-pulse-upper-bound',
+  );
+  assert.equal(
+    plan.timeline.hitAtSemantics,
+    'latest-server-heartbeat-bound',
+  );
+  assert.deepEqual(plan.timeline.hitWindow, {
+    earliestMs: 2000,
+    latestMs: 2500,
+    pulseMs: 500,
+    source: 'server-500ms-heartbeat-window',
+  });
+  assert.equal(
+    plan.provenance.stageTiming,
+    'mixed-client-event-and-server-pulse-with-ordered-fallback',
+  );
+  assert.deepEqual(plan.provenance.stageOrderFallbackStages, [
+    'start',
+    'charge',
+    'end',
+  ]);
   assert.equal(
     plan.provenance.startEndSemantics,
-    'raw-table-values-not-png-frame-indices',
+    'raw-start-delay-and-raw-end-duration-not-png-frame-indices',
   );
   assert.deepEqual(plan.unresolved, []);
 
   const stage = (name) => plan.stages.find((entry) => entry.name === name);
   const start = stage('start');
   assert.equal(start.delayMs, 0);
-  assert.equal(start.durationMs, 1600);
+  assert.equal(start.durationMs, 2000);
+  assert.equal(start.spanMs, 2400);
   assert.equal(start.anchor, 'attacker');
   assert.equal(start.vfxType, 'burst');
   assert.equal(start.delaySource, 'web-replica-ordered-fallback');
@@ -638,19 +670,29 @@ test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合
   assert.equal(start.visuals[0].end, 20);
   assert.equal(
     start.visuals[0].startEndSemantics,
-    'raw-table-values-not-png-frame-indices',
+    'raw-start-delay-and-raw-end-duration-not-png-frame-indices',
   );
+  assert.equal(start.visuals[0].startMs, 400);
+  assert.equal(start.visuals[0].endMs, 2400);
+  assert.equal(start.visuals[0].startSource, 'client-art-visual-start-ticks');
   assert.equal(start.visuals[0].status, 'resolved');
-  assert.equal(start.visuals[0].durationMs, 1600);
-  assert.equal(start.visuals[0].durationSource, 'art-start-end-span-fallback');
+  assert.equal(start.visuals[0].durationMs, 2000);
+  assert.equal(
+    start.visuals[0].durationSource,
+    'client-art-visual-duration-ticks',
+  );
   assert.deepEqual(start.visuals[0].pngFrames, ['0065_00.png']);
 
   const charge = stage('charge');
   assert.equal(charge.delayMs, 350);
-  assert.equal(charge.durationMs, 3000);
+  assert.equal(charge.durationMs, 4800);
+  assert.equal(charge.spanMs, 5200);
   assert.equal(charge.visuals[0].visualId, 26);
   assert.equal(charge.visuals[0].start, 4);
   assert.equal(charge.visuals[0].end, 48);
+  assert.equal(charge.visuals[0].startMs, 400);
+  assert.equal(charge.visuals[0].endMs, 5200);
+  assert.equal(charge.visuals[0].durationMs, 4800);
   assert.deepEqual(charge.visuals[0].pngFrames, ['0026_00.png']);
   assert.equal(charge.soundId, 404);
   assert.equal(charge.sound.status, 'resolved');
@@ -659,12 +701,23 @@ test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合
 
   const hit = stage('hit');
   assert.equal(hit.delayMs, 2500);
-  assert.equal(hit.durationMs, 2200);
+  assert.equal(hit.delaySource, 'server-500ms-pulse-upper-bound');
+  const bullet = stage('bullet');
+  assert.equal(bullet.delayMs, 0);
+  assert.equal(
+    bullet.delaySource,
+    'web-replica-empty-bullet-placeholder',
+  );
+  assert.equal(hit.durationMs, 2600);
+  assert.equal(hit.spanMs, 3000);
   assert.equal(hit.anchor, 'target');
   assert.equal(hit.vfxType, 'burst');
   assert.equal(hit.visuals[0].visualId, 27);
   assert.equal(hit.visuals[0].start, 4);
   assert.equal(hit.visuals[0].end, 26);
+  assert.equal(hit.visuals[0].startMs, 400);
+  assert.equal(hit.visuals[0].endMs, 3000);
+  assert.equal(hit.visuals[0].durationMs, 2600);
   assert.equal(hit.visuals[0].frameCount, 3);
   assert.equal(hit.visuals[0].frameDurationMs, 500);
   assert.deepEqual(hit.visuals[0].pngFrames, [
@@ -718,12 +771,37 @@ test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合
   assert.equal(travelPlan.travel.bulletSpeed, 3000);
   assert.equal(travelPlan.travel.ticks, 80);
   assert.equal(travelPlan.travel.ms, 8000);
+  assert.equal(travelPlan.travel.pulses, 16);
+  assert.equal(travelPlan.travel.pulseExtraMs, 7500);
+  assert.deepEqual(travelPlan.timeline.castCompletionWindow, {
+    rawTicks: 0,
+    pulses: 1,
+    quantizedTicks: 5,
+    earliestMs: 0,
+    latestMs: 500,
+    source: 'server-perform-cast-500ms-pulse-window',
+  });
+  assert.deepEqual(travelPlan.timeline.hitWindow, {
+    earliestMs: 7500,
+    latestMs: 8000,
+    pulseMs: 500,
+    source: 'server-500ms-heartbeat-window',
+  });
   assert.equal(travelPlan.timeline.hitAtMs, 8000);
   const cast3141 = travelPlan.stages.find((entry) => entry.name === 'cast');
+  const bullet3141 = travelPlan.stages.find((entry) => entry.name === 'bullet');
+  assert.equal(bullet3141.delayMs, 0);
+  assert.equal(
+    bullet3141.delaySource,
+    'web-replica-empty-bullet-placeholder',
+  );
   assert.equal(cast3141.visuals[0].visualId, 107);
   assert.equal(cast3141.visuals[0].status, 'resolved');
   assert.equal(cast3141.visuals[0].start, 7);
   assert.equal(cast3141.visuals[0].end, 16);
+  assert.equal(cast3141.visuals[0].startMs, 700);
+  assert.equal(cast3141.visuals[0].endMs, 2300);
+  assert.equal(cast3141.visuals[0].durationMs, 1600);
   assert.equal(cast3141.visuals[0].nifFileName, '0107.nif');
   assert.deepEqual(cast3141.visuals[0].pngFrames, [
     '0107_00.png',
@@ -1162,7 +1240,7 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
     assert.equal(defaultArt.timeline.hitAtMs, 2500);
     assert.equal(defaultArt.timing.rawTicks.casting, 25);
     assert.equal(defaultArt.timing.castingMs, 2500);
-    assert.equal(defaultArt.timeline.totalMs, 4700);
+    assert.equal(defaultArt.timeline.totalMs, 5550);
     assert.deepEqual(
       defaultArt.stages
         .filter((stage) => stage.visuals.length > 0)

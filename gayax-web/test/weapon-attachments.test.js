@@ -13,6 +13,9 @@ import {
   resolveActorWeaponAttachments,
 } from '../public/world-renderer.js';
 import {
+  createNifRuntimeAnimationIndex,
+} from '../public/nif-controller-runtime.js';
+import {
   decodeCharacterModelPackage,
 } from '../public/character-mesh-format.js';
 import {
@@ -773,4 +776,54 @@ test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与已恢�
   } finally {
     await app.close();
   }
+});
+
+test('扩展恢复装备的运行时索引计数与客户端诊断契约一致', () => {
+  const cases = [
+    {
+      modelId: 294,
+      textureId: 107,
+      billboards: 12,
+      pathControllers: 6,
+      uvControllers: 0,
+      alphaControllers: 0,
+    },
+    {
+      modelId: 305,
+      textureId: 106,
+      billboards: 4,
+      pathControllers: 0,
+      uvControllers: 4,
+      alphaControllers: 1,
+    },
+    {
+      modelId: 307,
+      textureId: 106,
+      billboards: 4,
+      pathControllers: 0,
+      uvControllers: 8,
+      alphaControllers: 1,
+    },
+  ];
+  for (const expected of cases) {
+    const mesh = getAppearanceAssetMeshPackage(
+      expected.modelId,
+      { textureId: expected.textureId },
+    );
+    const index = createNifRuntimeAnimationIndex(mesh.runtimeAnimation);
+    assert.ok(index, `模型 ${expected.modelId} 缺少运行时索引`);
+    assert.equal(index.billboards.size, expected.billboards);
+    assert.equal(index.pathControllers.size, expected.pathControllers);
+    assert.equal(index.uvControllers.size, expected.uvControllers);
+    assert.equal(index.alphaControllers.size, expected.alphaControllers);
+  }
+
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  assert.match(
+    gameScript,
+    /runtimeAnimationReady: entry\.runtimeAnimationReady,\s*runtimeBillboardNodes: entry\.runtimeBillboardNodes,\s*runtimePathControllers: entry\.runtimePathControllers,\s*runtimeUvControllers: entry\.runtimeUvControllers,\s*runtimeAlphaControllers: entry\.runtimeAlphaControllers,/,
+  );
 });
