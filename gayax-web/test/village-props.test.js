@@ -581,7 +581,7 @@ test('三村陈设接入通用 WebGL 模型管线并覆盖预加载、透明层�
   );
   assert.match(
     rendererScript,
-    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);\s*drawPortals\(frame\.eye, frame\.viewProjection, timestamp\);\s*drawActors\(frame\.eye, frame\.viewProjection, timestamp\);\s*drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawPortalBlendedPass\(frame\.eye, frame\.viewProjection\);/,
+    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawEnvironment\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);\s*drawPortals\(frame\.eye, frame\.viewProjection, timestamp\);\s*drawActors\(frame\.eye, frame\.viewProjection, timestamp\);\s*drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawEnvironmentBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawPortalBlendedPass\(frame\.eye, frame\.viewProjection\);/,
     '室内场景、陈设与传送门应在不透明场景后、所有透明对象前完成混合',
   );
   assert.match(

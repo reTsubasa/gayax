@@ -6,6 +6,8 @@ import {
 import { findTravelRoute } from './travel-route.js';
 import {
   createWorldRenderer,
+  ENVIRONMENT_MODEL_BASE_PATH,
+  ENVIRONMENT_TEXTURE_BASE_PATH,
   ETC_ZONE_MODEL_BASE_PATH,
   ETC_ZONE_TEXTURE_BASE_PATH,
   PORTAL_MODEL_BASE_PATH,
@@ -2675,6 +2677,8 @@ async function startGameSession(payload) {
       portalTextureBasePath: PORTAL_TEXTURE_BASE_PATH,
       propModelBasePath: VILLAGE_PROP_MESH_BASE_PATH,
       propTextureBasePath: VILLAGE_PROP_TEXTURE_BASE_PATH,
+      environmentModelBasePath: ENVIRONMENT_MODEL_BASE_PATH,
+      environmentTextureBasePath: ENVIRONMENT_TEXTURE_BASE_PATH,
       etcZoneModelBasePath: ETC_ZONE_MODEL_BASE_PATH,
       etcZoneTextureBasePath: ETC_ZONE_TEXTURE_BASE_PATH,
       fetchTerrainPatch: terrainPatchFetcher(payload.world.id, () => {
@@ -3085,6 +3089,27 @@ function publishCharacterAssetDiagnostics(timestamp) {
       },
     ]),
   );
+  const environmentModels = Object.fromEntries(
+    (assets.environmentModels ?? []).map((model) => [
+      model.id,
+      {
+        status: model.status,
+        assetId: model.assetId,
+        requestUrl: model.requestUrl,
+        primitives: model.primitiveCount,
+        batches: model.batchCount,
+        drawableBatches: model.drawableBatchCount,
+        vertices: model.vertexCount,
+        triangles: model.triangleCount,
+        textures: model.textureCount,
+        recommendedScale: model.recommendedScale,
+        placementStatus: model.placementStatus,
+        source: model.source,
+        hasGpu: model.hasGpu,
+        error: model.error?.code ?? null,
+      },
+    ]),
+  );
   $('#gameCanvas').dataset.characterAssets = JSON.stringify({
     models,
     animations,
@@ -3097,6 +3122,8 @@ function publishCharacterAssetDiagnostics(timestamp) {
     props: assets.props ?? assets.villageProps ?? null,
     interiorSceneModels,
     interiorScene: assets.interiorScene ?? null,
+    environmentModels,
+    environment: assets.environment ?? null,
     baseMap: assets.baseMap ?? null,
     render: assets.render,
     camera: state.renderer.getCamera?.() ?? null,

@@ -172,6 +172,34 @@ function normalizeVector3(vector) {
   return [vector[0] / length, vector[1] / length, vector[2] / length];
 }
 
+function emptyEnvironmentRenderStats() {
+  return {
+    total: 0,
+    considered: 0,
+    real: 0,
+    skipped: 0,
+    loading: 0,
+    culled: 0,
+    blended: 0,
+    errors: {},
+    byKind: {},
+    byAsset: {},
+    skipReasons: {},
+  };
+}
+
+export function textureAssetCacheKey(texture, resolvedUrl = null) {
+  const kind = String(texture?.kind ?? 'character').trim().toLowerCase()
+    || 'character';
+  const fileName = String(texture?.fileName ?? '').trim().toLowerCase();
+  const url = typeof resolvedUrl === 'string' && resolvedUrl.length > 0
+    ? resolvedUrl
+    : typeof texture?.url === 'string'
+      ? texture.url.trim()
+      : '';
+  return `${kind}|${url}|${fileName}`;
+}
+
 function mixColor(left, right, amount) {
   return [
     left[0] + (right[0] - left[0]) * amount,
@@ -1365,6 +1393,56 @@ export function resolveEnvironmentRenderState(record, modelRecord, elevation = n
   return { mode: 'skip', assetId, reason: 'model-not-ready' };
 }
 
+export function selectEnvironmentPreloadEntries(
+  records,
+  {
+    focus = null,
+    distance = ENVIRONMENT_PRELOAD_DISTANCE,
+    limit = ENVIRONMENT_PRELOAD_LIMIT,
+  } = {},
+) {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  const focusX = finiteNumber(Number(focus?.x ?? focus?.[0]), 0);
+  const focusY = finiteNumber(
+    Number(focus?.y ?? focus?.[2] ?? focus?.[1]),
+    0,
+  );
+  const maximumDistance = Math.max(0, Number(distance) || 0);
+  const maximumEntries = Math.max(0, Math.floor(Number(limit) || 0));
+  if (maximumEntries === 0) return [];
+  const unique = new Map();
+  for (const record of records) {
+    const assetId = String(record?.assetId ?? '').trim().toLowerCase();
+    if (!ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)) continue;
+    const x = Number(record?.x);
+    const y = Number(record?.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const radius = Math.max(0, Number(record?.footprintRadiusWorld) || 0);
+    const effectiveDistance = Math.max(
+      0,
+      Math.hypot(x - focusX, y - focusY) - radius,
+    );
+    if (effectiveDistance > maximumDistance) continue;
+    const existing = unique.get(assetId);
+    if (!existing) {
+      unique.set(assetId, {
+        assetId,
+        distance: effectiveDistance,
+        instanceCount: 1,
+      });
+      continue;
+    }
+    existing.instanceCount += 1;
+    existing.distance = Math.min(existing.distance, effectiveDistance);
+  }
+  return Array.from(unique.values())
+    .sort((left, right) => (
+      left.distance - right.distance
+      || left.assetId.localeCompare(right.assetId)
+    ))
+    .slice(0, maximumEntries);
+}
+
 export function actorWorldPosition(actor) {
   return {
     x: finiteNumber(Number(actor?.rx), finiteNumber(Number(actor?.x), 0)),
@@ -2146,6 +2224,7 @@ void main() {
 
 const TERRAIN_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
+precision highp sampler2DArray;
 in vec3 vNormal;
 in vec3 vWorldPosition;
 in vec2 vMeta;
@@ -3086,20 +3165,10 @@ export function createWorldRenderer({
     skipReasons: {},
   };
   let pendingPropBlendedEntries = [];
-  let lastEnvironmentRenderStats = {
-    total: 0,
-    considered: 0,
-    real: 0,
-    skipped: 0,
-    loading: 0,
-    culled: 0,
-    errors: {},
-    byKind: {},
-    byAsset: {},
-    skipReasons: {},
-  };
+  let lastEnvironmentRenderStats = emptyEnvironmentRenderStats();
   let pendingEnvironmentBlendedEntries = [];
   let environmentPreloadCursor = 0;
+  let environmentPreloadPromise = null;
   let lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
   let pendingInteriorSceneBlendedEntries = [];
 
@@ -3222,6 +3291,49 @@ export function createWorldRenderer({
     return response.json();
   }
 
+  async function fetchEnvironmentModelJson(assetId) {
+    const url = environmentModelUrl(assetId, environmentModelBasePath);
+    if (typeof fetchEnvironmentMesh === 'function') {
+      const result = await fetchEnvironmentMesh(assetId, url);
+      if (result == null) {
+        const error = new Error(`环境建筑模型 ${assetId} 未返回数据`);
+        error.code = 'ENVIRONMENT_MESH_EMPTY';
+        throw error;
+      }
+      if (typeof result.json === 'function') {
+        if (result.ok === false) {
+          const error = new Error(
+            `环境建筑模型 ${assetId} 读取失败 (${result.status})`,
+          );
+          error.code = result.status === 404
+            ? 'ENVIRONMENT_MESH_NOT_FOUND'
+            : 'ENVIRONMENT_MESH_FETCH_FAILED';
+          error.status = result.status;
+          throw error;
+        }
+        return result.json();
+      }
+      return result;
+    }
+    if (typeof globalThis.fetch !== 'function') {
+      const error = new Error('当前环境缺少 fetch，无法读取环境建筑模型');
+      error.code = 'FETCH_UNAVAILABLE';
+      throw error;
+    }
+    const response = await globalThis.fetch(url);
+    if (!response.ok) {
+      const error = new Error(
+        `环境建筑模型 ${assetId} 读取失败 (${response.status})`,
+      );
+      error.code = response.status === 404
+        ? 'ENVIRONMENT_MESH_NOT_FOUND'
+        : 'ENVIRONMENT_MESH_FETCH_FAILED';
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
   function interiorSceneRequestUrl(interiorScene, zoneId) {
     if (
       etcZoneModelBasePath === ETC_ZONE_MODEL_BASE_PATH
@@ -3330,6 +3442,16 @@ export function createWorldRenderer({
 
   function resolveTextureRequestUrl(texture) {
     const fileName = texture.fileName;
+    if (texture.kind === 'environment') {
+      if (
+        environmentTextureBasePath === ENVIRONMENT_TEXTURE_BASE_PATH
+        && typeof texture.url === 'string'
+        && ENVIRONMENT_TEXTURE_URL_PATTERN.test(texture.url)
+      ) {
+        return texture.url;
+      }
+      return environmentTextureUrl(fileName, environmentTextureBasePath);
+    }
     if (texture.kind === 'portal') {
       if (
         portalTextureBasePath === PORTAL_TEXTURE_BASE_PATH
@@ -3384,26 +3506,33 @@ export function createWorldRenderer({
     return characterTextureUrl(fileName, characterTextureBasePath);
   }
 
-  async function fetchCharacterTextureImage(texture) {
-    const url = resolveTextureRequestUrl(texture);
-    const label = texture.kind === 'portal'
-      ? '传送门纹理'
-      : texture.kind === 'village-prop'
-        ? '陈设纹理'
-        : texture.kind === 'etc-zone'
-          ? '室内场景纹理'
-          : texture.kind === 'base-map'
-            ? '原版底图'
-            : '角色纹理';
-    const errorPrefix = texture.kind === 'portal'
-      ? 'PORTAL'
-      : texture.kind === 'village-prop'
-        ? 'VILLAGE_PROP'
-        : texture.kind === 'etc-zone'
-          ? 'ETC_ZONE'
-          : texture.kind === 'base-map'
-            ? 'CLIENT_BASE_MAP'
-            : 'CHARACTER';
+  async function fetchCharacterTextureImage(
+    texture,
+    requestedUrl = resolveTextureRequestUrl(texture),
+  ) {
+    const url = requestedUrl;
+    const label = texture.kind === 'environment'
+      ? '环境纹理'
+      : texture.kind === 'portal'
+        ? '传送门纹理'
+        : texture.kind === 'village-prop'
+          ? '陈设纹理'
+          : texture.kind === 'etc-zone'
+            ? '室内场景纹理'
+            : texture.kind === 'base-map'
+              ? '原版底图'
+              : '角色纹理';
+    const errorPrefix = texture.kind === 'environment'
+      ? 'ENVIRONMENT'
+      : texture.kind === 'portal'
+        ? 'PORTAL'
+        : texture.kind === 'village-prop'
+          ? 'VILLAGE_PROP'
+          : texture.kind === 'etc-zone'
+            ? 'ETC_ZONE'
+            : texture.kind === 'base-map'
+              ? 'CLIENT_BASE_MAP'
+              : 'CHARACTER';
     if (typeof createImageBitmap !== 'function') {
       if (typeof Image === 'undefined') {
         throw new Error('当前环境缺少图像解码能力');
@@ -3439,7 +3568,8 @@ export function createWorldRenderer({
   }
 
   function requestCharacterTextureImage(texture) {
-    const key = String(texture.fileName).toLowerCase();
+    const url = resolveTextureRequestUrl(texture);
+    const key = textureAssetCacheKey(texture, url);
     const existing = characterTextureImageCache.get(key);
     if (existing?.status === 'ready') {
       return Promise.resolve(existing);
@@ -3455,14 +3585,16 @@ export function createWorldRenderer({
     }
     const record = {
       status: 'loading',
-      fileName: key,
-      url: resolveTextureRequestUrl(texture),
+      cacheKey: key,
+      kind: String(texture?.kind ?? 'character').toLowerCase(),
+      fileName: String(texture.fileName).toLowerCase(),
+      url,
       image: null,
       error: null,
       failedAt: 0,
       promise: null,
     };
-    record.promise = fetchCharacterTextureImage(texture)
+    record.promise = fetchCharacterTextureImage(texture, url)
       .then((image) => {
         record.status = 'ready';
         record.image = image;
@@ -3742,8 +3874,9 @@ export function createWorldRenderer({
 
   function textureGpuKey(batch, textureOverride = null) {
     const texture = textureOverride ?? batch.texture;
+    const url = resolveTextureRequestUrl(texture);
     return [
-      String(texture.fileName).toLowerCase(),
+      textureAssetCacheKey(texture, url),
       batch.wrapS,
       batch.wrapT,
       batch.filter.min,
@@ -3754,12 +3887,13 @@ export function createWorldRenderer({
 
   function ensureCharacterTextureGpu(batch, textureOverride = null) {
     if (contextLost || disposed) return null;
+    const textureDescriptor = textureOverride ?? batch.texture;
+    const textureUrl = resolveTextureRequestUrl(textureDescriptor);
     const key = textureGpuKey(batch, textureOverride);
     const cached = characterTextureGpuCache.get(key);
     if (cached) return cached;
-    const textureDescriptor = textureOverride ?? batch.texture;
     const imageRecord = characterTextureImageCache.get(
-      String(textureDescriptor.fileName).toLowerCase(),
+      textureAssetCacheKey(textureDescriptor, textureUrl),
     );
     if (imageRecord?.status !== 'ready' || !imageRecord.image) {
       return null;
@@ -4061,6 +4195,123 @@ export function createWorldRenderer({
       }
     })();
     villagePropModelCache.set(key, record);
+    return record;
+  }
+
+  function requestEnvironmentModel(assetId) {
+    const key = String(assetId ?? '').trim().toLowerCase();
+    if (!ENVIRONMENT_ASSET_ID_PATTERN.test(key)) {
+      const error = new TypeError(`无效的环境资产 ID：${assetId}`);
+      error.code = 'ENVIRONMENT_MODEL_INVALID';
+      return {
+        status: 'error',
+        assetId: key || null,
+        requestUrl: null,
+        renderData: null,
+        summary: null,
+        placementStatus: null,
+        source: null,
+        gpu: null,
+        error,
+        failedAt: Date.now(),
+      };
+    }
+    const existing = environmentModelCache.get(key);
+    if (existing?.status === 'ready') {
+      uploadCharacterModelGpu(existing);
+      return existing;
+    }
+    if (existing?.status === 'loading') {
+      return existing;
+    }
+    if (
+      existing?.status === 'error'
+      && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
+    ) {
+      return existing;
+    }
+    const requestUrl = environmentModelUrl(key, environmentModelBasePath);
+    const record = {
+      status: 'loading',
+      assetId: key,
+      modelId: key,
+      requestUrl,
+      renderData: null,
+      summary: null,
+      placementStatus: null,
+      source: null,
+      recommendedScale: ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+      textureCount: 0,
+      drawableBatches: 0,
+      gpu: null,
+      error: null,
+      failedAt: 0,
+      promise: null,
+    };
+    record.promise = (async () => {
+      try {
+        const rawPackage = await fetchEnvironmentModelJson(key);
+        if (
+          rawPackage?.packageFormat !== ENVIRONMENT_MESH_PACKAGE_FORMAT
+          || rawPackage?.category !== 'environment'
+          || String(rawPackage?.id ?? '').toLowerCase() !== key
+          || String(rawPackage?.assetId ?? '').toLowerCase() !== key
+        ) {
+          const error = new Error(`环境模型 ${key} 包契约无效`);
+          error.code = 'ENVIRONMENT_MODEL_INVALID';
+          throw error;
+        }
+        const decoded = decodeCharacterModelPackage(rawPackage);
+        const renderData = buildCharacterModelRenderData(decoded, {
+          includeAllPrimitives: true,
+        });
+        if (renderData.batches.length === 0) {
+          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+          error.code = 'EMPTY_ENVIRONMENT_MODEL';
+          throw error;
+        }
+        const modelScale = Number(
+          rawPackage.recommendedScale
+          ?? decoded.recommendedScale
+          ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+        );
+        if (!Number.isFinite(modelScale) || modelScale <= 0) {
+          const error = new Error(`环境模型 ${key} 缺少有效缩放`);
+          error.code = 'ENVIRONMENT_MODEL_INVALID';
+          throw error;
+        }
+        const textureRecords = await Promise.all(
+          renderData.textures.map((texture) => (
+            requestCharacterTextureImage(texture)
+          )),
+        );
+        const failedTexture = textureRecords.find(
+          (texture) => texture.status !== 'ready',
+        );
+        if (failedTexture) {
+          const error = failedTexture.error
+            ?? new Error(`环境纹理 ${failedTexture.fileName} 加载失败`);
+          error.code = error.code ?? 'ENVIRONMENT_TEXTURE_UNAVAILABLE';
+          throw error;
+        }
+        record.status = 'ready';
+        record.renderData = renderData;
+        record.summary = decoded.summary ?? null;
+        record.placementStatus = decoded.placementStatus ?? null;
+        record.source = decoded.source ?? null;
+        record.recommendedScale = modelScale;
+        record.textureCount = renderData.textures.length;
+        record.drawableBatches = renderData.batches.length;
+        uploadCharacterModelGpu(record);
+        return record;
+      } catch (error) {
+        record.status = 'error';
+        record.error = error;
+        record.failedAt = Date.now();
+        return record;
+      }
+    })();
+    environmentModelCache.set(key, record);
     return record;
   }
 
@@ -4524,7 +4775,86 @@ export function createWorldRenderer({
     return null;
   }
 
+  function runtimeEnvironmentRecords() {
+    if (world?.interiorScene) return [];
+    const records = world?.environmentScene?.records;
+    return Array.isArray(records) ? records : [];
+  }
+
+  function hasRuntimeEnvironmentScene() {
+    return runtimeEnvironmentRecords().length > 0;
+  }
+
+  function preloadEnvironmentAssets({
+    awaitLoads = false,
+    distance = ENVIRONMENT_PRELOAD_DISTANCE,
+    limit = ENVIRONMENT_PRELOAD_LIMIT,
+  } = {}) {
+    if (!hasRuntimeEnvironmentScene()) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    if (environmentPreloadPromise) {
+      return awaitLoads ? environmentPreloadPromise : null;
+    }
+    const entries = selectEnvironmentPreloadEntries(
+      runtimeEnvironmentRecords(),
+      {
+        focus: { x: cameraTarget[0], y: cameraTarget[2] },
+        distance,
+        limit: Number.MAX_SAFE_INTEGER,
+      },
+    );
+    const pending = entries.filter(({ assetId }) => {
+      const record = environmentModelCache.get(assetId);
+      if (!record) return true;
+      if (record.status === 'ready' || record.status === 'loading') {
+        return false;
+      }
+      return (
+        record.status === 'error'
+        && Date.now() - record.failedAt >= CHARACTER_ASSET_RETRY_MS
+      );
+    });
+    if (pending.length === 0) {
+      environmentPreloadCursor = 0;
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const batchSize = Math.max(0, Math.floor(Number(limit) || 0));
+    if (batchSize === 0) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const start = environmentPreloadCursor % pending.length;
+    const selected = Array.from(
+      { length: Math.min(batchSize, pending.length) },
+      (_, offset) => pending[(start + offset) % pending.length],
+    );
+    const preloadGeneration = generation;
+    const loads = selected.map(({ assetId }) => {
+      const record = requestEnvironmentModel(assetId);
+      return record.promise ?? Promise.resolve(record);
+    });
+    const batchPromise = Promise.all(loads)
+      .then((records) => {
+        if (generation === preloadGeneration) {
+          environmentPreloadCursor = pending.length > 0
+            ? (start + selected.length) % pending.length
+            : 0;
+        }
+        return records;
+      })
+      .finally(() => {
+        if (environmentPreloadPromise === batchPromise) {
+          environmentPreloadPromise = null;
+        }
+      });
+    environmentPreloadPromise = batchPromise;
+    return awaitLoads ? batchPromise : null;
+  }
+
   function preloadVillageProps({ awaitLoads = false } = {}) {
+    if (hasRuntimeEnvironmentScene()) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
     const props = Array.isArray(world?.props) ? world.props : [];
     const assetIds = [...new Set(
       props
@@ -4614,6 +4944,43 @@ export function createWorldRenderer({
         errors: { ...lastPropRenderStats.errors },
         byAsset: { ...lastPropRenderStats.byAsset },
         skipReasons: { ...lastPropRenderStats.skipReasons },
+      },
+    };
+  }
+
+  function environmentAssetState() {
+    const models = Array.from(environmentModelCache.values(), (record) => ({
+      id: record.assetId,
+      assetId: record.assetId,
+      status: record.status,
+      requestUrl: record.requestUrl,
+      error: record.error
+        ? {
+          code: record.error.code ?? 'ENVIRONMENT_MODEL_ERROR',
+          message: record.error.message,
+        }
+        : null,
+      primitiveCount: record.renderData?.primitiveCount ?? 0,
+      batchCount: record.renderData?.batches?.length ?? 0,
+      drawableBatchCount: record.drawableBatches ?? 0,
+      vertexCount: record.renderData?.vertexCount ?? 0,
+      triangleCount: record.renderData?.triangleCount ?? 0,
+      textureCount:
+        record.textureCount ?? record.renderData?.textures?.length ?? 0,
+      recommendedScale: record.recommendedScale,
+      placementStatus: record.placementStatus,
+      source: record.source,
+      hasGpu: Boolean(record.gpu),
+      failedAt: record.failedAt || null,
+    }));
+    return {
+      models,
+      render: {
+        ...lastEnvironmentRenderStats,
+        errors: { ...lastEnvironmentRenderStats.errors },
+        byKind: { ...lastEnvironmentRenderStats.byKind },
+        byAsset: { ...lastEnvironmentRenderStats.byAsset },
+        skipReasons: { ...lastEnvironmentRenderStats.skipReasons },
       },
     };
   }
@@ -4717,6 +5084,8 @@ export function createWorldRenderer({
       failedAt: record.failedAt || null,
     }));
     const textures = Array.from(characterTextureImageCache.values(), (record) => ({
+      cacheKey: record.cacheKey ?? null,
+      kind: record.kind ?? 'character',
       fileName: record.fileName,
       status: record.status,
       url: record.url,
@@ -4746,6 +5115,7 @@ export function createWorldRenderer({
         failedAt: record.failedAt || null,
       }),
     );
+    const environmentState = environmentAssetState();
     const propState = villagePropAssetState();
     const interiorState = interiorSceneAssetState();
     return {
@@ -4758,6 +5128,8 @@ export function createWorldRenderer({
       villagePropModels: propState.models,
       villageProps: propState.render,
       props: propState.render,
+      environmentModels: environmentState.models,
+      environment: environmentState.render,
       interiorSceneModels: interiorState.models,
       interiorScene: interiorState.render,
       baseMap: clientBaseMapAssetState(),
@@ -5266,6 +5638,10 @@ export function createWorldRenderer({
       skipReasons: {},
     };
     pendingPropBlendedEntries = [];
+    lastEnvironmentRenderStats = emptyEnvironmentRenderStats();
+    pendingEnvironmentBlendedEntries = [];
+    environmentPreloadCursor = 0;
+    environmentPreloadPromise = null;
     lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
     pendingInteriorSceneBlendedEntries = [];
     propElevationCache.clear();
@@ -5290,6 +5666,7 @@ export function createWorldRenderer({
           awaitLoads: true,
         }),
         preloadPortalModels({ awaitLoads: true }),
+        preloadEnvironmentAssets({ awaitLoads: true }),
         preloadVillageProps({ awaitLoads: true }),
         preloadInteriorScene({ awaitLoads: true }),
         preloadClientBaseMap({ awaitLoads: true }),
@@ -5356,6 +5733,7 @@ export function createWorldRenderer({
         awaitLoads: true,
       }),
       preloadPortalModels({ awaitLoads: true }),
+      preloadEnvironmentAssets({ awaitLoads: true }),
       preloadVillageProps({ awaitLoads: true }),
       preloadInteriorScene({ awaitLoads: true }),
       preloadClientBaseMap({ awaitLoads: true }),
@@ -5751,6 +6129,149 @@ export function createWorldRenderer({
     gl.disable(gl.CULL_FACE);
   }
 
+  function drawEnvironment(cameraEye, viewProjection) {
+    const records = runtimeEnvironmentRecords();
+    const stats = emptyEnvironmentRenderStats();
+    stats.total = records.length;
+    pendingEnvironmentBlendedEntries = [];
+    if (records.length === 0) {
+      lastEnvironmentRenderStats = stats;
+      return;
+    }
+    const modelEntries = [];
+    for (const record of records) {
+      const assetId = String(record?.assetId ?? '').trim().toLowerCase();
+      const x = Number(record?.x);
+      const y = Number(record?.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        stats.skipped += 1;
+        stats.skipReasons['invalid-position'] =
+          (stats.skipReasons['invalid-position'] ?? 0) + 1;
+        continue;
+      }
+      const radius = Math.max(0, Number(record?.footprintRadiusWorld) || 0);
+      const horizontalDistance = Math.hypot(
+        x - cameraEye[0],
+        y - cameraEye[2],
+      );
+      if (horizontalDistance - radius > ENVIRONMENT_DRAW_DISTANCE) {
+        stats.culled += 1;
+        continue;
+      }
+      const elevation = sampleTerrainHeight(x, y);
+      const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+        ? environmentModelCache.get(assetId) ?? null
+        : null;
+      const renderState = resolveEnvironmentRenderState(
+        record,
+        modelRecord,
+        elevation,
+      );
+      if (
+        renderState.mode === 'model'
+        && modelRecord?.status === 'ready'
+        && modelRecord.gpu?.batches?.length > 0
+      ) {
+        uploadCharacterModelGpu(modelRecord);
+        const bounds = modelRecord.renderData.bounds;
+        const { placement, matrix } = buildEnvironmentModelMatrix(record, {
+          elevation,
+          bounds,
+          recommendedScale:
+            modelRecord.recommendedScale
+            ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+        });
+        const centerX = (bounds.min[0] + bounds.max[0]) * 0.5;
+        const centerY = (bounds.min[1] + bounds.max[1]) * 0.5;
+        const centerZ = (bounds.min[2] + bounds.max[2]) * 0.5;
+        const worldCenter = [
+          matrix[0] * centerX + matrix[4] * centerY
+            + matrix[8] * centerZ + matrix[12],
+          matrix[1] * centerX + matrix[5] * centerY
+            + matrix[9] * centerZ + matrix[13],
+          matrix[2] * centerX + matrix[6] * centerY
+            + matrix[10] * centerZ + matrix[14],
+        ];
+        const distanceToEye = Math.hypot(
+          worldCenter[0] - cameraEye[0],
+          worldCenter[1] - cameraEye[1],
+          worldCenter[2] - cameraEye[2],
+        );
+        if (distanceToEye > ENVIRONMENT_DRAW_DISTANCE) {
+          stats.culled += 1;
+          continue;
+        }
+        if (stats.real >= ENVIRONMENT_MAX_INSTANCES) {
+          stats.skipped += 1;
+          stats.skipReasons['instance-limit'] =
+            (stats.skipReasons['instance-limit'] ?? 0) + 1;
+          continue;
+        }
+        modelEntries.push({
+          gpu: modelRecord.gpu,
+          transform: { matrix, highlight: 0 },
+          paletteTexture: null,
+          visibleGroups: null,
+          appearanceTextures: null,
+          appearanceColors: null,
+          distanceToEye,
+          record,
+          placement,
+        });
+        stats.considered += 1;
+        stats.real += 1;
+        const kind = String(record?.kind ?? 'environment');
+        stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1;
+        stats.byAsset[assetId] = (stats.byAsset[assetId] ?? 0) + 1;
+        continue;
+      }
+      stats.considered += 1;
+      stats.skipped += 1;
+      if (modelRecord?.status === 'loading') stats.loading += 1;
+      const reason = renderState.reason ?? 'environment-model-not-ready';
+      stats.skipReasons[reason] = (stats.skipReasons[reason] ?? 0) + 1;
+      if (
+        modelRecord?.status === 'error'
+        || renderState.reason === 'invalid-asset-id'
+      ) {
+        stats.errors[reason] = (stats.errors[reason] ?? 0) + 1;
+      }
+    }
+    lastEnvironmentRenderStats = stats;
+    pendingEnvironmentBlendedEntries = modelEntries
+      .filter((entry) => entry.gpu.batches.some((batch) => batch.alphaBlend))
+      .sort((left, right) => right.distanceToEye - left.distanceToEye);
+    stats.blended = pendingEnvironmentBlendedEntries.length;
+    if (modelEntries.length === 0) return;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    drawCharacterModelPass(
+      modelEntries,
+      false,
+      cameraEye,
+      viewProjection,
+    );
+  }
+
+  function drawEnvironmentBlendedPass(cameraEye, viewProjection) {
+    if (pendingEnvironmentBlendedEntries.length === 0) return;
+    const entries = pendingEnvironmentBlendedEntries;
+    pendingEnvironmentBlendedEntries = [];
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.CULL_FACE);
+    drawCharacterModelPass(entries, true, cameraEye, viewProjection);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+  }
+
   function drawVillageProps(cameraEye, viewProjection) {
     const props = Array.isArray(world?.props) ? world.props : [];
     const stats = {
@@ -5763,6 +6284,17 @@ export function createWorldRenderer({
       skipReasons: {},
     };
     pendingPropBlendedEntries = [];
+    if (hasRuntimeEnvironmentScene()) {
+      lastPropRenderStats = {
+        ...stats,
+        skipped: props.length,
+        skipReasons: {
+          'original-environment-scene-active': props.length,
+        },
+      };
+      pendingPropBlendedEntries = [];
+      return;
+    }
     if (props.length === 0) {
       lastPropRenderStats = stats;
       return;
@@ -6872,16 +7404,19 @@ export function createWorldRenderer({
     scheduleStreaming();
     const frame = updateCamera(deltaSeconds);
     preloadCharacterAssets();
+    preloadEnvironmentAssets();
     gl.viewport(0, 0, Math.max(1, canvas.width), Math.max(1, canvas.height));
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     drawSky(timestamp);
     drawTerrain(frame.eye, frame.viewProjection);
     drawInteriorScene(frame.eye, frame.viewProjection);
+    drawEnvironment(frame.eye, frame.viewProjection);
     drawVillageProps(frame.eye, frame.viewProjection);
     drawPortals(frame.eye, frame.viewProjection, timestamp);
     drawActors(frame.eye, frame.viewProjection, timestamp);
     drawInteriorSceneBlendedPass(frame.eye, frame.viewProjection);
+    drawEnvironmentBlendedPass(frame.eye, frame.viewProjection);
     drawVillagePropBlendedPass(frame.eye, frame.viewProjection);
     drawPortalBlendedPass(frame.eye, frame.viewProjection);
     gl.bindVertexArray(null);
@@ -6904,11 +7439,15 @@ export function createWorldRenderer({
     for (const record of villagePropModelCache.values()) {
       record.gpu = null;
     }
+    for (const record of environmentModelCache.values()) {
+      record.gpu = null;
+    }
     for (const record of interiorSceneModelCache.values()) {
       record.gpu = null;
     }
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
+    pendingEnvironmentBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
     characterTextureGpuCache.clear();
     clientBaseMapState.texture = null;
@@ -6946,6 +7485,11 @@ export function createWorldRenderer({
       }
     }
     for (const record of villagePropModelCache.values()) {
+      if (record.status === 'ready') {
+        uploadCharacterModelGpu(record);
+      }
+    }
+    for (const record of environmentModelCache.values()) {
       if (record.status === 'ready') {
         uploadCharacterModelGpu(record);
       }
@@ -7002,6 +7546,9 @@ export function createWorldRenderer({
     for (const record of villagePropModelCache.values()) {
       deleteCharacterModelGpu(gl, record.gpu);
     }
+    for (const record of environmentModelCache.values()) {
+      deleteCharacterModelGpu(gl, record.gpu);
+    }
     for (const record of interiorSceneModelCache.values()) {
       deleteCharacterModelGpu(gl, record.gpu);
     }
@@ -7027,11 +7574,15 @@ export function createWorldRenderer({
     equipmentMeshCache.clear();
     portalModelCache.clear();
     villagePropModelCache.clear();
+    environmentModelCache.clear();
     interiorSceneModelCache.clear();
     actorAnimationCache.clear();
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
+    pendingEnvironmentBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
+    environmentPreloadPromise = null;
+    environmentPreloadCursor = 0;
     propElevationCache.clear();
     deleteGlResources(gl, resources);
     resources = null;
@@ -7054,6 +7605,7 @@ export function createWorldRenderer({
     getCharacterAssetState,
     getPortalAssetState: portalAssetState,
     getVillagePropAssetState: villagePropAssetState,
+    getEnvironmentAssetState: environmentAssetState,
     getInteriorSceneAssetState: interiorSceneAssetState,
     getClientBaseMapAssetState: clientBaseMapAssetState,
     getRenderStats: () => ({ ...lastCharacterRenderStats }),

@@ -2,7 +2,7 @@
 
 ## 结论与证据边界
 
-本轮从原客户端 `map/tob` 的 39 份 `.tob` 与 `TObjects` 归档的 48 份 `.gob` 恢复 6 个现代可玩区的静态建筑布局，并把引用的真实 NIF/PNG 转为 278 个可解码 WebGL 网格资产。导入结果已通过定向 Node 测试；当前已由 `worlds.js` 暴露 `world.environmentScene`，`world-renderer.js` 已加入 URL、落位、矩阵与状态纯函数，但 **网格抓取、GPU 上传、预载、透明 pass 与绘制尚未接线，因此尚不能宣称真实建筑已在浏览器中显示**。
+本轮从原客户端 `map/tob` 的 39 份 `.tob` 与 `TObjects` 归档的 48 份 `.gob` 恢复 6 个现代可玩区的静态建筑布局，并把引用的真实 NIF/PNG 转为 278 个可解码 WebGL 网格资产。当前 `worlds.js` 已暴露 `world.environmentScene`，`world-renderer.js`/`game-app.js` 已完成网格抓取、纹理缓存隔离、近场预载、GPU 上传、不透明/透明 pass、上下文恢复、缓存释放与诊断接线。2026-12-16 Chromium 三村近场验收 **10/10 通过**，但只证明近场模型已加载并绘入 WebGL，不代表六区全景 1:1 视觉验收完成。
 
 - **A：原版直接证据**：TOB/GOB 字节、旧区与现代区 bounds、模型组表、GOB 组表、NIF 几何与 PNG 源包哈希。
 - **B：推断约定**：TOB `transformA` 作为偏航角、`transformB` 作为缩放、`boundExtent` 作为足印半径；GOB 根变换乘以组件局部变换；`20` 个客户端单位 = `1` 个服务端世界单位。
@@ -134,15 +134,17 @@ HTTP API：
 
 ### 当前接线状态
 
-- 已完成：`src/environment-assets.js` 的 `getEnvironmentSceneLayout(zoneId)`、`src/worlds.js` 的 `world.environmentScene`、`publicWorld()` / `worldSummary()` 载荷，以及 `public/world-renderer.js` 中的 URL 生成、实例落位、模型矩阵与渲染状态纯函数。
-- 待完成：`fetchEnvironmentMesh` / `requestEnvironmentModel`、环境纹理缓存隔离、按距离分批预载、不透明与透明绘制、上下文恢复、缓存释放、`getCharacterAssetState()` / `gameCanvas.dataset.characterAssets` 诊断。
-- 真实建筑接入验收前，三村临时陈设不会被描述成原版建筑；`type0/1/3/4` 植被与顶层散布物、`type7/10` 保持未决或等待后续导入。
+- 已完成：`src/environment-assets.js` 的 `getEnvironmentSceneLayout(zoneId)`、`src/worlds.js` 的 `world.environmentScene`、`publicWorld()` / `worldSummary()` 载荷、`game-app.js` 路径注入，以及 `public/world-renderer.js` 的 `fetchEnvironmentModelJson` / `requestEnvironmentModel` / `preloadEnvironmentAssets` / `drawEnvironment` / `drawEnvironmentBlendedPass` / `environmentAssetState`。
+- 纹理缓存键改为 `kind|url|fileName` 复合键，隔离环境、角色等同名贴图；近场资产按玩家距离与足印筛选并小批补载；透明子网格进入延迟透明 pass；上下文丢失后重建，资源清空/释放时同步清理；诊断写入 `gameCanvas.dataset.characterAssets`。
+- 有真实 `environmentScene` 时停用三村临时 `world.props`，避免建筑叠加；临时陈设仍作为历史回退资产保留，不再伪装成主场景。
+- 2026-12-16 Chromium：Zone 199/299/399 分别 `real=62/30/18`、`considered=77/46/22`、`culled=230/338/134`、`skipped(terrain-not-ready)=15/16/4`、`blended=0/0/2`，近场预载 19/20/16 个模型；临时陈设 `real=0`；模型/PNG 请求均 200，上下文恢复、移动端及错误 0 通过。
+- 未完成边界：近场模型不是六区逐建筑全景验收；Zone 199/299/399 截图仍存在高密度怪物/角色遮挡。`type0/1/3/4/6/7` 植被与散布物未进入环境导入/渲染，`type10` 界内 0；场景碰撞、动画、阴影、非零 flags 与精确地形材质未闭合。
 
 1. 读取 manifest 后，按当前 `zoneId` 取 `layoutsByZone[String(zoneId)].records`；每条记录包含 `assetId`、`coordinate.modernLocalX/Y`、`derivedTransform.yawRadians/scale`、`raw.boundExtent` 与来源索引。
 2. 从 `/api/environment-assets/meshes/<assetId>.json` 懒加载网格并解码；`category=environment`、`packageFormat=gayax-environment-mesh-v1`、`recommendedScale=0.05`。`bounds` 与 `footprintRadiusSource` 使用客户端原始单位，`footprintRadius` / `footprintRadiusWorld` 已乘缩放并存为世界单位。
 3. 以地形高度锚定模型最低点，叠加 TOB 偏航/缩放；`bounds.min[1]=0`，单体保留 XZ 根原点，GOB 组合保留根 XZ 与组件相对布局。
 4. 使用网格内 `texture.url` 加载 PNG，不重新按 NIF 原始文件名猜测。
-5. `collisionApplied=false`；是否添加世界碰撞应由后续独立阶段决定。顶层 type 3/4 散布物与 type 7/10 仍留在 `rawLayoutsBySourceZone`，本轮不渲染。
+5. `collisionApplied=false`；是否添加世界碰撞应由后续独立阶段决定。`type0/1/3/4/6/7` 植被与顶层散布物仍未接入，`type10` 界内 0；不得把这层建筑绘制称为完整环境 1:1。
 
 ## 验证
 
@@ -153,3 +155,16 @@ node --test test/environment-assets.test.js
 ```
 
 定向测试覆盖：39 份 TOB / 48 份 GOB 精确计数、旧区组合与 9 条越界记录、GOB 根/局部矩阵、6 区实例统计、278 个网格全部 primitive 几何解码与统计闭环、632 张 PNG 哈希与碰撞隔离、失败资产留痕、白名单 API 与 HEAD/404/路径穿越、空输出目录字节级确定性导入。
+
+renderer/浏览器验收：
+
+- Node 定向 `world-renderer + environment-assets` **25/25**，`village-props + etc-zone-runtime + interior-scene-camera` **14/14**；全量 Node **61 文件 327/327**。
+- `node scripts/environment-render-smoke.mjs` 生成 `output/playwright/environment-render-report.json` **411,122 B**（SHA-256 `53b65ce2fa7c9b00038b836b5f88a15172fd8e3a5e7fada0d1cdc083101f3017`）与 `.md` **930 B**（SHA-256 `5a5891d656306aa0828e2ba5bcdfb21b79d87a5a2e2fbe1b6f8ad48081269a14`），断言 **10/10**。
+
+## 多 Zone 拼合、传送与密度审计
+
+`output/zone-composition-audit.json`（128,573 B，SHA-256 `5ae6ec992c01fc0af76095ddd3515034d92ff5a3e1bb570f294612447fa35064`）与 `.md`（20,064 B，SHA-256 `862f32c5dbf242d5d40851d3c6985cecb2c97639a5413e0a94dec88e364241b4`）给出当前边界：
+
+- 6 个现代世界由 30 张旧区底图拼成 mosaic，覆盖率 `62.5% / 52.0833% / 62.5% / 100% / 45.4545% / 100%`，未覆盖区是程序化回退；16 对 AABB 重叠，但 `122/222/322` 为独立祭坛、`410` 为独立世界，不能拼成单一全局网格。`399←300–304` 已入归档，但导入器 evidence 文案仍误写 `301–304`，列入待修。
+- 34 个直接 `ZoningPoint` 门目前 **0/34** 落在自身 `triggerBox`，到达点仅 **7/34** 落入平移矩形；到达误差中位 `3221.189`、最大 `16953.837`，`120↔199` 有约 261 单位边界偏差。`validateTravel` 只验邻接，`handleTravel` 尚未使用 `triggerCenter + delta`。
+- 三村出生点 800 兴趣半径内可见实体 `78/58/75`；全量 15,621 实体固定种子重叠对经上限 120 的松弛仅从 `29,750→18,303`，LinkMob 有 95 个刚体组。截图堆叠源于原版高密度刷点、位移上限和出生聚点叠加，并非全部怪刷到同一个全局点；正式 1:1 修复需重做触发盒/落点、地形/水体落点与密度展示预算。

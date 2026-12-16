@@ -219,7 +219,7 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
       clientTerrainArchive: 2,
       clientTerrainAligned: 1,
       clientBaseMapInPackage: 30,
-      clientBaseMapImported: 1,
+      clientBaseMapImported: 35,
       clientTobDecoded: 39,
       clientTobRecords: 14455,
       originalPortalRows: 42,
@@ -247,7 +247,7 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.equal(zoneArchive101.resourceCoverage.serverZoneData, true);
     assert.equal(zoneArchive101.resourceCoverage.serverTerrainImported, false);
     assert.equal(zoneArchive101.resourceCoverage.clientBaseMapInPackage, true);
-    assert.equal(zoneArchive101.resourceCoverage.clientBaseMapImported, false);
+    assert.equal(zoneArchive101.resourceCoverage.clientBaseMapImported, true);
     assert.equal(zoneArchive101.resourceCoverage.clientTobDecoded, true);
     assert.equal(zoneArchive101.resourceCoverage.clientTobRecords, 1321);
     assert.equal(zoneArchive101.resourceCoverage.importedSpawnGroups, 0);

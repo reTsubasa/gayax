@@ -30,6 +30,7 @@ import {
   buildActorModelMatrix,
   buildClientBaseMapRectData,
   buildCharacterModelRenderData,
+  buildEnvironmentModelMatrix,
   buildFallbackTerrainMesh,
   buildPortalModelMatrix,
   buildPortalGeometry,
@@ -39,6 +40,8 @@ import {
   characterTextureUrl,
   createProxyHumanoidGeometry,
   DEFAULT_CAMERA,
+  environmentModelUrl,
+  environmentTextureUrl,
   fillActorPaletteData,
   orbitCameraAngles,
   PLAYER_DEFAULT_VISIBLE_GROUPS,
@@ -53,6 +56,8 @@ import {
   resolveActorAppearanceTextures,
   resolveActorVisibleGroups,
   resolveClientBaseMapLayers,
+  resolveEnvironmentPlacement,
+  resolveEnvironmentRenderState,
   resolvePortalAccentColor,
   resolvePortalModelId,
   resolvePortalModelRenderState,
@@ -60,6 +65,8 @@ import {
   resolvePortalRenderData,
   resolvePlayerModelId,
   resolvePrimitiveAlpha,
+  selectEnvironmentPreloadEntries,
+  textureAssetCacheKey,
   terrainLayout,
   zoomCameraDistance,
 } from '../public/world-renderer.js';
@@ -183,6 +190,7 @@ test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与�
     'utf8',
   );
   assert.match(source, /sampler2DArray uBaseMapAtlas/);
+  assert.match(source, /precision highp sampler2DArray;/);
   assert.match(source, /uniform vec4 uBaseMapRects\[12\]/);
   assert.match(source, /gl\.texImage3D\(/);
   assert.match(source, /gl\.texSubImage3D\(/);
@@ -1090,5 +1098,203 @@ test('真实姿态可直接填充模型调色板，缺失 worldMatrices 时显�
   assert.throws(
     () => fillActorPaletteData(new Float32Array(16), prepared, {}, subPrimitives, 4),
     /worldMatrices/,
+  );
+});
+
+test('真实环境资产 URL、矩阵、预载筛选与纹理缓存键保持确定性隔离', () => {
+  assert.equal(
+    environmentModelUrl('Group-El-House01'),
+    '/api/environment-assets/meshes/group-el-house01.json',
+  );
+  assert.equal(
+    environmentTextureUrl('SpecialPng__Ge_Basket01_00.PNG'),
+    '/api/environment-assets/textures/specialpng__ge_basket01_00.png',
+  );
+  assert.equal(
+    environmentModelUrl('group-el-house01', '/custom/env'),
+    '/custom/env/group-el-house01.json',
+  );
+  assert.throws(() => environmentModelUrl('../house'), /无效/);
+  assert.throws(() => environmentTextureUrl('../house.png'), /无效/);
+
+  const bounds = {
+    min: [-10, 0, -20],
+    max: [30, 40, 60],
+    size: [40, 40, 80],
+  };
+  const record = {
+    assetId: 'building-ge-tru-ston02',
+    sourceZoneId: 101,
+    x: 885.25,
+    y: 12815.95,
+    yawRadians: -0.725,
+    scale: 0.81,
+    flags: 4,
+  };
+  const placement = resolveEnvironmentPlacement(record, {
+    bounds,
+    recommendedScale: 0.05,
+  });
+  assert.equal(placement.assetId, 'building-ge-tru-ston02');
+  near(placement.scale, 0.0405);
+  near(placement.yawRadians, -0.725);
+  assert.equal(placement.collisionApplied, false);
+  assert.equal(placement.nonZeroFlagsPreserved, true);
+  const { matrix } = buildEnvironmentModelMatrix(record, {
+    elevation: 12.5,
+    bounds,
+    recommendedScale: 0.05,
+  });
+  assert.equal(matrix.length, 16);
+  near(matrix[12], 885.25);
+  near(matrix[13], 12.5);
+  near(matrix[14], 12815.9501953125);
+  near(matrix[5], 0.0405);
+
+  const records = [
+    {
+      assetId: 'building-far',
+      x: 2050,
+      y: 11000,
+      footprintRadiusWorld: 0,
+    },
+    {
+      assetId: 'building-near',
+      x: 1120,
+      y: 11000,
+      footprintRadiusWorld: 80,
+    },
+    {
+      assetId: 'building-near',
+      x: 1180,
+      y: 11000,
+      footprintRadiusWorld: 20,
+    },
+    {
+      assetId: 'invalid/id',
+      x: 1000,
+      y: 11000,
+      footprintRadiusWorld: 100,
+    },
+    {
+      assetId: 'building-edge',
+      x: 2500,
+      y: 11000,
+      footprintRadiusWorld: 100,
+    },
+  ];
+  assert.deepEqual(
+    selectEnvironmentPreloadEntries(records, {
+      focus: [1000, 11000],
+      distance: 1000,
+      limit: 4,
+    }),
+    [
+      { assetId: 'building-near', distance: 40, instanceCount: 2 },
+    ],
+  );
+  assert.deepEqual(
+    selectEnvironmentPreloadEntries(records, {
+      focus: [1000, 11000],
+      distance: 1500,
+      limit: 4,
+    }).map(({ assetId }) => assetId),
+    ['building-near', 'building-far', 'building-edge'],
+  );
+  assert.deepEqual(
+    selectEnvironmentPreloadEntries(records, {
+      focus: [1000, 11000],
+      distance: 1500,
+      limit: 1,
+    }).map(({ assetId }) => assetId),
+    ['building-near'],
+  );
+
+  assert.deepEqual(
+    resolveEnvironmentRenderState(record, null, 12),
+    { mode: 'skip', assetId: 'building-ge-tru-ston02', reason: 'model-not-requested' },
+  );
+  assert.deepEqual(
+    resolveEnvironmentRenderState(record, { status: 'loading' }, 12),
+    { mode: 'skip', assetId: 'building-ge-tru-ston02', reason: 'model-loading' },
+  );
+  assert.deepEqual(
+    resolveEnvironmentRenderState(record, { status: 'ready', gpu: { batches: [{}] } }, 12),
+    { mode: 'model', assetId: 'building-ge-tru-ston02', reason: null },
+  );
+
+  const characterKey = textureAssetCacheKey({
+    kind: 'character',
+    fileName: 'shared.png',
+  }, '/api/character-assets/textures/shared.png');
+  const environmentKey = textureAssetCacheKey({
+    kind: 'environment',
+    fileName: 'shared.png',
+  }, '/api/environment-assets/textures/shared.png');
+  assert.notEqual(characterKey, environmentKey);
+  assert.equal(
+    characterKey,
+    textureAssetCacheKey({
+      kind: 'character',
+      fileName: 'SHARED.PNG',
+    }, '/api/character-assets/textures/shared.png'),
+  );
+});
+
+test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊断与上下文恢复', () => {
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  for (const [label, pattern] of [
+    ['环境网格下载回调', /fetchEnvironmentMesh/],
+    ['环境贴图 URL 分支', /texture\.kind === 'environment'[\s\S]*?environmentTextureUrl/],
+    ['环境模型请求', /function requestEnvironmentModel\(assetId\)/],
+    ['环境模型包契约', /packageFormat !== ENVIRONMENT_MESH_PACKAGE_FORMAT/],
+    ['环境模型预载', /function preloadEnvironmentAssets\(/],
+    ['环境预载分批筛选', /selectEnvironmentPreloadEntries\(/],
+    ['环境模型状态解析', /resolveEnvironmentRenderState\(\s*record,\s*modelRecord,\s*elevation,/],
+    ['环境矩阵落位', /buildEnvironmentModelMatrix\(record, \{/],
+    ['环境不透明绘制', /function drawEnvironment\(cameraEye, viewProjection\)/],
+    ['环境透明绘制', /function drawEnvironmentBlendedPass\(/],
+    ['环境资源诊断', /function environmentAssetState\(\)/],
+    ['环境状态进入角色诊断', /environmentModels: environmentState\.models,[\s\S]*?environment: environmentState\.render,/],
+    ['环境模型缓存', /const environmentModelCache = new Map\(\)/],
+    ['环境缓存释放', /environmentModelCache\.clear\(\)/],
+    ['环境上下文恢复', /for \(const record of environmentModelCache\.values\(\)\) \{\s*if \(record\.status === 'ready'\)/],
+    ['纹理复合缓存键', /textureAssetCacheKey\(texture, url\)/],
+    ['临时陈设让位环境场景', /if \(hasRuntimeEnvironmentScene\(\)\) \{\s*return awaitLoads \? Promise\.resolve\(\[\]\) : null;/],
+  ]) {
+    assert.match(rendererScript, pattern, label);
+  }
+  assert.equal(
+    (rendererScript.match(/preloadEnvironmentAssets\(\{ awaitLoads: true \}\)/g)
+      ?? []).length,
+    2,
+    '真实地形与 fallback 地形进入路径都必须等待最近环境建筑预载',
+  );
+  assert.match(
+    rendererScript,
+    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawEnvironment\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);/,
+    '真实环境建筑应在地形/室内之后、临时陈设之前绘制',
+  );
+  assert.match(
+    rendererScript,
+    /drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawEnvironmentBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);/,
+    '环境透明批次应在独立透明阶段混合',
+  );
+  assert.match(gameScript, /environmentModelBasePath: ENVIRONMENT_MODEL_BASE_PATH/);
+  assert.match(gameScript, /environmentTextureBasePath: ENVIRONMENT_TEXTURE_BASE_PATH/);
+  assert.match(
+    gameScript,
+    /const environmentModels = Object\.fromEntries\([\s\S]*?assets\.environmentModels/,
+  );
+  assert.match(
+    gameScript,
+    /environmentModels,[\s\S]*?environment: assets\.environment \?\? null,/,
   );
 });
