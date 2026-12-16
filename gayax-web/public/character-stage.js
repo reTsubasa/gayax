@@ -23,6 +23,7 @@ export const STAGE_WORLD_OMITTED_LAYERS = Object.freeze([
   'portals',
   'props',
   'environmentScene',
+  'vegetationScene',
   'interiorScene',
   'obstacles',
 ]);
@@ -174,6 +175,8 @@ export function prepareStageWorld(world) {
     obstacles: [],
     environmentScene: null,
     environmentSceneCount: 0,
+    vegetationScene: null,
+    vegetationSceneCount: 0,
     interiorScene: null,
     interiorSceneCount: 0,
   };

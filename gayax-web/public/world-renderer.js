@@ -75,6 +75,11 @@ export const ENVIRONMENT_PRELOAD_DISTANCE = 1400;
 export const ENVIRONMENT_PRELOAD_LIMIT = 18;
 export const ENVIRONMENT_DRAW_DISTANCE = 2200;
 export const ENVIRONMENT_MAX_INSTANCES = 1600;
+export const VEGETATION_PRELOAD_DISTANCE = 1400;
+export const VEGETATION_PRELOAD_LIMIT = 12;
+export const VEGETATION_TREE_DRAW_DISTANCE = 1800;
+export const VEGETATION_GRASS_DRAW_DISTANCE = 1200;
+export const VEGETATION_MAX_INSTANCES = 1400;
 export const CLIENT_BASE_MAP_ATLAS_MAX_LAYERS = 12;
 export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
@@ -180,7 +185,14 @@ function emptyEnvironmentRenderStats() {
     skipped: 0,
     loading: 0,
     culled: 0,
+    culledByDistance: 0,
+    candidateCount: 0,
+    cappedByBudget: 0,
     blended: 0,
+    alphaTestInstances: 0,
+    alphaBlendInstances: 0,
+    materialColorInstances: 0,
+    drawCalls: 0,
     errors: {},
     byKind: {},
     byAsset: {},
@@ -1863,6 +1875,23 @@ function filterModeToGlNames(filterMode) {
   return { min: 'LINEAR_MIPMAP_LINEAR', mag: 'LINEAR', mipmap: true };
 }
 
+function materialRenderColor(material, materialOnly) {
+  if (!materialOnly || !material || typeof material !== 'object') {
+    return [1, 1, 1];
+  }
+  const source = Array.isArray(material.diffuse) && material.diffuse.length >= 3
+    ? material.diffuse
+    : Array.isArray(material.ambient) && material.ambient.length >= 3
+      ? material.ambient
+      : [1, 1, 1];
+  return source.slice(0, 3).map((value) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric)
+      ? clamp(numeric, 0, 1)
+      : 1;
+  });
+}
+
 export function buildCharacterModelRenderData(
   modelPackage,
   { includeAllPrimitives = false } = {},
@@ -1922,23 +1951,41 @@ export function buildCharacterModelRenderData(
     }
     const alpha = resolvePrimitiveAlpha(primitive);
     const material = primitive.material ?? {};
-    const texture = primitive.texture
-      ?? decoded.textures?.find((entry) => (
-        entry.id === primitive.textureId
-        || entry.fileName === primitive.textureId
-      ))
-      ?? null;
-    const textureFileName = texture?.fileName
-      ?? `${primitive.textureId ?? decoded.id}.png`;
+    const materialOnly = primitive.materialOnly === true;
+    const texture = materialOnly
+      ? null
+      : primitive.texture
+        ?? decoded.textures?.find((entry) => (
+          entry.id === primitive.textureId
+          || entry.fileName === primitive.textureId
+        ))
+        ?? null;
+    const textureFileName = materialOnly
+      ? null
+      : texture?.fileName ?? `${primitive.textureId ?? decoded.id}.png`;
+    const materialColor = materialRenderColor(material, materialOnly);
+    const materialOpacity = materialOnly
+      ? clamp(
+        Number.isFinite(Number(material.opacity))
+          ? Number(material.opacity)
+          : 1,
+        0,
+        1,
+      )
+      : 1;
+    const alphaBlend = alpha.blend || (materialOnly && materialOpacity < 1);
     const clampMode = primitive.clampMode ?? material.clampMode ?? 3;
     const filterMode = primitive.filterMode ?? material.filterMode ?? 2;
     const doubleSided = Boolean(
       primitive.doubleSided ?? material.doubleSided,
     );
     const key = [
-      textureFileName.toLowerCase(),
+      materialOnly
+        ? `material:${materialColor.map((value) => value.toFixed(6)).join(',')}`
+        : textureFileName.toLowerCase(),
+      materialOnly ? `opacity:${materialOpacity.toFixed(6)}` : 'texture',
       alpha.mask ? `mask:${alpha.cutoff.toFixed(6)}` : 'opaque',
-      alpha.blend ? 'blend' : 'solid',
+      alphaBlend ? 'blend' : 'solid',
       `clamp:${clampMode}`,
       `filter:${filterMode}`,
       ...(decoded.category === 'etc-zone'
@@ -1948,17 +1995,30 @@ export function buildCharacterModelRenderData(
     if (!primitiveGroups.has(key)) {
       primitiveGroups.set(key, {
         key,
-        texture: {
-          id: texture?.id ?? primitive.textureId ?? textureFileName.replace(/\.png$/i, ''),
-          kind: texture?.kind ?? null,
-          fileName: textureFileName,
-          url: texture?.url ?? null,
-          width: texture?.width ?? null,
-          height: texture?.height ?? null,
-        },
+        materialOnly,
+        materialColor,
+        materialOpacity,
+        texture: materialOnly
+          ? {
+            id: 'procedural-material-white',
+            kind: 'material-color',
+            fileName: null,
+            url: null,
+            width: 1,
+            height: 1,
+          }
+          : {
+            id: texture?.id ?? primitive.textureId
+              ?? textureFileName.replace(/\.png$/i, ''),
+            kind: texture?.kind ?? null,
+            fileName: textureFileName,
+            url: texture?.url ?? null,
+            width: texture?.width ?? null,
+            height: texture?.height ?? null,
+          },
         alphaMask: alpha.mask,
         alphaCutoff: alpha.cutoff,
-        alphaBlend: alpha.blend,
+        alphaBlend,
         clampMode,
         filterMode,
         wrapS: wrapModeToGlName(clampMode),
@@ -1998,6 +2058,9 @@ export function buildCharacterModelRenderData(
         shapeBlockIndex: primitive.shapeBlockIndex ?? null,
         group: primitive.group ?? primitive.name ?? null,
         name: primitive.name ?? primitive.group ?? null,
+        materialColor: group.materialOnly
+          ? [...group.materialColor]
+          : [1, 1, 1],
         vertexOffset,
         vertexCount: primitiveVertexCount,
         indexOffset,
@@ -2027,6 +2090,9 @@ export function buildCharacterModelRenderData(
     batches.push({
       key: group.key,
       texture: group.texture,
+      materialOnly: group.materialOnly,
+      materialColor: group.materialColor,
+      materialOpacity: group.materialOpacity,
       alphaMask: group.alphaMask,
       alphaCutoff: group.alphaCutoff,
       alphaBlend: group.alphaBlend,
@@ -2047,11 +2113,14 @@ export function buildCharacterModelRenderData(
   }
   batches.sort((left, right) => (
     Number(left.alphaBlend) - Number(right.alphaBlend)
-    || left.texture.fileName.localeCompare(right.texture.fileName)
+    || String(left.texture.fileName ?? '').localeCompare(
+      String(right.texture.fileName ?? ''),
+    )
     || left.key.localeCompare(right.key)
   ));
   const textures = new Map();
   for (const batch of batches) {
+    if (batch.materialOnly) continue;
     textures.set(batch.texture.fileName.toLowerCase(), batch.texture);
   }
   const groups = [...new Set(
@@ -2076,6 +2145,10 @@ export function buildCharacterModelRenderData(
     primitiveCount: selectedPrimitives.length,
     vertexCount: batches.reduce((total, batch) => total + batch.vertexCount, 0),
     triangleCount: batches.reduce((total, batch) => total + batch.triangleCount, 0),
+    materialOnlyBatchCount: batches.filter((batch) => batch.materialOnly).length,
+    materialOnlyPrimitiveCount: batches
+      .filter((batch) => batch.materialOnly)
+      .reduce((total, batch) => total + batch.primitiveCount, 0),
     batches,
     textures: Array.from(textures.values()),
   };
@@ -2533,13 +2606,15 @@ uniform float uFogDistance;
 uniform float uAlphaCutoff;
 uniform float uAlphaMask;
 uniform float uAlphaBlend;
+uniform float uMaterialOpacity;
 uniform float uHighlight;
 uniform vec3 uDynamicColor;
 out vec4 outColor;
 
 void main() {
   vec4 texel = texture(uTexture, vUv);
-  if (uAlphaMask > 0.5 && texel.a < uAlphaCutoff) {
+  float sampledAlpha = texel.a * uMaterialOpacity;
+  if (uAlphaMask > 0.5 && sampledAlpha < uAlphaCutoff) {
     discard;
   }
   vec3 normal = normalize(vNormal);
@@ -2560,7 +2635,7 @@ void main() {
     -(distanceToCamera * distanceToCamera) / (uFogDistance * uFogDistance)
   );
   color = mix(color, uFogColor, clamp(fog * 0.78, 0.0, 0.88));
-  float alpha = uAlphaBlend > 0.5 ? texel.a : 1.0;
+  float alpha = uAlphaBlend > 0.5 ? sampledAlpha : 1.0;
   outColor = vec4(color, alpha);
 }
 `;
@@ -2774,6 +2849,9 @@ function createCharacterModelGpu(gl, renderData, preparedAnimation = null) {
       triangleCount: batch.triangleCount,
       subPrimitives,
       texture: batch.texture,
+      materialOnly: Boolean(batch.materialOnly),
+      materialColor: batch.materialColor ?? [1, 1, 1],
+      materialOpacity: batch.materialOpacity ?? 1,
       alphaMask: batch.alphaMask,
       alphaCutoff: batch.alphaCutoff,
       alphaBlend: batch.alphaBlend,
@@ -2909,6 +2987,7 @@ function createGlResources(gl) {
     'uAlphaCutoff',
     'uAlphaMask',
     'uAlphaBlend',
+    'uMaterialOpacity',
     'uHighlight',
     'uBoneTexture',
     'uPaletteRow',
@@ -2926,6 +3005,24 @@ function createGlResources(gl) {
     'uTime',
     'uHighlight',
   ]);
+  const materialWhiteTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, materialWhiteTexture);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array([255, 255, 255, 255]),
+  );
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
 
   const actorGeometry = createProxyHumanoidGeometry();
   const actorVao = gl.createVertexArray();
@@ -2989,6 +3086,7 @@ function createGlResources(gl) {
     actorUniforms,
     characterModelUniforms,
     portalUniforms,
+    materialWhiteTexture,
     actorVao,
     actorPositionBuffer,
     actorNormalBuffer,
@@ -3020,6 +3118,7 @@ function deleteGlResources(gl, resources) {
   gl.deleteProgram(resources.actorProgram);
   gl.deleteProgram(resources.terrainProgram);
   gl.deleteProgram(resources.skyProgram);
+  gl.deleteTexture(resources.materialWhiteTexture);
 }
 
 function normalizeActorCollection(collection) {
@@ -3179,6 +3278,10 @@ export function createWorldRenderer({
   let pendingEnvironmentBlendedEntries = [];
   let environmentPreloadCursor = 0;
   let environmentPreloadPromise = null;
+  let lastVegetationRenderStats = emptyEnvironmentRenderStats();
+  let pendingVegetationBlendedEntries = [];
+  let vegetationPreloadCursor = 0;
+  let vegetationPreloadPromise = null;
   let lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
   let pendingInteriorSceneBlendedEntries = [];
 
@@ -3898,6 +4001,9 @@ export function createWorldRenderer({
   function ensureCharacterTextureGpu(batch, textureOverride = null) {
     if (contextLost || disposed) return null;
     const textureDescriptor = textureOverride ?? batch.texture;
+    if (textureDescriptor?.kind === 'material-color') {
+      return resources.materialWhiteTexture;
+    }
     const textureUrl = resolveTextureRequestUrl(textureDescriptor);
     const key = textureGpuKey(batch, textureOverride);
     const cached = characterTextureGpuCache.get(key);
@@ -4252,6 +4358,8 @@ export function createWorldRenderer({
       source: null,
       recommendedScale: ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
       textureCount: 0,
+      materialColorBatchCount: 0,
+      materialColorPrimitiveCount: 0,
       drawableBatches: 0,
       gpu: null,
       error: null,
@@ -4276,7 +4384,7 @@ export function createWorldRenderer({
           includeAllPrimitives: true,
         });
         if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+          const error = new Error(`${key} 没有可渲染网格`);
           error.code = 'EMPTY_ENVIRONMENT_MODEL';
           throw error;
         }
@@ -4311,6 +4419,10 @@ export function createWorldRenderer({
         record.source = decoded.source ?? null;
         record.recommendedScale = modelScale;
         record.textureCount = renderData.textures.length;
+        record.materialColorBatchCount =
+          renderData.materialOnlyBatchCount ?? 0;
+        record.materialColorPrimitiveCount =
+          renderData.materialOnlyPrimitiveCount ?? 0;
         record.drawableBatches = renderData.batches.length;
         uploadCharacterModelGpu(record);
         return record;
@@ -4791,8 +4903,17 @@ export function createWorldRenderer({
     return Array.isArray(records) ? records : [];
   }
 
+  function runtimeVegetationRecords() {
+    if (world?.interiorScene) return [];
+    const records = world?.vegetationScene?.records;
+    return Array.isArray(records) ? records : [];
+  }
+
   function hasRuntimeEnvironmentScene() {
-    return runtimeEnvironmentRecords().length > 0;
+    return (
+      runtimeEnvironmentRecords().length > 0
+      || runtimeVegetationRecords().length > 0
+    );
   }
 
   function preloadEnvironmentAssets({
@@ -4800,7 +4921,7 @@ export function createWorldRenderer({
     distance = ENVIRONMENT_PRELOAD_DISTANCE,
     limit = ENVIRONMENT_PRELOAD_LIMIT,
   } = {}) {
-    if (!hasRuntimeEnvironmentScene()) {
+    if (runtimeEnvironmentRecords().length === 0) {
       return awaitLoads ? Promise.resolve([]) : null;
     }
     if (environmentPreloadPromise) {
@@ -4858,6 +4979,73 @@ export function createWorldRenderer({
         }
       });
     environmentPreloadPromise = batchPromise;
+    return awaitLoads ? batchPromise : null;
+  }
+
+  function preloadVegetationAssets({
+    awaitLoads = false,
+    distance = VEGETATION_PRELOAD_DISTANCE,
+    limit = VEGETATION_PRELOAD_LIMIT,
+  } = {}) {
+    const vegetationRecords = runtimeVegetationRecords();
+    if (vegetationRecords.length === 0) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    if (vegetationPreloadPromise) {
+      return awaitLoads ? vegetationPreloadPromise : null;
+    }
+    const entries = selectEnvironmentPreloadEntries(
+      vegetationRecords,
+      {
+        focus: { x: cameraTarget[0], y: cameraTarget[2] },
+        distance,
+        limit: Number.MAX_SAFE_INTEGER,
+      },
+    );
+    const pending = entries.filter(({ assetId }) => {
+      const record = environmentModelCache.get(assetId);
+      if (!record) return true;
+      if (record.status === 'ready' || record.status === 'loading') {
+        return false;
+      }
+      return (
+        record.status === 'error'
+        && Date.now() - record.failedAt >= CHARACTER_ASSET_RETRY_MS
+      );
+    });
+    if (pending.length === 0) {
+      vegetationPreloadCursor = 0;
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const batchSize = Math.max(0, Math.floor(Number(limit) || 0));
+    if (batchSize === 0) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const start = vegetationPreloadCursor % pending.length;
+    const selected = Array.from(
+      { length: Math.min(batchSize, pending.length) },
+      (_, offset) => pending[(start + offset) % pending.length],
+    );
+    const preloadGeneration = generation;
+    const loads = selected.map(({ assetId }) => {
+      const record = requestEnvironmentModel(assetId);
+      return record.promise ?? Promise.resolve(record);
+    });
+    const batchPromise = Promise.all(loads)
+      .then((records) => {
+        if (generation === preloadGeneration) {
+          vegetationPreloadCursor = pending.length > 0
+            ? (start + selected.length) % pending.length
+            : 0;
+        }
+        return records;
+      })
+      .finally(() => {
+        if (vegetationPreloadPromise === batchPromise) {
+          vegetationPreloadPromise = null;
+        }
+      });
+    vegetationPreloadPromise = batchPromise;
     return awaitLoads ? batchPromise : null;
   }
 
@@ -4977,6 +5165,11 @@ export function createWorldRenderer({
       triangleCount: record.renderData?.triangleCount ?? 0,
       textureCount:
         record.textureCount ?? record.renderData?.textures?.length ?? 0,
+      materialColorBatchCount:
+        record.renderData?.materialOnlyBatchCount ?? 0,
+      materialColorPrimitiveCount:
+        record.renderData?.materialOnlyPrimitiveCount ?? 0,
+      kind: record.kind ?? record.source?.kind ?? null,
       recommendedScale: record.recommendedScale,
       placementStatus: record.placementStatus,
       source: record.source,
@@ -5140,6 +5333,13 @@ export function createWorldRenderer({
       props: propState.render,
       environmentModels: environmentState.models,
       environment: environmentState.render,
+      vegetation: {
+        ...lastVegetationRenderStats,
+        errors: { ...lastVegetationRenderStats.errors },
+        byKind: { ...lastVegetationRenderStats.byKind },
+        byAsset: { ...lastVegetationRenderStats.byAsset },
+        skipReasons: { ...lastVegetationRenderStats.skipReasons },
+      },
       interiorSceneModels: interiorState.models,
       interiorScene: interiorState.render,
       baseMap: clientBaseMapAssetState(),
@@ -5652,6 +5852,10 @@ export function createWorldRenderer({
     pendingEnvironmentBlendedEntries = [];
     environmentPreloadCursor = 0;
     environmentPreloadPromise = null;
+    lastVegetationRenderStats = emptyEnvironmentRenderStats();
+    pendingVegetationBlendedEntries = [];
+    vegetationPreloadCursor = 0;
+    vegetationPreloadPromise = null;
     lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
     pendingInteriorSceneBlendedEntries = [];
     propElevationCache.clear();
@@ -5677,6 +5881,7 @@ export function createWorldRenderer({
         }),
         preloadPortalModels({ awaitLoads: true }),
         preloadEnvironmentAssets({ awaitLoads: true }),
+        preloadVegetationAssets({ awaitLoads: true }),
         preloadVillageProps({ awaitLoads: true }),
         preloadInteriorScene({ awaitLoads: true }),
         preloadClientBaseMap({ awaitLoads: true }),
@@ -5744,6 +5949,7 @@ export function createWorldRenderer({
       }),
       preloadPortalModels({ awaitLoads: true }),
       preloadEnvironmentAssets({ awaitLoads: true }),
+      preloadVegetationAssets({ awaitLoads: true }),
       preloadVillageProps({ awaitLoads: true }),
       preloadInteriorScene({ awaitLoads: true }),
       preloadClientBaseMap({ awaitLoads: true }),
@@ -6139,17 +6345,26 @@ export function createWorldRenderer({
     gl.disable(gl.CULL_FACE);
   }
 
-  function drawEnvironment(cameraEye, viewProjection) {
-    const records = runtimeEnvironmentRecords();
+  function sceneDrawCallCount(entries) {
+    let count = 0;
+    for (const entry of entries) {
+      for (const batch of entry.gpu.batches) {
+        count += batch.subPrimitives?.length ?? 0;
+      }
+    }
+    return count;
+  }
+
+  function collectSceneModelEntries(records, {
+    cameraEye,
+    maxInstances,
+    drawDistanceFor,
+  }) {
     const stats = emptyEnvironmentRenderStats();
     stats.total = records.length;
-    pendingEnvironmentBlendedEntries = [];
-    if (records.length === 0) {
-      lastEnvironmentRenderStats = stats;
-      return;
-    }
-    const modelEntries = [];
+    const candidates = [];
     for (const record of records) {
+      stats.considered += 1;
       const assetId = String(record?.assetId ?? '').trim().toLowerCase();
       const x = Number(record?.x);
       const y = Number(record?.y);
@@ -6159,13 +6374,15 @@ export function createWorldRenderer({
           (stats.skipReasons['invalid-position'] ?? 0) + 1;
         continue;
       }
+      const drawDistance = Math.max(0, Number(drawDistanceFor(record)) || 0);
       const radius = Math.max(0, Number(record?.footprintRadiusWorld) || 0);
       const horizontalDistance = Math.hypot(
         x - cameraEye[0],
         y - cameraEye[2],
       );
-      if (horizontalDistance - radius > ENVIRONMENT_DRAW_DISTANCE) {
+      if (horizontalDistance - radius > drawDistance) {
         stats.culled += 1;
+        stats.culledByDistance += 1;
         continue;
       }
       const elevation = sampleTerrainHeight(x, y);
@@ -6178,98 +6395,120 @@ export function createWorldRenderer({
         elevation,
       );
       if (
-        renderState.mode === 'model'
-        && modelRecord?.status === 'ready'
-        && modelRecord.gpu?.batches?.length > 0
+        renderState.mode !== 'model'
+        || modelRecord?.status !== 'ready'
+        || !(modelRecord.gpu?.batches?.length > 0)
       ) {
-        uploadCharacterModelGpu(modelRecord);
-        const bounds = modelRecord.renderData.bounds;
-        const { placement, matrix } = buildEnvironmentModelMatrix(record, {
-          elevation,
-          bounds,
-          recommendedScale:
-            modelRecord.recommendedScale
-            ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
-        });
-        const centerX = (bounds.min[0] + bounds.max[0]) * 0.5;
-        const centerY = (bounds.min[1] + bounds.max[1]) * 0.5;
-        const centerZ = (bounds.min[2] + bounds.max[2]) * 0.5;
-        const worldCenter = [
-          matrix[0] * centerX + matrix[4] * centerY
-            + matrix[8] * centerZ + matrix[12],
-          matrix[1] * centerX + matrix[5] * centerY
-            + matrix[9] * centerZ + matrix[13],
-          matrix[2] * centerX + matrix[6] * centerY
-            + matrix[10] * centerZ + matrix[14],
-        ];
-        const distanceToEye = Math.hypot(
-          worldCenter[0] - cameraEye[0],
-          worldCenter[1] - cameraEye[1],
-          worldCenter[2] - cameraEye[2],
-        );
-        if (distanceToEye > ENVIRONMENT_DRAW_DISTANCE) {
-          stats.culled += 1;
-          continue;
+        stats.skipped += 1;
+        if (modelRecord?.status === 'loading') stats.loading += 1;
+        const reason = renderState.reason ?? 'environment-model-not-ready';
+        stats.skipReasons[reason] = (stats.skipReasons[reason] ?? 0) + 1;
+        if (
+          modelRecord?.status === 'error'
+          || renderState.reason === 'invalid-asset-id'
+        ) {
+          stats.errors[reason] = (stats.errors[reason] ?? 0) + 1;
         }
-        if (stats.real >= ENVIRONMENT_MAX_INSTANCES) {
-          stats.skipped += 1;
-          stats.skipReasons['instance-limit'] =
-            (stats.skipReasons['instance-limit'] ?? 0) + 1;
-          continue;
-        }
-        modelEntries.push({
-          gpu: modelRecord.gpu,
-          transform: { matrix, highlight: 0 },
-          paletteTexture: null,
-          visibleGroups: null,
-          appearanceTextures: null,
-          appearanceColors: null,
-          distanceToEye,
-          record,
-          placement,
-        });
-        stats.considered += 1;
-        stats.real += 1;
-        const kind = String(record?.kind ?? 'environment');
-        stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1;
-        stats.byAsset[assetId] = (stats.byAsset[assetId] ?? 0) + 1;
         continue;
       }
-      stats.considered += 1;
-      stats.skipped += 1;
-      if (modelRecord?.status === 'loading') stats.loading += 1;
-      const reason = renderState.reason ?? 'environment-model-not-ready';
-      stats.skipReasons[reason] = (stats.skipReasons[reason] ?? 0) + 1;
-      if (
-        modelRecord?.status === 'error'
-        || renderState.reason === 'invalid-asset-id'
-      ) {
-        stats.errors[reason] = (stats.errors[reason] ?? 0) + 1;
+      uploadCharacterModelGpu(modelRecord);
+      const bounds = modelRecord.renderData.bounds;
+      const { placement, matrix } = buildEnvironmentModelMatrix(record, {
+        elevation,
+        bounds,
+        recommendedScale:
+          modelRecord.recommendedScale
+          ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+      });
+      const centerX = (bounds.min[0] + bounds.max[0]) * 0.5;
+      const centerY = (bounds.min[1] + bounds.max[1]) * 0.5;
+      const centerZ = (bounds.min[2] + bounds.max[2]) * 0.5;
+      const worldCenter = [
+        matrix[0] * centerX + matrix[4] * centerY
+          + matrix[8] * centerZ + matrix[12],
+        matrix[1] * centerX + matrix[5] * centerY
+          + matrix[9] * centerZ + matrix[13],
+        matrix[2] * centerX + matrix[6] * centerY
+          + matrix[10] * centerZ + matrix[14],
+      ];
+      const distanceToEye = Math.hypot(
+        worldCenter[0] - cameraEye[0],
+        worldCenter[1] - cameraEye[1],
+        worldCenter[2] - cameraEye[2],
+      );
+      if (distanceToEye > drawDistance) {
+        stats.culled += 1;
+        stats.culledByDistance += 1;
+        continue;
       }
+      candidates.push({
+        gpu: modelRecord.gpu,
+        transform: { matrix, highlight: 0 },
+        paletteTexture: null,
+        visibleGroups: null,
+        appearanceTextures: null,
+        appearanceColors: null,
+        distanceToEye,
+        record,
+        placement,
+        assetId,
+      });
     }
-    lastEnvironmentRenderStats = stats;
-    pendingEnvironmentBlendedEntries = modelEntries
-      .filter((entry) => entry.gpu.batches.some((batch) => batch.alphaBlend))
-      .sort((left, right) => right.distanceToEye - left.distanceToEye);
-    stats.blended = pendingEnvironmentBlendedEntries.length;
-    if (modelEntries.length === 0) return;
+    candidates.sort((left, right) => (
+      left.distanceToEye - right.distanceToEye
+      || left.assetId.localeCompare(right.assetId)
+      || String(left.record?.instanceId ?? '').localeCompare(
+        String(right.record?.instanceId ?? ''),
+      )
+    ));
+    stats.candidateCount = candidates.length;
+    const limit = Math.max(0, Math.floor(Number(maxInstances) || 0));
+    const selected = candidates.slice(0, limit);
+    const capped = candidates.length - selected.length;
+    if (capped > 0) {
+      stats.skipped += capped;
+      stats.cappedByBudget += capped;
+      stats.skipReasons['instance-limit'] = capped;
+    }
+    for (const entry of selected) {
+      stats.real += 1;
+      const batches = entry.gpu.batches;
+      if (batches.some((batch) => batch.alphaMask)) {
+        stats.alphaTestInstances += 1;
+      }
+      if (batches.some((batch) => batch.alphaBlend)) {
+        stats.alphaBlendInstances += 1;
+      }
+      if (batches.some((batch) => batch.materialOnly)) {
+        stats.materialColorInstances += 1;
+      }
+      const kind = String(entry.record?.kind ?? 'environment');
+      stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1;
+      stats.byAsset[entry.assetId] =
+        (stats.byAsset[entry.assetId] ?? 0) + 1;
+      delete entry.assetId;
+    }
+    stats.drawCalls = sceneDrawCallCount(selected);
+    return { entries: selected, stats };
+  }
+
+  function drawSceneModelOpaque(entries, cameraEye, viewProjection) {
+    if (entries.length === 0) return;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
     drawCharacterModelPass(
-      modelEntries,
+      entries,
       false,
       cameraEye,
       viewProjection,
     );
   }
 
-  function drawEnvironmentBlendedPass(cameraEye, viewProjection) {
-    if (pendingEnvironmentBlendedEntries.length === 0) return;
-    const entries = pendingEnvironmentBlendedEntries;
-    pendingEnvironmentBlendedEntries = [];
+  function drawSceneModelBlended(entries, cameraEye, viewProjection) {
+    if (entries.length === 0) return;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -6280,6 +6519,56 @@ export function createWorldRenderer({
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
+  }
+
+  function drawEnvironment(cameraEye, viewProjection) {
+    const records = runtimeEnvironmentRecords();
+    pendingEnvironmentBlendedEntries = [];
+    const { entries, stats } = collectSceneModelEntries(records, {
+      cameraEye,
+      maxInstances: ENVIRONMENT_MAX_INSTANCES,
+      drawDistanceFor: () => ENVIRONMENT_DRAW_DISTANCE,
+    });
+    pendingEnvironmentBlendedEntries = entries
+      .filter((entry) => entry.gpu.batches.some((batch) => batch.alphaBlend))
+      .sort((left, right) => right.distanceToEye - left.distanceToEye);
+    stats.blended = pendingEnvironmentBlendedEntries.length;
+    lastEnvironmentRenderStats = stats;
+    drawSceneModelOpaque(entries, cameraEye, viewProjection);
+  }
+
+  function drawEnvironmentBlendedPass(cameraEye, viewProjection) {
+    if (pendingEnvironmentBlendedEntries.length === 0) return;
+    const entries = pendingEnvironmentBlendedEntries;
+    pendingEnvironmentBlendedEntries = [];
+    drawSceneModelBlended(entries, cameraEye, viewProjection);
+  }
+
+  function drawVegetation(cameraEye, viewProjection) {
+    const records = runtimeVegetationRecords();
+    pendingVegetationBlendedEntries = [];
+    const { entries, stats } = collectSceneModelEntries(records, {
+      cameraEye,
+      maxInstances: VEGETATION_MAX_INSTANCES,
+      drawDistanceFor: (record) => (
+        record?.kind === 'grass'
+          ? VEGETATION_GRASS_DRAW_DISTANCE
+          : VEGETATION_TREE_DRAW_DISTANCE
+      ),
+    });
+    pendingVegetationBlendedEntries = entries
+      .filter((entry) => entry.gpu.batches.some((batch) => batch.alphaBlend))
+      .sort((left, right) => right.distanceToEye - left.distanceToEye);
+    stats.blended = pendingVegetationBlendedEntries.length;
+    lastVegetationRenderStats = stats;
+    drawSceneModelOpaque(entries, cameraEye, viewProjection);
+  }
+
+  function drawVegetationBlendedPass(cameraEye, viewProjection) {
+    if (pendingVegetationBlendedEntries.length === 0) return;
+    const entries = pendingVegetationBlendedEntries;
+    pendingVegetationBlendedEntries = [];
+    drawSceneModelBlended(entries, cameraEye, viewProjection);
   }
 
   function drawVillageProps(cameraEye, viewProjection) {
@@ -6896,6 +7185,7 @@ export function createWorldRenderer({
         gl.uniform1f(uniforms.uAlphaCutoff, batch.alphaCutoff);
         gl.uniform1f(uniforms.uAlphaMask, batch.alphaMask ? 1 : 0);
         gl.uniform1f(uniforms.uAlphaBlend, batch.alphaBlend ? 1 : 0);
+        gl.uniform1f(uniforms.uMaterialOpacity, batch.materialOpacity ?? 1);
         gl.bindVertexArray(batch.vao);
         let boundTexture = null;
         for (const sub of batch.subPrimitives ?? []) {
@@ -6925,7 +7215,11 @@ export function createWorldRenderer({
             uniforms.uDynamicColor,
             appearanceColors?.get(sub.group)?.rgb
               ?? appearanceColors?.get(sub.name)?.rgb
-              ?? DEFAULT_ACTOR_DYNAMIC_COLOR,
+              ?? (
+                batch.materialOnly
+                  ? sub.materialColor ?? batch.materialColor
+                  : DEFAULT_ACTOR_DYNAMIC_COLOR
+              ),
           );
           for (const drawTexture of drawTextures) {
             if (drawTexture !== boundTexture) {
@@ -7421,6 +7715,7 @@ export function createWorldRenderer({
     const frame = updateCamera(deltaSeconds);
     preloadCharacterAssets();
     preloadEnvironmentAssets();
+    preloadVegetationAssets();
     gl.viewport(0, 0, Math.max(1, canvas.width), Math.max(1, canvas.height));
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -7428,11 +7723,13 @@ export function createWorldRenderer({
     drawTerrain(frame.eye, frame.viewProjection);
     drawInteriorScene(frame.eye, frame.viewProjection);
     drawEnvironment(frame.eye, frame.viewProjection);
+    drawVegetation(frame.eye, frame.viewProjection);
     drawVillageProps(frame.eye, frame.viewProjection);
     drawPortals(frame.eye, frame.viewProjection, timestamp);
     drawActors(frame.eye, frame.viewProjection, timestamp);
     drawInteriorSceneBlendedPass(frame.eye, frame.viewProjection);
     drawEnvironmentBlendedPass(frame.eye, frame.viewProjection);
+    drawVegetationBlendedPass(frame.eye, frame.viewProjection);
     drawVillagePropBlendedPass(frame.eye, frame.viewProjection);
     drawPortalBlendedPass(frame.eye, frame.viewProjection);
     gl.bindVertexArray(null);
@@ -7464,6 +7761,7 @@ export function createWorldRenderer({
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
     pendingEnvironmentBlendedEntries = [];
+    pendingVegetationBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
     characterTextureGpuCache.clear();
     clientBaseMapState.texture = null;
@@ -7596,9 +7894,12 @@ export function createWorldRenderer({
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
     pendingEnvironmentBlendedEntries = [];
+    pendingVegetationBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
     environmentPreloadPromise = null;
     environmentPreloadCursor = 0;
+    vegetationPreloadPromise = null;
+    vegetationPreloadCursor = 0;
     propElevationCache.clear();
     deleteGlResources(gl, resources);
     resources = null;

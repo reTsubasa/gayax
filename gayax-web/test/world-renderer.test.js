@@ -1272,6 +1272,10 @@ test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊�
     ['环境矩阵落位', /buildEnvironmentModelMatrix\(record, \{/],
     ['环境不透明绘制', /function drawEnvironment\(cameraEye, viewProjection\)/],
     ['环境透明绘制', /function drawEnvironmentBlendedPass\(/],
+    ['植被预载', /function preloadVegetationAssets\(/],
+    ['植被近场绘制', /function drawVegetation\(cameraEye, viewProjection\)/],
+    ['植被透明绘制', /function drawVegetationBlendedPass\(/],
+    ['材质色共享白纹理', /kind === 'material-color'[\s\S]*?materialWhiteTexture/],
     ['环境资源诊断', /function environmentAssetState\(\)/],
     ['环境状态进入角色诊断', /environmentModels: environmentState\.models,[\s\S]*?environment: environmentState\.render,/],
     ['环境模型缓存', /const environmentModelCache = new Map\(\)/],
@@ -1290,13 +1294,13 @@ test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊�
   );
   assert.match(
     rendererScript,
-    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawEnvironment\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);/,
-    '真实环境建筑应在地形/室内之后、临时陈设之前绘制',
+    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawEnvironment\(frame\.eye, frame\.viewProjection\);\s*drawVegetation\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);/,
+    '真实环境建筑与植被应在地形/室内之后、临时陈设之前绘制',
   );
   assert.match(
     rendererScript,
-    /drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawEnvironmentBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);/,
-    '环境透明批次应在独立透明阶段混合',
+    /drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawEnvironmentBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVegetationBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);/,
+    '建筑与植被透明批次应在独立透明阶段混合',
   );
   assert.match(gameScript, /environmentModelBasePath: ENVIRONMENT_MODEL_BASE_PATH/);
   assert.match(gameScript, /environmentTextureBasePath: ENVIRONMENT_TEXTURE_BASE_PATH/);

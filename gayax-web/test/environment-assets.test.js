@@ -234,28 +234,36 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       assets: archive.summary.assets,
       modelAssets: archive.summary.modelAssets,
       groupAssets: archive.summary.groupAssets,
+      vegetationAssets: archive.summary.vegetationAssets,
+      buildingAssets: archive.summary.buildingAssets,
       failedModelAssets: archive.summary.failedModelAssets,
       failedGroupAssets: archive.summary.failedGroupAssets,
+      failedVegetationAssets: archive.summary.failedVegetationAssets,
       textures: archive.summary.textures,
       outputShapes: archive.summary.outputShapes,
       sourceShapes: archive.summary.sourceShapes,
       skippedUntexturedShapes: archive.summary.skippedUntexturedShapes,
+      materialColoredShapes: archive.summary.materialColoredShapes,
       vertices: archive.summary.vertices,
       triangles: archive.summary.triangles,
       failedMeshComponents: archive.summary.failedMeshComponents,
     },
     {
-      assets: 278,
+      assets: 364,
       modelAssets: 238,
       groupAssets: 40,
+      vegetationAssets: 86,
+      buildingAssets: 278,
       failedModelAssets: 2,
       failedGroupAssets: 0,
-      textures: 632,
-      outputShapes: 5051,
-      sourceShapes: 34672,
+      failedVegetationAssets: 0,
+      textures: 727,
+      outputShapes: 7211,
+      sourceShapes: 36832,
       skippedUntexturedShapes: 29621,
-      vertices: 539947,
-      triangles: 384700,
+      materialColoredShapes: 405,
+      vertices: 593983,
+      triangles: 432642,
       failedMeshComponents: 1,
     },
   );
@@ -379,8 +387,17 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       totalVertices += valid.vertexCount;
       totalTriangles += valid.triangleCount;
       totalPrimitives += 1;
-      assert.ok(textureNames.has(primitive.texture.fileName));
-      assert.equal(primitive.texture.id, primitive.texture.fileName.replace(/\.png$/i, ''));
+      if (primitive.materialOnly) {
+        assert.equal(primitive.texture, null);
+        assert.ok(Array.isArray(primitive.material.diffuse));
+        assert.equal(primitive.material.diffuse.length, 3);
+      } else {
+        assert.ok(textureNames.has(primitive.texture.fileName));
+        assert.equal(
+          primitive.texture.id,
+          primitive.texture.fileName.replace(/\.png$/i, ''),
+        );
+      }
     }
     for (const texture of asset.textures) {
       assert.ok(textureNames.has(texture.fileName));
@@ -441,7 +458,7 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
     );
     const manifest = JSON.parse(manifestBytes.toString('utf8'));
     assert.equal(manifest.status, 'ready');
-    assert.equal(manifest.summary.assets, 278);
+    assert.equal(manifest.summary.assets, 364);
     assert.equal(manifest.summary.modernBuildingRecordsInBounds, 1098);
     assert.equal(manifest.layoutsByZone['199'].directBuildingCount, 298);
     assert.equal(manifest.outOfBoundsRecords.length, 9);
@@ -588,7 +605,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'meshes',
         ),
       ).length,
-      278,
+      364,
     );
     assert.equal(
       fs.readdirSync(
@@ -599,7 +616,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'textures',
         ),
       ).length,
-      632,
+      727,
     );
   } finally {
     const resolvedTemp = path.resolve(outputRoot);

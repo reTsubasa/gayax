@@ -25,7 +25,10 @@ import {
   getEtcZoneAssetManifest,
   getEtcZoneScene,
 } from './etc-zone-assets.js';
-import { getEnvironmentSceneLayout } from './environment-assets.js';
+import {
+  getEnvironmentSceneLayout,
+  getVegetationSceneLayout,
+} from './environment-assets.js';
 
 const THEME_BY_KIND = {
   2: {
@@ -479,6 +482,7 @@ function buildWorld(zone) {
   world.props = buildStarterVillageProps(world, { canOccupy });
   world.propSummary = starterVillagePropPlacementSummary(world);
   world.environmentScene = getEnvironmentSceneLayout(zone.id);
+  world.vegetationScene = getVegetationSceneLayout(zone.id);
   return world;
 }
 
@@ -514,6 +518,8 @@ export function publicWorld(world) {
     propJoinStatus: world.propSummary.objectSpawnJoinStatus,
     environmentScene: world.environmentScene,
     environmentSceneCount: world.environmentScene ? 1 : 0,
+    vegetationScene: world.vegetationScene,
+    vegetationSceneCount: world.vegetationScene ? 1 : 0,
     original: world.original,
     terrain: publicTerrain(world.terrain),
     clientTerrain: clientTerrainAlignmentSummary(world.clientTerrain),
@@ -563,6 +569,14 @@ export function worldSummary(world) {
           sourceZoneIds: world.environmentScene.sourceZoneIds,
           summary: world.environmentScene.summary,
           placementStatus: world.environmentScene.placementStatus,
+        }
+      : null,
+    vegetationScene: world.vegetationScene
+      ? {
+          zoneId: world.vegetationScene.zoneId,
+          sourceZoneIds: world.vegetationScene.sourceZoneIds,
+          summary: world.vegetationScene.summary,
+          placementStatus: world.vegetationScene.placementStatus,
         }
       : null,
     terrainDimensions: world.terrain

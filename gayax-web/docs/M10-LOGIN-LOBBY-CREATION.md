@@ -86,7 +86,7 @@
 - 舞台复用 `createWorldRenderer` 的 WebGL2 管线，包含真实 NIF 蒙皮模型、KF 待机动画、真实装备贴图与武器/盾牌挂骨、可拖拽旋转、滚轮/按钮缩放、双击复位、响应式尺寸、WebGL 上下文恢复、并发旧请求防覆盖与 `dispose()` 清理。
 - 修复 `world-renderer` 的 base skin underlay 与 appearance overlay，使女性法师腿部肤色在 3D 预览和大厅舞台均可见；最终 Chromium 像素断言为预览 `1343/2829`、大厅 `1407/4221`、背景 `0`。
 - 最终浏览器复跑前修复两处交互缺陷：角色卡改为原地选择且不重建 DOM，入场按钮采用单飞票据避免重复点击；创建角色后重置手动起点为推荐村并刷新实时预览，大厅舞台延后至 `session.ready` 释放，舞台错误状态同步。修复后的前端/渲染定向回归 **44/44** 通过；`environment-render-smoke.mjs` 为排除临时改动已恢复原样，不纳入本轮变更。
-- 为避免前景物件遮挡人物肖像，舞台只保留真实地形背景；显式移除 `portals`、`props`、`environmentScene`、`interiorScene`、`obstacles`，并在状态中标记 `presentation.worldLayers = "terrain-only"`。这不是完整主世界场景，也不代表原版大厅 UI 1:1 复刻。
+- 为避免前景物件遮挡人物肖像，舞台只保留真实地形背景；显式移除 `portals`、`props`、`environmentScene`、`vegetationScene`、`interiorScene`、`obstacles`，并在状态中标记 `presentation.worldLayers = "terrain-only"`。R-031 接入真实经典植被后仍由 `prepareStageWorld` 清空 `vegetationScene`，大厅与建角预览不会叠加树干遮挡人物；世界内渲染不受影响。这不是完整主世界场景，也不代表原版大厅 UI 1:1 复刻。
 - 舞台机位、灯光、布局、现代认证、HTTP API 与 WebSocket 均为 `web-replica-temporary`；原版种族外观滑条到模型/材质的逐项映射仍未采集。
 
 ### 2.4 三国起点映射
@@ -122,6 +122,8 @@
 | 最终全量 Node 回归 | `node --test --test-reporter=spec --test-concurrency=2`：**339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=155236.3944`）；唯一失败为 `zoning-points.test.js:106` 期望 `1909 B` 而外部 VMDK 描述符已有 `1887 B` 漂移，非本次代码回归 |
 
 E52 的 Chromium 与全量 Node 均已完成最终验收；E51 的 **61 文件 327/327** 为前一完整基线。早先默认高并发全量曾出现一次 `gameplay teleport` 超时，单独复跑 4/4 通过，最终 `--test-concurrency=2` 全量中该项通过。
+
+R-031 后续验证未改动登录/名册流程：`character-stage` 覆盖舞台清空真实 `vegetationScene`；含 `character-stage` 的植被/环境定向套件 **39/39** 通过。真实主世界植被 Chromium **12/12** 仅验证进入世界后的近场渲染，不改变本文件的 E52 登录/舞台历史报告身份。
 
 | 最终浏览器产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |

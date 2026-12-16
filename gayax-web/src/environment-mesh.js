@@ -243,6 +243,19 @@ function resolveShapeTextureFile(shape) {
   return null;
 }
 
+function resolveMaterialColor(material) {
+  if (!material || typeof material !== 'object') return null;
+  const source = Array.isArray(material.diffuse) && material.diffuse.length >= 3
+    ? material.diffuse
+    : Array.isArray(material.ambient) && material.ambient.length >= 3
+      ? material.ambient
+      : null;
+  if (!source) return null;
+  const color = source.slice(0, 3).map(Number);
+  if (color.some((value) => !Number.isFinite(value))) return null;
+  return color.map((value) => Math.max(0, Math.min(1, value)));
+}
+
 function translatePositions(positions, offset) {
   for (let index = 0; index < positions.length; index += 3) {
     positions[index] += offset[0];
@@ -306,6 +319,7 @@ export function buildEnvironmentMeshPackage({
   footprintRadius = null,
   normalizationPolicy = 'preserve-xz-bottom-y',
   lodPolicy = 'first',
+  includeUntexturedMaterials = false,
   resolveTexture,
 }) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(assetId ?? ''))) {
@@ -326,6 +340,7 @@ export function buildEnvironmentMeshPackage({
   const failedComponents = [];
   let skippedUntexturedShapes = 0;
   let skippedEmptyShapes = 0;
+  let materialColoredShapes = 0;
   let sourceShapeCount = 0;
   let sourceBlockCount = 0;
   let firstSourceNodeIndex = 0;
@@ -345,6 +360,7 @@ export function buildEnvironmentMeshPackage({
       textureDescriptors: new Map(textureDescriptors),
       skippedUntexturedShapes,
       skippedEmptyShapes,
+      materialColoredShapes,
       sourceShapeCountTotal: sourceShapeCount,
       sourceBlockCount,
       firstSourceNodeIndex,
@@ -374,23 +390,32 @@ export function buildEnvironmentMeshPackage({
         for (const shape of lod.shapes) {
           sourceShapeCount += 1;
           const textureFile = resolveShapeTextureFile(shape);
-          if (!textureFile) {
+          const materialColor = !textureFile
+            ? resolveMaterialColor(shape.material)
+            : null;
+          if (
+            !textureFile
+            && (!includeUntexturedMaterials || !materialColor)
+          ) {
             skippedUntexturedShapes += 1;
             continue;
           }
-          const texture = resolveTexture(textureFile.pngFileName, {
-            component,
-            componentIndex,
-            componentLabel,
-            shapeBlockIndex: shape.blockIndex,
-            requestedTexture: textureFile.normalizedFileName,
-          });
-          if (!texture?.fileName) {
-            const error = new Error(
-              `环境资产 ${assetId} 的组件 ${componentLabel} 缺少贴图 ${textureFile.pngFileName}`,
-            );
-            error.code = 'ENVIRONMENT_TEXTURE_MISSING';
-            throw error;
+          let texture = null;
+          if (textureFile) {
+            texture = resolveTexture(textureFile.pngFileName, {
+              component,
+              componentIndex,
+              componentLabel,
+              shapeBlockIndex: shape.blockIndex,
+              requestedTexture: textureFile.normalizedFileName,
+            });
+            if (!texture?.fileName) {
+              const error = new Error(
+                `环境资产 ${assetId} 的组件 ${componentLabel} 缺少贴图 ${textureFile.pngFileName}`,
+              );
+              error.code = 'ENVIRONMENT_TEXTURE_MISSING';
+              throw error;
+            }
           }
           const combinedMatrix = composeMatrix4(
             componentMatrix,
@@ -405,7 +430,7 @@ export function buildEnvironmentMeshPackage({
             skippedEmptyShapes += 1;
             continue;
           }
-          if (!textureDescriptors.has(texture.fileName)) {
+          if (texture && !textureDescriptors.has(texture.fileName)) {
             textureDescriptors.set(texture.fileName, texture);
           }
           const primitiveId =
@@ -414,21 +439,29 @@ export function buildEnvironmentMeshPackage({
             + `-p${String(primitives.length).padStart(4, '0')}`;
           const materialId = `mat-${String(materials.length).padStart(4, '0')}`;
           const alpha = normalizeAlpha(shape);
+          const opacity = Math.max(
+            0,
+            Math.min(1, Number(shape.material?.alpha ?? 1)),
+          );
+          if (!texture && opacity < 1) alpha.blend = true;
+          const materialOnly = !texture;
+          if (materialOnly) materialColoredShapes += 1;
           const material = {
             id: materialId,
             name: `${componentLabel}:${shape.name || primitiveId}`,
-            textureId: texture.id,
-            diffuse: shape.material?.diffuse ?? [1, 1, 1],
+            textureId: texture?.id ?? null,
+            materialOnly,
+            diffuse: materialColor ?? shape.material?.diffuse ?? [1, 1, 1],
             ambient: shape.material?.ambient ?? [0, 0, 0],
             specular: shape.material?.specular ?? [0, 0, 0],
             emissive: shape.material?.emissive ?? [0, 0, 0],
             glossiness: shape.material?.glossiness ?? 0,
-            opacity: shape.material?.alpha ?? 1,
+            opacity: Number.isFinite(opacity) ? opacity : 1,
             doubleSided: true,
             clampMode: shape.textureInfo?.base?.clampMode ?? 3,
             filterMode: shape.textureInfo?.base?.filterMode ?? 2,
             uvSet: shape.textureInfo?.base?.uvSet ?? 0,
-            sourceTexture: textureFile.normalizedFileName,
+            sourceTexture: textureFile?.normalizedFileName ?? null,
           };
           materials.push(material);
           primitives.push({
@@ -442,8 +475,9 @@ export function buildEnvironmentMeshPackage({
             shapeName: shape.name || null,
             materialId,
             material,
-            textureId: texture.id,
+            textureId: texture?.id ?? null,
             texture,
+            materialOnly,
             alpha,
             doubleSided: true,
             uvSet: material.uvSet,
@@ -466,7 +500,9 @@ export function buildEnvironmentMeshPackage({
             sourceTriangles: shape.geometry.triangleCount,
             outputVertices: built.vertexCount,
             outputTriangles: built.triangleCount,
-            textureFile: texture.fileName,
+            textureFile: texture?.fileName ?? null,
+            materialColor,
+            samplingMode: materialOnly ? 'material-color' : 'texture',
           });
         }
       }
@@ -492,6 +528,7 @@ export function buildEnvironmentMeshPackage({
       }
       skippedUntexturedShapes = snapshot.skippedUntexturedShapes;
       skippedEmptyShapes = snapshot.skippedEmptyShapes;
+      materialColoredShapes = snapshot.materialColoredShapes;
       sourceShapeCount = snapshot.sourceShapeCountTotal;
       sourceBlockCount = snapshot.sourceBlockCount;
       firstSourceNodeIndex = snapshot.firstSourceNodeIndex;
@@ -510,7 +547,7 @@ export function buildEnvironmentMeshPackage({
 
   if (primitives.length === 0) {
     const error = new Error(
-      `环境资产 ${assetId} 没有可渲染的带贴图三角形`,
+      `环境资产 ${assetId} 没有可渲染三角形`,
     );
     error.code = 'ENVIRONMENT_MESH_EMPTY';
     error.failedComponents = failedComponents;
@@ -599,7 +636,8 @@ export function buildEnvironmentMeshPackage({
       failedComponents,
       blockCount: sourceBlockCount,
       sourceShapes: sourceShapeCount,
-      texturedShapes: primitives.length,
+      texturedShapes: primitives.filter((primitive) => primitive.texture).length,
+      materialColoredShapes,
       skippedUntexturedShapes,
       skippedEmptyShapes,
     },
@@ -644,6 +682,11 @@ export function buildEnvironmentMeshPackage({
       sourceBlocks: sourceBlockCount,
       sourceShapes: sourceShapeCount,
       outputShapes: primitives.length,
+      texturedShapes: primitives.filter((primitive) => primitive.texture).length,
+      materialColoredShapes,
+      materialColorTriangles: primitives
+        .filter((primitive) => primitive.materialOnly)
+        .reduce((total, primitive) => total + primitive.triangleCount, 0),
       skippedUntexturedShapes,
       skippedEmptyShapes,
       textureCount: textures.length,
@@ -660,7 +703,9 @@ export function buildEnvironmentMeshPackage({
       ),
     },
     limitations: [
-      '仅使用 NIF 贴图槽引用的客户端 PNG；无贴图子网格与解析失败 NIF 均显式跳过并记入来源元数据。',
+      includeUntexturedMaterials
+        ? '带贴图子网格使用客户端 PNG；无贴图且具有 NiMaterialProperty 的真实几何使用材质色渲染，缺失材质或解析失败 NIF 均显式记入来源元数据。'
+        : '仅使用 NIF 贴图槽引用的客户端 PNG；无贴图子网格与解析失败 NIF 均显式跳过并记入来源元数据。',
       '原始客户端世界单位按已确认的 20:1 映射换算为服务端世界单位，不采用临时陈设推荐缩放。',
       normalizationPolicy === 'preserve-xz-bottom-y'
         ? '组合建筑保留 GOB 根原点与组件 XZ 相对布局，仅将整体最低点归零到 Y=0。'

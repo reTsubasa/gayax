@@ -1,12 +1,12 @@
-# 原版 TOB/GOB 环境布局、建筑网格与贴图归档
+# 原版 TOB/GOB 环境布局、建筑与经典植被网格归档
 
 ## 结论与证据边界
 
-本轮从原客户端 `map/tob` 的 39 份 `.tob` 与 `TObjects` 归档的 48 份 `.gob` 恢复 6 个现代可玩区的静态建筑布局，并把引用的真实 NIF/PNG 转为 278 个可解码 WebGL 网格资产。当前 `worlds.js` 已暴露 `world.environmentScene`，`world-renderer.js`/`game-app.js` 已完成网格抓取、纹理缓存隔离、近场预载、GPU 上传、不透明/透明 pass、上下文恢复、缓存释放与诊断接线。2026-12-16 Chromium 三村近场验收 **10/10 通过**，但只证明近场模型已加载并绘入 WebGL，不代表六区全景 1:1 视觉验收完成。
+环境归档从原客户端 `map/tob` 的 39 份 `.tob`、48 份 `.gob`，以及 `trees` / `grass` / `trees_png` / `grass_png` 四个 GRS 包统一恢复 6 个现代可玩区的静态建筑与默认 `UseRealTree=false` 经典植被。当前统一产物为 **364 个网格资产（278 建筑 + 86 植被）、727 张 PNG、7,211 个子网格、405 个真实材质色子网格、593,983 顶点、432,642 三角**。`worlds.js` 同时暴露 `world.environmentScene` 与 `world.vegetationScene`；`world-renderer.js`/`game-app.js` 已完成建筑与植被独立预载、复合缓存键、GPU 上传、不透明/透明 pass、上下文恢复、缓存释放与诊断接线。2026-12-16 最新 Chromium 建筑近场验收 **10/10**（199/299/399 绘制 `62/29/18`），植被三区验收 **12/12**（199/299/499 绘制 `106/56/10`）；两者仅证明近场真实模型可加载并绘入 WebGL，不代表六区全景 1:1 完成。
 
 - **A：原版直接证据**：TOB/GOB 字节、旧区与现代区 bounds、模型组表、GOB 组表、NIF 几何与 PNG 源包哈希。
 - **B：推断约定**：TOB `transformA` 作为偏航角、`transformB` 作为缩放、`boundExtent` 作为足印半径；GOB 根变换乘以组件局部变换；`20` 个客户端单位 = `1` 个服务端世界单位。
-- **未决边界**：GOB/TOB 非零 flags 语义、TOB type 7/10、顶层 type 3/4 散布物、TOB elevation 是否为权威落点高度、场景碰撞体与 NIF 动画。
+- **未决边界**：GOB/TOB 非零 flags 语义、TOB type 10、顶层 type 3/4/6 散布物、TOB elevation 是否为权威落点高度、场景碰撞体与 NIF 动画。`type7` 仅在经典植被路径按反汇编规则转换为 `type0`。
 
 类型 `100–103` 是 GOB 组合建筑组（`group0`–`group3`），不是单体建筑；单体建筑是 type `2`。原归档分析中“type 100 = building”的表述已在代码与本文更正。
 
@@ -41,7 +41,7 @@
 | `24` | `f32` | `transformB` |
 | `28` | `f32` | `boundExtent` |
 
-分派：`0=trees`、`1=grass`、`2=building`、`3=objects`、`4=specials`、`6=noconvert`、`100–103=group0–group3`。`7` 与 `10` 保持原始记录且标记未决，不生成建筑资产。
+分派：`0=trees`、`1=grass`、`2=building`、`3=objects`、`4=specials`、`6=noconvert`、`100–103=group0–group3`。建筑 pass 不消费 `type7/10`；植被 pass 只把 `type7` 按 `UseRealTree=false` 查表转换为 `type0`，`type10` 与 `type3/4/6` 散布物仍不进入当前渲染归档。
 
 ### GOB
 
@@ -73,7 +73,7 @@ NIF 坐标系由 `(x, y, z)` 转为 WebGL `(x, z, -y)`；模型有效缩放为 `
 
 ## 实例统计与越界审计
 
-本轮渲染资产仅覆盖 type `2` 建筑与 type `100–103` GOB 组合。6 个现代区的 type 2/100 记录共 1,107 条（其中 `399` 已补入旧区 `300` 的 7 条建筑/组实例）：
+建筑 pass 覆盖 type `2` 建筑与 type `100–103` GOB 组合；经典植被 `type0/1/7` 另在下一节统计。6 个现代区的 type 2/100 记录共 1,107 条（其中 `399` 已补入旧区 `300` 的 7 条建筑/组实例）：
 
 | 现代区 | 原始 TOB 记录 | in-bound 建筑/组实例 | 单体建筑 | GOB 组实例 | 展开组件 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -93,15 +93,37 @@ NIF 坐标系由 `(x, y, z)` 转为 WebGL `(x, z, -y)`；模型有效缩放为 `
 
 9 个越界组实例展开出 59 条组件；全部 306 个组实例共展开 4,245 条组件。
 
+## 经典植被布局（`UseRealTree=false`）
+
+`src/vegetation-layout.js` 读取 `trees.txt`（41 模型）、`grass.txt`（45 模型）与 `trees/table.txt`（139 行），并对 39 份 TOB 中现代区界内的 `type0/1/7` 记录构建独立植被布局：
+
+- 原始经典树记录 5,460 条，其中 4 条 `type0 id=41–44` 超出 `trees.txt`，保留为 unresolved；可渲染树 **5,456**，其中合法 `type0` 1,968、`type7` 3,488。
+- `type7` 按反汇编确认的 `ftol(transformB)` 到 `table.txt` 阈值首匹配，再取对应 model/scale；**3,409** 条匹配，**79** 条因阈值未命中、零/非法缩放或目标缺失回退 `id=0, scale=1`。
+- 草记录 **193** 条；可渲染植被合计 **5,649** 个实例，引用 38 个不同资产，归档 86 个植被模型（树 41、草 45）。
+- 模型构建保留真实 `NiMaterialProperty` material color；86 个模型共 405 个材质色子网格，不得按“缺贴图”丢弃。真实贴图仍按 NIF 基础槽解析。
+
+| 现代区 | 树实例 | 草实例 | 可渲染记录 | unresolved |
+| --- | ---: | ---: | ---: | ---: |
+| `199` | 1,593 | 14 | 1,607 | 4 |
+| `299` | 1,072 | 104 | 1,176 | 0 |
+| `399` | 842 | 75 | 917 | 0 |
+| `410` | 9 | 0 | 9 | 0 |
+| `499` | 1,812 | 0 | 1,812 | 0 |
+| `599` | 128 | 0 | 128 | 0 |
+| **合计** | **5,456** | **193** | **5,649** | **4** |
+
+该路径严格对应默认 `UseRealTree=false`；`UseRealTree=true` 的 SPT/SpeedTree 模型、268 DDS 贴图映射、`type3/4/6/10` 顶层散布物尚未恢复。
+
 ## 模型、贴图与失败边界
 
-6 个现代区共引用 240 个唯一 NIF 模型与 40 个唯一 GOB 文件。实际产物：
+6 个现代区建筑共引用 240 个唯一 NIF 模型与 40 个唯一 GOB 文件；植被引用 38 个不同归档模型。统一实际产物：
 
 - 238 个单体模型资产（建筑 108、物件 111、特殊件 19；引用模型原为 240 个，其中 2 个物件失败）。
 - 40 个 GOB 组合资产，共 4,186 条可渲染区组件引用。
+- 86 个植被资产（树 41、草 45），包含 405 个真实材质色子网格。
 - 631 组原始 PNG 文件名在碰撞隔离后落盘为 632 个唯一 PNG。
-- 5,051 个带贴图子网格、539,947 顶点、384,700 三角形。
-- 34,672 个源 NIF 子网格中有 29,621 个缺少基础槽贴图，明确跳过且不生成替代贴图。
+- 统一资产合计 7,211 个输出子网格；建筑原有 5,051 个带贴图子网格、539,947 顶点、384,700 三角形，植被补齐其余几何与 405 个材质色子网格。统一合计 593,983 顶点、432,642 三角形。
+- 建筑 34,672 个源 NIF 子网格中有 29,621 个缺少基础槽贴图并跳过；植被中带真实 `NiMaterialProperty` 的 primitive 使用材质色保留，不生成伪贴图。
 
 恢复与失败策略：
 
@@ -112,11 +134,12 @@ NIF 坐标系由 `(x, y, z)` 转为 WebGL `(x, z, -y)`；模型有效缩放为 `
 
 ## 产物与接口
 
-- 布局与资产主归档：`imports/gayax-environment.json`（23,689,754 字节，SHA-256 `211535f12098eac26e150a63433de3e9a57163cc5d9d8f3c22d4c86229a5ac17`）。
+- 布局与资产统一主归档：`imports/gayax-environment.json`（40,231,720 字节，SHA-256 `1080330493efd9f8fc9f7add6b52cd67cb156342c1f2cd10da7ae431bf061e63`）。
 - 导入清单：`imports/gayax-environment.manifest.json`。
-- 网格：`imports/gayax-environment-assets/meshes/*.json`（278 个）。
-- 贴图：`imports/gayax-environment-assets/textures/*.png`（632 个）。
+- 网格：`imports/gayax-environment-assets/meshes/*.json`（364 个：278 建筑 + 86 植被）。
+- 贴图：`imports/gayax-environment-assets/textures/*.png`（727 个：632 建筑 + 95 植被）。
 - 布局解析器：`src/environment-layout.js`。
+- 植被布局与 `type7` 转换：`src/vegetation-layout.js`。
 - 网格构建器：`src/environment-mesh.js`。
 - 节点白名单读取：`src/environment-assets.js`。
 - 导入器：`scripts/import-gayax-environment.js`（`npm run import:environment`）。
@@ -125,6 +148,7 @@ HTTP API：
 
 - `GET/HEAD /api/environment-assets/manifest`
 - `GET/HEAD /api/environment-assets/layouts/<199|299|399|410|499|599>.json`
+- `GET/HEAD /api/environment-assets/vegetation-layouts/<199|299|399|410|499|599>.json`
 - `GET/HEAD /api/environment-assets/meshes/<asset-id>.json`
 - `GET/HEAD /api/environment-assets/textures/<fileName>.png`
 
@@ -134,32 +158,36 @@ HTTP API：
 
 ### 当前接线状态
 
-- 已完成：`src/environment-assets.js` 的 `getEnvironmentSceneLayout(zoneId)`、`src/worlds.js` 的 `world.environmentScene`、`publicWorld()` / `worldSummary()` 载荷、`game-app.js` 路径注入，以及 `public/world-renderer.js` 的 `fetchEnvironmentModelJson` / `requestEnvironmentModel` / `preloadEnvironmentAssets` / `drawEnvironment` / `drawEnvironmentBlendedPass` / `environmentAssetState`。
+- 已完成：`src/environment-assets.js` 的 `getEnvironmentSceneLayout(zoneId)` / `getVegetationSceneLayout(zoneId)`、`src/worlds.js` 的 `world.environmentScene` / `world.vegetationScene`、`publicWorld()` / `worldSummary()` 载荷、`game-app.js` 路径注入，以及 `public/world-renderer.js` 的统一环境模型缓存、建筑/植被独立预载与绘制、透明 pass、材质色 primitive 和分项诊断。3D 角色舞台显式清空 `vegetationScene`，继续保持 `terrain-only`。
 - 纹理缓存键改为 `kind|url|fileName` 复合键，隔离环境、角色等同名贴图；近场资产按玩家距离与足印筛选并小批补载；透明子网格进入延迟透明 pass；上下文丢失后重建，资源清空/释放时同步清理；诊断写入 `gameCanvas.dataset.characterAssets`。
 - 有真实 `environmentScene` 时停用三村临时 `world.props`，避免建筑叠加；临时陈设仍作为历史回退资产保留，不再伪装成主场景。
-- 2026-12-16 Chromium：Zone 199/299/399 分别 `real=62/30/18`、`considered=77/46/22`、`culled=230/338/134`、`skipped(terrain-not-ready)=15/16/4`、`blended=0/0/2`，近场预载 19/20/16 个模型；临时陈设 `real=0`；模型/PNG 请求均 200，上下文恢复、移动端及错误 0 通过。
-- 未完成边界：近场模型不是六区逐建筑全景验收；Zone 199/299/399 截图仍存在高密度怪物/角色遮挡。`type0/1/3/4/6/7` 植被与散布物未进入环境导入/渲染，`type10` 界内 0；场景碰撞、动画、阴影、非零 flags 与精确地形材质未闭合。
+- 2026-12-16 建筑 Chromium：Zone 199/299/399 分别 `real=62/29/18`，近场预载 19/20/16 个模型；临时陈设让位，模型/PNG 请求、上下文恢复、移动端与错误均通过。
+- 2026-12-16 植被 Chromium：Zone 199/299/499 分别 `real=106/56/10`、`candidate=106/56/10`、`cappedByBudget=0/0/0`、`materialColorInstances=106/54/10`、`drawCalls=1902/1760/1000`；299 同时绘制 36 树与 20 草，模型缓存每资产仅请求一次，无伪材质贴图请求。独立 vegetation 预算先距离裁剪/排序再应用上限，避免远场大量实例挤掉近场树草；上下文恢复、移动端与网络错误通过。
+- 未完成边界：近场模型不是六区逐模型全景验收；建筑与植被仍可见高密度角色/怪物遮挡。经典 `type0/1/7` 已接入，但 `SPT/SpeedTree`、268 DDS 映射、`type3/4/6/10` 散布物、场景碰撞、动画、阴影、非零 flags 与精确地形材质未闭合。
 
 1. 读取 manifest 后，按当前 `zoneId` 取 `layoutsByZone[String(zoneId)].records`；每条记录包含 `assetId`、`coordinate.modernLocalX/Y`、`derivedTransform.yawRadians/scale`、`raw.boundExtent` 与来源索引。
 2. 从 `/api/environment-assets/meshes/<assetId>.json` 懒加载网格并解码；`category=environment`、`packageFormat=gayax-environment-mesh-v1`、`recommendedScale=0.05`。`bounds` 与 `footprintRadiusSource` 使用客户端原始单位，`footprintRadius` / `footprintRadiusWorld` 已乘缩放并存为世界单位。
 3. 以地形高度锚定模型最低点，叠加 TOB 偏航/缩放；`bounds.min[1]=0`，单体保留 XZ 根原点，GOB 组合保留根 XZ 与组件相对布局。
 4. 使用网格内 `texture.url` 加载 PNG，不重新按 NIF 原始文件名猜测。
-5. `collisionApplied=false`；是否添加世界碰撞应由后续独立阶段决定。`type0/1/3/4/6/7` 植被与顶层散布物仍未接入，`type10` 界内 0；不得把这层建筑绘制称为完整环境 1:1。
+5. 植被读取 `/api/environment-assets/vegetation-layouts/:zoneId.json` 与同一统一网格/PNG 接口，按 `world.vegetationScene` 独立预载和绘制；带有真实材质色的 primitive 使用共享 1×1 白纹理与 `NiMaterialProperty` diffuse，不推导伪贴图请求。
+6. `collisionApplied=false`；是否添加世界碰撞应由后续独立阶段决定。`type3/4/6/10` 植被与顶层散布物仍未接入；不得把这层环境绘制称为完整场景 1:1。
 
 ## 验证
 
 ```powershell
 cd C:\Users\hyc\Documents\gayax\gayax-web
 npm run import:environment
-node --test test/environment-assets.test.js
+node --test test/environment-assets.test.js test/vegetation-assets.test.js
 ```
 
-定向测试覆盖：39 份 TOB / 48 份 GOB 精确计数、旧区组合与 9 条越界记录、GOB 根/局部矩阵、6 区实例统计、278 个网格全部 primitive 几何解码与统计闭环、632 张 PNG 哈希与碰撞隔离、失败资产留痕、白名单 API 与 HEAD/404/路径穿越、空输出目录字节级确定性导入。
+定向测试覆盖：39 份 TOB / 48 份 GOB 精确计数、旧区组合与 9 条越界记录、GOB 根/局部矩阵、6 区建筑统计、`type7 ftol` 首匹配/回退与 4 条越表 unresolved、六区树草统计、364 个网格全部 primitive 几何解码与统计闭环、727 张 PNG 哈希与碰撞隔离、失败资产留痕、白名单 API 与 HEAD/404/路径穿越、空输出目录字节级确定性导入。
 
 renderer/浏览器验收：
 
-- Node 定向 `world-renderer + environment-assets` **25/25**，`village-props + etc-zone-runtime + interior-scene-camera` **14/14**；全量 Node **61 文件 327/327**。
-- `node scripts/environment-render-smoke.mjs` 生成 `output/playwright/environment-render-report.json` **411,122 B**（SHA-256 `53b65ce2fa7c9b00038b836b5f88a15172fd8e3a5e7fada0d1cdc083101f3017`）与 `.md` **930 B**（SHA-256 `5a5891d656306aa0828e2ba5bcdfb21b79d87a5a2e2fbe1b6f8ad48081269a14`），断言 **10/10**。
+- R-031 定向 Node `vegetation-assets + character-stage + environment-assets + world-renderer` **39/39**。
+- 最终全量 Node（`--test-concurrency=4`，`duration_ms=72795.0484`）为 **65 个测试文件、344 tests / 343 pass / 1 fail / 0 cancelled / 0 skipped**；唯一失败 `zoning-points.test.js:106` 是外部 VMDK 描述符 `1887 B` 对 `1909 B` 的既有漂移。全量期间修复了三处旧绘制顺序契约，最终传送与门户测试通过。
+- `node scripts/environment-render-smoke.mjs` 当前产物为 `environment-render-report.json` **529,742 B**（SHA-256 `afffe685dc525cad2b057d538107406f2e47f35dc767b909a5bd1fa650c5ac19`）与 `.md` **930 B**（SHA-256 `2c58bc3b4b954c2ac6c8e5b77806c3b8c9d92186b6eff9519e4239093e88aa8d`），断言 **10/10**；E51 时期 `411,122 B / 53b65...` 的报告身份已是历史快照。
+- `node scripts/vegetation-render-smoke.mjs` 生成 `vegetation-render-report.json` **371,206 B**（SHA-256 `cff4bd71a017cd0870b7c285664c3ed77486c80623a1177f1fc4bf8358b5f142`）与 `.md` **1,230 B**（SHA-256 `9276ed7af07ee20d4667817006a14cd2e3c8f873a2094df54a39a75561d29443`），断言 **12/12**。
 
 ## 多 Zone 拼合、传送与密度审计
 

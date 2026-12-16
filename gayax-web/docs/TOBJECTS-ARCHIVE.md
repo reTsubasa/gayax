@@ -4,6 +4,8 @@
 
 本归档覆盖原客户端 `Resource/TObjects/` 下全部 28 个 GRS 包，不修改原客户端文件，也不把资源清单冒充已恢复的场景摆放。
 
+> **2026-12-16 R-031 状态同步**：本文件仍记录只读基础归档的通用 `TOBJECTS_JOIN_UNRESOLVED` 元数据；后续独立产物 `imports/gayax-environment.json` 已在该归档基础上恢复当前渲染所需的选定映射：`TOB` type 2 与 100–103 经 `building/group*` 表转为建筑/组合布局，type 0/1 经 `trees/grass` 表转为经典植被，type 7 在默认 `UseRealTree=false` 下经 `trees/table.txt` 的 `ftol(transformB)` 首匹配转为 type 0。基础归档清单本身不改写；`ObjectSpawn → objects`、约 40 件装备 `look_model/look_texture → TObjects` 等未决项仍保持独立边界。当前统一环境归档为 364 模型（278 建筑 + 86 植被）、727 PNG，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
+
 | 产物 | 内容 | 当前 SHA-256 |
 | --- | --- | --- |
 | `imports/gayax-tobjects.json` | 28 个包、5,029 个条目的外层与内层哈希、格式头、文本解析结果 | `f7b6f3cd0d019fc69ddae9dce384cf9c586544f148bc77084286361a06f5560a` |
@@ -33,20 +35,20 @@
 
 - 模型组表 6 个、659 条有模型名的记录：`noconvert` 5、`objects` 347、`building` 121、`trees` 41、`specials` 100、`grass` 45；`building.txt` 第 100 行只有 ID `99`，原样记录在 `idOnlyRecords` 并保留解析警告。
 - GOB 组表 4 个、49 条记录：仅 `group0.txt` 非空；`el_house03.gob` 与 `el_well.gob` 各重复出现一次，保留原表顺序，不擅自去重。
-- `trees/table.txt` 139 行数值表，每行 10 列；列语义保持未决，只保存原始数值。
+- `trees/table.txt` 139 行数值表，每行 10 列；基础归档按原值保存，R-031 已由反汇编与导入测试确认 `UseRealTree=false` 路径的列语义为 `rowId, threshold1..4, modelId, scale1..4`，但 `UseRealTree=true` 的 SPT/SpeedTree 映射仍未恢复。
 - `realtree/SpeedTree.txt` 139 条名称均与 `.spt` 文件按文件名匹配。
 - `texturegrass/texture.txt` 解析为 4 个 256×512 图集配置、79 个区域（20/20/19/20）；`texturegrass.txt` 只有结束标记。
 - 847 条组表记录在归档内匹配到至少一个文件，去重后引用 846 个归档文件；该结果只证明 TObjects 内部文件名匹配，`ge_fire02.NIF` 等重名文件会返回多个候选。
 
 ## 证据边界
 
-`joinStatus` 固定为 `TOBJECTS_JOIN_UNRESOLVED`：
+基础归档清单的 `joinStatus` 固定为 `TOBJECTS_JOIN_UNRESOLVED`：
 
 - `objectSpawnToArchiveEntry: false`：服务端 `ObjectSpawn.objectId = 1204` 个对象 ID 到 `objects/building/specials` 组号的映射未恢复；
-- `tobTypeIdToArchiveGroup: false`：`.tob` 的 `type/id` 到本归档组表的映射未恢复；
+- `tobTypeIdToArchiveGroup: false`：基础归档自身不绑定 `.tob`；Web 渲染布局另由 `src/environment-layout.js` / `src/vegetation-layout.js` 恢复 type 0/1/2/7 与 100–103 的选定映射；
 - `nifMaterialToTexture: false`：NIF 内部材质槽到 PNG/DDS 条目的最终选择规则未恢复。
 
-因此不能把 `TObjects` 清单当作已恢复的原版场景布局，也不宣称三村原有建筑摆放已恢复。基于本归档另导出的 14 个陈设资产、35 张 PNG 与 89 个带贴图子网格已通过 `/api/village-prop-assets/*` API 化，并形成三村 25 个 `web-replica-temporary` 临时实例（Zone 199/299/399 为 9/8/8，`collisionApplied=false`、`blocksMovement=false`）；陈设现已真实绘入 WebGL，`village-props` 最终 **11/11 通过**，详见 [VILLAGE-PROPS.md](VILLAGE-PROPS.md)。落点与距离仍为临时规则，约 40 件独立装备的 `look_model/look_texture → TObjects` 装备 join 同样仍未闭合。
+因此基础 `TObjects` 清单本身不是场景布局，也不能据此声称全部 `ObjectSpawn` 已恢复。当前 `gayax-environment.json` 已独立恢复 6 个现代区的建筑/GOB 组合与默认经典植被布局，并接入近场绘制；`ObjectSpawn`、`type3/4/6/10` 散布物、`SPT/SpeedTree`、268 DDS 映射、碰撞与动画仍未闭合。基于本归档另导出的 14 个陈设资产、35 张 PNG 与 89 个带贴图子网格仍作为 `/api/village-prop-assets/*` 历史回退，形成三村 25 个 `web-replica-temporary` 临时实例（Zone 199/299/399 为 9/8/8）；有真实 `environmentScene` 时陈设让位，`village-props` **11/11** 是 404 降级基线，详见 [VILLAGE-PROPS.md](VILLAGE-PROPS.md) 与 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。约 40 件独立装备的 `look_model/look_texture → TObjects` 装备 join 同样仍未闭合。
 
 ## 模块与验证
 

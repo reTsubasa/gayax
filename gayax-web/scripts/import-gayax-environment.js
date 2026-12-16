@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parsePngHeader } from '../src/client-map-format.js';
 import { buildEnvironmentLayout } from '../src/environment-layout.js';
+import { buildVegetationLayout } from '../src/vegetation-layout.js';
 import {
   ENVIRONMENT_MESH_CATEGORY,
   ENVIRONMENT_MESH_PACKAGE_FORMAT,
@@ -64,12 +65,34 @@ const PACKAGE_SPECS = Object.freeze({
     relativePath: 'Resource/TObjects/specials_png.grs',
     layer: 'png',
   }),
+  trees: Object.freeze({
+    key: 'trees',
+    relativePath: 'Resource/TObjects/trees.grs',
+    layer: 'geometry',
+  }),
+  treesPng: Object.freeze({
+    key: 'treesPng',
+    relativePath: 'Resource/TObjects/trees_png.grs',
+    layer: 'png',
+  }),
+  grass: Object.freeze({
+    key: 'grass',
+    relativePath: 'Resource/TObjects/grass.grs',
+    layer: 'geometry',
+  }),
+  grassPng: Object.freeze({
+    key: 'grassPng',
+    relativePath: 'Resource/TObjects/grass_png.grs',
+    layer: 'png',
+  }),
 });
 
 const PNG_PACKAGE_KEYS = Object.freeze([
   'buildingPng',
   'objectsPng',
   'specialsPng',
+  'treesPng',
+  'grassPng',
 ]);
 
 function sha256(buffer) {
@@ -188,6 +211,7 @@ export function importEnvironment({
 } = {}) {
   const resourceKeyStream = createKeyStream();
   const layout = buildEnvironmentLayout();
+  const vegetationLayout = buildVegetationLayout();
   const packageCache = new Map();
   const getPackage = (key) => {
     if (!packageCache.has(key)) {
@@ -347,7 +371,14 @@ export function importEnvironment({
     });
   };
 
-  for (const model of layout.models) {
+  const modelEntries = [
+    ...layout.models.map((model) => ({ model, role: 'model' })),
+    ...vegetationLayout.models.map((model) => ({
+      model,
+      role: 'vegetation',
+    })),
+  ];
+  for (const { model, role } of modelEntries) {
     try {
       const source = decodeModelNif(model);
       const mesh = buildEnvironmentMeshPackage({
@@ -374,13 +405,14 @@ export function importEnvironment({
           texturePackageKey: model.texturePackageKey,
         },
         buffer: source.decoded,
+        includeUntexturedMaterials: role === 'vegetation',
         resolveTexture: (fileName) => (
           materializeTexture(model.texturePackageKey, fileName)
         ),
       });
       writeMeshAsset({
         mesh,
-        role: 'model',
+        role,
         sourceMetadata: mesh.source,
         manifestMetadata: {
           modelType: model.type,
@@ -393,7 +425,7 @@ export function importEnvironment({
       });
     } catch (error) {
       meshFailures.push({
-        role: 'model',
+        role,
         assetId: model.assetId,
         modelType: model.type,
         modelIds: model.modelIds,
@@ -537,11 +569,20 @@ export function importEnvironment({
     assets: assetSummaries.length,
     modelAssets: assetSummaries.filter((asset) => asset.role === 'model').length,
     groupAssets: assetSummaries.filter((asset) => asset.role === 'group').length,
+    vegetationAssets: assetSummaries.filter(
+      (asset) => asset.role === 'vegetation',
+    ).length,
+    buildingAssets: assetSummaries.filter(
+      (asset) => asset.role === 'model' || asset.role === 'group',
+    ).length,
     failedModelAssets: meshFailures.filter(
       (failure) => failure.role === 'model',
     ).length,
     failedGroupAssets: meshFailures.filter(
       (failure) => failure.role === 'group',
+    ).length,
+    failedVegetationAssets: meshFailures.filter(
+      (failure) => failure.role === 'vegetation',
     ).length,
     textures: textures.length,
     outputShapes: assetSummaries.reduce(
@@ -554,6 +595,10 @@ export function importEnvironment({
     ),
     skippedUntexturedShapes: assetSummaries.reduce(
       (total, asset) => total + asset.summary.skippedUntexturedShapes,
+      0,
+    ),
+    materialColoredShapes: assetSummaries.reduce(
+      (total, asset) => total + (asset.summary.materialColoredShapes ?? 0),
       0,
     ),
     skippedEmptyShapes: assetSummaries.reduce(
@@ -590,15 +635,15 @@ export function importEnvironment({
     category: ENVIRONMENT_MESH_CATEGORY,
     evidence: {
       layoutSource:
-        '按 imports/gayax-client/map/tob 的 39 份固定 32B TOB 与导入案卷 group0–3 的 48 份固定 28B GOB 组合真实静态建筑布局。',
+        '按 imports/gayax-client/map/tob 的 39 份固定 32B TOB 与导入案卷 group0–3 的 48 份固定 28B GOB 组合真实静态建筑与植被布局。',
       composition:
         '旧拆分区按 100–104→199、200–204→299、301–304→399、410→410、400–409→499、500–503→599 合并；旧区 bounds 仅用于来源核对，绝对客户端坐标统一按 20:1 转服务端世界。',
       meshSource:
-        '直接解码 building.grs / objects.grs / specials.grs 中 TOB/GOB 引用的真实 NIF，并按根组件变换合成 GOB 组合网格。',
+        '直接解码 building.grs / objects.grs / specials.grs / trees.grs / grass.grs 中 TOB/GOB 引用的真实 NIF，并按根组件变换合成 GOB 组合网格。',
       textureSource:
-        '仅读取 NIF 贴图槽引用的真实 PNG，并按组件所属包优先解析；缺失时在 buildingPng / objectsPng / specialsPng 中唯一回退。',
+        '读取 NIF 贴图槽引用的真实 PNG，并按组件所属包优先解析；缺失时在建筑、物件、特殊、树与草 PNG 包中回退。',
       modelBoundary:
-        '本轮渲染资产覆盖 TOB type 2 建筑与 type 100–103 GOB 组合；TOB type 3/4 顶层散布物与 type 7/10 仅保留在原始布局归档中，尚未生成放置资产。',
+        '渲染资产覆盖 TOB type 2 建筑、type 100–103 GOB 组合与 UseRealTree=false 的经典 type 0/1/7 植被；TOB type 3/4/6/10 与 SpeedTree/SPT 仍未生成放置资产。',
       transformBoundary:
         'GOB 根变换乘以组件局部位移/偏航/缩放为当前可验证的组合约定；非零 TOB/GOB flags 原样保留且不声称已解释其碰撞、阴影或动画语义。',
       elevationBoundary:
@@ -606,7 +651,7 @@ export function importEnvironment({
       normalizationPolicy:
         '单体保留 XZ 根原点并将最低点归零到 Y=0；GOB 组合保留根 XZ 与组件相对布局后整体最低点归零。',
       untexturedShapesPolicy:
-        '无基础贴图的 NIF 子网格不生成替代贴图，显式跳过并记录数量。',
+        '建筑保持无贴图子网格显式跳过；经典树/草保留带 NiMaterialProperty 的无贴图几何，并以真实材质色渲染。',
       failedNifPolicy:
         '解析失败或无带贴图三角形的 NIF 不伪造模型；失败与组合内失败组件均落在 failures 中。',
     },
@@ -633,6 +678,7 @@ export function importEnvironment({
       content: layout.inputs.content,
       modelTables: layout.inputs.modelTables,
       groupTables: layout.inputs.groupTables,
+      vegetation: vegetationLayout.inputs,
       tobFiles: layout.inputs.tobFiles,
       gobFiles: layout.inputs.gobFiles,
     },
@@ -640,15 +686,34 @@ export function importEnvironment({
     outOfBoundsRecords: layout.outOfBoundsRecords,
     models: layout.models,
     groups: layout.groups,
+    vegetation: {
+      schema: vegetationLayout.schema,
+      status: vegetationLayout.status,
+      source: vegetationLayout.source,
+      useRealTree: vegetationLayout.useRealTree,
+      coordinateSystem: vegetationLayout.coordinateSystem,
+      summary: vegetationLayout.summary,
+      inputs: vegetationLayout.inputs,
+      models: vegetationLayout.models,
+      referencedModelAssetIds: vegetationLayout.referencedModelAssetIds,
+      layoutsByZone: vegetationLayout.layoutsByZone,
+      summariesByZone: vegetationLayout.summariesByZone,
+      unresolvedReferences: vegetationLayout.unresolvedReferences,
+      boundaries: vegetationLayout.boundaries,
+    },
     assets: assetSummaries,
     textures,
     failures: {
       unresolvedReferences: layout.unresolvedReferences,
+      vegetationUnresolvedReferences:
+        vegetationLayout.unresolvedReferences,
       gobFailures: layout.gobFailures,
       meshFailures,
     },
     limitations: [
-      '原始 TOB/GOB 坐标、变换字段与 flags 均保留；TOB type 3/4 顶层散布物与 type 7/10 不包含在本轮建筑渲染资产内。',
+      '原始 TOB/GOB 坐标、变换字段与 flags 均保留；TOB type 3/4/6/10 仍不包含在本轮渲染资产内。',
+      '植被仅实现默认 UseRealTree=false 的经典树/草路径；type7 经反汇编证实的 ftol 查表转换，SPT/SpeedTree 路径与 268 个 DDS 贴图映射仍未实现。',
+      'Zone 199 的 4 条 type0 id=41..44 越出 trees.txt，保留为 unresolved，不擅自映射到未列表的 tree_ch01.NIF。',
       '9 条建筑/组合记录位于现代区边界之外，保留在 outOfBoundsRecords 中但不进入 layoutsByZone 渲染列表。',
       '1 个 NIF（ge_partizan02.NIF）因 NiDirectionalLight 引用未受当前解析器支持而失败，1 个 NIF（ge_fire02.NIF）仅含粒子/无基础贴图三角形而失败；均未以占位模型替代。',
       '原始场景无碰撞体归档，本资产集合不启用碰撞；渲染仍需由世界层执行地形锚定与可见性裁剪。',
@@ -681,11 +746,14 @@ export function importEnvironment({
       content: layout.inputs.content,
       modelTables: layout.inputs.modelTables,
       groupTables: layout.inputs.groupTables,
+      vegetation: vegetationLayout.inputs,
       tobFileCount: layout.inputs.tobFiles.length,
       gobFileCount: layout.inputs.gobFiles.length,
     },
     failures: {
       unresolvedReferences: layout.unresolvedReferences.length,
+      vegetationUnresolvedReferences:
+        vegetationLayout.unresolvedReferences.length,
       gobFailures: layout.gobFailures.length,
       meshFailures: meshFailures.length,
     },
@@ -713,10 +781,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { summary, output } = result.manifest;
   console.log(
     `已导入环境布局 ${summary.modernZones} 区 / ${summary.modernBuildingRecordsInBounds} 条实例、`
-      + `模型 ${summary.modelAssets} 个 + GOB 组合 ${summary.groupAssets} 个、`
+      + `模型 ${summary.modelAssets} 个 + GOB 组合 ${summary.groupAssets} 个 + `
+      + `植被 ${summary.vegetationAssets} 个、`
       + `贴图 ${summary.textures} 张；输出 ${summary.outputShapes} 子网格 / `
       + `${summary.vertices} 顶点 / ${summary.triangles} 三角形，跳过无贴图子网格 `
-      + `${summary.skippedUntexturedShapes} 个。`,
+      + `${summary.skippedUntexturedShapes} 个，保留材质色子网格 `
+      + `${summary.materialColoredShapes} 个。`,
   );
   console.log(
     `越界布局 ${summary.modernBuildingRecordsOutOfBounds} 条；失败资产 `

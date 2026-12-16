@@ -62,6 +62,7 @@ function emptyArchive(status = 'unavailable') {
       assets: 0,
       modelAssets: 0,
       groupAssets: 0,
+      vegetationAssets: 0,
       textures: 0,
       vertices: 0,
       triangles: 0,
@@ -71,10 +72,27 @@ function emptyArchive(status = 'unavailable') {
     outOfBoundsRecords: [],
     models: [],
     groups: [],
+    vegetation: {
+      schema: 1,
+      status: 'unavailable',
+      useRealTree: false,
+      summary: {
+        renderedInstanceCount: 0,
+        resolvedClassicTreeInstances: 0,
+        grassInstances: 0,
+        archivedModelCount: 0,
+        unresolvedRecordCount: 0,
+      },
+      models: [],
+      layoutsByZone: {},
+      unresolvedReferences: [],
+      boundaries: {},
+    },
     assets: [],
     textures: [],
     failures: {
       unresolvedReferences: [],
+      vegetationUnresolvedReferences: [],
       gobFailures: [],
       meshFailures: [],
     },
@@ -197,6 +215,34 @@ export function environmentAssetSummary() {
     layoutsByZone: archive.layoutsByZone ?? {},
     outOfBoundsRecords: archive.outOfBoundsRecords ?? [],
     models: (archive.models ?? []).map(modelSummary),
+    vegetation: {
+      schema: archive.vegetation?.schema ?? 1,
+      status: archive.vegetation?.status ?? 'unavailable',
+      source: archive.vegetation?.source ?? 'client-tob-vegetation-original-layout',
+      useRealTree: archive.vegetation?.useRealTree ?? false,
+      coordinateSystem: archive.vegetation?.coordinateSystem ?? {},
+      summary: archive.vegetation?.summary ?? {
+        renderedInstanceCount: 0,
+        resolvedClassicTreeInstances: 0,
+        grassInstances: 0,
+        archivedModelCount: 0,
+        unresolvedRecordCount: 0,
+      },
+      models: (archive.vegetation?.models ?? []).map((model) => ({
+        ...modelSummary(model),
+        referenced: Boolean(model.referenced),
+        referenceCount: model.referenceCount ?? 0,
+      })),
+      referencedModelAssetIds: [
+        ...(archive.vegetation?.referencedModelAssetIds ?? []),
+      ],
+      layoutsByZone: archive.vegetation?.layoutsByZone ?? {},
+      summariesByZone: archive.vegetation?.summariesByZone ?? {},
+      unresolvedReferences: (
+        archive.vegetation?.unresolvedReferences ?? []
+      ).map((record) => ({ ...record })),
+      boundaries: archive.vegetation?.boundaries ?? {},
+    },
     groups: (archive.groups ?? []).map((group) => ({
       assetId: group.assetId,
       groupTableKey: group.groupTableKey,
@@ -221,6 +267,7 @@ export function environmentAssetSummary() {
     textures: (archive.textures ?? []).map((texture) => ({ ...texture })),
     failures: archive.failures ?? {
       unresolvedReferences: [],
+      vegetationUnresolvedReferences: [],
       gobFailures: [],
       meshFailures: [],
     },
@@ -318,6 +365,105 @@ export function getEnvironmentSceneLayout(zoneId) {
     records,
   };
   sceneLayoutCache.set(normalized, scene);
+  return scene;
+}
+
+export function getVegetationZoneLayout(zoneId) {
+  const normalized = String(zoneId ?? '').trim().toLowerCase();
+  if (!ZONE_ID_SET.has(normalized)) return null;
+  return (
+    getEnvironmentAssetArchive().vegetation?.layoutsByZone?.[normalized]
+    ?? null
+  );
+}
+
+export function getVegetationSceneLayout(zoneId) {
+  const normalized = String(zoneId ?? '').trim().toLowerCase();
+  if (!ZONE_ID_SET.has(normalized)) return null;
+  const cacheKey = `vegetation:${normalized}`;
+  if (sceneLayoutCache.has(cacheKey)) return sceneLayoutCache.get(cacheKey);
+  const archive = getEnvironmentAssetArchive();
+  const layout = archive.vegetation?.layoutsByZone?.[normalized] ?? null;
+  if (!layout) return null;
+  const records = (layout.records ?? []).map((record) => {
+    const coordinate = record.coordinate ?? {};
+    const transform = record.derivedTransform ?? {};
+    return {
+      instanceId: record.instanceId,
+      kind: record.kind,
+      assetId: record.assetId,
+      sourceZoneId: record.sourceZoneId,
+      sourceFile: record.sourceFile ?? null,
+      recordIndex: record.recordIndex,
+      sourceType: record.sourceType,
+      sourceId: record.sourceId,
+      type: record.type,
+      id: record.id,
+      flags: record.flags ?? 0,
+      flagsStatus: record.flagsStatus
+        ?? (record.flags ? 'nonzero-preserved-transform-unverified' : 'zero'),
+      status: record.status,
+      referenceStatus: record.referenceStatus,
+      x: coordinate.modernLocalX,
+      y: coordinate.modernLocalY,
+      elevationWorld: coordinate.elevationWorld,
+      yawRadians: transform.yawRadians ?? 0,
+      scale: transform.scale ?? 1,
+      footprintRadiusWorld: transform.footprintRadiusWorld ?? null,
+      footprintRadiusSource: transform.footprintRadiusClient ?? null,
+      sourceBoundExtentClient: transform.sourceBoundExtentClient ?? null,
+      boundExtentSemantics: transform.boundExtentSemantics ?? null,
+      modelAssetId: record.model?.assetId ?? null,
+      conversion: record.conversion
+        ? { ...record.conversion }
+        : null,
+      raw: { ...(record.raw ?? {}) },
+      sourceRaw: { ...(record.sourceRaw ?? {}) },
+    };
+  });
+  const treeInstanceCount = records.filter(
+    (record) => record.kind === 'tree',
+  ).length;
+  const grassInstanceCount = records.filter(
+    (record) => record.kind === 'grass',
+  ).length;
+  const scene = {
+    schema: archive.schema ?? ENVIRONMENT_ASSET_SCHEMA,
+    zoneId: layout.zoneId,
+    label: layout.label,
+    bounds: layout.bounds,
+    sourceZoneIds: layout.sourceZoneIds,
+    sourceZones: layout.sourceZones,
+    source: archive.vegetation?.source ?? 'client-tob-vegetation-original-layout',
+    useRealTree: false,
+    placementStatus: {
+      ...(archive.placementStatus ?? {}),
+      originalLayoutRecovered: true,
+      collisionApplied: false,
+      elevationAuthoritative: false,
+    },
+    coordinateSystem:
+      archive.vegetation?.coordinateSystem ?? archive.coordinateSystem ?? {},
+    summary: {
+      instanceCount: records.length,
+      treeInstanceCount,
+      grassInstanceCount,
+      type7MatchedCount: records.filter(
+        (record) => record.conversion?.mapped === true,
+      ).length,
+      type7FallbackCount: records.filter(
+        (record) => record.conversion?.fallback === true,
+      ).length,
+      uniqueAssetCount: new Set(records.map((record) => record.assetId)).size,
+      sourceZoneCount: layout.sourceZoneIds?.length ?? 0,
+      unresolvedRecordCount: layout.unresolvedRecords?.length ?? 0,
+    },
+    unresolvedRecords: (layout.unresolvedRecords ?? []).map(
+      (record) => ({ ...record }),
+    ),
+    records,
+  };
+  sceneLayoutCache.set(cacheKey, scene);
   return scene;
 }
 

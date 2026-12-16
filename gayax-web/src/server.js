@@ -33,6 +33,7 @@ import {
   getEnvironmentMeshPackage,
   getEnvironmentTexture,
   getEnvironmentZoneLayout,
+  getVegetationZoneLayout,
 } from './environment-assets.js';
 import {
   buildCharacterInitialization,
@@ -948,6 +949,28 @@ export function createApplication(overrides = {}) {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': bytes,
         'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const vegetationLayoutMatch =
+      /^\/api\/environment-assets\/vegetation-layouts\/([a-z0-9-]+)\.json$/i.exec(route);
+    if (vegetationLayoutMatch && (method === 'GET' || method === 'HEAD')) {
+      const layout = getVegetationZoneLayout(vegetationLayoutMatch[1]);
+      if (!layout) {
+        throw new AppError(
+          404,
+          'VEGETATION_LAYOUT_NOT_FOUND',
+          '植被区域布局不存在',
+        );
+      }
+      const body = JSON.stringify(layout);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
       });
       res.end(method === 'HEAD' ? undefined : body);
       return;

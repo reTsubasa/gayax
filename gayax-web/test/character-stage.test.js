@@ -445,6 +445,7 @@ test('portrait world keeps real terrain and removes obstructing scene layers', (
     props: [{ id: 'prop-1', x: 3, y: 4 }],
     obstacles: [{ x: 5, y: 6 }],
     environmentScene: { records: [{ id: 'tree' }] },
+    vegetationScene: { records: [{ id: 'grass' }] },
     interiorScene: { id: 101 },
   });
   const prepared = prepareStageWorld(source);
@@ -456,12 +457,14 @@ test('portrait world keeps real terrain and removes obstructing scene layers', (
   assert.deepEqual(prepared.props, []);
   assert.deepEqual(prepared.obstacles, []);
   assert.equal(prepared.environmentScene, null);
+  assert.equal(prepared.vegetationScene, null);
   assert.equal(prepared.interiorScene, null);
   assert.equal(prepared.portalCount, 0);
   assert.equal(prepared.propCount, 0);
   assert.equal(source.portals.length, 1);
   assert.equal(source.props.length, 1);
   assert.equal(source.environmentScene.records.length, 1);
+  assert.equal(source.vegetationScene.records.length, 1);
   assert.equal(source.interiorScene.id, 101);
 });
 
@@ -584,7 +587,14 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
   assert.equal(shown.presentation.worldLayers, 'terrain-only');
   assert.deepEqual(
     shown.presentation.omittedLayers,
-    ['portals', 'props', 'environmentScene', 'interiorScene', 'obstacles'],
+    [
+      'portals',
+      'props',
+      'environmentScene',
+      'vegetationScene',
+      'interiorScene',
+      'obstacles',
+    ],
   );
   assert.equal(shown.worldId, '399');
   assert.equal(shown.actorId, 6);
