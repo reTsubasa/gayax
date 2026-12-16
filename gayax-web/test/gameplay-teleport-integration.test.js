@@ -294,7 +294,7 @@ test('三国新手村建角、非法出生地与友好 NPC 攻击拒绝均端到
     for (const [index, village] of getStarterVillages().entries()) {
       const character = await createKnight(baseUrl, token, {
         name: `三国旅人${index + 1}`,
-        starterVillageId: village.id,
+        raceId: index + 1,
       });
       assert.equal(character.worldId, village.zoneId);
       assert.equal(character.x, village.spawn.x);
@@ -921,7 +921,7 @@ test('跨图传送执行邻接与冷却校验、多跳换图，并在重连后�
     const village = getStarterVillages()[1];
     const character = await createKnight(baseUrl, token, {
       name: '辽野旅人',
-      starterVillageId: village.id,
+      raceId: 2,
     });
 
     let ticket = await issueTicket(baseUrl, token, character.id);

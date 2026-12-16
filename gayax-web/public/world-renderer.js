@@ -200,6 +200,16 @@ export function textureAssetCacheKey(texture, resolvedUrl = null) {
   return `${kind}|${url}|${fileName}`;
 }
 
+export function characterTextureDrawLayers(baseTexture, overlayTexture = null) {
+  if (!baseTexture) {
+    return overlayTexture ? [overlayTexture] : [];
+  }
+  if (!overlayTexture || overlayTexture === baseTexture) {
+    return [baseTexture];
+  }
+  return [baseTexture, overlayTexture];
+}
+
 function mixColor(left, right, amount) {
   return [
     left[0] + (right[0] - left[0]) * amount,
@@ -6881,8 +6891,8 @@ export function createWorldRenderer({
       for (const batch of gpu.batches) {
         if (Boolean(batch.alphaBlend) !== includeBlended) continue;
         gl.activeTexture(gl.TEXTURE0);
-        const texture = ensureCharacterTextureGpu(batch);
-        if (!texture) continue;
+        const baseTexture = ensureCharacterTextureGpu(batch);
+        if (!baseTexture) continue;
         gl.uniform1f(uniforms.uAlphaCutoff, batch.alphaCutoff);
         gl.uniform1f(uniforms.uAlphaMask, batch.alphaMask ? 1 : 0);
         gl.uniform1f(uniforms.uAlphaBlend, batch.alphaBlend ? 1 : 0);
@@ -6897,13 +6907,13 @@ export function createWorldRenderer({
             continue;
           }
           const overrideTexture = appearanceTextures?.get(sub.group) ?? null;
-          const selectedTexture = overrideTexture
-            ? ensureCharacterTextureGpu(batch, overrideTexture) ?? texture
-            : texture;
-          if (selectedTexture !== boundTexture) {
-            gl.bindTexture(gl.TEXTURE_2D, selectedTexture);
-            boundTexture = selectedTexture;
-          }
+          const overlayTexture = overrideTexture
+            ? ensureCharacterTextureGpu(batch, overrideTexture)
+            : null;
+          const drawTextures = characterTextureDrawLayers(
+            baseTexture,
+            overlayTexture,
+          );
           const skinned = Boolean(
             sub.skinned
             && paletteTexture
@@ -6917,12 +6927,18 @@ export function createWorldRenderer({
               ?? appearanceColors?.get(sub.name)?.rgb
               ?? DEFAULT_ACTOR_DYNAMIC_COLOR,
           );
-          gl.drawElements(
-            gl.TRIANGLES,
-            sub.indexCount,
-            gl.UNSIGNED_SHORT,
-            sub.indexOffset * 2,
-          );
+          for (const drawTexture of drawTextures) {
+            if (drawTexture !== boundTexture) {
+              gl.bindTexture(gl.TEXTURE_2D, drawTexture);
+              boundTexture = drawTexture;
+            }
+            gl.drawElements(
+              gl.TRIANGLES,
+              sub.indexCount,
+              gl.UNSIGNED_SHORT,
+              sub.indexOffset * 2,
+            );
+          }
         }
       }
     }

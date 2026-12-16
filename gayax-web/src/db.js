@@ -475,6 +475,7 @@ export class GameDatabase {
           classId,
           genderId,
           realmId: initialization.realmId ?? null,
+          origin: initialization.origin ?? null,
           resources: { hp: maxHp, mp: maxMp, sp: maxSp },
           baseStats: initialization.baseStats ?? null,
           statAllocation: initialization.statAllocation ?? null,

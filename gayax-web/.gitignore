@@ -4,3 +4,4 @@ data/*.sqlite-*
 .playwright-cli/
 output/
 *.log
+!docs/evidence/*.log

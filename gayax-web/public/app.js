@@ -3699,6 +3699,34 @@ function getWorkbenchStarterVillages() {
     ));
 }
 
+function syncWorkbenchStarterVillage() {
+  const starterSelect = $('#characterStarterVillage');
+  const data = getCharacterInitArchive();
+  const race = data?.reference?.races.find(
+    (item) => item.id === state.characterBuildRaceId,
+  ) ?? null;
+  const starterVillage = race
+    ? getWorkbenchStarterVillages().find(
+        (item) => item.realmId === race.realmId,
+      ) ?? null
+    : null;
+  state.characterStarterVillageId = starterVillage?.id ?? null;
+  if (starterSelect) {
+    setCharacterSelectOptions(
+      starterSelect,
+      starterVillage
+        ? [[
+            starterVillage.id,
+            `${starterVillage.name} · Zone ${starterVillage.zoneId} · CreateLocID ${starterVillage.createLocationId}`,
+          ]]
+        : [['', '该种族所属国家的新手村映射缺失']],
+    );
+    starterSelect.disabled = true;
+    starterSelect.value = state.characterStarterVillageId ?? '';
+  }
+  return starterVillage;
+}
+
 function syncCharacterCreationForm() {
   const raceSelect = $('#characterRaceSelect');
   const classSelect = $('#characterClassSelect');
@@ -3708,11 +3736,6 @@ function syncCharacterCreationForm() {
     return;
   }
   const starterVillages = getWorkbenchStarterVillages();
-  if (!starterVillages.some(
-    (village) => village.id === state.characterStarterVillageId,
-  )) {
-    state.characterStarterVillageId = starterVillages[0]?.id ?? null;
-  }
   if (starterSelect) {
     setCharacterSelectOptions(
       starterSelect,
@@ -3772,6 +3795,7 @@ function syncCharacterCreationForm() {
   raceSelect.value = String(state.characterBuildRaceId);
   classSelect.value = String(state.characterBuildClassId);
   genderSelect.value = String(state.characterBuildGenderId);
+  syncWorkbenchStarterVillage();
   updateCharacterCreationUi();
 }
 
@@ -3840,8 +3864,8 @@ function updateCharacterCreationUi() {
       + ` 初始 HP ${resource.values.hp} / MP ${resource.values.mp} / SP ${resource.values.sp}；`
       + `默认装备 ${Object.keys(loadout.equipped).length} 件、背包 ${loadout.inventory.length} 件、技能 ${(data.characterDefaults.skills?.byClass?.[String(characterClass.id)] ?? []).length} 项。`
       + ` ${allocationState}；${starterVillage
-        ? `将在 ${starterVillage.name}（Zone ${starterVillage.zoneId}，CreateLocID ${starterVillage.createLocationId}）出生。`
-        : '请选择三国新手村出生点。'}`
+        ? `由种族所属国家自动出生在 ${starterVillage.name}（Zone ${starterVillage.zoneId}，CreateLocID ${starterVillage.createLocationId}）。`
+        : '该种族所属国家的新手村映射缺失。'}`
     : '该种族与职业组合缺少资源模板。';
   button.disabled = !(
     starterVillage
@@ -4490,6 +4514,7 @@ function isLegacyCharacter(character) {
 $('#characterRaceSelect').addEventListener('change', (event) => {
   state.characterBuildRaceId = Number(event.currentTarget.value);
   resetCharacterStatAllocation();
+  syncWorkbenchStarterVillage();
   updateCharacterCreationUi();
 });
 
@@ -4500,11 +4525,6 @@ $('#characterClassSelect').addEventListener('change', (event) => {
 
 $('#characterGenderSelect').addEventListener('change', (event) => {
   state.characterBuildGenderId = Number(event.currentTarget.value);
-  updateCharacterCreationUi();
-});
-
-$('#characterStarterVillage').addEventListener('change', (event) => {
-  state.characterStarterVillageId = event.currentTarget.value || null;
   updateCharacterCreationUi();
 });
 
@@ -4543,7 +4563,7 @@ $('#characterForm').addEventListener('submit', async (event) => {
     (village) => village.id === state.characterStarterVillageId,
   ) ?? null;
   if (!starterVillage || state.modalBusy) {
-    showToast('请选择三国新手村出生点');
+    showToast('该种族所属国家的新手村映射暂不可用');
     return;
   }
   const data = getCharacterInitArchive();

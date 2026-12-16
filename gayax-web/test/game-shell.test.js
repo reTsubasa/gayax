@@ -33,6 +33,10 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameHtml, /id="characterRace"/);
     assert.match(gameHtml, /id="characterClass"/);
     assert.match(gameHtml, /id="characterAllocation"/);
+    assert.match(gameHtml, /id="characterStarterVillage"/);
+    assert.match(gameHtml, /id="lobbyStageCanvas"/);
+    assert.match(gameHtml, /id="characterPreviewCanvas"/);
+    assert.match(gameHtml, /id="lobbyStageEnter"/);
     assert.match(gameHtml, /id="hudMpText"/);
     assert.match(gameHtml, /id="hudSpText"/);
     assert.match(gameHtml, /id="playerDamageFlash"/);
@@ -63,7 +67,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchHtml, /id="npcEconomyPanel"/);
     assert.match(workbenchHtml, /原版角色与怪物模型贴图动画/);
     assert.match(workbenchHtml, /id="characterStarterVillage"/);
-    assert.match(workbenchHtml, /新角色固定从原版 CreateLocID 1\/3\/5/);
+    assert.match(workbenchHtml, /主客户端与工作台均按种族所属国家自动映射 CreateLocID 1\/3\/5/);
     assert.match(workbenchHtml, /id="characterAssetsGallery"/);
     assert.match(workbenchHtml, /原版装备外观与换装协议/);
     assert.match(workbenchHtml, /id="appearanceAssetsOverview"/);
@@ -85,6 +89,8 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchScript, /骨骼蒙皮归档/);
     assert.match(workbenchScript, /WebGL2 中采样骨骼调色板/);
     assert.match(workbenchScript, /function getWorkbenchStarterVillages/);
+    assert.match(workbenchScript, /function syncWorkbenchStarterVillage/);
+    assert.match(workbenchScript, /item\.realmId === race\.realmId/);
     assert.match(workbenchScript, /starterVillageId: starterVillage\.id/);
     assert.doesNotMatch(
       workbenchScript,
@@ -153,9 +159,12 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchCss, /\.zone-archive-status/);
     assert.match(workbenchCss, /\.zone-resource-tag/);
     const gameScript = await (await fetch(`${baseUrl}/game-app.js`)).text();
+    const stageScript = await (await fetch(`${baseUrl}/character-stage.js`)).text();
     const skillUiScript = await (await fetch(`${baseUrl}/skill-ui.js`)).text();
     const rendererScript = await (await fetch(`${baseUrl}/world-renderer.js`)).text();
     assert.match(skillUiScript, /export function resolveSkillPresentation/);
+    assert.match(stageScript, /export function createCharacterStage/);
+    assert.match(stageScript, /portraitCameraForViewport/);
     assert.match(skillUiScript, /export function selectActionBarSkills/);
     assert.match(skillUiScript, /castLabel: null/);
     assert.match(rendererScript, /export function fillActorPaletteData\(/);
@@ -168,7 +177,27 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       /computePrimitivePalette\(\s*prepared,\s*pose,/,
     );
     assert.match(gameScript, /function isLegacyCharacter/);
+    assert.match(gameScript, /import \{ createCharacterStage \} from '\.\/character-stage\.js'/);
+    assert.match(gameScript, /function activateSelectedLobbyCharacter\(\)/);
+    assert.match(gameScript, /\/api\/characters\/\$\{character\.id\}\/stage/);
+    assert.match(gameScript, /function updateCharacterPreviewStage\(/);
     assert.match(gameScript, /进入旧版档案/);
+    assert.match(gameScript, /function updateRosterSelectionUi\(\)/);
+    assert.match(
+      gameScript,
+      /function selectRosterCharacter\(character[\s\S]*?updateRosterSelectionUi\(\);[\s\S]*?if \(reloadStage\)/,
+    );
+    assert.doesNotMatch(gameScript, /characterPreviewStageReady/);
+    assert.match(gameScript, /function setWorldEntryButtonsBusy\(/);
+    assert.match(
+      gameScript,
+      /if \(!character \|\| state\.enteringWorld\) return;/,
+    );
+    assert.match(
+      gameScript,
+      /renderStarterVillageOptions\(\{ resetToRecommended: true \}\);\s*updateStarterVillageNote\(\);\s*invalidatePreviewStage\('新角色已创建[\s\S]*?refreshCharacterAllocationState\(true\);/,
+    );
+    assert.match(gameScript, /disposeCharacterStages\(\);\s*showView\('game'\);/);
     assert.match(gameScript, /function selectActorTarget\(actor\)/);
     assert.match(gameScript, /element\.dataset\.actorId = actor\.id/);
     assert.match(
@@ -267,6 +296,9 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     const gameCssResponse = await fetch(`${baseUrl}/game.css`);
     assert.equal(gameCssResponse.status, 200);
     const gameCss = await gameCssResponse.text();
+    assert.match(gameCss, /\.lobby-stage-frame\s*\{/);
+    assert.match(gameCss, /\.character-preview-stage\s*\{/);
+    assert.match(gameCss, /\.character-card-select\s*\{/);
     assert.match(
       gameCss,
       /\.nameplate\.is-visible\s*\{[^}]*pointer-events:\s*auto;/,

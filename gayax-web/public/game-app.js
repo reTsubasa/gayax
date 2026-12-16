@@ -1,4 +1,5 @@
 import { movementFromCamera } from './camera-math.js';
+import { createCharacterStage } from './character-stage.js';
 import {
   resolveSkillPresentation,
   selectActionBarSkills,
@@ -134,6 +135,13 @@ const state = {
   characterPreview: null,
   characterPreviewSeq: 0,
   characterPreviewTimer: null,
+  characterPreviewStage: null,
+  characterPreviewStageRequestSeq: 0,
+  selectedCharacterId: null,
+  starterVillageManualSelection: false,
+  lobbyStage: null,
+  lobbyStageRequestSeq: 0,
+  enteringWorld: false,
   selectedWorldId: null,
   ws: null,
   wsSeq: 0,
@@ -224,6 +232,136 @@ function setBusy(button, busy, busyText = '处理中…') {
   }
   button.disabled = busy;
   button.textContent = busy ? busyText : button.dataset.label;
+}
+
+function readyAssetCount(entries = []) {
+  return entries.filter((entry) => (
+    entry?.status === 'ready' || entry?.status === 'partial'
+  )).length;
+}
+
+function characterStageStatusText(snapshot, subject = '角色') {
+  const status = snapshot?.status ?? 'idle';
+  const errorMessage = snapshot?.error?.message
+    ? `：${snapshot.error.message}`
+    : '';
+  if (status === 'ready') {
+    const textureCount = readyAssetCount(snapshot.appearanceTextures);
+    const weaponCount = readyAssetCount(snapshot.weaponAttachments);
+    const degraded = snapshot.degraded ? ' · 含降级资源' : '';
+    return `真实 3D 已就绪 · ${textureCount} 张装备/外观贴图 · ${weaponCount} 件持械${degraded}`;
+  }
+  if (status === 'loading') return `正在载入${subject}的原版模型、贴图与地形…`;
+  if (status === 'updating') return `正在刷新${subject}的外观与装备…`;
+  if (status === 'recovering') return 'WebGL 上下文恢复中…';
+  if (status === 'error') return `3D 舞台载入失败${errorMessage}`;
+  return `等待${subject}的 3D 预览`;
+}
+
+function applyStageFrameState(selector, snapshot) {
+  const canvas = $(selector);
+  const frame = canvas?.closest('[class*="stage"]');
+  if (frame) {
+    frame.dataset.stageStatus = snapshot?.status ?? 'idle';
+    frame.classList.toggle('is-ready', Boolean(snapshot?.ready));
+    frame.classList.toggle('is-degraded', Boolean(snapshot?.degraded));
+    frame.classList.toggle('is-error', snapshot?.status === 'error');
+  }
+}
+
+function setStageFrameStatus(selector, snapshot, subject) {
+  applyStageFrameState(selector, snapshot);
+  return characterStageStatusText(snapshot, subject);
+}
+
+function updateLobbyStageVisuals(snapshot) {
+  const status = $('#lobbyStageStatus');
+  if (status) {
+    status.textContent = setStageFrameStatus(
+      '#lobbyStageCanvas',
+      snapshot,
+      '所选角色',
+    );
+  }
+}
+
+function updatePreviewStageVisuals(snapshot) {
+  const status = $('#characterPreviewStageStatus');
+  if (status) {
+    status.textContent = setStageFrameStatus(
+      '#characterPreviewCanvas',
+      snapshot,
+      '新角色',
+    );
+  }
+}
+
+function ensureCharacterStages() {
+  if (!state.lobbyStage) {
+    state.lobbyStage = createCharacterStage({
+      canvas: $('#lobbyStageCanvas'),
+      token: () => state.token,
+      onState: updateLobbyStageVisuals,
+      onError: (error, snapshot) => updateLobbyStageVisuals(
+        snapshot ?? {
+          status: 'error',
+          error: { message: error?.message || '未知错误' },
+        },
+      ),
+    });
+  }
+  if (!state.characterPreviewStage) {
+    state.characterPreviewStage = createCharacterStage({
+      canvas: $('#characterPreviewCanvas'),
+      token: () => state.token,
+      onState: updatePreviewStageVisuals,
+      onError: (error, snapshot) => updatePreviewStageVisuals(
+        snapshot ?? {
+          status: 'error',
+          error: { message: error?.message || '未知错误' },
+        },
+      ),
+    });
+  }
+}
+
+function disposeCharacterStages() {
+  state.lobbyStageRequestSeq += 1;
+  state.characterPreviewStageRequestSeq += 1;
+  for (const key of ['lobbyStage', 'characterPreviewStage']) {
+    if (!state[key]) continue;
+    try {
+      state[key].dispose();
+    } catch {
+      // Releasing a lobby preview must not block logout or entering the world.
+    }
+    state[key] = null;
+  }
+  const enterButton = $('#lobbyStageEnter');
+  if (enterButton) {
+    if (enterButton.dataset.label) {
+      enterButton.textContent = enterButton.dataset.label;
+    }
+    enterButton.disabled = true;
+  }
+}
+
+function resetPreviewStageCopy() {
+  $('#characterPreviewName').textContent = '新建冒险者';
+  $('#characterPreviewMeta').textContent = '拖动旋转 · 滚轮缩放 · 双击复位';
+}
+
+function invalidatePreviewStage(message = '分配完属性后加载真实角色模型') {
+  state.characterPreviewStageRequestSeq += 1;
+  if (state.characterPreviewStage) {
+    try {
+      state.characterPreviewStage.dispose();
+    } catch {}
+    state.characterPreviewStage = null;
+  }
+  const status = $('#characterPreviewStageStatus');
+  if (status) status.textContent = message;
+  applyStageFrameState('#characterPreviewCanvas', { status: 'idle' });
 }
 
 function showView(name) {
@@ -336,15 +474,22 @@ async function logout() {
     // Local logout still succeeds when the session already expired.
   }
   leaveWorld({ silent: true });
+  disposeCharacterStages();
   clearSession();
   state.worlds = [];
   state.characters = [];
   state.characterOptions = null;
   state.characterPreview = null;
   state.characterPreviewSeq += 1;
+  state.selectedCharacterId = null;
+  state.starterVillageManualSelection = false;
   clearTimeout(state.characterPreviewTimer);
   state.characterPreviewTimer = null;
   state.selectedWorldId = null;
+  resetPreviewStageCopy();
+  $('#lobbyStageName').textContent = '等待选择角色';
+  $('#lobbyStageMeta').textContent = '真实装备贴图 · 骨骼待机动作 · 地形背景';
+  $('#lobbyStageStatus').textContent = '选择角色后加载原版 3D 模型';
   showView('title');
   switchAuthTab('login');
 }
@@ -352,9 +497,11 @@ async function logout() {
 $('#logoutButton').addEventListener('click', logout);
 
 async function enterLobby() {
+  state.enteringWorld = false;
+  disposeCharacterStages();
   showView('lobby');
   $('#accountName').textContent = state.user.displayName || state.user.username;
-  $('#lobbyStatus').textContent = '正在唤醒世界…';
+  $('#rosterStatus').textContent = '正在读取角色…';
   try {
     const [worldsResult, charactersResult, optionsResult] = await Promise.all([
       api('/api/worlds'),
@@ -370,137 +517,65 @@ async function enterLobby() {
       state.characterOptions = optionsResult;
       populateCharacterCreator();
     }
-    const firstOwnedCharacter = state.characters.find(
-      (character) => !isLegacyCharacter(character),
-    ) || state.characters[0] || null;
-    const existingSelection = state.worlds.find(
-      (world) => world.id === state.selectedWorldId,
+    const retainedCharacter = state.characters.find(
+      (character) => character.id === state.selectedCharacterId,
     );
-    const preferred = firstOwnedCharacter
-      ? state.worlds.find(
-          (world) => world.id === firstOwnedCharacter.worldId,
-        )
-      : null;
-    const defaultStarter = starterVillageList()[0] ?? null;
-    const defaultStarterWorld = defaultStarter
-      ? state.worlds.find((world) => world.id === defaultStarter.zoneId)
-      : null;
-    const firstWorld = defaultStarterWorld
-      ?? state.worlds.find((world) => world.terrainReady);
-    if (!existingSelection) {
-      state.selectedWorldId =
-        preferred?.id ?? firstWorld?.id ?? state.worlds[0]?.id ?? null;
-    }
-    populateStarterVillages();
-    $('#lobbyStatus').textContent = `${state.worlds.length} 个领地已就绪`;
-    renderWorlds();
+    const firstOwnedCharacter = retainedCharacter
+      ?? state.characters.find(
+      (character) => !isLegacyCharacter(character),
+      )
+      ?? state.characters[0]
+      ?? null;
+    state.selectedCharacterId = firstOwnedCharacter?.id ?? null;
+    state.selectedWorldId = firstOwnedCharacter?.worldId
+      ?? state.worlds.find((world) => world.terrainReady)?.id
+      ?? state.worlds[0]?.id
+      ?? null;
     renderCharacters();
+    void activateSelectedLobbyCharacter();
   } catch (error) {
     if (error.status === 401) {
       clearSession();
       showView('title');
       return;
     }
-    $('#lobbyStatus').textContent = '世界连接失败';
+    $('#rosterStatus').textContent = '角色读取失败';
     showToast(error.message);
   }
 }
 
-function renderWorlds() {
-  const list = $('#worldList');
-  list.replaceChildren();
-  for (const world of state.worlds) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'world-card';
-    button.dataset.worldId = world.id;
-    button.dataset.startable = String(Boolean(world.starterVillage));
-    button.classList.toggle('is-selected', world.id === state.selectedWorldId);
-    button.classList.toggle('is-unready', !world.terrainReady);
-    button.style.setProperty('--world-sky', world.theme.sky);
-    button.style.setProperty('--world-accent', world.theme.accent);
-    button.style.setProperty('--world-ground', world.theme.ground);
-
-    const crest = document.createElement('span');
-    crest.className = 'world-index';
-    crest.textContent = `ZONE ${world.id}`;
-    const title = document.createElement('h3');
-    title.textContent = world.name;
-    const tagline = document.createElement('p');
-    const starter = world.starterVillage;
-    tagline.textContent = starter
-      ? `${starter.countryName} · ${starter.villageName}（三国新手村） · 真实 3D 地形`
-      : world.terrainReady
-        ? '真实 3D 地形与原版世界内容'
-        : '原版世界内容 · 地形资料尚待补齐';
-    const meta = document.createElement('span');
-    meta.className = 'world-meta';
-    const online = document.createElement('span');
-    online.textContent = `${world.online} 人在线`;
-    const readiness = document.createElement('span');
-    readiness.className = world.terrainReady ? 'is-ready' : 'is-missing';
-    readiness.textContent = world.terrainReady ? '3D 地形就绪' : '地形待补齐';
-    const originTag = document.createElement('span');
-    originTag.className = starter
-      ? 'world-origin-tag is-startable'
-      : 'world-origin-tag is-browse-only';
-    originTag.textContent = starter ? '可创建出生角色' : '仅浏览已有角色';
-    meta.append(originTag, online, readiness);
-    button.append(crest, title, tagline, meta);
-    button.addEventListener('click', () => {
-      state.selectedWorldId = world.id;
-      const starterSelect = $('#characterStarterVillage');
-      const village = starterVillageList().find(
-        (candidate) => candidate.zoneId === world.id,
-      );
-      if (starterSelect && village) {
-        starterSelect.value = village.id;
-      }
-      updateStarterVillageNote();
-      renderWorlds();
-      renderCharacters();
-    });
-    list.append(button);
-  }
-}
-
 function renderCharacters() {
-  const world = state.worlds.find((item) => item.id === state.selectedWorldId);
-  const selectedWorldLabel = $('#selectedWorldLabel');
-  const worldIsStartable = Boolean(world?.starterVillage);
-  selectedWorldLabel.textContent = world
-    ? `当前浏览：${world.name} · ${worldIsStartable ? '可创建出生角色' : '仅浏览已有角色'} · ${world.online} 人在线`
-    : '';
-  selectedWorldLabel.classList.toggle(
-    'is-browse-only',
-    Boolean(world && !worldIsStartable),
-  );
+  const rosterStatus = $('#rosterStatus');
   const list = $('#characterList');
   list.replaceChildren();
   const characters = state.characters
-    .filter((character) => character.worldId === state.selectedWorldId)
     .sort((left, right) => (
       Number(isLegacyCharacter(left)) - Number(isLegacyCharacter(right))
       || Number(right.createdAt ?? 0) - Number(left.createdAt ?? 0)
     ));
+  rosterStatus.textContent = characters.length === 0
+    ? '尚未创建角色'
+    : `${characters.length} 位冒险者 · 当前选中 ${characters.find((character) => character.id === state.selectedCharacterId)?.name ?? '—'}`;
   if (characters.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-roster';
     const title = document.createElement('strong');
-    title.textContent = '这里还没有你的角色';
+    title.textContent = '账号下还没有角色';
     const copy = document.createElement('span');
-    copy.textContent = world?.starterVillage
-      ? `可在下方创建冒险者，出生于 ${world.starterVillage.countryName} · ${world.starterVillage.villageName}。`
-      : '该领地仅用于查看已有角色；新角色出生村请选择下方“三国新手村出生点”。';
+    copy.textContent =
+      '请在下方创建冒险者并预览真实外观；出生地默认为种族所属国家的新手村，也可在三国新手村中显式选择。';
     empty.append(title, copy);
     list.append(empty);
     return;
   }
   for (const character of characters) {
     const legacy = isLegacyCharacter(character);
+    const world = state.worlds.find((item) => item.id === character.worldId);
     const card = document.createElement('article');
     card.className = 'character-card';
+    card.dataset.characterId = String(character.id);
     card.classList.toggle('is-legacy', legacy);
+    card.classList.toggle('is-selected', character.id === state.selectedCharacterId);
     const avatar = document.createElement('span');
     avatar.className = 'character-avatar';
     avatar.style.setProperty('--character-color', character.color);
@@ -515,17 +590,67 @@ function renderCharacters() {
       `Lv.${character.level}`,
       [character.race?.name, character.class?.name].filter(Boolean).join(' '),
       `HP ${character.hp}/${character.maxHp}`,
-      `${Math.round(character.x)}, ${Math.round(character.y)}`,
     ].filter(Boolean);
     detail.textContent = identityParts.join(' · ');
-    identity.append(name, detail);
+    const location = document.createElement('small');
+    location.className = 'character-location';
+    location.textContent = [
+      `上次下线：${world?.name ?? `Zone ${character.worldId}`}`,
+      `Zone ${character.worldId}`,
+      `(${Math.round(character.x)}, ${Math.round(character.y)})`,
+    ].join(' · ');
+    identity.append(name, detail, location);
+    const selectButton = document.createElement('button');
+    selectButton.type = 'button';
+    selectButton.className = 'character-card-select';
+    selectButton.setAttribute('aria-pressed', String(
+      character.id === state.selectedCharacterId,
+    ));
+    selectButton.setAttribute(
+      'aria-label',
+      `在 3D 舞台查看角色 ${character.name}`,
+    );
+    selectButton.append(avatar, identity);
+    selectButton.addEventListener('click', () => {
+      selectRosterCharacter(character);
+    });
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'enter-button';
-    button.textContent = legacy ? '进入旧版档案' : '进入世界';
-    button.addEventListener('click', () => enterWorld(character, button));
-    card.append(avatar, identity, button);
+    button.textContent = legacy ? '进入旧版档案' : '继续冒险';
+    button.addEventListener('click', () => {
+      selectRosterCharacter(character, { reloadStage: false });
+      void enterWorld(character, button);
+    });
+    card.append(selectButton, button);
     list.append(card);
+  }
+}
+
+function updateRosterSelectionUi() {
+  const characters = state.characters;
+  const rosterStatus = $('#rosterStatus');
+  if (rosterStatus) {
+    rosterStatus.textContent = characters.length === 0
+      ? '尚未创建角色'
+      : `${characters.length} 位冒险者 · 当前选中 ${selectedRosterCharacter()?.name ?? '—'}`;
+  }
+  const cards = $('#characterList')?.querySelectorAll('.character-card') ?? [];
+  for (const card of cards) {
+    const selected = card.dataset.characterId === String(state.selectedCharacterId);
+    card.classList.toggle('is-selected', selected);
+    card.querySelector('.character-card-select')
+      ?.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function selectRosterCharacter(character, { reloadStage = true } = {}) {
+  if (!character || state.enteringWorld) return;
+  state.selectedCharacterId = character.id;
+  state.selectedWorldId = character.worldId;
+  updateRosterSelectionUi();
+  if (reloadStage) {
+    void activateSelectedLobbyCharacter();
   }
 }
 
@@ -534,15 +659,86 @@ function isLegacyCharacter(character) {
     || !character?.initialization;
 }
 
+function selectedRosterCharacter() {
+  return state.characters.find(
+    (character) => character.id === state.selectedCharacterId,
+  ) ?? null;
+}
+
+async function activateSelectedLobbyCharacter() {
+  const requestId = ++state.lobbyStageRequestSeq;
+  const character = selectedRosterCharacter();
+  const name = $('#lobbyStageName');
+  const meta = $('#lobbyStageMeta');
+  const status = $('#lobbyStageStatus');
+  const enterButton = $('#lobbyStageEnter');
+  if (!character) {
+    name.textContent = '等待选择角色';
+    meta.textContent = '真实装备贴图 · 骨骼待机动作 · 地形背景';
+    status.textContent = '创建角色后在这里查看真实 3D 外观';
+    enterButton.disabled = true;
+    enterButton.textContent = '继续冒险';
+    applyStageFrameState('#lobbyStageCanvas', { status: 'idle' });
+    return;
+  }
+  const world = state.worlds.find((item) => item.id === character.worldId);
+  const legacy = isLegacyCharacter(character);
+  name.textContent = character.name;
+  meta.textContent = [
+    `Lv.${character.level}`,
+    [character.race?.name, character.class?.name].filter(Boolean).join(' '),
+    `${world?.name ?? `Zone ${character.worldId}`}（Zone ${character.worldId}）`,
+    `上次位置 (${Math.round(character.x)}, ${Math.round(character.y)})`,
+  ].filter(Boolean).join(' · ');
+  enterButton.disabled = false;
+  enterButton.dataset.label = legacy ? '进入旧版档案' : '继续冒险';
+  enterButton.textContent = enterButton.dataset.label;
+  status.textContent = setStageFrameStatus(
+    '#lobbyStageCanvas',
+    { status: 'loading' },
+    '所选角色',
+  );
+  ensureCharacterStages();
+  try {
+    const stageData = await api(`/api/characters/${character.id}/stage`);
+    if (requestId !== state.lobbyStageRequestSeq) return;
+    await state.lobbyStage.show(
+      {
+        character: stageData.character,
+        appearance: stageData.appearance,
+        world: stageData.world,
+      },
+      { actorId: String(character.id) },
+    );
+  } catch (error) {
+    if (requestId !== state.lobbyStageRequestSeq) return;
+    status.textContent = setStageFrameStatus(
+      '#lobbyStageCanvas',
+      { status: 'error', error: { message: error.message } },
+      '所选角色',
+    );
+  }
+}
+
 function showCharacterOptionsError(error) {
   $('#characterOriginLore').textContent =
     `建角档案读取失败：${error?.message || '服务暂不可用'}`;
   $('#characterFormMeta').textContent = '建角数据不可用';
+  const starterSelect = $('#characterStarterVillage');
+  const unavailable = document.createElement('option');
+  unavailable.value = '';
+  unavailable.textContent = '三国新手村暂不可用';
+  starterSelect.replaceChildren(unavailable);
+  starterSelect.disabled = true;
+  $('#characterStarterNote').textContent = '无法读取三国新手村，请稍后重试。';
+  $('#characterSpawnSummary').textContent = '三国新手村映射暂不可用';
   $('#characterAllocation').replaceChildren();
   $('#characterPointsLeft').textContent = '无法分配';
   $('#characterStatsPreview').textContent = '—';
   $('#characterResourcesPreview').textContent = '—';
   $('#characterLoadoutPreview').textContent = '—';
+  $('#characterSpawnPreview').textContent = '—';
+  invalidatePreviewStage('建角数据不可用，无法生成 3D 预览');
   const submit = $('#characterForm button[type="submit"]');
   if (submit) submit.disabled = true;
 }
@@ -604,106 +800,85 @@ function starterVillageList() {
   return Array.isArray(villages) ? villages : [];
 }
 
+function starterVillageForRace(race) {
+  if (!race) return null;
+  return race.starterVillage
+    ?? starterVillageList().find((village) => village.realmId === race.realmId)
+    ?? null;
+}
+
 function selectedStarterVillage() {
   const select = $('#characterStarterVillage');
-  if (!select) return null;
   const villages = starterVillageList();
-  return villages.find((village) => village.id === select.value) ?? null;
+  const selected = villages.find((village) => village.id === select?.value);
+  return selected ?? starterVillageForRace(selectedCharacterOptions()?.race);
+}
+
+function renderStarterVillageOptions({
+  resetToRecommended = false,
+  preferredId = null,
+} = {}) {
+  const select = $('#characterStarterVillage');
+  const villages = starterVillageList();
+  if (!select || villages.length === 0) return;
+  const race = selectedCharacterOptions()?.race ?? null;
+  const recommended = starterVillageForRace(race);
+  const previous = preferredId ?? select.value;
+  const retained = villages.find((village) => village.id === previous);
+  const target = resetToRecommended
+    ? recommended
+    : retained ?? recommended ?? villages[0];
+  select.replaceChildren();
+  for (const village of villages) {
+    const option = document.createElement('option');
+    option.value = village.id;
+    const isRecommended = village.id === recommended?.id;
+    option.textContent = [
+      village.villageName,
+      village.countryName,
+      `Zone ${village.zoneId}`,
+      isRecommended ? '当前种族推荐' : `CreateLocID ${village.createLocationId}`,
+    ].join(' · ');
+    select.append(option);
+  }
+  select.disabled = false;
+  select.value = target?.id ?? villages[0].id;
 }
 
 function updateStarterVillageNote() {
   const note = $('#characterStarterNote');
   const summary = $('#characterSpawnSummary');
   const preview = $('#characterSpawnPreview');
-  const hint = $('#characterBrowseHint');
-  const banner = $('#characterSpawnBanner');
   if (!note) return;
+  const race = selectedCharacterOptions()?.race ?? null;
   const village = selectedStarterVillage();
+  const recommended = starterVillageForRace(race);
   if (!village) {
     if (summary) summary.textContent = '暂无可用的三国新手村出生点';
     if (preview) preview.textContent = '—';
-    if (hint) {
-      hint.hidden = true;
-      hint.textContent = '';
-    }
-    banner?.classList.remove('is-browsing-other');
     note.textContent =
-      '新角色固定从原版 CreateLocID 投影的三国新手村启程；上方其他领地仅用于查看已有角色。';
+      '三国新手村数据暂不可用，请重新载入建角档案。';
     return;
   }
-  const confidence = village.confidence === 'documented'
-    ? '证据 A'
-    : '证据 B 推定';
+  const isRecommended = recommended?.id === village.id;
   note.textContent = [
-    `${village.countryName} · ${village.villageName}`,
-    `Zone ${village.zoneId}`,
+    `已选 ${village.countryName} · ${village.villageName}（Zone ${village.zoneId}）`,
+    isRecommended
+      ? `当前为${race?.name ?? '该种族'}推荐出生地`
+      : `已覆盖默认推荐 ${recommended?.villageName ?? '新手村'}`,
     `原版 CreateLocID ${village.createLocationId}`,
     `Portal ${village.portalId}`,
-    confidence,
-    '上方其他领地仅用于查看已有角色',
+    '仅开放三国新手村，其他地图经由世界内传送抵达',
   ].join(' · ');
   note.title = village.confidenceNote || village.description || '';
   if (summary) {
     summary.textContent =
-      `新角色将出生于 ${village.countryName} · ${village.villageName}（Zone ${village.zoneId}）`;
+      `${village.countryName} · ${village.villageName} · Zone ${village.zoneId} · (${Math.round(village.spawn.x)}, ${Math.round(village.spawn.y)})`;
   }
   if (preview) {
     preview.textContent =
-      `${village.countryName} · ${village.villageName} · Zone ${village.zoneId}`;
+      `${village.countryName} · ${village.villageName} · Zone ${village.zoneId} · CreateLocID ${village.createLocationId}`;
   }
-  const browseWorld = state.worlds.find(
-    (world) => world.id === state.selectedWorldId,
-  ) ?? null;
-  const browsingOther = Boolean(
-    browseWorld && browseWorld.id !== village.zoneId,
-  );
-  banner?.classList.toggle('is-browsing-other', browsingOther);
-  if (hint) {
-    hint.hidden = !browsingOther;
-    hint.textContent = browsingOther
-      ? `当前正在浏览 ${browseWorld.name}（仅查看已有角色）；创建时仍出生于 ${village.villageName}。`
-      : '';
-  }
-}
-
-function populateStarterVillages() {
-  const select = $('#characterStarterVillage');
-  if (!select) return;
-  const villages = starterVillageList();
-  if (villages.length === 0) {
-    select.replaceChildren();
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = '新手村数据暂不可用';
-    select.append(option);
-    select.disabled = true;
-    return;
-  }
-  select.disabled = false;
-  const previous = select.value;
-  select.replaceChildren();
-  for (const village of villages) {
-    const option = document.createElement('option');
-    option.value = village.id;
-    option.textContent =
-      `${village.countryName} · ${village.villageName}（Zone ${village.zoneId}）`;
-    select.append(option);
-  }
-  const fromWorld = villages.find((village) => village.zoneId === state.selectedWorldId);
-  const retained = villages.find((village) => village.id === previous);
-  const selected = fromWorld ?? retained ?? villages[0];
-  select.value = selected.id;
-  if (fromWorld) state.selectedWorldId = selected.zoneId;
-  updateStarterVillageNote();
-}
-
-function syncStarterVillageSelection() {
-  const village = selectedStarterVillage();
-  if (!village) return;
-  state.selectedWorldId = village.zoneId;
-  updateStarterVillageNote();
-  renderWorlds();
-  renderCharacters();
 }
 
 function renderCharacterAllocationInputs() {
@@ -767,6 +942,26 @@ function updateCharacterStatPreview(context) {
   return stats;
 }
 
+function previewDisplayName(context) {
+  const typedName = $('#characterName')?.value?.trim() ?? '';
+  if (typedName) return typedName;
+  if (!context) return '新建冒险者';
+  return `${context.race.name}${context.characterClass.name}`;
+}
+
+function updateCharacterPreviewCaption(context = selectedCharacterOptions()) {
+  if (!context) return;
+  const village = selectedStarterVillage();
+  $('#characterPreviewName').textContent = previewDisplayName(context);
+  $('#characterPreviewMeta').textContent = [
+    context.race.name,
+    context.characterClass.name,
+    context.gender.name,
+    village ? `${village.countryName} · ${village.villageName}` : null,
+    '拖动旋转 · 滚轮缩放 · 双击复位',
+  ].filter(Boolean).join(' · ');
+}
+
 function renderCharacterPreview(preview) {
   const catalog = state.characterOptions?.defaultItems?.catalog ?? {};
   const equippedItems = preview.defaultItems.filter((item) => item.equipped);
@@ -785,6 +980,39 @@ function renderCharacterPreview(preview) {
   $('#characterLoadoutPreview').textContent =
     `${visibleNames}${more} · 入包 ${preview.inventory.length} 件 · 技能 ${preview.skillIds.length} 项`;
   $('#characterLoadoutPreview').title = equippedNames.join('、');
+}
+
+async function updateCharacterPreviewStage(preview, context, requestId) {
+  if (requestId !== state.characterPreviewStageRequestSeq) return;
+  if (!preview?.appearance || !preview?.stageWorld) return;
+  ensureCharacterStages();
+  updateCharacterPreviewCaption(context);
+  const actor = {
+    id: 'stage-preview',
+    name: previewDisplayName(context),
+    raceId: context.race.id,
+    classId: context.characterClass.id,
+    genderId: context.gender.id,
+    appearance: preview.appearance,
+  };
+  try {
+    await state.characterPreviewStage.update(
+      {
+        character: actor,
+        appearance: preview.appearance,
+        world: preview.stageWorld,
+      },
+      { actorId: 'stage-preview' },
+    );
+    if (requestId !== state.characterPreviewStageRequestSeq) return;
+  } catch (error) {
+    if (requestId !== state.characterPreviewStageRequestSeq) return;
+    $('#characterPreviewStageStatus').textContent = setStageFrameStatus(
+      '#characterPreviewCanvas',
+      { status: 'error', error: { message: error.message } },
+      '新角色',
+    );
+  }
 }
 
 function updateCharacterSubmitState() {
@@ -815,6 +1043,8 @@ function refreshCharacterAllocationState(schedulePreview) {
     state.characterPreviewTimer = null;
     $('#characterResourcesPreview').textContent = `请分配剩余 ${remaining} 点`;
     $('#characterLoadoutPreview').textContent = '点数完整后推演默认行装';
+    $('#characterPreviewStageStatus').textContent =
+      '属性点尚未分配完整；分配完成后刷新真实 3D 预览';
     updateCharacterSubmitState();
     return;
   }
@@ -833,6 +1063,7 @@ async function refreshCharacterPreview() {
   const context = selectedCharacterOptions();
   if (!context || characterAllocationTotal() !== context.race.bonus) return;
   const requestId = ++state.characterPreviewSeq;
+  const stageRequestId = ++state.characterPreviewStageRequestSeq;
   try {
     const preview = await api('/api/character-preview', {
       method: 'POST',
@@ -840,17 +1071,23 @@ async function refreshCharacterPreview() {
         raceId: context.race.id,
         classId: context.characterClass.id,
         genderId: context.gender.id,
+        starterVillageId: selectedStarterVillage()?.id,
         statAllocation: { ...state.characterAllocation },
       },
     });
     if (requestId !== state.characterPreviewSeq) return;
     state.characterPreview = preview;
     renderCharacterPreview(preview);
+    updateCharacterPreviewCaption(context);
+    void updateCharacterPreviewStage(preview, context, stageRequestId);
   } catch (error) {
     if (requestId !== state.characterPreviewSeq) return;
     state.characterPreview = null;
     $('#characterResourcesPreview').textContent = `推演失败：${error.message}`;
     $('#characterLoadoutPreview').textContent = '—';
+    applyStageFrameState('#characterPreviewCanvas', { status: 'error' });
+    $('#characterPreviewStageStatus').textContent =
+      `建角推演失败：${error.message}`;
   }
   updateCharacterSubmitState();
 }
@@ -858,7 +1095,6 @@ async function refreshCharacterPreview() {
 function populateCharacterCreator() {
   const options = state.characterOptions;
   if (!options) return;
-  populateStarterVillages();
   const previousRaceId = Number($('#characterRace').value);
   const raceId = fillCharacterSelect(
     $('#characterRace'),
@@ -877,38 +1113,107 @@ function populateCharacterCreator() {
   );
   const context = selectedCharacterOptions();
   if (!context) return;
-  if (previousRaceId !== raceId || characterAllocationTotal() === 0) {
+  const resetAllocationForRace = previousRaceId !== raceId
+    || characterAllocationTotal() === 0;
+  if (resetAllocationForRace) {
     resetCharacterAllocation(context.race);
+    state.starterVillageManualSelection = false;
   }
+  renderStarterVillageOptions({
+    resetToRecommended: resetAllocationForRace
+      || !state.starterVillageManualSelection,
+  });
+  invalidatePreviewStage('正在生成真实 3D 角色预览…');
   renderCharacterAllocationInputs();
   updateCharacterOriginLore(context);
+  updateCharacterPreviewCaption(context);
+  updateStarterVillageNote();
   refreshCharacterAllocationState(true);
 }
 
 $('#characterRace').addEventListener('change', () => {
   const context = selectedCharacterOptions();
   if (!context) return;
+  renderStarterVillageOptions({
+    resetToRecommended: !state.starterVillageManualSelection,
+  });
+  invalidatePreviewStage('种族已变化，正在生成新的 3D 预览…');
   resetCharacterAllocation(context.race);
   renderCharacterAllocationInputs();
   updateCharacterOriginLore(context);
+  updateCharacterPreviewCaption(context);
+  updateStarterVillageNote();
   refreshCharacterAllocationState(true);
 });
 
 $('#characterClass').addEventListener('change', () => {
   const context = selectedCharacterOptions();
+  invalidatePreviewStage('职业已变化，正在生成新的 3D 预览…');
   updateCharacterOriginLore(context);
+  updateCharacterPreviewCaption(context);
+  updateStarterVillageNote();
   refreshCharacterAllocationState(true);
 });
 
 $('#characterGender').addEventListener('change', () => {
+  const context = selectedCharacterOptions();
+  invalidatePreviewStage('性别已变化，正在生成新的 3D 预览…');
+  updateCharacterPreviewCaption(context);
   refreshCharacterAllocationState(true);
 });
 
-$('#characterStarterVillage').addEventListener('change', syncStarterVillageSelection);
+$('#characterStarterVillage').addEventListener('change', () => {
+  state.starterVillageManualSelection = true;
+  updateStarterVillageNote();
+  updateCharacterPreviewCaption();
+  invalidatePreviewStage('出生地已切换，正在生成对应地形背景的 3D 预览…');
+  refreshCharacterAllocationState(true);
+});
+
+$('#characterName').addEventListener('input', () => {
+  updateCharacterPreviewCaption();
+});
+
+$('#lobbyStageRotateLeft').addEventListener('click', () => {
+  state.lobbyStage?.orbitBy(-140, 0);
+});
+$('#lobbyStageRotateRight').addEventListener('click', () => {
+  state.lobbyStage?.orbitBy(140, 0);
+});
+$('#lobbyStageZoomIn').addEventListener('click', () => {
+  state.lobbyStage?.zoomBy(-120);
+});
+$('#lobbyStageZoomOut').addEventListener('click', () => {
+  state.lobbyStage?.zoomBy(120);
+});
+$('#lobbyStageReset').addEventListener('click', () => {
+  state.lobbyStage?.resetView();
+});
+$('#previewStageRotateLeft').addEventListener('click', () => {
+  state.characterPreviewStage?.orbitBy(-140, 0);
+});
+$('#previewStageRotateRight').addEventListener('click', () => {
+  state.characterPreviewStage?.orbitBy(140, 0);
+});
+$('#previewStageZoomIn').addEventListener('click', () => {
+  state.characterPreviewStage?.zoomBy(-120);
+});
+$('#previewStageZoomOut').addEventListener('click', () => {
+  state.characterPreviewStage?.zoomBy(120);
+});
+$('#previewStageReset').addEventListener('click', () => {
+  state.characterPreviewStage?.resetView();
+});
+$('#lobbyStageEnter').addEventListener('click', () => {
+  const character = selectedRosterCharacter();
+  if (!character) return;
+  selectRosterCharacter(character, { reloadStage: false });
+  void enterWorld(character, $('#lobbyStageEnter'));
+});
 
 $('#characterForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!state.selectedWorldId || state.modalBusy) return;
+  if (state.modalBusy) return;
   const context = selectedCharacterOptions();
   if (!context || characterAllocationTotal() !== context.race.bonus) {
     showToast('请先分配全部初始属性点');
@@ -916,7 +1221,6 @@ $('#characterForm').addEventListener('submit', async (event) => {
   }
   const button = event.currentTarget.querySelector('button[type="submit"]');
   const color = event.currentTarget.querySelector('input[name="color"]:checked')?.value;
-  const starterVillage = selectedStarterVillage();
   state.modalBusy = true;
   updateCharacterSubmitState();
   setBusy(button, true, '正在刻下姓名…');
@@ -924,25 +1228,31 @@ $('#characterForm').addEventListener('submit', async (event) => {
     const result = await api('/api/characters', {
       method: 'POST',
       body: {
-        ...(starterVillage
-          ? { starterVillageId: starterVillage.id }
-          : { worldId: state.selectedWorldId }),
         name: $('#characterName').value,
         color,
         raceId: context.race.id,
         classId: context.characterClass.id,
         genderId: context.gender.id,
+        starterVillageId: selectedStarterVillage()?.id,
         statAllocation: { ...state.characterAllocation },
       },
     });
+    const starterVillage = result.character.origin?.starterVillage
+      ?? selectedStarterVillage();
     state.selectedWorldId = result.character.worldId;
+    state.selectedCharacterId = result.character.id;
     state.characters.push(result.character);
+    state.starterVillageManualSelection = false;
     $('#characterName').value = '';
+    renderStarterVillageOptions({ resetToRecommended: true });
     updateStarterVillageNote();
-    renderWorlds();
+    invalidatePreviewStage('新角色已创建，正在生成下一名角色的 3D 预览…');
+    updateCharacterPreviewCaption();
+    refreshCharacterAllocationState(true);
     renderCharacters();
+    void activateSelectedLobbyCharacter();
     showToast(
-      `冒险者「${result.character.name}」已加入名册 · ${result.character.race.name}${result.character.class.name} · HP ${result.character.hp} · 出生于 ${starterVillage.countryName}·${starterVillage.villageName}`,
+      `冒险者「${result.character.name}」已加入名册 · ${result.character.race.name}${result.character.class.name} · HP ${result.character.hp} · 出生于 ${starterVillage?.countryName ?? ''}·${starterVillage?.villageName ?? ''}`,
     );
   } catch (error) {
     showToast(error.message);
@@ -953,8 +1263,26 @@ $('#characterForm').addEventListener('submit', async (event) => {
   }
 });
 
+function setWorldEntryButtonsBusy(busy, activeButton = null) {
+  const buttons = [
+    ...document.querySelectorAll('#characterList .enter-button'),
+    $('#lobbyStageEnter'),
+  ].filter(Boolean);
+  for (const button of buttons) {
+    if (!button.dataset.label) {
+      button.dataset.label = button.textContent;
+    }
+    button.disabled = busy;
+    button.textContent = busy && button === activeButton
+      ? '正在开启传送门…'
+      : button.dataset.label;
+  }
+}
+
 async function enterWorld(character, button) {
-  setBusy(button, true, '正在开启传送门…');
+  if (!character || state.enteringWorld) return;
+  state.enteringWorld = true;
+  setWorldEntryButtonsBusy(true, button);
   try {
     const result = await api('/api/tickets', {
       method: 'POST',
@@ -962,8 +1290,9 @@ async function enterWorld(character, button) {
     });
     connectGameSocket(result.ticket);
   } catch (error) {
+    state.enteringWorld = false;
+    setWorldEntryButtonsBusy(false);
     showToast(error.message);
-    setBusy(button, false);
   }
 }
 
@@ -2527,6 +2856,7 @@ function terrainPatchFetcher(worldId, onProgress) {
 async function startGameSession(payload) {
   state.sessionGeneration += 1;
   const sessionGeneration = state.sessionGeneration;
+  state.enteringWorld = false;
   stopDeathCountdown();
   resetHitFeedback();
   state.dead = false;
@@ -2664,6 +2994,7 @@ async function startGameSession(payload) {
     : payload.world.interiorScene
       ? '读取原版 NIF 室内场景、材质贴图与碰撞外装饰…'
       : '该区域缺少真实地形，载入平坦调试网格…';
+  disposeCharacterStages();
   showView('game');
   if (state.dead) showDeathOverlay();
   else hideDeathOverlay();

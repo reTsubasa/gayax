@@ -21,23 +21,46 @@ const gameCss = fs.readFileSync(
   'utf8',
 );
 
-test('大厅显式区分浏览世界与新角色出生村', () => {
-  assert.match(indexHtml, /<h1 id="worldHeading">浏览世界<\/h1>/);
-  assert.match(indexHtml, /id="worldBrowseGuide"/);
-  assert.match(indexHtml, /领地卡用于浏览世界与已有角色/);
-  assert.match(indexHtml, /id="characterSpawnBanner"/);
-  assert.match(indexHtml, /id="characterSpawnSummary"/);
-  assert.match(indexHtml, /id="characterSpawnPreview"/);
-  assert.match(gameApp, /button\.dataset\.startable = String\(Boolean\(world\.starterVillage\)\)/);
-  assert.match(gameApp, /可创建出生角色/);
-  assert.match(gameApp, /仅浏览已有角色/);
-  assert.match(gameApp, /defaultStarterWorld/);
-  assert.match(gameApp, /当前正在浏览 \$\{browseWorld\.name\}/);
-  assert.match(gameApp, /出生于 \$\{starterVillage\.countryName\}·\$\{starterVillage\.villageName\}/);
-  assert.match(gameCss, /\.character-spawn-banner\s*\{/);
-  assert.match(gameCss, /\.character-spawn-banner\.is-browsing-other\s*\{/);
-  assert.match(gameCss, /\.world-meta span\.world-origin-tag\.is-startable\s*\{/);
-  assert.match(gameCss, /\.world-meta span\.world-origin-tag\.is-browse-only\s*\{/);
+test('大厅统一选择角色，提供三国新手村显式选择与真实 3D 舞台', () => {
+  assert.match(indexHtml, /<h2>账号登录与创建<\/h2>/);
+  assert.match(indexHtml, /<h1 id="characterHeading">选择角色<\/h1>/);
+  assert.match(indexHtml, /选择已有角色会展示真实 3D 模型、装备与上次下线位置/);
+  assert.match(indexHtml, /<select\s+id="characterStarterVillage"/);
+  assert.match(indexHtml, /默认推荐种族所属国家的新手村/);
+  assert.match(indexHtml, /可显式选择图本萨、维奥瓦或兰蒂/);
+  assert.match(indexHtml, /id="lobbyStageCanvas"/);
+  assert.match(indexHtml, /id="characterPreviewCanvas"/);
+  assert.match(indexHtml, /id="lobbyStageEnter"/);
+  assert.doesNotMatch(indexHtml, /id="worldList"/);
+  assert.doesNotMatch(indexHtml, /<output id="characterStarterVillage"/);
+  assert.doesNotMatch(gameApp, /function renderWorlds\(/);
+  assert.doesNotMatch(gameApp, /function populateStarterVillages\(/);
+  assert.doesNotMatch(gameApp, /\.filter\(\(character\) => character\.worldId === state\.selectedWorldId\)/);
+  assert.match(gameApp, /import \{ createCharacterStage \} from '\.\/character-stage\.js'/);
+  assert.match(gameApp, /function activateSelectedLobbyCharacter\(\)/);
+  assert.match(gameApp, /function renderStarterVillageOptions\(/);
+  assert.match(gameApp, /function updateCharacterPreviewStage\(/);
+  assert.match(gameApp, /function starterVillageForRace\(race\)/);
+  assert.match(gameApp, /return race\.starterVillage/);
+  assert.match(gameApp, /上次下线：\$\{world\?\.name \?\? `Zone \$\{character\.worldId\}`\}/);
+  assert.match(gameApp, /继续冒险/);
+  assert.match(gameApp, /仅开放三国新手村，其他地图经由世界内传送抵达/);
+  assert.match(gameApp, /starterVillageId: selectedStarterVillage\(\)\?\.id/);
+  const characterSubmit = gameApp.slice(
+    gameApp.indexOf("$('#characterForm').addEventListener('submit'"),
+    gameApp.indexOf('async function enterWorld('),
+  );
+  const requestBody = characterSubmit.slice(
+    characterSubmit.indexOf("api('/api/characters'"),
+    characterSubmit.indexOf('    });'),
+  );
+  assert.match(requestBody, /starterVillageId: selectedStarterVillage\(\)\?\.id/);
+  assert.doesNotMatch(requestBody, /worldId/);
+  assert.match(gameCss, /\.character-origin-field\s*\{/);
+  assert.match(gameCss, /\.lobby-stage-frame\s*\{/);
+  assert.match(gameCss, /\.character-preview-stage\s*\{/);
+  assert.match(gameCss, /\.character-card-select\s*\{/);
+  assert.match(gameCss, /\.character-identity \.character-location\s*\{/);
 });
 
 test('地图抽屉提供首屏远程入口、可见路线焦点与持久续传提示', () => {

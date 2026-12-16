@@ -35,6 +35,7 @@ import {
   buildPortalModelMatrix,
   buildPortalGeometry,
   buildTerrainPatchMesh,
+  characterTextureDrawLayers,
   characterAnimationUrl,
   characterModelUrl,
   characterTextureUrl,
@@ -611,6 +612,16 @@ test('NIF Alpha 阈值统一归一化，同时兼容旧 mask/blend 字段', () =
     }),
     { mask: false, blend: true, cutoff: 0 },
   );
+});
+
+test('装备外观贴图保留模型底色作为底座，再叠加服饰层', () => {
+  const base = { fileName: 'p0002_03.png', kind: 'character' };
+  const overlay = { fileName: '0005.png', kind: 'appearance' };
+  assert.deepEqual(characterTextureDrawLayers(base, overlay), [base, overlay]);
+  assert.deepEqual(characterTextureDrawLayers(base, null), [base]);
+  assert.deepEqual(characterTextureDrawLayers(base, base), [base]);
+  assert.deepEqual(characterTextureDrawLayers(null, overlay), [overlay]);
+  assert.deepEqual(characterTextureDrawLayers(null, null), []);
 });
 
 test('真实原版玩家与怪物模型包可解码并生成纹理/UV 合批几何', () => {

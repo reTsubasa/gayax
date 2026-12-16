@@ -49,6 +49,10 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
     assert.equal(options.data.resources.length, 64);
     assert.equal(Object.keys(options.data.defaultItems.catalog).length, 43);
     assert.equal(options.data.races[0].name, '蛮族');
+    assert.equal(options.data.races[0].realmId, 1);
+    assert.equal(options.data.races[0].starterVillageId, 'gerania-图本萨');
+    assert.equal(options.data.races[2].starterVillageId, 'elrunie-兰蒂');
+    assert.equal(options.data.races[5].starterVillageId, 'esfargo-维奥瓦');
     assert.equal(options.data.classes[5].name, '法师');
     assert.equal(options.data.genders[1].name, '女性');
     assert.equal(options.data.inventorySlots, 24);
@@ -63,7 +67,7 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
     assert.equal(archive.data.tables.spell.rows.length, 36);
     assert.equal(archive.data.summary.counts.factionRelations, 64);
 
-    const missingStarter = await request(baseUrl, '/api/characters', {
+    const worldSelection = await request(baseUrl, '/api/characters', {
       method: 'POST',
       token,
       body: {
@@ -76,8 +80,70 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
         statAllocation: { STR: 0, DEX: 0, VIT: 0, MET: 30, CHA: 0 },
       },
     });
-    assert.equal(missingStarter.status, 400);
-    assert.equal(missingStarter.data.error.code, 'STARTER_VILLAGE_REQUIRED');
+    assert.equal(worldSelection.status, 400);
+    assert.equal(worldSelection.data.error.code, 'WORLD_SELECTION_NOT_ALLOWED');
+
+    const forgedPosition = await request(baseUrl, '/api/characters', {
+      method: 'POST',
+      token,
+      body: {
+        x: 1,
+        y: 2,
+        name: '越权坐标',
+        color: '#7cb8ff',
+        raceId: 3,
+        classId: 6,
+        genderId: 2,
+        statAllocation: { STR: 0, DEX: 0, VIT: 0, MET: 30, CHA: 0 },
+      },
+    });
+    assert.equal(forgedPosition.status, 400);
+    assert.equal(forgedPosition.data.error.code, 'CLIENT_POSITION_NOT_ALLOWED');
+
+    const invalidStarter = await request(baseUrl, '/api/characters', {
+      method: 'POST',
+      token,
+      body: {
+        starterVillageId: 'not-a-village',
+        name: '错村旅人',
+        color: '#7cb8ff',
+        raceId: 3,
+        classId: 6,
+        genderId: 2,
+        statAllocation: { STR: 0, DEX: 0, VIT: 0, MET: 30, CHA: 0 },
+      },
+    });
+    assert.equal(invalidStarter.status, 400);
+    assert.equal(invalidStarter.data.error.code, 'INVALID_STARTER_VILLAGE');
+
+    const explicitStarter = await request(baseUrl, '/api/characters', {
+      method: 'POST',
+      token,
+      body: {
+        starterVillageId: getStarterVillages()[0].id,
+        name: '北境精灵',
+        color: '#7cb8ff',
+        raceId: 3,
+        classId: 6,
+        genderId: 2,
+        statAllocation: { STR: 0, DEX: 0, VIT: 0, MET: 30, CHA: 0 },
+      },
+    });
+    assert.equal(explicitStarter.status, 201);
+    assert.equal(explicitStarter.data.character.worldId, '199');
+    assert.deepEqual(
+      {
+        x: explicitStarter.data.character.x,
+        y: explicitStarter.data.character.y,
+      },
+      { x: 1038, y: 13035.6015625 },
+    );
+    assert.equal(explicitStarter.data.character.origin.realmId, 1);
+    assert.equal(explicitStarter.data.character.origin.raceRealmId, 3);
+    assert.equal(
+      explicitStarter.data.character.origin.starterVillage.id,
+      'gerania-图本萨',
+    );
 
     const invalidAllocation = await request(baseUrl, '/api/characters', {
       method: 'POST',
@@ -100,6 +166,7 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
       method: 'POST',
       token,
       body: {
+        starterVillageId: getStarterVillages()[0].id,
         raceId: 3,
         classId: 6,
         genderId: 2,
@@ -109,6 +176,8 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
     assert.equal(preview.status, 200);
     assert.equal(preview.data.race.name, '精灵');
     assert.equal(preview.data.class.name, '法师');
+    assert.equal(preview.data.origin.starterVillage.id, 'gerania-图本萨');
+    assert.equal(preview.data.stageWorld.id, '199');
     assert.deepEqual(preview.data.resources, { hp: 156, mp: 156, sp: 38 });
     assert.equal(preview.data.defaultItems.length, 6);
     assert.deepEqual(preview.data.skillIds, [20, 41]);
@@ -117,7 +186,6 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
       method: 'POST',
       token,
       body: {
-        starterVillageId: getStarterVillages()[0].id,
         name: '星辉术士',
         color: '#7cb8ff',
         raceId: 3,
@@ -128,11 +196,13 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
     });
     assert.equal(created.status, 201);
     const { character } = created.data;
-    assert.equal(character.worldId, '199');
+    assert.equal(character.worldId, '399');
     assert.deepEqual(
       { x: character.x, y: character.y },
-      { x: 1038, y: 13035.6015625 },
+      { x: 3830, y: 1375 },
     );
+    assert.equal(character.origin.realmId, 3);
+    assert.equal(character.origin.starterVillage.id, 'elrunie-兰蒂');
     assert.equal(character.raceId, 3);
     assert.equal(character.classId, 6);
     assert.equal(character.genderId, 2);
@@ -206,7 +276,6 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
       method: 'POST',
       token,
       body: {
-        starterVillageId: getStarterVillages()[0].id,
         name: '双剑狂战',
         color: '#ff8f70',
         raceId: 'woden',
@@ -357,7 +426,6 @@ test('旧版占位角色不会伪装成原版种族、职业或初始化数据',
       method: 'POST',
       token,
       body: {
-        starterVillageId: getStarterVillages()[1].id,
         name: '原版新角色',
         color: '#7cb8ff',
         raceId: 3,
@@ -369,7 +437,7 @@ test('旧版占位角色不会伪装成原版种族、职业或初始化数据',
     assert.equal(original.status, 201);
     assert.equal(original.data.character.creationSource, 'gayax-character-init');
     assert.equal(original.data.character.raceId, 3);
-    assert.equal(original.data.character.worldId, '299');
+    assert.equal(original.data.character.worldId, '399');
   } finally {
     await app.close();
   }

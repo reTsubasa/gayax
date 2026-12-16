@@ -5,6 +5,7 @@ import { GAYAX_PLAYABLE_ZONE_IDS, getZone } from '../src/game-data.js';
 import {
   TRAVEL_RULES_SOURCE,
   findTravelPath,
+  getStarterVillageForRealm,
   getStarterVillages,
   getTravelNetwork,
   getTravelNeighbors,
@@ -65,7 +66,11 @@ test('三国新手村使用 CreateLocID 锚点并映射到现代可玩 Zone', ()
   assert.equal(villages[0].createLocationId, 1);
   assert.equal(villages[0].legacyZoneId, '101');
   assert.equal(villages[0].portalId, 10101);
+  assert.equal(villages[0].realmId, 1);
+  assert.equal(villages[0].realmKey, 'gerenia');
   assert.equal(villages[1].createLocationId, 3);
+  assert.equal(villages[1].realmId, 2);
+  assert.equal(villages[1].realmKey, 'esfago');
   assert.equal(villages[1].legacyZoneId, '201');
   assert.equal(villages[1].portalId, 20101);
   assert.equal(villages[1].confidence, 'documented');
@@ -82,11 +87,17 @@ test('三国新手村使用 CreateLocID 锚点并映射到现代可玩 Zone', ()
     entry.kind === 'legacy-guide' && entry.sha256 === GUIDE_SHA256
   ))));
   assert.equal(villages[2].createLocationId, 5);
+  assert.equal(villages[2].realmId, 3);
+  assert.equal(villages[2].realmKey, 'elrunia');
   assert.equal(villages[2].legacyZoneId, '301');
   assert.equal(villages[2].portalId, 30101);
   assert.match(villages[0].originalMotd, /게레니아/);
   assert.match(villages[1].originalMotd, /에스파고/);
   assert.match(villages[2].originalMotd, /엘루니에/);
+  assert.equal(getStarterVillageForRealm(1).id, 'gerania-图本萨');
+  assert.equal(getStarterVillageForRealm('esfago').id, 'esfargo-维奥瓦');
+  assert.equal(getStarterVillageForRealm(3).id, 'elrunie-兰蒂');
+  assert.equal(getStarterVillageForRealm(99), null);
 });
 
 test('17 个可玩 Zone 全部成为传送节点，到达坐标与服务端边界一致', () => {

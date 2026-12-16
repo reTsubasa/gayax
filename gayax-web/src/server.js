@@ -38,6 +38,7 @@ import {
   buildCharacterInitialization,
   getCharacterInitOverview,
 } from './character-init.js';
+import { deriveCharacterAppearance } from './character-appearance.js';
 import { config as defaultConfig } from './config.js';
 import { GameDatabase } from './db.js';
 import { AppError } from './errors.js';
@@ -72,6 +73,7 @@ import {
   searchSkills,
 } from './reference.js';
 import {
+  getStarterVillageForRealm,
   getStarterVillages,
   getTravelNeighbors,
   getTravelNode,
@@ -263,8 +265,121 @@ function validateCharacter(body) {
   return { name, color, initialization: validateCharacterSelection(body) };
 }
 
+const CLIENT_POSITION_FIELDS = [
+  'x',
+  'y',
+  'z',
+  'spawn',
+  'spawnX',
+  'spawnY',
+  'position',
+  'coordinates',
+];
+
+function hasClientValue(body, field) {
+  if (!Object.hasOwn(body, field)) return false;
+  const value = body[field];
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
+}
+
+function resolveCharacterOrigin(initialization, body = {}) {
+  const recommendedStarter = getStarterVillageForRealm(initialization.realmId);
+  if (!recommendedStarter) {
+    throw new AppError(
+      500,
+      'CHARACTER_ORIGIN_MISSING',
+      '该种族推荐的新手村映射缺失',
+    );
+  }
+  if (hasClientValue(body, 'worldId')) {
+    throw new AppError(
+      400,
+      'WORLD_SELECTION_NOT_ALLOWED',
+      '新角色只能从三国新手村中选择，不能直接指定世界地图',
+    );
+  }
+  const forgedPositionField = CLIENT_POSITION_FIELDS.find((field) => (
+    hasClientValue(body, field)
+  ));
+  if (forgedPositionField) {
+    throw new AppError(
+      400,
+      'CLIENT_POSITION_NOT_ALLOWED',
+      '新角色出生坐标由服务端新手村锚点决定，不能由客户端指定',
+    );
+  }
+  if (
+    body.starterVillageId === undefined
+    || body.starterVillageId === null
+  ) {
+    return recommendedStarter;
+  }
+  const requestedVillageId = String(body.starterVillageId).trim();
+  const selectedStarter = getStarterVillages().find(
+    (village) => village.id === requestedVillageId,
+  );
+  if (!selectedStarter) {
+    throw new AppError(
+      400,
+      'INVALID_STARTER_VILLAGE',
+      '请选择图本萨、维奥瓦或兰蒂三个新手村之一',
+    );
+  }
+  return selectedStarter;
+}
+
+function compactStarterVillage(starterVillage) {
+  if (!starterVillage) return null;
+  return {
+    id: starterVillage.id,
+    countryName: starterVillage.countryName,
+    nationId: starterVillage.nationId,
+    realmId: starterVillage.realmId,
+    realmKey: starterVillage.realmKey,
+    villageName: starterVillage.villageName,
+    name: starterVillage.name,
+    zoneId: starterVillage.zoneId,
+    legacyZoneId: starterVillage.legacyZoneId,
+    createLocationId: starterVillage.createLocationId,
+    portalId: starterVillage.portalId,
+    spawn: starterVillage.spawn,
+    confidence: starterVillage.confidence,
+  };
+}
+
+function characterOriginMetadata(starterVillage, initialization = null) {
+  if (!starterVillage) return null;
+  return {
+    ...(initialization ? { raceRealmId: initialization.realmId } : {}),
+    realmId: starterVillage.realmId,
+    realmKey: starterVillage.realmKey,
+    nationId: starterVillage.nationId,
+    starterVillageId: starterVillage.id,
+    starterVillage: compactStarterVillage(starterVillage),
+  };
+}
+
+function withCharacterOrigin(initialization, starterVillage) {
+  return {
+    ...initialization,
+    origin: characterOriginMetadata(starterVillage, initialization),
+  };
+}
+
+function storedStarterVillage(character) {
+  const storedOrigin = character?.initialState?.origin;
+  const storedId = storedOrigin?.starterVillageId ?? storedOrigin?.id ?? null;
+  const villages = getStarterVillages();
+  return villages.find((village) => village.id === storedId)
+    ?? villages.find((village) => village.zoneId === String(character.worldId))
+    ?? null;
+}
+
 function displayRace(race, extra = {}) {
   const reference = raceReferenceByKey.get(race.key) ?? {};
+  const starterVillage = getStarterVillageForRealm(race.realmId);
   return {
     ...extra,
     id: race.id,
@@ -273,6 +388,8 @@ function displayRace(race, extra = {}) {
     realmKey: race.realmKey,
     name: reference.name ?? race.key,
     description: raceDescriptionById.get(`CHARMSG_${race.key.toUpperCase()}`) ?? '',
+    starterVillageId: starterVillage?.id ?? null,
+    starterVillage: compactStarterVillage(starterVillage),
     appearance: {
       blocks: reference.appearanceBlocks ?? [],
       recordCount: reference.appearanceRecordCount ?? 0,
@@ -355,13 +472,48 @@ function compactCharacterInitialization(character) {
 function serializeCharacter(character) {
   if (!character) return null;
   const initialization = compactCharacterInitialization(character);
+  const starterVillage = initialization ? storedStarterVillage(character) : null;
   return {
     ...character,
     race: initialization?.race ?? null,
     class: initialization?.class ?? null,
     gender: initialization?.gender ?? null,
     initialization,
+    origin: characterOriginMetadata(starterVillage, initialization),
   };
+}
+
+function previewAppearanceInventory(initialization) {
+  return (initialization?.defaultItems ?? [])
+    .filter((item) => item.equipped && item.slotName)
+    .map((item) => ({
+      item_key: String(item.itemId),
+      equipped_slot: item.slotName,
+      quantity: 1,
+    }));
+}
+
+function characterPreviewAppearance(initialization) {
+  return deriveCharacterAppearance({
+    character: {
+      raceId: initialization.raceId,
+      classId: initialization.classId,
+      genderId: initialization.genderId,
+    },
+    inventory: previewAppearanceInventory(initialization),
+  });
+}
+
+function stageWorldForStarter(starterVillage, worlds) {
+  const world = starterVillage ? worlds.get(starterVillage.zoneId) : null;
+  if (!world) {
+    throw new AppError(
+      500,
+      'CHARACTER_STAGE_WORLD_MISSING',
+      '所选新手村的 3D 舞台数据缺失',
+    );
+  }
+  return publicWorld(world);
 }
 
 function characterCreationOptions(inventorySlots = defaultConfig.inventorySlots) {
@@ -1097,12 +1249,18 @@ export function createApplication(overrides = {}) {
 
     if (method === 'POST' && route === '/api/character-preview') {
       await authenticate(req);
-      const initialization = validateCharacterSelection(await readJson(req));
+      const body = await readJson(req);
+      const initialization = validateCharacterSelection(body);
+      const starterVillage = resolveCharacterOrigin(initialization, body);
+      const appearance = characterPreviewAppearance(initialization);
       sendJson(res, 200, {
         race: displayRace(initialization.race),
         class: displayClass(initialization.class),
         gender: displayGender(initialization.gender),
         realmId: initialization.realmId,
+        origin: characterOriginMetadata(starterVillage, initialization),
+        appearance,
+        stageWorld: stageWorldForStarter(starterVillage, worlds),
         baseStats: initialization.baseStats,
         statAllocation: initialization.statAllocation,
         stats: initialization.stats,
@@ -1173,25 +1331,17 @@ export function createApplication(overrides = {}) {
     if (method === 'POST' && route === '/api/characters') {
       const auth = await authenticate(req);
       const body = await readJson(req);
-      if (!body.starterVillageId) {
-        throw new AppError(
-          400,
-          'STARTER_VILLAGE_REQUIRED',
-          '新角色必须选择三国新手村出生点',
-        );
-      }
-      const starterVillage = getStarterVillages().find(
-        (village) => village.id === String(body.starterVillageId),
+      const { name, color, initialization } = validateCharacter(body);
+      const starterVillage = resolveCharacterOrigin(initialization, body);
+      const creationInitialization = withCharacterOrigin(
+        initialization,
+        starterVillage,
       );
-      if (!starterVillage) {
-        throw new AppError(400, 'INVALID_STARTER_VILLAGE', '未知的三国新手村');
-      }
       const worldId = starterVillage.zoneId;
       const world = worlds.get(worldId);
       if (!world) {
         throw new AppError(404, 'WORLD_NOT_FOUND', '服务器不存在');
       }
-      const { name, color, initialization } = validateCharacter(body);
       const character = database.createCharacter({
         userId: auth.user.id,
         worldId,
@@ -1199,10 +1349,32 @@ export function createApplication(overrides = {}) {
         color,
         spawn: { x: starterVillage.spawn.x, y: starterVillage.spawn.y },
         maxPerWorld: settings.maxPlayersPerWorldPerUser,
-        initialization,
+        initialization: creationInitialization,
         inventorySlots: settings.inventorySlots,
       });
       sendJson(res, 201, { character: serializeCharacter(character) });
+      return;
+    }
+
+    const characterStageMatch = route.match(
+      /^\/api\/characters\/(\d+)\/stage$/,
+    );
+    if (method === 'GET' && characterStageMatch) {
+      const auth = await authenticate(req);
+      const character = requireOwnedCharacter(
+        auth.user.id,
+        characterStageMatch[1],
+      );
+      const world = worlds.get(character.worldId);
+      if (!world) {
+        throw new AppError(404, 'WORLD_NOT_FOUND', '角色所在世界不存在');
+      }
+      const inventory = database.getInventory(character.id);
+      sendJson(res, 200, {
+        character: serializeCharacter(character),
+        appearance: deriveCharacterAppearance({ character, inventory }),
+        world: publicWorld(world),
+      });
       return;
     }
 

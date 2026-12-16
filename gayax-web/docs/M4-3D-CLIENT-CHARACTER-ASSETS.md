@@ -150,8 +150,8 @@ Hair01, Head, Ears, Robebody, Longskirt, Gloves01, Boots, Mantle
 
 ## API 与入口
 
-- `/`：游戏优先的 3D 客户端，使用 `game-app.js`、`world-renderer.js`、`camera-math.js` 与 `character-mesh-format.js`。
-- `/workbench`：原版数据工作台，除地形、底图、TOB、七系统资料与初始化归档外，直接展示“原版角色与怪物模型贴图”区，包括 95 角色/怪物与 106 模型包概览、273,947 三角形、158 张 PNG、4 张原版贴图抽样和 95 行模型/贴图链接表。
+- `/`：玩家 3D 客户端。E52 起登录后先进入统一角色名册与 3D 角色舞台（使用 `character-stage.js` 复用 `world-renderer.js` 的真实模型/贴图/蒙皮/持械），再建角实时预览或继续冒险；进入世界后使用 `game-app.js`、`world-renderer.js`、`camera-math.js` 与 `character-mesh-format.js`。详见 [M10-LOGIN-LOBBY-CREATION.md](M10-LOGIN-LOBBY-CREATION.md)。
+- `/workbench`：原版数据工作台与归档页面，不是玩家大厅；除地形、底图、TOB、七系统资料与初始化归档外，直接展示“原版角色与怪物模型贴图”区，包括 95 角色/怪物与 106 模型包概览、273,947 三角形、158 张 PNG、4 张原版贴图抽样和 95 行模型/贴图链接表。
 - `GET/HEAD /api/character-assets/manifest`：模型、纹理、统计、证据与限制索引。
 - `GET/HEAD /api/character-assets/models/p0001.json`：默认玩家包解析为 `p0001-hq.json`；也支持显式 `p0001-hq.json`/`p0001-mq.json` 与 `mXXXX.json`。
 - `GET/HEAD /api/character-assets/textures/p0001_00.png`：白名单 PNG；仅匹配 `[pm]\d{4}_\d{2}.png` 且文件必须位于归档纹理目录。
@@ -180,11 +180,18 @@ Hair01, Head, Ears, Robebody, Longskirt, Gloves01, Boots, Mantle
 
 `output/playwright/m8-animation-report.json` / `.md` 为 **9/9 断言通过**：Zone 199 最终场景 86/86 真实模型、86 个动画实体、`fallback=0`、`animationErrors={}`，覆盖待机、移动、普通攻击、施法、受击与死亡；隐藏真实角色绘制后模型区域变化 261,373/360,000 像素（72.6%）。工作台动画归档与三国出生专项为 **6/6 断言通过**。M8 曾把整个 `pose` 对象误传给调色板函数并静默吞错，导致零矩阵顶点塌缩；修复为由 `updateActorPaletteTexture()` 将完整 `pose` 交给 `fillActorPaletteData()`，helper 显式校验并读取 `pose.worldMatrices`，同时暴露 `animationErrors`，详见 [M8-SKINNING-ANIMATION.md](M8-SKINNING-ANIMATION.md)。
 
+### M10 3D 舞台、建角预览与三国起点（E52）
+
+- `GET /api/characters/:id/stage` 在认证与归属隔离下返回 `{ character, appearance, world }`；`appearance` 由当前真实背包与穿戴派生，卸装后刷新即移除对应挂骨。
+- 建角预览通过 `POST /api/character-preview` 返回真实默认装备、`origin` 与所选新手村的 `stageWorld`；建角 `starterVillageId` 可选，未传按种族 `Realm` 推荐，显式传入可覆盖三国任一村，实际出生关系保留于 `initial_state_json.origin`。
+- 3D 舞台复用 `createWorldRenderer` 的真实 NIF 蒙皮、KF 待机、装备贴图与武器/盾牌挂骨，支持拖拽旋转、滚轮/按钮缩放、双击复位、响应式、WebGL 上下文恢复、异步旧请求防覆盖和 `dispose()`；为突出人物只保留 `terrain-only` 地形背景，不代表原版大厅 UI 1:1。
+- E52 最终验收已完成 `character-stage` **8/8**、`character-stage + world-renderer + weapon-attachments` **34/34**、修复后前端/渲染定向 **44/44**；最终 `client-entry-flow` Chromium **14/14**（脚本 mtime `2026-12-16 14:31:00`、报告完成 `2026-12-16 14:38:13`；JSON 10,630 B / `0F76EC7C...E895B9DA`，MD 1,441 B / `3C4165D6...FBB0C6BD`），两处交互修复后新增 `createdCharacterResetsManualStarterAndRefreshesPreview`、`duplicateEntryClickOpensOnlyOneTicket`，并包含 `femaleMageLegUnderlayAndOutfitOverlayRemainVisible` 与 base skin underlay + appearance overlay 修复（预览 `1343/2829`、大厅 `1407/4221`、背景 `0`；浏览器/页面/请求/HTTP≥400 错误均 0）；最终全量 Node（`--test-concurrency=2`，`duration_ms=155236.3944`）为 **339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败 `zoning-points.test.js:106` 为外部 VMDK 描述符 `1887 B` 漂移（期望 `1909 B`），本轮未主动修改 VMDK。
+
 ### 主线 `3000` 修复后复验
 
-在补齐演示账号原版角色可见性与工作台模型贴图展示后，由 `output/playwright/main-port-fixed-qa.mjs` 在重启后的 `3000` 服务重新执行桌面端与 390×844 移动端验收，`output/playwright/main-port-fixed-report.json`（`2026-12-16T00:56:28.46Z` 至 `2026-12-16T00:57:48.555Z`，76,061 B / SHA-256 `17F5FBEE8424C205B9A48EE8457E2A5D83C58B12C7719E1048C5BD8F8DC54ED1`）中 **9/9 断言通过**：
+在补齐演示账号原版角色可见性与工作台模型贴图展示后，由 `output/playwright/main-port-fixed-qa.mjs` 在重启后的 `3000` 服务重新执行桌面端与 390×844 移动端验收，`output/playwright/main-port-fixed-report.json`（E49 复跑身份 76,061 B / SHA-256 `17F5FBEE8424C205B9A48EE8457E2A5D83C58B12C7719E1048C5BD8F8DC54ED1`）中 **9/9 断言通过**。该报告只代表 E52 前的旧入口基线，E52 新统一名册/3D 舞台另由新版 `client-entry-flow` 报告验收：
 
-- 角色与默认选择：`demo_player` 新增真实原版角色 `星辉旅者`（id=6，Zone 120、精灵女法师、`p0008-hq`）；`/` 与 `/workbench` 登录后均默认选中 Zone 120，原版角色排在旧档案之前。旧档案 `123` 明确显示“旧版占位档案 · 无原版外观”和“进入旧版档案”；原 3 个旧档案继续保留且仍可进入，并显式回退 `missing-player-race`。
+- 角色与默认选择（E52 前历史）：当时 `demo_player` 的 `星辉旅者`（id=6，Zone 120、精灵女法师、`p0008-hq`）在旧 `/` 与 `/workbench` 默认选中 Zone 120；该“默认选中 Zone 120 大厅”口径已由 E52 取代。现行 `/` 为统一角色名册，`/workbench` 仅为归档，3D 舞台按角色当前最后世界加载；旧档案仍保留并显式标注/回退。
 - 建角上限：`src/db.js` 仅统计 `initial_state_json IS NOT NULL` 的原版角色，旧占位档案不再占用 3 个新角色名额。
 - 演示角色进入 Zone 120：`星辉旅者` 使用 `p0008-hq`（23 primitive、6 batches、6,252 三角形），桌面端 `76/76` 真实渲染、`fallback=0`、`byModel.p0008=1`、32 张纹理 ready；390×844 移动端为 `72/72` 真实渲染、`fallback=0`、32 张纹理。
 - Zone 299：`m1001` 10 个且全部真实，全场可见实体 `117/117` 真实模型、`fallback=0`、72 张纹理 ready；可见实体数随加权刷点与位置裁剪浮动。
@@ -202,7 +209,7 @@ npm run import:character-animations
 npm test
 ```
 
-外观/武器定向 6 个测试文件 **30/30 通过**（`weapon-attachments` 5、`appearance` 9、`appearance-assets` 4、`appearance-assets-api` 1、`character-appearance` 7、`multiplayer` 4），另列 `world-renderer` **16/16**、`dynamic-color-rendering` **4/4**；新拓扑原版静态门模型 Chromium **9/9**、实体门 **7/7**。历史 E44 全量 Node 回归为 **42 个测试文件、220/220 通过**，技能分类轮 **48 个测试文件、248/248 通过**，上一轮 **48 个测试文件、249/249 通过**；当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**（含 E49 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项）。工作台装备外观归档专项 **6/6**，展示 248 NIF/112 PNG、4 张真实贴图、4 个 NIF 样本与 360 行索引；动态染色 **7/7**、武器/盾牌骨架挂接 **10/10**、工作台 M8 **6/6** 为独立历史基线；新拓扑三村陈设 **11/11**、三国逐村 **7/7**、工作台归档 **12/12**、技能证据 **12/12**、主线修复 **9/9** 均已通过（其中三国逐村、实体门、主线修复与 M5 已按 2026-12-16 E49 复跑更新），M5 全流程 **16/16**（E49 现行复跑）通过；八份基线报告合计 **83/83**，E49 另复跑 M7 **9/9**。M4 当时新增重点继续包含在回归中：
+外观/武器定向 6 个测试文件 **30/30 通过**（`weapon-attachments` 5、`appearance` 9、`appearance-assets` 4、`appearance-assets-api` 1、`character-appearance` 7、`multiplayer` 4），另列 `world-renderer` **16/16**、`dynamic-color-rendering` **4/4**；新拓扑原版静态门模型 Chromium **9/9**、实体门 **7/7**。E44 **42 文件 220/220**、技能分类轮 **48 文件 248/248**、E48 **49 文件 254/254**、E49 **51 文件 274/274** 均作历史；E51 **61 文件 327/327** 为前一完整基线。E52 最终验收已完成服务端定向 **16/16**、扩展后端回归 **29/29**、`character-stage` **8/8**、`character-stage + world-renderer + weapon-attachments` **34/34**、修复后前端/渲染定向 **44/44**、`client-entry-flow` Chromium **14/14** 与全量 Node **339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**（`--test-concurrency=2`，`duration_ms=155236.3944`；唯一失败 `zoning-points.test.js:106` 为外部 VMDK 描述符 `1887 B` 漂移，本轮未主动修改 VMDK）。工作台装备外观归档专项 **6/6**，展示 248 NIF/112 PNG、4 张真实贴图、4 个 NIF 样本与 360 行索引；动态染色 **7/7**、武器/盾牌骨架挂接 **10/10**、工作台 M8 **6/6** 为独立基线；新拓扑三村陈设 **11/11**、三国逐村 **7/7**、工作台归档 **12/12**、技能证据 **12/12**、主线修复 **9/9** 均按 E48/E49 历史基线保留。M4 当时新增重点继续包含在回归中：
 
 - 浏览器网格契约确定性编解码与 Y-up 变换；
 - `p0001`、`m1001`、`m1099` NIF 解析以及坏文件/坏引用拒绝；
@@ -226,4 +233,4 @@ npm test
 4. `TObjects` 已全量归档（28 个 GRS、5,029 个条目），三村 25 个临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11（`collisionApplied=false`、`blocksMovement=false`）；但还需闭合 `look_model/look_texture → TObjects` 装备资源链 join、将对应资源纳入换装渲染；确认零值槽回退/清除语义，再把已归档并候选合成的 `lookcode.txt` 基础预设应用到渲染；补齐 key 槽 0/1/2/16、`b0/bit8/params` 等未决分支。
 5. 实现 NPC 装备外观覆盖；当前 NPC 使用模板模型与默认基础策略，尚未由 NPC 配置切换装备外观。
 
-旧版 `legacy-web-profile` 档案继续保留并可进入、以明确标签和诊断回退呈现，是兼容旧存档的设计，不伪装原版初始化或原版外观；其他地图/战斗边界见 [SYSTEMS-REFERENCE.md](SYSTEMS-REFERENCE.md)。
+M10 的 3D 大厅与建角预览已复用角色/怪物资产管线；其只保留 `terrain-only` 地形背景，动作为 KF 待机，机位/灯光/布局与现代认证/API/WebSocket 均为 `web-replica-temporary`，完整入世握手与外观滑条逐项映射仍未采集。旧版 `legacy-web-profile` 档案继续保留并可进入、以明确标签和诊断回退呈现，是兼容旧存档的设计，不伪装原版初始化或原版外观；其他地图/战斗边界见 [SYSTEMS-REFERENCE.md](SYSTEMS-REFERENCE.md) 与 [M10-LOGIN-LOBBY-CREATION.md](M10-LOGIN-LOBBY-CREATION.md)。

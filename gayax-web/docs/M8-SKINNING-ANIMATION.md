@@ -9,7 +9,7 @@
 - 核心动作归档覆盖 `idle / move / walk / attack / cast / hit / death`，共 **590 个动作入口**：`idle 94 / move 90 / walk 89 / attack 90 / cast 43 / hit 90 / death 94`。缺失动作保持原数据边界：`cast 52 / move 5 / walk 6 / attack 5 / hit 5 / idle 1 / death 1`，不伪造原版动作。
 - 浏览器通过 `public/skeletal-animation.js` 采样原版关键帧、构造骨骼世界矩阵并生成每 primitive 调色板；`public/world-renderer.js` 将调色板上传为 WebGL2 `RGBA32F` 纹理，在顶点着色器中按骨骼索引和权重完成 GPU 蒙皮。
 - 正式 Chromium 验收 **9/9 PASS**；当前场景 86/86 个真实模型全部使用动画束，`fallback=0`、`animationErrors={}`。隐藏真实角色绘制后，模型区域发生 **261,373 / 360,000 像素（72.6%）**变化，同时跳过 1,830 次角色 `drawElements`，证明真实贴图模型确实可见，而不只是状态字段显示“动画中”。
-- `/workbench` 动画归档与三国出生专项 **6/6 PASS**，桌面与 390×844 移动端均展示新统计、真实贴图与三国新手村建角。
+- `/workbench` 动画归档与三国出生专项 **6/6 PASS**，桌面与 390×844 移动端均展示新统计、真实贴图与三国新手村建角；这是数据工作台历史基线。E52 起主游戏 `/` 的统一角色名册/建角 3D 舞台也复用同一 `world-renderer` 蒙皮、KF 待机与持械管线，专项 `character-stage` **8/8**、`character-stage + world-renderer + weapon-attachments` **34/34**，详见 [M10-LOGIN-LOBBY-CREATION.md](M10-LOGIN-LOBBY-CREATION.md)。
 
 ## 1. 原版证据与数据边界
 
@@ -157,12 +157,12 @@ palette = C * BoneWorld_anim * bindMatrix * C^-1
 
 ### 5.2 工作台专项
 
-`output/playwright/workbench-m8-report.json` / `.md` 为 **6/6 断言通过**：
+`output/playwright/workbench-m8-report.json` / `.md` 为 **6/6 断言通过**（E52 前的数据工作台/旧建角基线）：
 
 - 桌面与移动端展示 95 KF 包 / 2,176 KF / 90,056 轨道 / 174,688 数据块 / 95 动画束，以及 106 蒙皮模型 / 1,191 蒙皮 primitive / 22 刚性挂件统计；
 - 4 张原版贴图均为 256×256 且加载成功；
 - 三国新手村选项按图本萨、维奥瓦、兰蒂顺序显示；
-- 工作台实际提交所选 `starterVillageId`，在兰蒂对应 Zone 399 创建角色；
+- 工作台当时实际提交所选 `starterVillageId`，在兰蒂对应 Zone 399 创建角色；E52 后主游戏 `/` 改为可选推荐+显式覆盖并保留 `origin`，工作台继续作为归档页，不充当玩家大厅；
 - 1440×900 与 390×844 均无横向溢出、控制台/网络/服务端错误。
 
 ### 5.3 回放命令
@@ -175,7 +175,7 @@ node output/playwright/m8-animation-smoke.mjs
 node output/playwright/workbench-m8-smoke.mjs
 ```
 
-历史全量 Node 回归：E44 为 **42 个测试文件、220/220 通过**，技能分类轮 **48 个测试文件、248/248 通过**，上一轮 **48 个测试文件、249/249 通过**；当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**（含 E49 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项）。当前定向：传送 5 文件 **21/21**、外观/武器 6 文件 **30/30**、技能证据分类 6 文件 **35/35**，另列 `world-renderer` **16/16**、`dynamic-color-rendering` **4/4**。Chromium 独立历史基线：工作台 M8 **6/6**、工作台外观 **6/6**、动态染色 **7/7**、武器/盾牌挂接 **10/10**；新拓扑：NPC 工作台归档 **12/12**、三村陈设 **11/11**、三国逐村 **7/7**、门模型 **9/9**、实体门 **7/7**、技能证据 **12/12**、主线修复 **9/9**、M5 全流程 **16/16**（E49 现行复跑），合计 **83/83** 断言通过；E49 另复跑 M7 **9/9**。主流程浏览器/网络/服务端错误均为 0，`portal-models` 与 `village-props` 的 404/回退分支为测试主动注入的预期诊断。
+历史全量 Node：E44 **42 文件 220/220**、技能分类轮 **48 文件 248/248**、E48 **49 文件 254/254**、E49 **51 文件 274/274**。E52 最终验收已完成服务端定向 **16/16**、扩展后端回归 **29/29**、`character-stage` **8/8**、`character-stage + world-renderer + weapon-attachments` **34/34**、修复后前端/渲染定向 **44/44**；最终全量 Node（`--test-concurrency=2`，`duration_ms=155236.3944`）为 **339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败 `zoning-points.test.js:106` 为外部 VMDK 描述符 `1887 B` 漂移（期望 `1909 B`），本轮未主动修改 VMDK。E51 的 **61 个测试文件、327/327** 为前一完整基线。新版 `client-entry-flow` Chromium 在两处交互缺陷修复后复跑，最终 **14/14**（脚本 mtime `2026-12-16 14:31:00`、报告完成 `2026-12-16 14:38:13`；JSON 10,630 B / `0F76EC7C...E895B9DA`，MD 1,441 B / `3C4165D6...FBB0C6BD`；新增 `createdCharacterResetsManualStarterAndRefreshesPreview` 与 `duplicateEntryClickOpensOnlyOneTicket`，大厅 `1407/4221`、预览 `1343/2829`、背景 `0`，错误均 0）。E51 当轮定向：传送 5 文件 **21/21**、外观/武器 6 文件 **30/30**、技能证据分类 6 文件 **35/35**，另列 `world-renderer` **16/16**、`dynamic-color-rendering` **4/4**。Chromium 独立历史基线：工作台 M8 **6/6**、工作台外观 **6/6**、动态染色 **7/7**、武器/盾牌挂接 **10/10**；新拓扑：NPC 工作台归档 **12/12**、三村陈设 **11/11**、三国逐村 **7/7**、门模型 **9/9**、实体门 **7/7**、技能证据 **12/12**、主线修复 **9/9**、M5 全流程 **16/16**（E49 历史复跑），合计 **83/83** 断言；E49 另复跑 M7 **9/9**。主流程浏览器/网络/服务端错误均为 0，`portal-models` 与 `village-props` 的 404/回退分支为测试主动注入的预期诊断。
 
 ## 6. 明确边界
 

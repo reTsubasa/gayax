@@ -33,6 +33,8 @@ const STARTER_SPECS = Object.freeze([
     createLocationId: 1,
     legacyZoneId: '101',
     nationId: 'gerania',
+    realmId: 1,
+    realmKey: 'gerenia',
     portalId: 10101,
     role: 'starter-village',
     villageName: '图本萨',
@@ -50,6 +52,8 @@ const STARTER_SPECS = Object.freeze([
     createLocationId: 3,
     legacyZoneId: '201',
     nationId: 'esfargo',
+    realmId: 2,
+    realmKey: 'esfago',
     portalId: 20101,
     role: 'starter-village',
     villageName: '维奥瓦',
@@ -67,6 +71,8 @@ const STARTER_SPECS = Object.freeze([
     createLocationId: 5,
     legacyZoneId: '301',
     nationId: 'elrunie',
+    realmId: 3,
+    realmKey: 'elrunia',
     portalId: 30101,
     role: 'starter-village',
     villageName: '兰蒂',
@@ -267,6 +273,8 @@ function createStarterVillage(spec) {
     id: `${spec.nationId}-${spec.villageName}`,
     countryName: nation.name,
     nationId: nation.id,
+    realmId: spec.realmId,
+    realmKey: spec.realmKey,
     villageName: spec.villageName,
     name: `${nation.name} · ${spec.villageName}`,
     zoneId,
@@ -317,6 +325,12 @@ function createStarterVillage(spec) {
 const starterVillages = STARTER_SPECS.map(createStarterVillage);
 const starterByZone = new Map(
   starterVillages.map((village) => [village.zoneId, village]),
+);
+const starterByRealmId = new Map(
+  starterVillages.map((village) => [village.realmId, village]),
+);
+const starterByRealmKey = new Map(
+  starterVillages.map((village) => [village.realmKey, village]),
 );
 
 function nodeDescription(zone, role, countryName) {
@@ -655,6 +669,13 @@ function failure(code, message, details = {}) {
 
 export function getStarterVillages() {
   return clone(starterVillages);
+}
+
+export function getStarterVillageForRealm(realmSelector) {
+  const village = typeof realmSelector === 'number'
+    ? starterByRealmId.get(realmSelector)
+    : starterByRealmKey.get(String(realmSelector ?? '').trim().toLowerCase());
+  return village ? clone(village) : null;
 }
 
 export function getTravelNode(zoneId) {
