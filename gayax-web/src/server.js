@@ -594,6 +594,7 @@ export function createApplication(overrides = {}) {
     logger,
     worlds,
     now: settings.now,
+    monotonicNow: settings.monotonicNow,
     random: settings.random,
     mobRandom: settings.mobRandom,
     config: settings,
@@ -1276,6 +1277,7 @@ export function createApplication(overrides = {}) {
         service: 'gayax-web',
         time: Date.now(),
         worlds: Array.from(worlds.keys()),
+        scheduler: hub.schedulerDiagnostics(),
       });
       return;
     }
@@ -1798,12 +1800,13 @@ export function createApplication(overrides = {}) {
       throw new AppError(404, 'NOT_FOUND', '文件不存在');
     }
 
+    const cacheControl = /\.(?:html?|js|css)$/i.test(candidate)
+      ? 'no-cache'
+      : 'public, max-age=300';
     res.writeHead(200, {
       'Content-Type': contentType(candidate),
       'Content-Length': statSync(candidate).size,
-      'Cache-Control': candidate.endsWith('index.html')
-        ? 'no-cache'
-        : 'public, max-age=300',
+      'Cache-Control': cacheControl,
     });
     if (req.method === 'HEAD') {
       res.end();

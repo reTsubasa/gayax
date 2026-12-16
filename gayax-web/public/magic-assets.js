@@ -21,6 +21,140 @@ export function magicTextureUrl(fileName, baseUrl = '/api/magic-assets/textures'
   return `${normalizeBaseUrl(baseUrl)}/${safeName}`;
 }
 
+function finiteDimension(value) {
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric > 0 ? numeric : null;
+}
+
+function normalizeCrop(crop, width, height) {
+  if (!crop || typeof crop !== 'object') return null;
+  const x = Number(crop.x);
+  const y = Number(crop.y);
+  const cropWidth = finiteDimension(crop.width);
+  const cropHeight = finiteDimension(crop.height);
+  const column = Number(crop.column);
+  const row = Number(crop.row);
+  const columns = finiteDimension(crop.columns);
+  const rows = finiteDimension(crop.rows);
+  if (
+    !Number.isInteger(x)
+    || !Number.isInteger(y)
+    || !cropWidth
+    || !cropHeight
+    || !Number.isInteger(column)
+    || !Number.isInteger(row)
+    || !columns
+    || !rows
+    || x < 0
+    || y < 0
+    || column < 0
+    || row < 0
+    || column >= columns
+    || row >= rows
+    || (width && x + cropWidth > width)
+    || (height && y + cropHeight > height)
+  ) {
+    return null;
+  }
+  return {
+    x,
+    y,
+    width: cropWidth,
+    height: cropHeight,
+    column,
+    row,
+    columns,
+    rows,
+  };
+}
+
+function magicFrameAnalysis(texture, manifest) {
+  const analysis = manifest.frameAnalysis?.[texture.fileName]
+    ?? texture.analysis
+    ?? null;
+  return analysis && typeof analysis === 'object' ? analysis : null;
+}
+
+function normalizeMagicFrame(texture, textureBaseUrl, manifest) {
+  const width = finiteDimension(texture.width)
+    ?? finiteDimension(magicFrameAnalysis(texture, manifest)?.width);
+  const height = finiteDimension(texture.height)
+    ?? finiteDimension(magicFrameAnalysis(texture, manifest)?.height);
+  const analysis = magicFrameAnalysis(texture, manifest);
+  if (analysis?.safe === false || analysis?.empty === true) return null;
+  const url = magicTextureUrl(texture.fileName, textureBaseUrl);
+  if (!url) return null;
+  return {
+    fileName: texture.fileName,
+    frameIndex: texture.frameIndex,
+    width,
+    height,
+    url,
+    blendMode: analysis?.blendMode === 'screen' ? 'screen' : 'normal',
+    crop: normalizeCrop(analysis?.crop, width, height),
+    atlas: analysis?.atlas === true,
+    safe: analysis?.safe !== false,
+  };
+}
+
+function roundCssNumber(value) {
+  return Number(value.toFixed(2));
+}
+
+export function magicFrameVisualStyle(frame) {
+  const crop = normalizeCrop(
+    frame?.crop,
+    finiteDimension(frame?.width),
+    finiteDimension(frame?.height),
+  );
+  const width = finiteDimension(frame?.width);
+  const height = finiteDimension(frame?.height);
+  if (!crop || !width || !height) {
+    return {
+      backgroundSize: 'contain',
+      backgroundPosition: 'center',
+      blendMode: frame?.blendMode === 'screen' ? 'screen' : 'normal',
+    };
+  }
+  const sizeX = roundCssNumber((width / crop.width) * 100);
+  const sizeY = roundCssNumber((height / crop.height) * 100);
+  const positionX = roundCssNumber(
+    crop.columns > 1 ? (crop.column / (crop.columns - 1)) * 100 : 0,
+  );
+  const positionY = roundCssNumber(
+    crop.rows > 1 ? (crop.row / (crop.rows - 1)) * 100 : 0,
+  );
+  return {
+    backgroundSize: `${sizeX}% ${sizeY}%`,
+    backgroundPosition: `${positionX}% ${positionY}%`,
+    blendMode: frame?.blendMode === 'screen' ? 'screen' : 'normal',
+  };
+}
+
+function discardLeadingAtlasFrame(frames, manifest) {
+  if (frames.length < 2 || frames[0].frameIndex !== 0) return frames;
+  const [first, ...remaining] = frames;
+  const firstAnalysis = manifest.frameAnalysis?.[first.fileName] ?? null;
+  const remainingArea = Math.max(
+    0,
+    ...remaining.map((frame) => (
+      frame.width && frame.height ? frame.width * frame.height : 0
+    )),
+  );
+  const firstArea = first.width && first.height
+    ? first.width * first.height
+    : 0;
+  const isAtlasFrame = Boolean(first.crop)
+    || first.atlas === true
+    || firstAnalysis?.atlas === true
+    || (
+      firstArea > 0
+      && remainingArea > 0
+      && firstArea >= remainingArea * 1.5
+    );
+  return isAtlasFrame ? remaining : frames;
+}
+
 export function resolveMagicAssetVisual(
   descriptor = {},
   manifest = null,
@@ -56,7 +190,7 @@ export function resolveMagicAssetVisual(
   const textureBaseUrl = normalizeBaseUrl(
     options.textureBaseUrl ?? descriptor.textureBaseUrl,
   );
-  const frames = textures
+  const normalizedFrames = textures
     .filter((texture) => (
       texture
       && texture.stem === stem
@@ -64,14 +198,15 @@ export function resolveMagicAssetVisual(
       && VALID_TEXTURE_FILE.test(texture.fileName)
     ))
     .sort((left, right) => left.frameIndex - right.frameIndex)
-    .map((texture) => ({
-      fileName: texture.fileName,
-      frameIndex: texture.frameIndex,
-      width: texture.width ?? null,
-      height: texture.height ?? null,
-      url: magicTextureUrl(texture.fileName, textureBaseUrl),
-    }))
-    .filter((frame) => frame.url);
+    .map((texture) => normalizeMagicFrame(texture, textureBaseUrl, manifest))
+    .filter(Boolean);
+  const discardedLeadingFrame = normalizedFrames.length > 1
+    && discardLeadingAtlasFrame(normalizedFrames, manifest) !== normalizedFrames
+    ? normalizedFrames[0].fileName
+    : null;
+  const frames = discardedLeadingFrame
+    ? normalizedFrames.slice(1)
+    : normalizedFrames;
   if (frames.length === 0) return null;
 
   const provenance = mappings.provenance ?? {};
@@ -89,6 +224,7 @@ export function resolveMagicAssetVisual(
     url: frames[0].url,
     primaryFrameUrl: frames[0].url,
     frames,
+    discardedLeadingFrame,
     provenance: {
       confidence: provenance.confidence ?? 'B-inferred',
       evidence: provenance.evidence ?? 'visual-similarity',
@@ -99,6 +235,104 @@ export function resolveMagicAssetVisual(
     },
     fallbackCss: true,
   };
+}
+
+export function collectMagicFrameUrls(
+  manifest,
+  { textureBaseUrl = '/api/magic-assets/textures' } = {},
+) {
+  const presets = manifest?.visualMappings?.presets;
+  if (!presets || typeof presets !== 'object') return [];
+  const urls = new Set();
+  for (const tone of Object.keys(presets)) {
+    for (const effectType of VALID_STYLES) {
+      const visual = resolveMagicAssetVisual(
+        { tone, effectType },
+        manifest,
+        { textureBaseUrl },
+      );
+      for (const frame of visual?.frames ?? []) {
+        if (frame?.url) urls.add(frame.url);
+      }
+    }
+  }
+  return Array.from(urls);
+}
+
+export function preloadMagicFrames(
+  manifest,
+  {
+    textureBaseUrl = '/api/magic-assets/textures',
+    ImageImpl = globalThis.Image,
+    onProgress = null,
+  } = {},
+) {
+  const urls = collectMagicFrameUrls(manifest, { textureBaseUrl });
+  const state = {
+    status: urls.length === 0 ? 'ready' : 'loading',
+    total: urls.length,
+    loaded: 0,
+    failed: 0,
+  };
+  if (urls.length === 0) {
+    return {
+      state,
+      urls,
+      images: [],
+      promise: Promise.resolve({ ...state }),
+    };
+  }
+  if (typeof ImageImpl !== 'function') {
+    state.status = 'unavailable';
+    return {
+      state,
+      urls,
+      images: [],
+      promise: Promise.resolve({ ...state }),
+    };
+  }
+  const images = [];
+  const notify = () => {
+    if (typeof onProgress === 'function') {
+      onProgress({ ...state });
+    }
+  };
+  notify();
+  const jobs = urls.map((url) => new Promise((resolve) => {
+    const image = new ImageImpl();
+    images.push(image);
+    let settled = false;
+    const finish = (loaded) => {
+      if (settled) return;
+      settled = true;
+      if (loaded) state.loaded += 1;
+      else state.failed += 1;
+      notify();
+      resolve();
+    };
+    image.onload = () => finish(true);
+    image.onerror = () => finish(false);
+    try {
+      image.decoding = 'async';
+      image.src = url;
+    } catch {
+      finish(false);
+    }
+  }));
+  const promise = Promise.all(jobs)
+    .then(() => {
+      state.status = state.failed === state.total ? 'error'
+        : state.failed > 0 ? 'partial'
+          : 'ready';
+      notify();
+      return { ...state };
+    })
+    .catch(() => {
+      state.status = state.failed > 0 ? 'partial' : 'error';
+      notify();
+      return { ...state };
+    });
+  return { state, urls, images, promise };
 }
 
 export function createManifestVisualResolver(
@@ -155,6 +389,14 @@ export function createMagicAssetClient({
       return createManifestVisualResolver(manifest, {
         textureBaseUrl: textures,
       });
+    },
+    async preload(options = {}) {
+      const manifest = await loadManifest();
+      const preload = preloadMagicFrames(manifest, {
+        textureBaseUrl: textures,
+        ...options,
+      });
+      return preload.promise;
     },
     textureUrl(fileName) {
       return magicTextureUrl(fileName, textures);

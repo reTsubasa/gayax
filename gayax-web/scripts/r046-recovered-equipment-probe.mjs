@@ -54,13 +54,21 @@ const recoveredMeshes = [
   {
     modelId: 135,
     textureId: 49,
-    shapes: 15,
-    vertices: 168,
-    triangles: 188,
+    sourceShapes: 15,
+    sourceVertices: 168,
+    sourceTriangles: 188,
+    skippedBillboardShapes: 14,
+    shapes: 1,
+    vertices: 112,
+    triangles: 160,
   },
   {
     modelId: 189,
     textureId: 55,
+    sourceShapes: 4,
+    sourceVertices: 238,
+    sourceTriangles: 360,
+    skippedBillboardShapes: 0,
     shapes: 4,
     vertices: 238,
     triangles: 360,
@@ -68,25 +76,41 @@ const recoveredMeshes = [
   {
     modelId: 294,
     textureId: 107,
-    shapes: 13,
-    vertices: 203,
-    triangles: 206,
+    sourceShapes: 13,
+    sourceVertices: 203,
+    sourceTriangles: 206,
+    skippedBillboardShapes: 12,
+    shapes: 1,
+    vertices: 155,
+    triangles: 182,
   },
   {
     modelId: 305,
     textureId: 106,
-    shapes: 9,
-    vertices: 392,
-    triangles: 620,
+    sourceShapes: 9,
+    sourceVertices: 392,
+    sourceTriangles: 620,
+    skippedBillboardShapes: 4,
+    shapes: 5,
+    vertices: 376,
+    triangles: 612,
   },
   {
     modelId: 307,
     textureId: 106,
-    shapes: 13,
-    vertices: 360,
-    triangles: 592,
+    sourceShapes: 13,
+    sourceVertices: 360,
+    sourceTriangles: 592,
+    skippedBillboardShapes: 4,
+    shapes: 9,
+    vertices: 344,
+    triangles: 584,
   },
 ];
+const recoveredBillboardShapes = recoveredMeshes.reduce(
+  (total, entry) => total + entry.skippedBillboardShapes,
+  0,
+);
 const fixtureItems = [
   {
     itemId: 1039,
@@ -112,6 +136,7 @@ const app = createApplication({
   port: 0,
   random: () => 0.5,
   mobRandom: () => 0.5,
+  mobAiEnabled: false,
   logger: {
     error(...args) {
       serverErrors.push(args.map((value) => (
@@ -277,38 +302,29 @@ async function waitForAttachmentState(
 
 async function rotateToFrontAndZoom(page) {
   const before = await captureState(page);
-  await page.evaluate(() => {
-    const canvas = document.querySelector('#gameCanvas');
-    canvas.dispatchEvent(new WheelEvent('wheel', {
-      deltaY: -700,
-      bubbles: true,
-      cancelable: true,
-    }));
-  });
-  await page.waitForFunction(() => {
-    const raw = document.querySelector('#gameCanvas')?.dataset.characterAssets;
-    return raw ? JSON.parse(raw).camera?.distance < 400 : false;
-  }, null, { timeout: 10_000 });
+  await page.locator('.dock-actions [data-drawer="character"]').click();
+  await page.locator('#gameDrawer').waitFor({ state: 'visible', timeout: 10_000 });
+  const focusButton = page.locator('button[data-equipment-view="focus"]');
+  await focusButton.waitFor({ state: 'visible', timeout: 10_000 });
+  await focusButton.click();
   const yawBefore = before.characterAssets?.camera?.yaw ?? 0;
-  await page.mouse.move(1100, 600);
-  await page.mouse.down({ button: 'right' });
-  await page.mouse.move(472, 600, { steps: 20 });
-  await page.mouse.up({ button: 'right' });
   await page.waitForFunction(
-    ({ previousYaw }) => {
-      const raw = document.querySelector('#gameCanvas')?.dataset.characterAssets;
+    () => {
+      const canvas = document.querySelector('#gameCanvas');
+      if (canvas?.dataset.equipmentView !== 'focused') return false;
+      const raw = canvas.dataset.characterAssets;
       if (!raw) return false;
-      const yaw = JSON.parse(raw).camera?.yaw;
-      if (!Number.isFinite(yaw)) return false;
-      let delta = yaw - previousYaw;
-      while (delta > Math.PI) delta -= Math.PI * 2;
-      while (delta < -Math.PI) delta += Math.PI * 2;
-      return Math.abs(delta) > 2.8;
+      const assets = JSON.parse(raw);
+      return assets.equipmentView?.active === true
+        && assets.camera?.distance < 400
+        && Number.isFinite(assets.camera?.yaw);
     },
-    { previousYaw: yawBefore },
+    null,
     { timeout: 10_000 },
   );
-  await page.waitForTimeout(600);
+  await page.locator('#drawerClose').click();
+  await page.locator('#gameDrawer').waitFor({ state: 'hidden', timeout: 10_000 });
+  await page.waitForTimeout(300);
   const after = await captureState(page);
   const yawAfter = after.characterAssets?.camera?.yaw ?? yawBefore;
   return {
@@ -318,6 +334,16 @@ async function rotateToFrontAndZoom(page) {
     yawAfter,
     yawDeltaRadians: normalizedYawDelta(yawBefore, yawAfter),
   };
+}
+
+async function stabilizeAnimationFrameClock(page, stepMs = 2_000) {
+  return page.evaluate((frameStepMs) => new Promise((resolve) => {
+    window.__gayaxR046FrameStepMs = frameStepMs;
+    requestAnimationFrame(() => resolve({
+      stepMs: window.__gayaxR046FrameStepMs,
+      startAt: window.__gayaxR046ControlledFrameAt,
+    }));
+  }), stepMs);
 }
 
 async function analyzeScreenshots(page, left, right) {
@@ -506,12 +532,23 @@ try {
     const meshBody = await meshResponse.json();
     assert.equal(meshBody.source.modelId, expected.modelId);
     assert.equal(meshBody.source.textureId, expected.textureId);
+    assert.equal(meshBody.lods[0].sourceShapeCount, expected.sourceShapes);
+    assert.equal(
+      meshBody.lods[0].skippedBillboardShapeCount,
+      expected.skippedBillboardShapes,
+    );
+    assert.equal(
+      meshBody.summary.skippedBillboardShapes,
+      expected.skippedBillboardShapes,
+    );
     assert.equal(meshBody.summary.vertexCount, expected.vertices);
     assert.equal(meshBody.summary.triangleCount, expected.triangles);
     assert.equal(meshBody.lods[0].primitives.length, expected.shapes);
     meshManifest[expected.modelId] = {
       url: meshUrl,
       packageFormat: meshBody.packageFormat,
+      sourceShapes: meshBody.lods[0].sourceShapeCount,
+      skippedBillboardShapes: meshBody.summary.skippedBillboardShapes,
       shapes: meshBody.lods[0].primitives.length,
       vertexCount: meshBody.summary.vertexCount,
       triangleCount: meshBody.summary.triangleCount,
@@ -566,6 +603,24 @@ try {
   });
   await context.addInitScript((sessionToken) => {
     localStorage.setItem('gayax-web-session-v1', sessionToken);
+    const nativeRequestAnimationFrame = window.requestAnimationFrame.bind(window);
+    window.__gayaxR046FrameStepMs = null;
+    window.__gayaxR046ControlledFrameAt = null;
+    window.requestAnimationFrame = (callback) => nativeRequestAnimationFrame(
+      (timestamp) => {
+        const frameStepMs = Number(window.__gayaxR046FrameStepMs);
+        if (!Number.isFinite(frameStepMs) || frameStepMs < 9) {
+          callback(timestamp);
+          return;
+        }
+        window.__gayaxR046ControlledFrameAt = Number.isFinite(
+          window.__gayaxR046ControlledFrameAt,
+        )
+          ? window.__gayaxR046ControlledFrameAt + frameStepMs
+          : timestamp;
+        callback(window.__gayaxR046ControlledFrameAt);
+      },
+    );
   }, token);
   const page = await context.newPage();
   page.on('console', (message) => {
@@ -609,6 +664,8 @@ try {
     expectedBones: [],
   });
   await page.waitForTimeout(900);
+  const animationClock = await stabilizeAnimationFrameClock(page, 2_000);
+  await page.waitForTimeout(150);
 
   const baselineConnection = activeConnection(character.id);
   assert.ok(baselineConnection, '基础态在线连接不存在');
@@ -716,6 +773,12 @@ try {
 
   report.observations = {
     camera,
+    stabilization: {
+      mobAiEnabled: false,
+      cameraSource: 'equipment-focus',
+      animationFrameStepMs: animationClock.stepMs,
+      animationFrameStartAt: animationClock.startAt,
+    },
     finalConnectionCount: Array.from(app.hub.connections).filter(
       (connection) => (
         connection.state === 'active' && connection.entity?.id === character.id
@@ -793,8 +856,8 @@ try {
       && entry.textureId === 49
       && entry.status === 'ready'
       && entry.hasGpu === true
-      && entry.vertices === 168
-      && entry.triangles === 188
+      && entry.vertices === 112
+      && entry.triangles === 160
     )),
     '节锤模型 135 未进入 GPU ready 状态',
   );
@@ -847,6 +910,11 @@ try {
       stats.changedPixels > baselineToCleared.changedPixels * 1.5,
       `${name} 变化未显著超过基线漂移：${stats.changedPixels} vs ${baselineToCleared.changedPixels}`,
     );
+    assert.ok(
+      stats.stronglyChangedPixels
+        > baselineToCleared.stronglyChangedPixels * 1.5,
+      `${name} 强变化未显著超过基线漂移：${stats.stronglyChangedPixels} vs ${baselineToCleared.stronglyChangedPixels}`,
+    );
   }
 
   assert.equal(diagnostics.consoleErrors.length, 0);
@@ -894,12 +962,13 @@ try {
     '- 环境：进程内应用 + `:memory:` SQLite，独立测试账号与角色，不污染正式数据库。',
     '- 流程：注册 → 三国新手村建角 → 清空新手武器槽并放入 `1039 节锤` 与 `1073 圆月盾` → 等级 80 → Zone 499 安全点 `(12500, 9500)` → 基础态截图 → 真实 `/api/inventory/equip` 穿戴节锤 → 卸下 → 穿戴圆月盾 → 卸下。',
     `- 镜头：缩放到 \`${Number(camera.distanceAfter).toFixed(1)}\`，绕角色旋转 \`${camera.yawDeltaRadians.toFixed(3)} rad\` 后固定同一视角。`,
-    '- API：`0135/0189/0294/0305/0307` 五个恢复模型全部 `200`，顶点/三角形/primitive 与归档一致；纹理 `0049/0055/0106/0107` 全部 `200`。',
-    `- 节锤：\`model=135 texture=49\` → \`Dummy_weapon_r\`，GPU ready（168 顶点 / 188 三角形），基础→穿戴变化 ${baselineToHammer.changedPixels}（强变化 ${baselineToHammer.stronglyChangedPixels}）。`,
+    `- 稳定性：关闭探针世界 Mob AI，并通过角色抽屉“近景查看装备”固定镜头；截图阶段将测试渲染时钟按 \`${animationClock.stepMs} ms\`（\`p0001\` 待机完整周期）单调步进，对齐姿态相位且不阻断 9ms 帧节流。`,
+    `- API：\`0135/0189/0294/0305/0307\` 五个恢复模型全部 \`200\`；原 NIF 归档仍保留 \`135=15/168/188\`、\`294=13/203/206\`、\`305=9/392/620\`、\`307=13/360/592\`，运行时装备包跳过 ${recoveredBillboardShapes} 个 \`NiBillboardNode\` 特效平面后输出真实武器/盾牌网格；纹理 \`0049/0055/0106/0107\` 全部 \`200\`。`,
+    `- 节锤：\`model=135 texture=49\` → \`Dummy_weapon_r\`，GPU ready（112 顶点 / 160 三角形，跳过 14 个 billboard 特效平面），基础→穿戴变化 ${baselineToHammer.changedPixels}（强变化 ${baselineToHammer.stronglyChangedPixels}）。`,
     `- 圆月盾：\`model=189 texture=55\` → \`Dummy_shield\`，GPU ready（238 顶点 / 360 三角形），基础→穿戴变化 ${baselineToShield.changedPixels}（强变化 ${baselineToShield.stronglyChangedPixels}）。`,
     `- 卸下：节锤卸下变化 ${hammerToCleared.changedPixels}，圆月盾卸下变化 ${shieldToCleared.changedPixels}，两次均回到 0 附件；基础→清空基线漂移 ${baselineToCleared.changedPixels}。`,
     `- 截图：\`${Object.values(report.artifacts).join('`、`')}\`。`,
-    '- 边界：恢复的是静态几何、骨骼挂点与纹理；`NiPathController`、`NiUVController`、`NiAlphaController` 的运行时时序/动画仍未求值。',
+    '- 边界：恢复的是静态几何、骨骼挂点与纹理；`NiBillboardNode` 下的特效平面当前不投射为错误静态贴图，`NiPathController`、`NiUVController`、`NiAlphaController` 的运行时时序/动画仍未求值。',
     '',
   ].join('\n'));
   console.log(JSON.stringify({

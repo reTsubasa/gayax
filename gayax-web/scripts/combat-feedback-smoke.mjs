@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 import { chromium } from 'file:///C:/Users/hyc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core/index.mjs';
 
@@ -15,6 +16,8 @@ const projectRoot = path.resolve(
 );
 const outputDir = path.join(projectRoot, 'output', 'playwright');
 const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const ATLAS_00_FILE = /^(?:0003|0074|0093)_00\.png$/;
 const suffix = Date.now().toString().slice(-8);
 const account = {
   username: `combatfx${suffix}`,
@@ -69,6 +72,167 @@ async function api(endpoint, { method = 'GET', token, body } = {}) {
 
 let browser = null;
 let report = null;
+
+function decodePng(buffer, label = 'PNG') {
+  assert.ok(
+    Buffer.isBuffer(buffer) && buffer.subarray(0, 8).equals(PNG_SIGNATURE),
+    `${label} 不是有效 PNG`,
+  );
+  let offset = 8;
+  let header = null;
+  const compressed = [];
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + length;
+    assert.ok(dataEnd + 4 <= buffer.length, `${label} 数据块越界`);
+    if (type === 'IHDR') {
+      header = {
+        width: buffer.readUInt32BE(dataStart),
+        height: buffer.readUInt32BE(dataStart + 4),
+        bitDepth: buffer[dataStart + 8],
+        colorType: buffer[dataStart + 9],
+        compression: buffer[dataStart + 10],
+        filter: buffer[dataStart + 11],
+        interlace: buffer[dataStart + 12],
+      };
+    } else if (type === 'IDAT') {
+      compressed.push(buffer.subarray(dataStart, dataEnd));
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+  assert.ok(header, `${label} 缺少 IHDR`);
+  assert.equal(header.bitDepth, 8, `${label} 仅支持 8-bit PNG`);
+  assert.equal(header.compression, 0, `${label} 压缩方式无效`);
+  assert.equal(header.filter, 0, `${label} 行过滤方式无效`);
+  assert.equal(header.interlace, 0, `${label} 仅支持非隔行 PNG`);
+  assert.ok(
+    header.colorType === 2 || header.colorType === 6,
+    `${label} 仅支持 RGB/RGBA PNG，收到 ${header.colorType}`,
+  );
+
+  const bytesPerPixel = header.colorType === 6 ? 4 : 3;
+  const stride = header.width * bytesPerPixel;
+  const inflated = inflateSync(Buffer.concat(compressed));
+  assert.equal(
+    inflated.length,
+    (stride + 1) * header.height,
+    `${label} 像素数据长度不符`,
+  );
+
+  const rgba = Buffer.alloc(header.width * header.height * 4);
+  let previous = Buffer.alloc(stride);
+  const paeth = (left, above, upperLeft) => {
+    const estimate = left + above - upperLeft;
+    const leftDistance = Math.abs(estimate - left);
+    const aboveDistance = Math.abs(estimate - above);
+    const upperLeftDistance = Math.abs(estimate - upperLeft);
+    if (leftDistance <= aboveDistance && leftDistance <= upperLeftDistance) {
+      return left;
+    }
+    return aboveDistance <= upperLeftDistance ? above : upperLeft;
+  };
+
+  for (let row = 0; row < header.height; row += 1) {
+    const rowStart = row * (stride + 1);
+    const filterType = inflated[rowStart];
+    const current = Buffer.alloc(stride);
+    for (let byte = 0; byte < stride; byte += 1) {
+      const raw = inflated[rowStart + 1 + byte];
+      const left = byte >= bytesPerPixel ? current[byte - bytesPerPixel] : 0;
+      const above = row > 0 ? previous[byte] : 0;
+      const upperLeft = row > 0 && byte >= bytesPerPixel
+        ? previous[byte - bytesPerPixel]
+        : 0;
+      let predictor = 0;
+      if (filterType === 1) predictor = left;
+      else if (filterType === 2) predictor = above;
+      else if (filterType === 3) predictor = Math.floor((left + above) / 2);
+      else if (filterType === 4) predictor = paeth(left, above, upperLeft);
+      else assert.equal(filterType, 0, `${label} 含未知 PNG 行过滤 ${filterType}`);
+      current[byte] = (raw + predictor) & 0xff;
+    }
+    const targetRow = row * header.width * 4;
+    for (let x = 0; x < header.width; x += 1) {
+      const source = x * bytesPerPixel;
+      const target = targetRow + x * 4;
+      rgba[target] = current[source];
+      rgba[target + 1] = current[source + 1];
+      rgba[target + 2] = current[source + 2];
+      rgba[target + 3] = bytesPerPixel === 4 ? current[source + 3] : 255;
+    }
+    previous = current;
+  }
+  return {
+    width: header.width,
+    height: header.height,
+    data: rgba,
+  };
+}
+
+function analyzeFeedbackPixels(before, after) {
+  assert.equal(before.width, after.width, '前后截图宽度不一致');
+  assert.equal(before.height, after.height, '前后截图高度不一致');
+  const totalPixels = before.width * before.height;
+  let changedPixels = 0;
+  let stronglyChangedPixels = 0;
+  let nearBlackCoverPixels = 0;
+  let totalAbsoluteDelta = 0;
+  let maximumChannelDelta = 0;
+  for (let pixel = 0; pixel < totalPixels; pixel += 1) {
+    const offset = pixel * 4;
+    const beforeMax = Math.max(
+      before.data[offset],
+      before.data[offset + 1],
+      before.data[offset + 2],
+    );
+    const afterMax = Math.max(
+      after.data[offset],
+      after.data[offset + 1],
+      after.data[offset + 2],
+    );
+    let pixelDelta = 0;
+    for (let channel = 0; channel < 3; channel += 1) {
+      const delta = Math.abs(
+        before.data[offset + channel] - after.data[offset + channel],
+      );
+      totalAbsoluteDelta += delta;
+      pixelDelta = Math.max(pixelDelta, delta);
+      maximumChannelDelta = Math.max(maximumChannelDelta, delta);
+    }
+    if (pixelDelta > 18) changedPixels += 1;
+    if (pixelDelta > 40) stronglyChangedPixels += 1;
+    if (
+      pixelDelta > 24
+      && afterMax <= 26
+      && beforeMax >= 42
+    ) {
+      nearBlackCoverPixels += 1;
+    }
+  }
+  return {
+    width: before.width,
+    height: before.height,
+    totalPixels,
+    changedPixels,
+    stronglyChangedPixels,
+    changedPixelRatio: Number((changedPixels / totalPixels).toFixed(6)),
+    stronglyChangedPixelRatio: Number(
+      (stronglyChangedPixels / totalPixels).toFixed(6),
+    ),
+    meanAbsoluteChannelDelta: Number(
+      (totalAbsoluteDelta / (totalPixels * 3)).toFixed(4),
+    ),
+    maximumChannelDelta,
+    nearBlackCoverPixels,
+    nearBlackCoverRatioOfChanges: Number(
+      (nearBlackCoverPixels / Math.max(1, changedPixels)).toFixed(4),
+    ),
+  };
+}
 
 try {
   const registration = await api('/api/register', {
@@ -214,6 +378,244 @@ try {
     }
   };
 
+  const waitForFeedbackClear = async (timeout = 4_000) => {
+    await page.waitForFunction(() => (
+      document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
+    ), null, { timeout });
+  };
+
+  const createFeedbackCrop = async (targetId) => {
+    const box = await page.locator(
+      `#nameplateLayer .nameplate[data-actor-id="${targetId}"]`,
+    ).boundingBox();
+    assert.ok(box, '无法取得目标名牌位置以截取战斗反馈画面');
+    const viewport = page.viewportSize();
+    assert.ok(viewport, '浏览器视口不可用');
+    const width = Math.min(760, viewport.width);
+    const height = Math.min(520, viewport.height);
+    const anchorX = box.x + box.width / 2;
+    const x = Math.max(0, Math.min(
+      viewport.width - width,
+      Math.round(anchorX - width / 2),
+    ));
+    const y = Math.max(0, Math.min(
+      viewport.height - height,
+      Math.round(box.y - height * 0.6),
+    ));
+    return { x, y, width, height };
+  };
+
+  const captureFeedbackShot = async (name, crop) => {
+    const screenshotPath = path.join(outputDir, name);
+    const buffer = await page.screenshot({ path: screenshotPath, clip: crop });
+    return {
+      artifact: name,
+      buffer,
+      pixels: decodePng(buffer, name),
+    };
+  };
+
+  const waitForFeedbackPaint = async (
+    targetId,
+    { vfxType = null, minOpacity = 0.35, timeout = 4_000 } = {},
+  ) => {
+    await page.waitForFunction(({
+      targetId: actorId,
+      type,
+      threshold,
+    }) => {
+      const floats = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+        ),
+      ).filter((element) => element.dataset.actorId === actorId);
+      const floatPainted = floats.some((element) => {
+        const value = element.querySelector('.combat-float-value');
+        if (!value) return false;
+        const style = getComputedStyle(value);
+        return style.visibility !== 'hidden'
+          && Number.parseFloat(style.opacity) >= threshold;
+      });
+      const vfxElements = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+        ),
+      ).filter((element) => !type || element.dataset.vfx === type);
+      const vfxPainted = vfxElements.some((element) => {
+        const before = getComputedStyle(element, '::before');
+        const after = getComputedStyle(element, '::after');
+        return Math.max(
+          Number.parseFloat(before.opacity) || 0,
+          Number.parseFloat(after.opacity) || 0,
+        ) >= threshold;
+      });
+      return floatPainted && vfxPainted;
+    }, {
+      targetId: String(targetId),
+      type: vfxType,
+      threshold: minOpacity,
+    }, { timeout });
+  };
+
+  const readFeedbackVisualState = async (targetId) => page.evaluate(
+    (actorId) => {
+      const numericOpacity = (value) => {
+        const number = Number.parseFloat(value);
+        return Number.isFinite(number) ? number : 0;
+      };
+      const rectOf = (element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          x: Number(rect.x.toFixed(1)),
+          y: Number(rect.y.toFixed(1)),
+          width: Number(rect.width.toFixed(1)),
+          height: Number(rect.height.toFixed(1)),
+        };
+      };
+      const pseudoOf = (element, pseudo) => {
+        const style = getComputedStyle(element, pseudo);
+        return {
+          display: style.display,
+          content: style.content,
+          visibility: style.visibility,
+          opacity: numericOpacity(style.opacity),
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+          animationDelay: style.animationDelay,
+          transform: style.transform,
+          backgroundImage: style.backgroundImage,
+          backgroundSize: style.backgroundSize,
+          backgroundPosition: style.backgroundPosition,
+          mixBlendMode: style.mixBlendMode,
+          filter: style.filter,
+        };
+      };
+      const floats = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+        ),
+      ).filter((element) => element.dataset.actorId === actorId).map((element) => {
+        const style = getComputedStyle(element);
+        const valueElement = element.querySelector('.combat-float-value');
+        const badgeElement = element.querySelector('.combat-float-badge');
+        const valueStyle = valueElement ? getComputedStyle(valueElement) : null;
+        const badgeStyle = badgeElement ? getComputedStyle(badgeElement) : null;
+        return {
+          text: valueElement?.textContent ?? '',
+          badge: badgeElement?.textContent ?? '',
+          tone: element.dataset.tone ?? '',
+          phase: element.dataset.phase ?? '',
+          visualSource: element.dataset.visualSource ?? '',
+          opacity: numericOpacity(style.opacity),
+          visibility: style.visibility,
+          animationName: style.animationName,
+          rect: rectOf(element),
+          valueOpacity: numericOpacity(valueStyle?.opacity),
+          valueAnimationName: valueStyle?.animationName ?? '',
+          badgeOpacity: numericOpacity(badgeStyle?.opacity),
+          badgeAnimationName: badgeStyle?.animationName ?? '',
+        };
+      });
+      const vfx = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+        ),
+      ).map((element) => {
+        const style = getComputedStyle(element);
+        return {
+          type: element.dataset.vfx ?? '',
+          skillId: element.dataset.skillId ?? null,
+          tone: element.dataset.tone ?? '',
+          actorId: element.dataset.actorId ?? '',
+          visualSource: element.dataset.visualSource ?? '',
+          magicAsset: element.dataset.magicAsset ?? null,
+          magicFrameIndex: element.dataset.magicFrameIndex ?? null,
+          opacity: numericOpacity(style.opacity),
+          visibility: style.visibility,
+          animationName: style.animationName,
+          transform: style.transform,
+          rect: rectOf(element),
+          before: pseudoOf(element, '::before'),
+          after: pseudoOf(element, '::after'),
+        };
+      });
+      return {
+        timestamp: performance.now(),
+        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        floats,
+        vfx,
+      };
+    },
+    String(targetId),
+  );
+
+  const magicFilesFromState = (state) => {
+    const files = new Set();
+    for (const effect of state.vfx ?? []) {
+      if (effect.magicAsset) files.add(effect.magicAsset.toLowerCase());
+      for (const image of [
+        effect.before?.backgroundImage,
+        effect.after?.backgroundImage,
+      ]) {
+        const matches = String(image ?? '').match(/[a-z0-9]+_\d{2}\.png/g) ?? [];
+        for (const match of matches) files.add(match.toLowerCase());
+      }
+    }
+    return Array.from(files).sort();
+  };
+
+  const assertPaintedFeedback = (state, label, { requireMagic = true } = {}) => {
+    assert.ok(state.floats.length > 0, `${label} 没有激活的伤害跳字`);
+    assert.ok(
+      state.floats.every((entry) => (
+        entry.opacity > 0
+        && entry.valueOpacity > 0.15
+        && entry.visibility !== 'hidden'
+      )),
+      `${label} 伤害跳字计算样式不可见`,
+    );
+    const paintedVfx = state.vfx.filter((entry) => (
+      entry.opacity > 0
+      && entry.visibility !== 'hidden'
+      && Math.max(entry.before.opacity, entry.after.opacity) > 0.15
+    ));
+    assert.ok(paintedVfx.length > 0, `${label} 没有实际绘制的技能特效`);
+    if (requireMagic) {
+      assert.ok(
+        paintedVfx.some((entry) => (
+          entry.magicAsset
+          && entry.before.backgroundImage !== 'none'
+        )),
+        `${label} 未实际绘制原版魔法 PNG`,
+      );
+    }
+    return paintedVfx;
+  };
+
+  const assertPixelFeedback = (diff, label) => {
+    assert.ok(diff.changedPixels >= 240, `${label} 截图变化像素过少：${diff.changedPixels}`);
+    assert.ok(
+      diff.stronglyChangedPixels >= 80,
+      `${label} 截图强变化像素过少：${diff.stronglyChangedPixels}`,
+    );
+    assert.ok(diff.maximumChannelDelta >= 45, `${label} 最大通道差过小`);
+    assert.ok(
+      diff.nearBlackCoverRatioOfChanges < 0.45,
+      `${label} 疑似出现不透明黑块覆盖，比例 ${diff.nearBlackCoverRatioOfChanges}`,
+    );
+  };
+
+  const assertNoAtlasAt00 = (state, label) => {
+    const files = magicFilesFromState(state);
+    const atlasFrames = files.filter((fileName) => ATLAS_00_FILE.test(fileName));
+    assert.deepEqual(
+      atlasFrames,
+      [],
+      `${label} 仍使用了不安全图集 _00 帧：${atlasFrames.join(', ')}`,
+    );
+    return files;
+  };
+
   const placePlayerNearTarget = async (offsetY) => {
     const x = Number(target.x);
     const y = Number(target.y) + offsetY;
@@ -310,20 +712,22 @@ try {
   assert.ok(movedDistance > 60, '真实 UI 点击攻击后角色没有自动接近');
   assert.ok(uiAttack.hpAfter < uiAttack.hpBefore, '自动接近后没有造成真实伤害');
   assert.equal(approachSnapshot?.autoApproach ?? null, target.id);
-  await page.waitForFunction(() => (
-    document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
-  ), null, { timeout: 4000 });
+  await waitForFeedbackClear();
+  await delay(300);
 
+  const basicCrop = await createFeedbackCrop(target.id);
+  const basicBefore = await captureFeedbackShot(
+    'combat-feedback-basic-before.png',
+    basicCrop,
+  );
   connection.entity.lastAttackAt = 0;
   app.hub.handleBasicAttack(connection, { targetId: target.id });
   try {
-    await page.waitForFunction((targetId) => {
-      return Array.from(
-        document.querySelectorAll(
-          '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
-        ),
-      ).some((element) => element.dataset.actorId === targetId);
-    }, target.id, { timeout: 3000 });
+    await waitForFeedbackPaint(target.id, {
+      vfxType: 'slash',
+      minOpacity: 0.15,
+      timeout: 3000,
+    });
   } catch (error) {
     const debug = await page.evaluate(() => ({
       slots: Array.from(
@@ -361,98 +765,205 @@ try {
     }, null, 2));
     throw error;
   }
-  await delay(60);
-  const basicResult = await page.evaluate((targetId) => {
-    const floats = Array.from(
-      document.querySelectorAll('#combatFxLayer [data-combat-slot="float"]'),
-    ).filter((element) => (
-      element.dataset.active === 'true' && element.dataset.actorId === targetId
-    ));
-    const vfx = Array.from(
-      document.querySelectorAll('#combatFxLayer [data-combat-slot="vfx"]'),
-    ).filter((element) => element.dataset.active === 'true');
-    return {
-      floats: floats.map((element) => ({
-        text: element.querySelector('.combat-float-value')?.textContent ?? '',
-        badge: element.querySelector('.combat-float-badge')?.textContent ?? '',
-        tone: element.dataset.tone,
-        actorId: element.dataset.actorId,
-        visualSource: element.dataset.visualSource,
-      })),
-      vfx: vfx.map((element) => ({
-        type: element.dataset.vfx,
-        tone: element.dataset.tone,
-        actorId: element.dataset.actorId,
-        visualSource: element.dataset.visualSource,
-      })),
-    };
-  }, target.id);
-  await page.screenshot({
-    path: path.join(outputDir, 'combat-feedback-basic.png'),
-  });
-  assert.ok(basicResult.floats.some((entry) => /^-\d+$/.test(entry.text)));
-  assert.ok(basicResult.vfx.some((entry) => entry.type === 'slash'));
+  await delay(12);
+  const basicState = await readFeedbackVisualState(target.id);
+  const basicAfter = await captureFeedbackShot(
+    'combat-feedback-basic.png',
+    basicCrop,
+  );
+  const basicPixelDiff = analyzeFeedbackPixels(
+    basicBefore.pixels,
+    basicAfter.pixels,
+  );
+  const basicPaintedVfx = assertPaintedFeedback(basicState, '普通攻击');
+  assertPixelFeedback(basicPixelDiff, '普通攻击');
+  const basicMagicFiles = assertNoAtlasAt00(basicState, '普通攻击');
+  assert.ok(
+    basicState.floats.some((entry) => /^-\d+$/.test(entry.text)),
+    '普通攻击没有显示伤害数值',
+  );
+  assert.ok(
+    basicState.vfx.some((entry) => entry.type === 'slash'),
+    '普通攻击没有显示斩击特效',
+  );
+  const meleeMagic = basicPaintedVfx.find((entry) => (
+    /0003_\d{2}\.png/.test(entry.magicAsset ?? '')
+  ));
+  if (meleeMagic) {
+    assert.equal(
+      meleeMagic.before.mixBlendMode,
+      'screen',
+      '0003 黑底原版帧必须使用 screen 混合，避免黑块覆盖场景',
+    );
+  }
 
-  await page.waitForFunction(() => (
-    document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
-  ), null, { timeout: 4000 });
+  await waitForFeedbackClear();
+  await delay(250);
+  const fireCrop = await createFeedbackCrop(target.id);
+  const fireBefore = await captureFeedbackShot(
+    'combat-feedback-skill-before.png',
+    fireCrop,
+  );
   connection.entity.skillCooldowns = {};
   connection.entity.lastAttackAt = 0;
   connection.entity.mp = connection.entity.maxMp;
   app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
-  await page.waitForFunction((targetId) => {
-    const projectile = document.querySelector(
-      '#combatFxLayer [data-combat-slot="vfx"][data-vfx="projectile"][data-active="true"]',
-    );
-    const float = Array.from(
-      document.querySelectorAll(
-        '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
-      ),
-    ).find((element) => element.dataset.actorId === targetId);
-    return Boolean(projectile && float);
-  }, target.id, { timeout: 3000 });
-  const skillResult = await page.evaluate((targetId) => {
-    const floats = Array.from(
-      document.querySelectorAll('#combatFxLayer [data-combat-slot="float"]'),
-    ).filter((element) => (
-      element.dataset.active === 'true' && element.dataset.actorId === targetId
-    ));
-    const vfx = Array.from(
-      document.querySelectorAll('#combatFxLayer [data-combat-slot="vfx"]'),
-    ).filter((element) => element.dataset.active === 'true');
-    return {
-      floats: floats.map((element) => ({
-        text: element.querySelector('.combat-float-value')?.textContent ?? '',
-        badge: element.querySelector('.combat-float-badge')?.textContent ?? '',
-        tone: element.dataset.tone,
-        visualSource: element.dataset.visualSource,
-      })),
-      vfx: vfx.map((element) => ({
-        type: element.dataset.vfx,
-        skillId: element.dataset.skillId ?? null,
-        tone: element.dataset.tone,
-        visualSource: element.dataset.visualSource,
-        fromX: element.style.getPropertyValue('--fx-from-x'),
-        toX: element.style.getPropertyValue('--fx-to-x'),
-      })),
-    };
-  }, target.id);
-  await page.screenshot({
-    path: path.join(outputDir, 'combat-feedback-skill.png'),
+  await waitForFeedbackPaint(target.id, {
+    vfxType: 'projectile',
+    minOpacity: 0.2,
+    timeout: 3000,
   });
-  assert.ok(skillResult.floats.some((entry) => entry.badge === '火控制'));
-  assert.ok(skillResult.vfx.some((entry) => (
+  await delay(15);
+  const fireProjectileState = await readFeedbackVisualState(target.id);
+  const fireProjectileShot = await captureFeedbackShot(
+    'combat-feedback-skill.png',
+    fireCrop,
+  );
+  const fireProjectilePixelDiff = analyzeFeedbackPixels(
+    fireBefore.pixels,
+    fireProjectileShot.pixels,
+  );
+  assertPaintedFeedback(fireProjectileState, '火控制投射物');
+  assertPixelFeedback(fireProjectilePixelDiff, '火控制投射物');
+  const fireProjectileMagicFiles = assertNoAtlasAt00(
+    fireProjectileState,
+    '火控制投射物',
+  );
+  assert.ok(
+    fireProjectileState.floats.some((entry) => entry.badge === '火控制'),
+    '火控制没有显示技能名称徽章',
+  );
+  assert.ok(fireProjectileState.vfx.some((entry) => (
     entry.type === 'projectile'
     && entry.skillId === '20'
     && entry.tone === 'fire'
-    && entry.fromX !== ''
-    && entry.toX !== ''
   )));
-  assert.ok(skillResult.vfx.some((entry) => entry.type === 'burst'));
 
-  await page.waitForFunction(() => (
-    document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
-  ), null, { timeout: 4000 });
+  await waitForFeedbackPaint(target.id, {
+    vfxType: 'burst',
+    minOpacity: 0.35,
+    timeout: 3000,
+  });
+  await delay(25);
+  const fireBurstState = await readFeedbackVisualState(target.id);
+  const fireBurstShot = await captureFeedbackShot(
+    'combat-feedback-skill-burst.png',
+    fireCrop,
+  );
+  const fireBurstPixelDiff = analyzeFeedbackPixels(
+    fireBefore.pixels,
+    fireBurstShot.pixels,
+  );
+  assertPaintedFeedback(fireBurstState, '火控制爆点');
+  assertPixelFeedback(fireBurstPixelDiff, '火控制爆点');
+  const fireBurstMagicFiles = assertNoAtlasAt00(
+    fireBurstState,
+    '火控制爆点',
+  );
+  assert.ok(
+    fireBurstState.vfx.some((entry) => entry.type === 'burst'),
+    '火控制没有显示命中爆点',
+  );
+  const fireMagicFiles = Array.from(new Set([
+    ...fireProjectileMagicFiles,
+    ...fireBurstMagicFiles,
+  ])).sort();
+
+  await waitForFeedbackClear();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await delay(180);
+  const reducedCrop = await createFeedbackCrop(target.id);
+  const reducedBefore = await captureFeedbackShot(
+    'combat-feedback-reduced-before.png',
+    reducedCrop,
+  );
+  connection.entity.skillCooldowns = {};
+  connection.entity.lastAttackAt = 0;
+  connection.entity.mp = connection.entity.maxMp;
+  app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
+  await waitForFeedbackPaint(target.id, {
+    vfxType: 'projectile',
+    minOpacity: 0.9,
+    timeout: 2500,
+  });
+  await delay(45);
+  const reducedState = await readFeedbackVisualState(target.id);
+  const reducedShot = await captureFeedbackShot(
+    'combat-feedback-reduced-motion.png',
+    reducedCrop,
+  );
+  const reducedPixelDiff = analyzeFeedbackPixels(
+    reducedBefore.pixels,
+    reducedShot.pixels,
+  );
+  const reducedPaintedVfx = assertPaintedFeedback(
+    reducedState,
+    '减弱动效技能',
+  );
+  assertPixelFeedback(reducedPixelDiff, '减弱动效技能');
+  const reducedMagicFiles = assertNoAtlasAt00(reducedState, '减弱动效技能');
+  assert.equal(reducedState.reducedMotion, true, '浏览器未启用减弱动效媒体查询');
+  assert.ok(
+    reducedState.floats.every((entry) => (
+      entry.opacity >= 0.99
+      && entry.valueOpacity >= 0.99
+      && entry.animationName === 'none'
+      && entry.valueAnimationName === 'none'
+    )),
+    '减弱动效下伤害跳字必须静态可见',
+  );
+  assert.ok(
+    reducedPaintedVfx.every((entry) => (
+      entry.opacity >= 0.99
+      && entry.before.opacity >= 0.99
+      && entry.animationName === 'none'
+      && entry.before.animationName === 'none'
+    )),
+    '减弱动效下技能特效必须静态可见且无动画结束态透明',
+  );
+
+  await waitForFeedbackClear();
+  await page.evaluate(() => {
+    const layer = document.querySelector('#playerDamageFlash');
+    const number = document.querySelector('#playerDamageNumber');
+    layer.dataset.tone = 'hit';
+    number.textContent = '-17';
+    layer.classList.add('is-active');
+  });
+  await delay(70);
+  const playerDamageFlashState = await page.evaluate(() => {
+    const layer = document.querySelector('#playerDamageFlash');
+    const number = document.querySelector('#playerDamageNumber');
+    const layerStyle = getComputedStyle(layer);
+    const numberStyle = getComputedStyle(number);
+    return {
+      text: number.textContent,
+      opacity: Number.parseFloat(layerStyle.opacity) || 0,
+      animationName: layerStyle.animationName,
+      numberOpacity: Number.parseFloat(numberStyle.opacity) || 0,
+      numberAnimationName: numberStyle.animationName,
+      backgroundImage: layerStyle.backgroundImage,
+    };
+  });
+  await page.screenshot({
+    path: path.join(outputDir, 'combat-feedback-reduced-damage-flash.png'),
+  });
+  await page.evaluate(() => {
+    const layer = document.querySelector('#playerDamageFlash');
+    const number = document.querySelector('#playerDamageNumber');
+    layer.classList.remove('is-active', 'is-active-alt');
+    number.textContent = '';
+  });
+  assert.equal(playerDamageFlashState.text, '-17');
+  assert.ok(playerDamageFlashState.opacity >= 0.99, '减弱动效下受击闪光不可见');
+  assert.ok(
+    playerDamageFlashState.numberOpacity >= 0.99,
+    '减弱动效下玩家伤害数字不可见',
+  );
+  assert.equal(playerDamageFlashState.animationName, 'none');
+  assert.equal(playerDamageFlashState.numberAnimationName, 'none');
+  assert.notEqual(playerDamageFlashState.backgroundImage, 'none');
+
   const recoveredSlots = await page.locator(
     '#combatFxLayer [data-active="true"]',
   ).count();
@@ -474,15 +985,43 @@ try {
       hpAfterBasic: target.hp,
     },
     uiAttack,
-    basic: basicResult,
-    skill: skillResult,
+    basic: {
+      state: basicState,
+      magicFiles: basicMagicFiles,
+      pixelDiff: basicPixelDiff,
+    },
+    skill: {
+      projectile: {
+        state: fireProjectileState,
+        magicFiles: fireProjectileMagicFiles,
+        pixelDiff: fireProjectilePixelDiff,
+      },
+      burst: {
+        state: fireBurstState,
+        magicFiles: fireBurstMagicFiles,
+        pixelDiff: fireBurstPixelDiff,
+      },
+      magicFiles: fireMagicFiles,
+    },
+    reducedMotion: {
+      state: reducedState,
+      magicFiles: reducedMagicFiles,
+      pixelDiff: reducedPixelDiff,
+      playerDamageFlash: playerDamageFlashState,
+    },
     recoveredSlots,
     diagnostics,
     serverErrors,
     artifacts: [
       'combat-feedback-auto-approach.png',
+      'combat-feedback-basic-before.png',
       'combat-feedback-basic.png',
+      'combat-feedback-skill-before.png',
       'combat-feedback-skill.png',
+      'combat-feedback-skill-burst.png',
+      'combat-feedback-reduced-before.png',
+      'combat-feedback-reduced-motion.png',
+      'combat-feedback-reduced-damage-flash.png',
     ],
   };
   fs.writeFileSync(

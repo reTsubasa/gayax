@@ -1965,6 +1965,7 @@ export function collectSceneLods(parsed) {
     visited,
     inheritedPropertyRefs = [],
     ancestorNames = [],
+    ancestorBlockTypes = [],
   ) => {
     if (nodeRef === NIF_NULL_REF) return;
     if (visited.has(nodeRef)) {
@@ -1981,6 +1982,7 @@ export function collectSceneLods(parsed) {
     const worldMatrix = composeMatrix4(parentMatrix, localMatrix);
     const nodeName = block.name || block.type;
     const nodePath = [...ancestorNames, nodeName];
+    const nodePathTypes = [...ancestorBlockTypes, block.type];
     const effectivePropertyRefs = [
       ...(block.propertyRefs ?? []),
       ...inheritedPropertyRefs,
@@ -1993,6 +1995,8 @@ export function collectSceneLods(parsed) {
         inheritedPropertyRefs,
         nodePath,
         ancestorNames,
+        ancestorBlockTypes,
+        underBillboard: ancestorBlockTypes.includes('NiBillboardNode'),
       });
       return;
     }
@@ -2006,6 +2010,7 @@ export function collectSceneLods(parsed) {
         nextVisited,
         effectivePropertyRefs,
         nodePath,
+        nodePathTypes,
       );
     }
   };
@@ -2028,6 +2033,7 @@ export function collectSceneLods(parsed) {
         new Set([root.index]),
         root.propertyRefs ?? [],
         [root.name || root.type],
+        [root.type],
       );
       lods.push({
         index: levelIndex,
@@ -2095,6 +2101,8 @@ export function collectSceneLods(parsed) {
         flags: shape.flags,
         nodePath: shapeEntry.nodePath ?? [],
         ancestorNames: shapeEntry.ancestorNames ?? [],
+        ancestorBlockTypes: shapeEntry.ancestorBlockTypes ?? [],
+        underBillboard: Boolean(shapeEntry.underBillboard),
         worldMatrix: shapeEntry.worldMatrix,
         propertyRefs: shape.propertyRefs,
         effectivePropertyRefs,

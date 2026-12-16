@@ -11,6 +11,7 @@ import {
   COMBAT_VFX_CAPACITY,
   createCombatFeedbackRuntime,
 } from '../public/combat-feedback.js';
+import { createApplication } from '../src/server.js';
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -559,4 +560,70 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
     (gameApp.match(/combatFeedback\.clear\(\);/g) ?? []).length >= 2,
     '切图与退出清理必须调用 combatFeedback.clear()',
   );
+
+  const reducedMotionBlock = gameCss.slice(
+    gameCss.indexOf('@media (prefers-reduced-motion: reduce)'),
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.combat-float\[data-active="true"\]\s*\{[^}]*opacity:\s*1\s*!important;[^}]*animation:\s*none\s*!important;/s,
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.combat-float\[data-active="true"\]\s+\.combat-float-value[\s\S]*?opacity:\s*1\s*!important;/,
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.combat-vfx\[data-active="true"\]\s*\{[^}]*opacity:\s*1\s*!important;[^}]*animation:\s*none\s*!important;/s,
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.combat-vfx\[data-active="true"\]::before,\s*\.combat-vfx\[data-active="true"\]::after\s*\{[^}]*opacity:\s*1\s*!important;[^}]*animation:\s*none\s*!important;/s,
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.player-damage-flash\.is-active,\s*\.player-damage-flash\.is-active-alt\s*\{[^}]*opacity:\s*1\s*!important;/s,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-magic-asset\]::before\s*\{[^}]*background-position:\s*var\(--fx-magic-position,\s*center\);[^}]*background-size:\s*var\(--fx-magic-size,\s*contain\);[^}]*mix-blend-mode:\s*var\(--fx-magic-blend,\s*normal\);/s,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-magic-asset\]\[data-magic-blend="screen"\]::before\s*\{[^}]*filter:[\s\S]*?brightness\(1\.35\)[\s\S]*?saturate\(1\.25\)/,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-fx-layer:has\([\s\S]*?\.combat-vfx\[data-active="true"\]\[data-magic-blend="screen"\][\s\S]*?\)\s*\{[^}]*mix-blend-mode:\s*screen;/,
+  );
+});
+
+test('游戏入口、脚本与样式禁用旧缓存，图片仍可短缓存', async () => {
+  const app = createApplication({
+    dbPath: ':memory:',
+    logger: { error() {} },
+  });
+  const address = await app.listen(0, '127.0.0.1');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  try {
+    for (const pathname of [
+      '/',
+      '/index.html',
+      '/game-app.js',
+      '/game.css',
+      '/workbench.html',
+    ]) {
+      const response = await fetch(`${baseUrl}${pathname}`);
+      assert.equal(response.status, 200, pathname);
+      assert.equal(response.headers.get('cache-control'), 'no-cache', pathname);
+    }
+    const image = await fetch(`${baseUrl}/favicon.svg`);
+    assert.equal(image.status, 200);
+    assert.equal(
+      image.headers.get('cache-control'),
+      'public, max-age=300',
+    );
+  } finally {
+    await app.close();
+  }
 });

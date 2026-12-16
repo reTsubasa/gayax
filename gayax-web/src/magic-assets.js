@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { MAGIC_VISUAL_MAPPINGS } from './magic-visual-map.js';
+import { analyzeMagicFrameFile } from './magic-frame-analysis.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadataPath = path.join(projectRoot, 'imports', 'gayax-magic-assets.json');
@@ -94,6 +95,43 @@ function compactNif(entry) {
   };
 }
 
+function candidateStems(mappings) {
+  const stems = new Set();
+  const presets = mappings?.presets;
+  if (!presets || typeof presets !== 'object') return stems;
+  for (const preset of Object.values(presets)) {
+    const candidates = preset?.candidates;
+    if (!candidates || typeof candidates !== 'object') continue;
+    for (const candidate of Object.values(candidates)) {
+      const stem = typeof candidate?.stem === 'string'
+        ? candidate.stem.trim().toLowerCase()
+        : '';
+      if (/^[a-z0-9]+$/.test(stem)) stems.add(stem);
+    }
+  }
+  return stems;
+}
+
+function analyzeCandidateFrames(metadata) {
+  const stems = candidateStems(metadata.visualMappings ?? MAGIC_VISUAL_MAPPINGS);
+  const analyses = {};
+  for (const entry of metadata.textures ?? []) {
+    if (!stems.has(entry.stem) || !validTextureName.test(entry.fileName)) {
+      continue;
+    }
+    const analysis = analyzeMagicFrameFile(
+      path.join(textureRoot, entry.fileName),
+      {
+        fileName: entry.fileName,
+        stem: entry.stem,
+        frameIndex: entry.frameIndex,
+      },
+    );
+    if (analysis) analyses[entry.fileName] = analysis;
+  }
+  return analyses;
+}
+
 export function getMagicAssetManifest() {
   return readMetadata();
 }
@@ -135,6 +173,7 @@ export function getMagicAssetTexture(fileName) {
 
 export function magicAssetSummary() {
   const metadata = readMetadata();
+  const frameAnalysis = analyzeCandidateFrames(metadata);
   return {
     schema: 1,
     status: metadata.status ?? 'ready',
@@ -144,6 +183,7 @@ export function magicAssetSummary() {
     packages: metadata.packages ?? [],
     summary: metadata.summary ?? emptyMetadata().summary,
     missingReferences: metadata.missingReferences ?? { png: [], dds: [] },
+    frameAnalysis,
     nifs: (metadata.nifs ?? []).map(compactNif),
     textures: (metadata.textures ?? []).map((entry) => ({
       id: entry.id,

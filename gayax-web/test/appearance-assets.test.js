@@ -278,6 +278,7 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
   let shapes = 0;
   let vertices = 0;
   let triangles = 0;
+  let billboardShapes = 0;
   const unsupported = [];
   for (const entry of metadata.nifs) {
     const bytes = fs.readFileSync(path.join(projectRoot, entry.output));
@@ -301,6 +302,19 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
     assert.equal(parsed.blockCount, entry.summary.blockCount);
     assert.equal(lods.length, entry.summary.lodCount);
     assert.equal(sceneShapes.length, entry.summary.shapeCount);
+    for (const shape of sceneShapes) {
+      assert.ok(Array.isArray(shape.ancestorBlockTypes));
+      assert.ok(
+        shape.ancestorBlockTypes.every(
+          (type) => typeof type === 'string' && type.length > 0,
+        ),
+      );
+      assert.equal(
+        shape.underBillboard,
+        shape.ancestorBlockTypes.includes('NiBillboardNode'),
+      );
+      if (shape.underBillboard) billboardShapes += 1;
+    }
     const entryVertices = sceneShapes.reduce(
       (sum, shape) => sum + shape.geometry.vertexCount,
       0,
@@ -317,11 +331,12 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
     triangles += entryTriangles;
   }
   assert.deepEqual(unsupported, []);
-  assert.deepEqual({ blocks, shapes, vertices, triangles }, {
+  assert.deepEqual({ blocks, shapes, vertices, triangles, billboardShapes }, {
     blocks: 2_568,
     shapes: 356,
     vertices: 46_069,
     triangles: 51_522,
+    billboardShapes: 41,
   });
   for (const entry of metadata.nifs.filter(
     (candidate) => candidate.referenceSets.includes('lookcode')
@@ -487,6 +502,24 @@ test('只读资源查询支持规范 ID，显式暴露 DDS 派生并完整解析
   assert.equal(recovered.summary.shapeCount, 15);
   assert.equal(recovered.summary.vertexCount, 168);
   assert.equal(recovered.summary.triangleCount, 188);
+  const recoveredParsed = parseNif(
+    fs.readFileSync(recovered.filePath),
+    APPEARANCE_NIF_PARSE_OPTIONS,
+  );
+  const recoveredShapes = collectSceneLods(recoveredParsed)
+    .flatMap((lod) => lod.shapes);
+  const billboardDescendants = recoveredShapes.filter(
+    (shape) => shape.underBillboard,
+  );
+  assert.equal(recoveredShapes.length, 15);
+  assert.equal(billboardDescendants.length, 14);
+  assert.ok(billboardDescendants.every((shape) => (
+    shape.ancestorBlockTypes.at(-1) === 'NiBillboardNode'
+  )));
+  assert.equal(
+    recoveredShapes.filter((shape) => !shape.underBillboard).length,
+    1,
+  );
 
   for (const input of [4, '4', '0004', '0004.png', '0004.PNG']) {
     const texture = getAppearanceAssetTexture(input);

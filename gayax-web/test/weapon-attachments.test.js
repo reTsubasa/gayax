@@ -224,6 +224,7 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       primitives: 1,
       vertices: 40,
       triangles: 70,
+      skippedBillboards: 0,
       textureFile: '0105.png',
     },
     {
@@ -233,6 +234,7 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       primitives: 1,
       vertices: 42,
       triangles: 56,
+      skippedBillboards: 0,
       textureFile: '0105.png',
     },
     {
@@ -242,15 +244,17 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       primitives: 1,
       vertices: 122,
       triangles: 72,
+      skippedBillboards: 0,
       textureFile: '0036.png',
     },
     {
       modelId: 135,
       textureId: 49,
       id: 'e0135',
-      primitives: 15,
-      vertices: 168,
-      triangles: 188,
+      primitives: 1,
+      vertices: 112,
+      triangles: 160,
+      skippedBillboards: 14,
       textureFile: '0049.png',
     },
     {
@@ -260,33 +264,37 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       primitives: 4,
       vertices: 238,
       triangles: 360,
+      skippedBillboards: 0,
       textureFile: '0055.png',
     },
     {
       modelId: 294,
       textureId: 107,
       id: 'e0294',
-      primitives: 13,
-      vertices: 203,
-      triangles: 206,
+      primitives: 1,
+      vertices: 155,
+      triangles: 182,
+      skippedBillboards: 12,
       textureFile: '0107.png',
     },
     {
       modelId: 305,
       textureId: 106,
       id: 'e0305',
-      primitives: 9,
-      vertices: 392,
-      triangles: 620,
+      primitives: 5,
+      vertices: 376,
+      triangles: 612,
+      skippedBillboards: 4,
       textureFile: '0106.png',
     },
     {
       modelId: 307,
       textureId: 106,
       id: 'e0307',
-      primitives: 13,
-      vertices: 360,
-      triangles: 592,
+      primitives: 9,
+      vertices: 344,
+      triangles: 584,
+      skippedBillboards: 4,
       textureFile: '0106.png',
     },
   ];
@@ -315,6 +323,18 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
     assert.equal(mesh.summary.triangleCount, expected.triangles);
     assert.equal(mesh.lods.length, 1);
     assert.equal(mesh.lods[0].primitives.length, expected.primitives);
+    assert.equal(
+      mesh.lods[0].skippedBillboardShapeCount,
+      expected.skippedBillboards,
+    );
+    assert.equal(
+      mesh.summary.skippedBillboardShapes,
+      expected.skippedBillboards,
+    );
+    assert.equal(
+      mesh.lods[0].sourceShapeCount,
+      expected.primitives + expected.skippedBillboards,
+    );
     for (const primitive of mesh.lods[0].primitives) {
       assert.equal(primitive.group, 'equipment');
     }
@@ -634,9 +654,11 @@ test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与已恢�
     assert.equal(recoveredMesh.id, 'e0135');
     assert.equal(recoveredMesh.source.modelId, 135);
     assert.equal(recoveredMesh.source.textureId, 105);
-    assert.equal(recoveredMesh.summary.vertexCount, 168);
-    assert.equal(recoveredMesh.summary.triangleCount, 188);
-    assert.equal(recoveredMesh.lods[0].primitives.length, 15);
+    assert.equal(recoveredMesh.summary.vertexCount, 112);
+    assert.equal(recoveredMesh.summary.triangleCount, 160);
+    assert.equal(recoveredMesh.lods[0].primitives.length, 1);
+    assert.equal(recoveredMesh.summary.skippedBillboardShapes, 14);
+    assert.equal(recoveredMesh.lods[0].sourceShapeCount, 15);
   } finally {
     await app.close();
   }

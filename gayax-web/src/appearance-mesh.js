@@ -263,8 +263,24 @@ export function buildAppearanceMeshPackage({
   const sourceShapes = [];
   const materials = [];
   let skippedShapeCount = 0;
+  let skippedBillboardShapeCount = 0;
+  const skippedBillboardShapes = [];
   for (const lod of sceneLods) {
     for (const shape of lod.shapes) {
+      if (
+        shape.underBillboard
+        || shape.ancestorBlockTypes?.includes('NiBillboardNode')
+      ) {
+        skippedShapeCount += 1;
+        skippedBillboardShapeCount += 1;
+        skippedBillboardShapes.push({
+          shapeBlockIndex: shape.blockIndex,
+          name: shape.name || null,
+          nodePath: shape.nodePath ?? [],
+          reason: 'ni-billboard-node',
+        });
+        continue;
+      }
       const built = buildGeometry(
         shape.geometry,
         shape.worldMatrix,
@@ -374,6 +390,8 @@ export function buildAppearanceMeshPackage({
       sourceShapeCount: sceneLods[0]?.shapes?.length ?? 0,
       primitiveCount: primitives.length,
       skippedShapeCount,
+      skippedBillboardShapeCount,
+      skippedBillboardShapes,
       bounds,
       primitives,
     }],
@@ -387,6 +405,7 @@ export function buildAppearanceMeshPackage({
       ),
       outputShapes: primitives.length,
       skippedShapes: skippedShapeCount,
+      skippedBillboardShapes: skippedBillboardShapeCount,
       vertexCount: primitives.reduce(
         (total, primitive) => total + primitive.vertexCount,
         0,
@@ -400,6 +419,7 @@ export function buildAppearanceMeshPackage({
     limitations: [
       '仅包含 NIF 静态局部网格；挂点由角色骨架 Dummy 节点运行时提供。',
       '物品 NIF 不包含独立基础纹理，纹理由 Item look.texture 选择器提供。',
+      'NiBillboardNode 下的特效平面暂未实现动态 billboard 渲染，运行时装备包会跳过这些平面而不投射为静态贴图。',
       '挂点偏移与轴向为 web-replica-temporary / B-推断，尚未逐手视觉校准。',
     ],
   };

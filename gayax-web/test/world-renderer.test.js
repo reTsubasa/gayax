@@ -1847,7 +1847,7 @@ test('真实散布物按需请求过滤失败模型，并接入独立预载、�
     ['散布物独立预算', /maxInstances: SCATTER_MAX_INSTANCES/],
     ['散布物按需请求', /maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT/],
     ['散布物失败原因统计', /skipReasons\['expected-model-failure'\]/],
-    ['散布物渲染循环预载', /preloadVegetationAssets\(\);\s*preloadScatterAssets\(\);/],
+    ['散布物帧维护预载', /name: 'scatter',[\s\S]*?run: \(\) => preloadScatterAssets\(\{[\s\S]*?SCATTER_PRELOAD_MAINTENANCE_LIMIT/],
     ['散布物状态诊断', /function scatterAssetState\(\)/],
     ['散布物状态进入角色诊断', /scatterModels: scatterState\.models,[\s\S]*?scatter: scatterState\.render,/],
     ['散布物不冒充旋转权威', /rotationAuthoritative: false/],

@@ -5,6 +5,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ACTOR_ANIMATION_CACHE_LIMIT,
+  ACTOR_ANIMATION_CACHE_TTL_MS,
   ACTOR_PALETTE_FAR_INTERVAL_MS,
   ACTOR_PALETTE_MEDIUM_INTERVAL_MS,
   ACTOR_PALETTE_NEAR_INTERVAL_MS,
@@ -12,23 +14,40 @@ import {
   actorPaletteUpdateSlot,
   buildSkeletalPoseInto,
   buildWorldFrustumPlanes,
+  CHARACTER_ASSET_MAINTENANCE_LIMIT,
+  CHARACTER_PRELOAD_MAINTENANCE_MS,
   CHARACTER_MODEL_OVERLAY_ALPHA_STATE,
   createActorRenderDataCache,
   createSceneSpatialIndex,
+  createStaggeredMaintenanceScheduler,
+  ENVIRONMENT_PRELOAD_MAINTENANCE_MS,
+  ENVIRONMENT_PRELOAD_MAINTENANCE_LIMIT,
   ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE,
   ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS,
   ENVIRONMENT_PRELOAD_RESCAN_MS,
+  EQUIPMENT_FOCUS_SPEC,
+  GPU_UPLOAD_MAX_MODELS_PER_FRAME,
   entryHasBlendedPass,
   environmentPreloadScanKey,
   isSceneBoundsInFrustum,
   isWorldSphereInFrustum,
   isWorldSphereInFrustumPlanes,
+  MODEL_DECODE_CONCURRENCY,
+  MAX_ACTOR_INSTANCES,
   querySceneSpatialIndex,
   resolveActorEquipmentAttachments,
+  resolveActorFacing,
   resolveActorWeaponAttachments,
+  SCATTER_PRELOAD_MAINTENANCE_MS,
+  SCATTER_PRELOAD_MAINTENANCE_LIMIT,
   SCENE_SPATIAL_BUCKET_SIZE,
   sceneBoundsWorldSphere,
   selectEnvironmentPreloadEntriesFromIndex,
+  STREAMING_SCAN_INTERVAL_MS,
+  TERRAIN_PATCH_CONCURRENCY,
+  TERRAIN_PREPARATION_YIELD_MS,
+  VEGETATION_PRELOAD_MAINTENANCE_LIMIT,
+  VEGETATION_PRELOAD_MAINTENANCE_MS,
 } from '../public/world-renderer.js';
 import {
   buildSkeletalPose,
@@ -1305,4 +1324,223 @@ test('角色热路径正式接入集合复用、请求缓存与复用姿态/错�
     /requestActorEquipmentAttachments\([\s\S]*?true/,
   );
   assert.match(preloadSource, /existing\?\.status === 'ready'/);
+});
+
+test('帧维护调度每帧最多运行一类任务并按各自间隔错峰', () => {
+  const runs = [];
+  const definitions = [
+    ['streaming', STREAMING_SCAN_INTERVAL_MS],
+    ['actors', CHARACTER_PRELOAD_MAINTENANCE_MS],
+    ['environment', ENVIRONMENT_PRELOAD_MAINTENANCE_MS],
+    ['vegetation', VEGETATION_PRELOAD_MAINTENANCE_MS],
+    ['scatter', SCATTER_PRELOAD_MAINTENANCE_MS],
+  ].map(([name, intervalMs]) => ({
+    name,
+    intervalMs,
+    run: (timestamp) => {
+      runs.push({ name, timestamp });
+    },
+  }));
+  const scheduler = createStaggeredMaintenanceScheduler(definitions);
+  for (let timestamp = 0; timestamp <= 2_600; timestamp += 16) {
+    const before = runs.length;
+    scheduler.next(timestamp);
+    assert.ok(
+      runs.length - before <= 1,
+      `单帧执行了 ${runs.length - before} 类维护任务`,
+    );
+  }
+  for (const [name, intervalMs] of definitions.map((item) => [
+    item.name,
+    item.intervalMs,
+  ])) {
+    const taskRuns = runs.filter((entry) => entry.name === name);
+    assert.ok(taskRuns.length >= 4, `${name} 未按周期持续运行`);
+    for (let index = 1; index < taskRuns.length; index += 1) {
+      const gap = taskRuns[index].timestamp - taskRuns[index - 1].timestamp;
+      assert.ok(
+        gap >= intervalMs,
+        `${name} 间隔 ${gap}ms 小于配置 ${intervalMs}ms`,
+      );
+    }
+  }
+  const snapshot = scheduler.snapshot();
+  assert.equal(snapshot.tasks.length, definitions.length);
+  assert.ok(snapshot.tasks.every((task) => task.runs >= 4));
+  scheduler.reset();
+  for (let timestamp = 3_000; timestamp < 3_240; timestamp += 16) {
+    scheduler.next(timestamp);
+  }
+  assert.ok(
+    snapshot.tasks.some((task) => task.nextAt !== null),
+    '诊断快照应暴露下一维护时间',
+  );
+});
+
+test('渲染主循环错峰预载、串行准备地形并限制动画缓存', () => {
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  const renderSource = rendererScript.match(
+    /function render\(timestamp = 0\) \{[\s\S]*?\n  \}\n\n  function onContextLost/,
+  )?.[0] ?? '';
+  assert.ok(renderSource);
+  assert.match(renderSource, /frameMaintenance\.next\(timestamp\)/);
+  assert.doesNotMatch(renderSource, /preloadCharacterAssets\(/);
+  assert.doesNotMatch(renderSource, /preloadEnvironmentAssets\(/);
+  assert.doesNotMatch(renderSource, /preloadVegetationAssets\(/);
+  assert.doesNotMatch(renderSource, /preloadScatterAssets\(/);
+  assert.equal(TERRAIN_PATCH_CONCURRENCY, 2);
+  assert.equal(ACTOR_ANIMATION_CACHE_LIMIT, MAX_ACTOR_INSTANCES);
+  assert.ok(ACTOR_ANIMATION_CACHE_TTL_MS >= 60_000);
+  assert.ok(STREAMING_SCAN_INTERVAL_MS >= 80);
+
+  assert.match(
+    rendererScript,
+    /function pumpTerrainPreparationQueue\(\)[\s\S]*terrainPreparationActive \+= 1[\s\S]*Promise\.resolve\(\)\s*\.then\(\(\) => job\.prepare\(\)\)[\s\S]*terrainPreparationActive - 1/,
+  );
+  assert.match(
+    rendererScript,
+    /function enqueueTerrainPreparation\([\s\S]*terrainPreparationQueue\.push\(/,
+  );
+  assert.match(
+    rendererScript,
+    /maxConcurrencyObserved: maxTerrainPreparationConcurrency/,
+  );
+  assert.match(
+    rendererScript,
+    /function pruneActorAnimationCache\([\s\S]*ACTOR_ANIMATION_CACHE_LIMIT[\s\S]*gl\.deleteTexture/,
+  );
+  assert.match(
+    rendererScript,
+    /function clearActorAnimationCache\([\s\S]*gl\.deleteTexture/,
+  );
+  assert.match(
+    rendererScript,
+    /actorAnimationCache: \{[\s\S]*limit: ACTOR_ANIMATION_CACHE_LIMIT/,
+  );
+  assert.match(gameScript, /function createEquipmentViewSection\(/);
+  assert.match(gameScript, /dataset\.equipmentView/);
+  assert.match(gameScript, /equipmentView: state\.renderer\.getEquipmentViewState/);
+  assert.match(gameScript, /scheduler: state\.renderer\.getSchedulerDiagnostics/);
+});
+
+test('装备近景按角色朝向对齐正面并保留可复位镜头规格', () => {
+  assert.ok(EQUIPMENT_FOCUS_SPEC.distance > 0);
+  assert.ok(EQUIPMENT_FOCUS_SPEC.distance < 680);
+  assert.ok(EQUIPMENT_FOCUS_SPEC.pitch < 0.2);
+  const actorFacingYaw = resolveActorFacing({ dirX: 0, dirY: 1 });
+  const cameraYaw = actorFacingYaw + Math.PI;
+  near(Math.cos(cameraYaw), 1, 1e-6);
+  near(Math.sin(cameraYaw), 0, 1e-6);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const focusSource = rendererScript.match(
+    /function focusEquipment\([\s\S]*?\n  \}\n\n  function resetEquipmentView/,
+  )?.[0] ?? '';
+  assert.ok(focusSource);
+  assert.match(focusSource, /cameraBeforeEquipmentView = \{ \.\.\.camera \}/);
+  assert.match(focusSource, /actorFacing\(selfItem\)/);
+  assert.match(focusSource, /actorYaw \+ Math\.PI \+ safeYawOffset/);
+  assert.match(focusSource, /EQUIPMENT_FOCUS_SPEC\.distance/);
+  const resetSource = rendererScript.match(
+    /function resetEquipmentView\([\s\S]*?\n  \}\n\n  function equipmentViewState/,
+  )?.[0] ?? '';
+  assert.ok(resetSource);
+  assert.match(resetSource, /camera = \{ \.\.\.cameraBeforeEquipmentView \}/);
+  assert.match(resetSource, /equipmentViewActive = false/);
+});
+
+test('地形绘制复用预计算视锥平面裁剪切片并暴露渲染统计', () => {
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const drawTerrainSource = rendererScript.match(
+    /function drawTerrain\(cameraEye, viewProjection\) \{[\s\S]*?\n  \}\n\n  function drawInteriorScene/,
+  )?.[0] ?? '';
+  assert.ok(drawTerrainSource, '应能定位地形绘制函数');
+  assert.match(drawTerrainSource, /worldFrustumPlanesFor\(viewProjection\)/);
+  assert.match(drawTerrainSource, /terrainEntryVisible\(entry, planes\)/);
+  assert.match(drawTerrainSource, /stats\.culledByFrustum \+= 1/);
+  assert.match(drawTerrainSource, /lastTerrainRenderStats = stats/);
+  const helperSource = rendererScript.match(
+    /function terrainEntryVisible\(entry, planes\) \{[\s\S]*?\n  \}/,
+  )?.[0] ?? '';
+  assert.ok(helperSource);
+  assert.doesNotMatch(helperSource, /buildWorldFrustumPlanes\(/);
+  assert.doesNotMatch(helperSource, /new (?:Array|Float64Array|Float32Array)\(/);
+  assert.match(rendererScript, /terrainDraw: \{ \.\.\.lastTerrainRenderStats \}/);
+  assert.ok(TERRAIN_PREPARATION_YIELD_MS >= 1);
+});
+
+test('异步模型解码串行让步且 GPU 上传按帧预算排队', () => {
+  assert.equal(MODEL_DECODE_CONCURRENCY, 1);
+  assert.equal(GPU_UPLOAD_MAX_MODELS_PER_FRAME, 1);
+  assert.ok(CHARACTER_ASSET_MAINTENANCE_LIMIT > 0);
+  assert.ok(CHARACTER_ASSET_MAINTENANCE_LIMIT <= 4);
+  assert.ok(ENVIRONMENT_PRELOAD_MAINTENANCE_LIMIT > 0);
+  assert.ok(ENVIRONMENT_PRELOAD_MAINTENANCE_LIMIT <= 4);
+  assert.ok(VEGETATION_PRELOAD_MAINTENANCE_LIMIT > 0);
+  assert.ok(VEGETATION_PRELOAD_MAINTENANCE_LIMIT <= 6);
+  assert.ok(SCATTER_PRELOAD_MAINTENANCE_LIMIT > 0);
+  assert.ok(SCATTER_PRELOAD_MAINTENANCE_LIMIT <= 8);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const renderSource = rendererScript.match(
+    /function render\(timestamp = 0\) \{[\s\S]*?\n  \}\n\n  function onContextLost/,
+  )?.[0] ?? '';
+  assert.ok(renderSource);
+  assert.match(renderSource, /pumpGpuUploadQueue\(\)/);
+  assert.match(renderSource, /timings = \{[\s\S]*?maintenance:/);
+
+  const requestSource = rendererScript.match(
+    /function requestCharacterModel\(modelId\) \{[\s\S]*?\n  \}\n\n  function preloadCharacterAssets/,
+  )?.[0] ?? '';
+  assert.ok(requestSource);
+  assert.match(requestSource, /runModelDecodeJob\(/);
+  assert.match(requestSource, /queueCharacterModelGpuUpload\(/);
+  assert.doesNotMatch(requestSource, /uploadCharacterModelGpu\(/);
+
+  const pumpSource = rendererScript.match(
+    /function pumpGpuUploadQueue\(\) \{[\s\S]*?\n  \}\n\n  function requestEquipmentMesh/,
+  )?.[0] ?? '';
+  assert.ok(pumpSource);
+  assert.match(pumpSource, /uploads < GPU_UPLOAD_MAX_MODELS_PER_FRAME/);
+  assert.match(pumpSource, /hasCompleteModelGpu\(job\.record\)/);
+  assert.match(pumpSource, /gpuUploadStats\.maxUploadMs/);
+  assert.match(
+    rendererScript,
+    /modelDecode: \{[\s\S]*?maxConcurrency: modelDecodeStats\.maxConcurrency/,
+  );
+  assert.match(
+    rendererScript,
+    /gpuUpload: \{[\s\S]*?maxUploadMs: Number\(gpuUploadStats\.maxUploadMs/,
+  );
+  const schedulerSource = rendererScript.match(
+    /export function createStaggeredMaintenanceScheduler[\s\S]*?\n\}/,
+  )?.[0] ?? '';
+  assert.ok(schedulerSource);
+  assert.match(schedulerSource, /maxDurationMs: 0/);
+  assert.match(schedulerSource, /selected\.totalDurationMs \+= durationMs/);
+
+  const terrainLoadSource = rendererScript.match(
+    /async function loadTerrainPatch\(tileX, tileY, requestGeneration\) \{[\s\S]*?\n  \}\n\n  function drainPatchQueue/,
+  )?.[0] ?? '';
+  assert.ok(terrainLoadSource);
+  assert.match(
+    terrainLoadSource,
+    /requestGeneration !== generation \|\| disposed[\s\S]*?fetchTerrainPatch\(tileX, tileY\)/,
+  );
 });

@@ -66,6 +66,7 @@ import {
   mapClientDetailTextureLayers,
   resolveClientDetailRuntimeLayers,
 } from './client-detail-runtime.js';
+import { buildTerrainPatchBounds } from './terrain-culling.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -80,8 +81,27 @@ export {
 export const TERRAIN_READY_RADIUS = 1;
 export const TERRAIN_STREAM_RADIUS = 3;
 export const TERRAIN_CACHE_LIMIT = 96;
-export const TERRAIN_PATCH_CONCURRENCY = 4;
+export const TERRAIN_PATCH_CONCURRENCY = 2;
+export const TERRAIN_PREPARATION_YIELD_MS = 4;
 export const MAX_ACTOR_INSTANCES = 640;
+export const ACTOR_ANIMATION_CACHE_LIMIT = MAX_ACTOR_INSTANCES;
+export const ACTOR_ANIMATION_CACHE_TTL_MS = 120_000;
+export const STREAMING_SCAN_INTERVAL_MS = 100;
+export const CHARACTER_PRELOAD_MAINTENANCE_MS = 200;
+export const ENVIRONMENT_PRELOAD_MAINTENANCE_MS = 250;
+export const VEGETATION_PRELOAD_MAINTENANCE_MS = 350;
+export const SCATTER_PRELOAD_MAINTENANCE_MS = 500;
+export const MODEL_DECODE_CONCURRENCY = 1;
+export const GPU_UPLOAD_MAX_MODELS_PER_FRAME = 1;
+export const CHARACTER_ASSET_MAINTENANCE_LIMIT = 2;
+export const ENVIRONMENT_PRELOAD_MAINTENANCE_LIMIT = 2;
+export const VEGETATION_PRELOAD_MAINTENANCE_LIMIT = 3;
+export const SCATTER_PRELOAD_MAINTENANCE_LIMIT = 4;
+export const EQUIPMENT_FOCUS_SPEC = Object.freeze({
+  distance: 300,
+  pitch: 0.14,
+  heightOffset: 145,
+});
 export const CHARACTER_MODEL_BASE_PATH = '/api/character-assets/models';
 export const CHARACTER_TEXTURE_BASE_PATH = '/api/character-assets/textures';
 export const CHARACTER_ANIMATION_BASE_PATH = '/api/character-assets/animations';
@@ -443,6 +463,90 @@ export function createDefaultCamera(clientUnitScale = WORLD_CLIENT_UNIT_SCALE) {
   });
 }
 
+export function createStaggeredMaintenanceScheduler(taskDefinitions = []) {
+  const tasks = taskDefinitions.map((definition, index) => ({
+    name: String(definition?.name ?? `task-${index}`),
+    intervalMs: Math.max(0, Number(definition?.intervalMs) || 0),
+    run: definition?.run,
+    index,
+    nextAt: Number.NEGATIVE_INFINITY,
+    runs: 0,
+    lastRunAt: null,
+    lastDurationMs: 0,
+    totalDurationMs: 0,
+    maxDurationMs: 0,
+  }));
+  const nowMs = () => (
+    typeof performance !== 'undefined'
+    && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now()
+  );
+  let lastSelectionAt = null;
+  return {
+    next(timestamp) {
+      const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : 0;
+      let selected = null;
+      for (const task of tasks) {
+        if (now < task.nextAt) continue;
+        if (
+          !selected
+          || task.nextAt < selected.nextAt
+          || (task.nextAt === selected.nextAt && task.index < selected.index)
+        ) {
+          selected = task;
+        }
+      }
+      if (!selected) return null;
+      selected.runs += 1;
+      selected.lastRunAt = now;
+      selected.nextAt = now + selected.intervalMs;
+      lastSelectionAt = now;
+      if (typeof selected.run === 'function') {
+        const startedAt = nowMs();
+        try {
+          selected.run(now);
+        } finally {
+          const durationMs = Math.max(0, nowMs() - startedAt);
+          selected.lastDurationMs = durationMs;
+          selected.totalDurationMs += durationMs;
+          selected.maxDurationMs = Math.max(
+            selected.maxDurationMs,
+            durationMs,
+          );
+        }
+      }
+      return selected.name;
+    },
+    reset() {
+      for (const task of tasks) {
+        task.nextAt = Number.NEGATIVE_INFINITY;
+        task.runs = 0;
+        task.lastRunAt = null;
+        task.lastDurationMs = 0;
+        task.totalDurationMs = 0;
+        task.maxDurationMs = 0;
+      }
+      lastSelectionAt = null;
+    },
+    snapshot() {
+      return {
+        lastSelectionAt,
+        tasks: tasks.map((task) => ({
+          name: task.name,
+          intervalMs: task.intervalMs,
+          nextAt: Number.isFinite(task.nextAt) ? task.nextAt : null,
+          runs: task.runs,
+          lastRunAt: task.lastRunAt,
+          lastDurationMs: Number(task.lastDurationMs.toFixed(3)),
+          totalDurationMs: Number(task.totalDurationMs.toFixed(3)),
+          maxDurationMs: Number(task.maxDurationMs.toFixed(3)),
+        })),
+      };
+    },
+  };
+}
+
 export function cameraYawFromSpawnHeading(headingDegrees) {
   const heading = Number(headingDegrees);
   if (!Number.isFinite(heading)) return 0;
@@ -537,6 +641,18 @@ function emptyEnvironmentRenderStats() {
     byKind: {},
     byAsset: {},
     skipReasons: {},
+  };
+}
+
+function emptyTerrainRenderStats() {
+  return {
+    total: 0,
+    desired: 0,
+    tested: 0,
+    drawn: 0,
+    culledByFrustum: 0,
+    fallbackDrawn: 0,
+    invalidBounds: 0,
   };
 }
 
@@ -5246,16 +5362,24 @@ export function createWorldRenderer({
   let fallbackEntry = null;
   let lastCenterKey = '';
   let usageCounter = 0;
+  let lastStreamingScanAt = Number.NEGATIVE_INFINITY;
+  let terrainPreparationQueue = [];
+  let terrainPreparationScheduled = false;
+  let terrainPreparationActive = 0;
+  let maxTerrainPreparationConcurrency = 0;
   let lastFrameTimestamp = null;
   let lastViewProjection = null;
   let preparedFrustumProjection = null;
   let preparedFrustumValid = false;
   const preparedFrustumPlanes = new Float64Array(24);
+  let lastTerrainRenderStats = emptyTerrainRenderStats();
   let lastCameraEye = [0, 0, 0];
   let cameraInitialized = false;
   let cameraTarget = [0, 0, 0];
   let camera = { ...sceneDefaultCamera };
   let spawnFacingYaw = 0;
+  let equipmentViewActive = false;
+  let cameraBeforeEquipmentView = null;
   let lastCameraDistance = sceneDefaultCamera.distance;
   let lastInteriorCameraOcclusion = null;
   let viewportCssWidth = 1;
@@ -5301,6 +5425,77 @@ export function createWorldRenderer({
   const characterTextureImageCache = new Map();
   const characterTextureGpuCache = new Map();
   const actorAnimationCache = new Map();
+  let actorAnimationCacheEvictions = 0;
+  let actorAnimationCacheTtlEvictions = 0;
+  let lastActorAnimationCachePruneAt = Number.NEGATIVE_INFINITY;
+  const modelDecodeQueue = [];
+  let modelDecodeActive = false;
+  let modelDecodeScheduled = false;
+  const modelDecodeStats = {
+    maxConcurrency: MODEL_DECODE_CONCURRENCY,
+    queueLength: 0,
+    maxQueueLength: 0,
+    runs: 0,
+    failures: 0,
+    lastDurationMs: 0,
+    maxDurationMs: 0,
+    totalDurationMs: 0,
+    lastKind: null,
+  };
+  const gpuUploadQueue = [];
+  let gpuUploadQueuedRecords = new WeakSet();
+  const gpuUploadStats = {
+    budgetModelsPerFrame: GPU_UPLOAD_MAX_MODELS_PER_FRAME,
+    queueLength: 0,
+    maxQueueLength: 0,
+    completed: 0,
+    failed: 0,
+    skipped: 0,
+    deferredByBudget: 0,
+    pumps: 0,
+    lastPumpMs: 0,
+    maxPumpMs: 0,
+    lastUploadMs: 0,
+    maxUploadMs: 0,
+    lastKind: null,
+    lastSource: null,
+    sources: {},
+  };
+  const frameMaintenance = createStaggeredMaintenanceScheduler([
+    {
+      name: 'streaming',
+      intervalMs: STREAMING_SCAN_INTERVAL_MS,
+      run: (timestamp) => scheduleStreaming(false, timestamp),
+    },
+    {
+      name: 'actors',
+      intervalMs: CHARACTER_PRELOAD_MAINTENANCE_MS,
+      run: () => preloadCharacterAssets({
+        limit: CHARACTER_ASSET_MAINTENANCE_LIMIT,
+      }),
+    },
+    {
+      name: 'environment',
+      intervalMs: ENVIRONMENT_PRELOAD_MAINTENANCE_MS,
+      run: () => preloadEnvironmentAssets({
+        limit: ENVIRONMENT_PRELOAD_MAINTENANCE_LIMIT,
+      }),
+    },
+    {
+      name: 'vegetation',
+      intervalMs: VEGETATION_PRELOAD_MAINTENANCE_MS,
+      run: () => preloadVegetationAssets({
+        limit: VEGETATION_PRELOAD_MAINTENANCE_LIMIT,
+      }),
+    },
+    {
+      name: 'scatter',
+      intervalMs: SCATTER_PRELOAD_MAINTENANCE_MS,
+      run: () => preloadScatterAssets({
+        limit: SCATTER_PRELOAD_MAINTENANCE_LIMIT,
+      }),
+    },
+  ]);
   const actorRenderCache = createActorRenderDataCache({
     appearanceTextureBasePath,
     appearanceMeshBasePath,
@@ -5324,6 +5519,9 @@ export function createWorldRenderer({
     nonWeaponAttachmentActors: 0,
     weaponAttachmentMeshes: 0,
     nonWeaponAttachmentMeshes: 0,
+    selfAttachmentMeshes: 0,
+    selfAttachmentLoading: 0,
+    selfAttachmentErrors: 0,
     attachmentLoading: 0,
     attachmentLoadingByKind: {},
     attachmentErrors: {},
@@ -5371,6 +5569,92 @@ export function createWorldRenderer({
   let scatterPreloadDiagnostics = emptyScenePreloadDiagnostics();
   let lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
   let pendingInteriorSceneBlendedEntries = [];
+
+  function monotonicNow() {
+    return (
+      typeof performance !== 'undefined'
+      && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()
+    );
+  }
+
+  function scheduleModelDecodePump() {
+    if (
+      modelDecodeScheduled
+      || modelDecodeActive
+      || modelDecodeQueue.length === 0
+    ) {
+      return;
+    }
+    modelDecodeScheduled = true;
+    const schedule = typeof setTimeout === 'function'
+      ? setTimeout
+      : (callback) => Promise.resolve().then(callback);
+    schedule(pumpModelDecodeQueue, 0);
+  }
+
+  function pumpModelDecodeQueue() {
+    modelDecodeScheduled = false;
+    if (modelDecodeActive || modelDecodeQueue.length === 0) return;
+    if (disposed) {
+      const queued = modelDecodeQueue.splice(0);
+      modelDecodeStats.queueLength = 0;
+      for (const job of queued) {
+        const error = new Error('3D 渲染器已释放');
+        error.code = 'RENDERER_DISPOSED';
+        job.reject(error);
+      }
+      return;
+    }
+    const job = modelDecodeQueue.shift();
+    modelDecodeActive = true;
+    modelDecodeStats.queueLength = modelDecodeQueue.length;
+    modelDecodeStats.lastKind = job.kind;
+    Promise.resolve()
+      .then(() => {
+        const startedAt = monotonicNow();
+        try {
+          return job.work();
+        } finally {
+          const durationMs = Math.max(0, monotonicNow() - startedAt);
+          modelDecodeStats.runs += 1;
+          modelDecodeStats.lastDurationMs = durationMs;
+          modelDecodeStats.maxDurationMs = Math.max(
+            modelDecodeStats.maxDurationMs,
+            durationMs,
+          );
+          modelDecodeStats.totalDurationMs += durationMs;
+        }
+      })
+      .then(job.resolve, (error) => {
+        modelDecodeStats.failures += 1;
+        job.reject(error);
+      })
+      .finally(() => {
+        modelDecodeActive = false;
+        if (modelDecodeQueue.length > 0) {
+          scheduleModelDecodePump();
+        }
+      });
+  }
+
+  function runModelDecodeJob(kind, work) {
+    return new Promise((resolve, reject) => {
+      modelDecodeQueue.push({
+        kind: String(kind ?? 'model'),
+        work,
+        resolve,
+        reject,
+      });
+      modelDecodeStats.queueLength = modelDecodeQueue.length;
+      modelDecodeStats.maxQueueLength = Math.max(
+        modelDecodeStats.maxQueueLength,
+        modelDecodeQueue.length,
+      );
+      scheduleModelDecodePump();
+    });
+  }
 
   async function fetchCharacterModelJson(modelId) {
     const url = characterModelUrl(modelId, characterModelBasePath);
@@ -6703,7 +6987,10 @@ export function createWorldRenderer({
     ) {
       return null;
     }
-    if (record.gpu && record.gpuBaseTexturesReady) {
+    if (
+      record.gpu
+      && (record.gpuUploadComplete || record.gpuBaseTexturesReady)
+    ) {
       return record.gpu;
     }
     if (!record.gpu) {
@@ -6729,7 +7016,120 @@ export function createWorldRenderer({
       }
     }
     record.gpuBaseTexturesReady = allReady;
+    record.gpuUploadComplete = Boolean(record.gpu);
+    record.gpuReady = Boolean(record.gpu?.batches?.length);
+    record.gpuUploadError = null;
     return record.gpu;
+  }
+
+  function hasCompleteModelGpu(record) {
+    return Boolean(
+      record?.gpu
+      && (record.gpuUploadComplete || record.gpuBaseTexturesReady),
+    );
+  }
+
+  function queueCharacterModelGpuUpload(
+    record,
+    {
+      kind = 'model',
+      priority = 30,
+      source = 'async',
+    } = {},
+  ) {
+    if (
+      contextLost
+      || disposed
+      || (record?.status !== 'ready' && record?.status !== 'partial')
+      || hasCompleteModelGpu(record)
+      || gpuUploadQueuedRecords.has(record)
+    ) {
+      return false;
+    }
+    gpuUploadQueuedRecords.add(record);
+    gpuUploadQueue.push({
+      record,
+      kind: String(kind),
+      priority: Number.isFinite(Number(priority)) ? Number(priority) : 30,
+      source: String(source),
+      enqueuedAt: monotonicNow(),
+    });
+    gpuUploadStats.queueLength = gpuUploadQueue.length;
+    gpuUploadStats.maxQueueLength = Math.max(
+      gpuUploadStats.maxQueueLength,
+      gpuUploadQueue.length,
+    );
+    return true;
+  }
+
+  function pumpGpuUploadQueue() {
+    gpuUploadStats.pumps += 1;
+    const pumpStartedAt = monotonicNow();
+    let uploads = 0;
+    while (
+      gpuUploadQueue.length > 0
+      && uploads < GPU_UPLOAD_MAX_MODELS_PER_FRAME
+    ) {
+      let selectedIndex = 0;
+      for (let index = 1; index < gpuUploadQueue.length; index += 1) {
+        const candidate = gpuUploadQueue[index];
+        const selected = gpuUploadQueue[selectedIndex];
+        if (
+          candidate.priority < selected.priority
+          || (
+            candidate.priority === selected.priority
+            && candidate.enqueuedAt < selected.enqueuedAt
+          )
+        ) {
+          selectedIndex = index;
+        }
+      }
+      const [job] = gpuUploadQueue.splice(selectedIndex, 1);
+      gpuUploadQueuedRecords.delete(job.record);
+      gpuUploadStats.queueLength = gpuUploadQueue.length;
+      if (
+        contextLost
+        || disposed
+        || (job.record?.status !== 'ready' && job.record?.status !== 'partial')
+        || hasCompleteModelGpu(job.record)
+      ) {
+        gpuUploadStats.skipped += 1;
+        continue;
+      }
+      const uploadStartedAt = monotonicNow();
+      try {
+        uploadCharacterModelGpu(job.record);
+        gpuUploadStats.completed += 1;
+        gpuUploadStats.lastKind = job.kind;
+        gpuUploadStats.lastSource = job.source;
+        gpuUploadStats.sources[job.source] = (
+          gpuUploadStats.sources[job.source] ?? 0
+        ) + 1;
+      } catch (error) {
+        gpuUploadStats.failed += 1;
+        job.record.gpuUploadError = error;
+      } finally {
+        const uploadDurationMs = Math.max(
+          0,
+          monotonicNow() - uploadStartedAt,
+        );
+        gpuUploadStats.lastUploadMs = uploadDurationMs;
+        gpuUploadStats.maxUploadMs = Math.max(
+          gpuUploadStats.maxUploadMs,
+          uploadDurationMs,
+        );
+        uploads += 1;
+      }
+    }
+    if (gpuUploadQueue.length > 0) {
+      gpuUploadStats.deferredByBudget += 1;
+    }
+    const pumpDurationMs = Math.max(0, monotonicNow() - pumpStartedAt);
+    gpuUploadStats.lastPumpMs = pumpDurationMs;
+    gpuUploadStats.maxPumpMs = Math.max(
+      gpuUploadStats.maxPumpMs,
+      pumpDurationMs,
+    );
   }
 
   function requestEquipmentMesh(attachment) {
@@ -6740,7 +7140,11 @@ export function createWorldRenderer({
     ].join(':');
     const existing = equipmentMeshCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'equipment',
+        priority: 10,
+        source: 'async',
+      });
       return existing;
     }
     if (existing?.status === 'loading') {
@@ -6767,17 +7171,27 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchAppearanceMeshJson(attachment);
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: true,
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(
-            `装备网格 ${attachment.modelId} 没有可渲染三角形`,
-          );
-          error.code = 'EMPTY_EQUIPMENT_MESH';
-          throw error;
-        }
+        const { decoded, renderData } = await runModelDecodeJob(
+          'equipment',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: true },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(
+                `装备网格 ${attachment.modelId} 没有可渲染三角形`,
+              );
+              error.code = 'EMPTY_EQUIPMENT_MESH';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+            };
+          },
+        );
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -6797,7 +7211,11 @@ export function createWorldRenderer({
         record.status = 'ready';
         record.renderData = renderData;
         record.summary = decoded.summary ?? null;
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'equipment',
+          priority: 10,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -6814,7 +7232,11 @@ export function createWorldRenderer({
     const key = String(modelId ?? '').trim().toLowerCase();
     const existing = portalModelCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'portal',
+        priority: 20,
+        source: 'async',
+      });
       return existing;
     }
     if (existing?.status === 'loading') {
@@ -6845,25 +7267,37 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchPortalModelJson(key);
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        if (decoded.category !== 'portal') {
-          const error = new Error(`传送门模型 ${key} 分类不是 portal`);
-          error.code = 'PORTAL_MODEL_INVALID';
-          throw error;
-        }
-        if (String(decoded.id ?? '').toLowerCase() !== key) {
-          const error = new Error(`传送门模型 ID 不符：请求 ${key}，响应 ${decoded.id}`);
-          error.code = 'PORTAL_MODEL_INVALID';
-          throw error;
-        }
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: true,
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
-          error.code = 'EMPTY_PORTAL_MODEL';
-          throw error;
-        }
+        const { decoded, renderData } = await runModelDecodeJob(
+          'portal',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            if (decodedPackage.category !== 'portal') {
+              const error = new Error(`传送门模型 ${key} 分类不是 portal`);
+              error.code = 'PORTAL_MODEL_INVALID';
+              throw error;
+            }
+            if (String(decodedPackage.id ?? '').toLowerCase() !== key) {
+              const error = new Error(
+                `传送门模型 ID 不符：请求 ${key}，响应 ${decodedPackage.id}`,
+              );
+              error.code = 'PORTAL_MODEL_INVALID';
+              throw error;
+            }
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: true },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+              error.code = 'EMPTY_PORTAL_MODEL';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+            };
+          },
+        );
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -6886,7 +7320,11 @@ export function createWorldRenderer({
         record.source = decoded.source ?? null;
         record.selectionPolicy = decoded.selectionPolicy ?? null;
         record.animationStatus = decoded.animationStatus ?? 'static-only';
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'portal',
+          priority: 20,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -6919,7 +7357,11 @@ export function createWorldRenderer({
     }
     const existing = villagePropModelCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'village-prop',
+        priority: 25,
+        source: 'async',
+      });
       return existing;
     }
     if (existing?.status === 'loading') {
@@ -6948,30 +7390,42 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchVillagePropModelJson(key);
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        if (decoded.category !== 'village-prop') {
-          const error = new Error(`陈设模型 ${key} 分类不是 village-prop`);
-          error.code = 'VILLAGE_PROP_MODEL_INVALID';
-          throw error;
-        }
-        if (
-          String(decoded.assetId ?? decoded.id ?? '').toLowerCase() !== key
-          || String(decoded.id ?? '').toLowerCase() !== key
-        ) {
-          const error = new Error(
-            `陈设模型 ID 不符：请求 ${key}，响应 ${decoded.assetId ?? decoded.id}`,
-          );
-          error.code = 'VILLAGE_PROP_MODEL_INVALID';
-          throw error;
-        }
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: true,
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
-          error.code = 'EMPTY_VILLAGE_PROP_MODEL';
-          throw error;
-        }
+        const { decoded, renderData } = await runModelDecodeJob(
+          'village-prop',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            if (decodedPackage.category !== 'village-prop') {
+              const error = new Error(`陈设模型 ${key} 分类不是 village-prop`);
+              error.code = 'VILLAGE_PROP_MODEL_INVALID';
+              throw error;
+            }
+            if (
+              String(
+                decodedPackage.assetId ?? decodedPackage.id ?? '',
+              ).toLowerCase() !== key
+              || String(decodedPackage.id ?? '').toLowerCase() !== key
+            ) {
+              const error = new Error(
+                `陈设模型 ID 不符：请求 ${key}，响应 ${decodedPackage.assetId ?? decodedPackage.id}`,
+              );
+              error.code = 'VILLAGE_PROP_MODEL_INVALID';
+              throw error;
+            }
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: true },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+              error.code = 'EMPTY_VILLAGE_PROP_MODEL';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+            };
+          },
+        );
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -6993,7 +7447,11 @@ export function createWorldRenderer({
         record.summary = decoded.summary ?? null;
         record.placementStatus = decoded.placementStatus ?? null;
         record.source = decoded.source ?? null;
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'village-prop',
+          priority: 25,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -7026,7 +7484,11 @@ export function createWorldRenderer({
     }
     const existing = environmentModelCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'environment',
+        priority: 35,
+        source: 'async',
+      });
       return existing;
     }
     if (existing?.status === 'loading') {
@@ -7071,25 +7533,36 @@ export function createWorldRenderer({
           error.code = 'ENVIRONMENT_MODEL_INVALID';
           throw error;
         }
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: true,
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染网格`);
-          error.code = 'EMPTY_ENVIRONMENT_MODEL';
-          throw error;
-        }
-        const modelScale = Number(
-          rawPackage.recommendedScale
-          ?? decoded.recommendedScale
-          ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+        const { decoded, renderData, modelScale } = await runModelDecodeJob(
+          'environment',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: true },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(`${key} 没有可渲染网格`);
+              error.code = 'EMPTY_ENVIRONMENT_MODEL';
+              throw error;
+            }
+            const decodedScale = Number(
+              rawPackage.recommendedScale
+              ?? decodedPackage.recommendedScale
+              ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+            );
+            if (!Number.isFinite(decodedScale) || decodedScale <= 0) {
+              const error = new Error(`环境模型 ${key} 缺少有效缩放`);
+              error.code = 'ENVIRONMENT_MODEL_INVALID';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+              modelScale: decodedScale,
+            };
+          },
         );
-        if (!Number.isFinite(modelScale) || modelScale <= 0) {
-          const error = new Error(`环境模型 ${key} 缺少有效缩放`);
-          error.code = 'ENVIRONMENT_MODEL_INVALID';
-          throw error;
-        }
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -7116,7 +7589,11 @@ export function createWorldRenderer({
         record.materialColorPrimitiveCount =
           renderData.materialOnlyPrimitiveCount ?? 0;
         record.drawableBatches = renderData.batches.length;
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'environment',
+          priority: 35,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -7185,7 +7662,11 @@ export function createWorldRenderer({
       record.failedAt = record.missingTextures.length > 0
         ? Date.now()
         : 0;
-      uploadCharacterModelGpu(record);
+      queueCharacterModelGpuUpload(record, {
+        kind: 'interior',
+        priority: 15,
+        source: 'async',
+      });
       return record;
     })();
     return record;
@@ -7211,7 +7692,11 @@ export function createWorldRenderer({
     }
     const existing = interiorSceneModelCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'interior',
+        priority: 15,
+        source: 'async',
+      });
       return existing;
     }
     if (existing?.status === 'loading') {
@@ -7219,7 +7704,11 @@ export function createWorldRenderer({
     }
     if (existing?.status === 'partial') {
       if (Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS) {
-        uploadCharacterModelGpu(existing);
+        queueCharacterModelGpuUpload(existing, {
+          kind: 'interior',
+          priority: 15,
+          source: 'async',
+        });
         return existing;
       }
       return refreshInteriorSceneTextures(existing);
@@ -7264,25 +7753,35 @@ export function createWorldRenderer({
           zoneId,
           requestUrl,
         );
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        if (
-          rawPackage.zoneSceneSchema !== 1
-          || decoded.category !== 'etc-zone'
-          || String(decoded.zoneId ?? '') !== zoneId
-          || String(decoded.id ?? '').toLowerCase() !== key
-        ) {
-          const error = new Error(`室内场景 ${key} 模型契约无效`);
-          error.code = 'ETC_ZONE_MODEL_INVALID';
-          throw error;
-        }
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: true,
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
-          error.code = 'EMPTY_ETC_ZONE_MODEL';
-          throw error;
-        }
+        const { decoded, renderData } = await runModelDecodeJob(
+          'interior',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            if (
+              rawPackage.zoneSceneSchema !== 1
+              || decodedPackage.category !== 'etc-zone'
+              || String(decodedPackage.zoneId ?? '') !== zoneId
+              || String(decodedPackage.id ?? '').toLowerCase() !== key
+            ) {
+              const error = new Error(`室内场景 ${key} 模型契约无效`);
+              error.code = 'ETC_ZONE_MODEL_INVALID';
+              throw error;
+            }
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: true },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+              error.code = 'EMPTY_ETC_ZONE_MODEL';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+            };
+          },
+        );
         record.renderData = renderData;
         record.summary = decoded.summary ?? null;
         record.source = decoded.source ?? null;
@@ -7298,7 +7797,7 @@ export function createWorldRenderer({
           error.code = 'ETC_ZONE_TEXTURE_UNAVAILABLE';
           throw error;
         }
-        const cameraBvhStartedAt = Date.now();
+        const cameraBvhStartedAt = monotonicNow();
         try {
           const sourceBounds =
             interiorScene.sourceBounds ?? decoded.bounds ?? null;
@@ -7306,10 +7805,13 @@ export function createWorldRenderer({
             interiorScene,
             sourceBounds,
           );
-          record.cameraBvh = buildInteriorSceneCameraBvh({
-            primitives: decoded.lods[0]?.primitives ?? [],
-            matrix,
-          });
+          record.cameraBvh = await runModelDecodeJob(
+            'interior-camera',
+            () => buildInteriorSceneCameraBvh({
+              primitives: decoded.lods[0]?.primitives ?? [],
+              matrix,
+            }),
+          );
           record.cameraBvhSummary =
             interiorSceneCameraBvhSummary(record.cameraBvh);
         } catch (error) {
@@ -7320,14 +7822,18 @@ export function createWorldRenderer({
             message: error?.message ?? '室内场景相机 BVH 构建失败',
           };
         }
-        record.cameraBvhBuildMs = Date.now() - cameraBvhStartedAt;
+        record.cameraBvhBuildMs = monotonicNow() - cameraBvhStartedAt;
         record.status = record.missingTextures.length > 0
           ? 'partial'
           : 'ready';
         record.failedAt = record.missingTextures.length > 0
           ? Date.now()
           : 0;
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'interior',
+          priority: 15,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -7436,7 +7942,11 @@ export function createWorldRenderer({
     const key = String(modelId).toLowerCase();
     const existing = characterModelCache.get(key);
     if (existing?.status === 'ready') {
-      uploadCharacterModelGpu(existing);
+      queueCharacterModelGpuUpload(existing, {
+        kind: 'character',
+        priority: 10,
+        source: 'async',
+      });
       return Promise.resolve(existing);
     }
     if (existing?.status === 'loading') {
@@ -7467,15 +7977,25 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchCharacterModelJson(key);
-        const decoded = decodeCharacterModelPackage(rawPackage);
-        const renderData = buildCharacterModelRenderData(decoded, {
-          includeAllPrimitives: decoded.category === 'player',
-        });
-        if (renderData.batches.length === 0) {
-          const error = new Error(`${key} 没有可渲染的真实纹理网格`);
-          error.code = 'EMPTY_CHARACTER_MODEL';
-          throw error;
-        }
+        const { decoded, renderData } = await runModelDecodeJob(
+          'character',
+          () => {
+            const decodedPackage = decodeCharacterModelPackage(rawPackage);
+            const modelRenderData = buildCharacterModelRenderData(
+              decodedPackage,
+              { includeAllPrimitives: decodedPackage.category === 'player' },
+            );
+            if (modelRenderData.batches.length === 0) {
+              const error = new Error(`${key} 没有可渲染的真实纹理网格`);
+              error.code = 'EMPTY_CHARACTER_MODEL';
+              throw error;
+            }
+            return {
+              decoded: decodedPackage,
+              renderData: modelRenderData,
+            };
+          },
+        );
         const characterId = decoded.characterId ?? key;
         const shouldFetchAnimation = (
           typeof fetchCharacterAnimation === 'function'
@@ -7501,10 +8021,13 @@ export function createWorldRenderer({
         let animationError = animationRecord.error ?? null;
         if (animationRecord.status === 'ready' && animationRecord.bundle) {
           try {
-            animationPrepared = prepareSkeletalAnimation(
-              animationRecord.bundle,
-              renderData.assetId ?? decoded.id,
-              { lodIndex: renderData.lodIndex },
+            animationPrepared = await runModelDecodeJob(
+              'character-animation',
+              () => prepareSkeletalAnimation(
+                animationRecord.bundle,
+                renderData.assetId ?? decoded.id,
+                { lodIndex: renderData.lodIndex },
+              ),
             );
           } catch (error) {
             animationError = error;
@@ -7524,7 +8047,11 @@ export function createWorldRenderer({
         record.animationError = animationError;
         record.animationActions = animationPrepared?.availableActions ?? [];
         record.animationDiagnostics = animationPrepared?.diagnostics ?? null;
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'character',
+          priority: 10,
+          source: 'async',
+        });
         return record;
       } catch (error) {
         record.status = 'error';
@@ -7590,7 +8117,11 @@ export function createWorldRenderer({
     for (const { id } of ordered) {
       const existing = characterModelCache.get(id);
       if (existing?.status === 'ready') {
-        uploadCharacterModelGpu(existing);
+        queueCharacterModelGpuUpload(existing, {
+          kind: 'character',
+          priority: 10,
+          source: 'maintenance',
+        });
       } else {
         loads.push(requestCharacterModel(id));
       }
@@ -8481,6 +9012,62 @@ export function createWorldRenderer({
     return explicitSelf;
   }
 
+  function schedulerDiagnostics() {
+    return {
+      frameMaintenance: frameMaintenance.snapshot(),
+      streaming: {
+        intervalMs: STREAMING_SCAN_INTERVAL_MS,
+        lastScanAt: Number.isFinite(lastStreamingScanAt)
+          ? lastStreamingScanAt
+          : null,
+        lastCenterKey: lastCenterKey || null,
+        loadedPatchCount: patches.size,
+        pendingPatchCount: pendingPatches.size,
+        queuedPatchCount: queue.length,
+      },
+      terrainPreparation: {
+        fetchConcurrencyLimit: TERRAIN_PATCH_CONCURRENCY,
+        queuedCount: terrainPreparationQueue.length,
+        activeCount: terrainPreparationActive,
+        maxConcurrencyObserved: maxTerrainPreparationConcurrency,
+        scheduled: terrainPreparationScheduled,
+      },
+      terrainDraw: { ...lastTerrainRenderStats },
+      modelDecode: {
+        maxConcurrency: modelDecodeStats.maxConcurrency,
+        active: modelDecodeActive ? 1 : 0,
+        queued: modelDecodeStats.queueLength,
+        maxQueueLength: modelDecodeStats.maxQueueLength,
+        runs: modelDecodeStats.runs,
+        failures: modelDecodeStats.failures,
+        lastDurationMs: Number(modelDecodeStats.lastDurationMs.toFixed(3)),
+        maxDurationMs: Number(modelDecodeStats.maxDurationMs.toFixed(3)),
+        totalDurationMs: Number(modelDecodeStats.totalDurationMs.toFixed(3)),
+        lastKind: modelDecodeStats.lastKind,
+      },
+      gpuUpload: {
+        ...gpuUploadStats,
+        queued: gpuUploadQueue.length,
+        maxQueueLength: gpuUploadStats.maxQueueLength,
+        lastPumpMs: Number(gpuUploadStats.lastPumpMs.toFixed(3)),
+        maxPumpMs: Number(gpuUploadStats.maxPumpMs.toFixed(3)),
+        lastUploadMs: Number(gpuUploadStats.lastUploadMs.toFixed(3)),
+        maxUploadMs: Number(gpuUploadStats.maxUploadMs.toFixed(3)),
+        sources: { ...gpuUploadStats.sources },
+      },
+      actorAnimationCache: {
+        size: actorAnimationCache.size,
+        limit: ACTOR_ANIMATION_CACHE_LIMIT,
+        ttlMs: ACTOR_ANIMATION_CACHE_TTL_MS,
+        evictions: actorAnimationCacheEvictions,
+        ttlEvictions: actorAnimationCacheTtlEvictions,
+        lastPruneAt: Number.isFinite(lastActorAnimationCachePruneAt)
+          ? lastActorAnimationCachePruneAt
+          : null,
+      },
+    };
+  }
+
   function resize() {
     const rect = typeof canvas.getBoundingClientRect === 'function'
       ? canvas.getBoundingClientRect()
@@ -8699,12 +9286,112 @@ export function createWorldRenderer({
     }
   }
 
+  function terrainRenderBoundsFor(mesh, tileX, tileY) {
+    if (!mesh || !layout) return null;
+    return buildTerrainPatchBounds({
+      originX: tileX * layout.patchWorldSizeX,
+      originZ: tileY * layout.patchWorldSizeY,
+      sizeX: mesh.fallback ? layout.mapWidth : layout.patchWorldSizeX,
+      sizeZ: mesh.fallback ? layout.mapHeight : layout.patchWorldSizeY,
+      minElevation: mesh.minElevation,
+      maxElevation: mesh.maxElevation,
+      tileX,
+      tileY,
+    });
+  }
+
+  function terrainEntryVisible(entry, planes) {
+    const bounds = entry?.renderBounds;
+    if (!bounds || !planes || planes.length < 24) return true;
+    for (let offset = 0; offset < 24; offset += 4) {
+      const x = planes[offset] >= 0 ? bounds.maxX : bounds.minX;
+      const y = planes[offset + 1] >= 0 ? bounds.maxY : bounds.minY;
+      const z = planes[offset + 2] >= 0 ? bounds.maxZ : bounds.minZ;
+      if (
+        planes[offset] * x
+          + planes[offset + 1] * y
+          + planes[offset + 2] * z
+          + planes[offset + 3]
+        < -1e-9
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function uploadPatch(entry) {
     if (contextLost) {
       entry.gpu = null;
       return;
     }
     entry.gpu = createTerrainGpuMesh(gl, entry.mesh);
+  }
+
+  function stalePatchRequestError() {
+    const error = new Error('地形请求已过期');
+    error.code = 'STALE_PATCH_REQUEST';
+    return error;
+  }
+
+  function scheduleTerrainPreparationPump() {
+    if (terrainPreparationScheduled || disposed) {
+      return;
+    }
+    terrainPreparationScheduled = true;
+    setTimeout(pumpTerrainPreparationQueue, TERRAIN_PREPARATION_YIELD_MS);
+  }
+
+  function pumpTerrainPreparationQueue() {
+    terrainPreparationScheduled = false;
+    if (terrainPreparationQueue.length === 0) {
+      return;
+    }
+    const job = terrainPreparationQueue.shift();
+    if (disposed || job.requestGeneration !== generation) {
+      job.reject(stalePatchRequestError());
+      if (terrainPreparationQueue.length > 0) {
+        scheduleTerrainPreparationPump();
+      }
+      return;
+    }
+    terrainPreparationActive += 1;
+    maxTerrainPreparationConcurrency = Math.max(
+      maxTerrainPreparationConcurrency,
+      terrainPreparationActive,
+    );
+    Promise.resolve()
+      .then(() => job.prepare())
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        terrainPreparationActive = Math.max(
+          0,
+          terrainPreparationActive - 1,
+        );
+        if (terrainPreparationQueue.length > 0) {
+          scheduleTerrainPreparationPump();
+        }
+      });
+  }
+
+  function enqueueTerrainPreparation(prepare, requestGeneration) {
+    return new Promise((resolve, reject) => {
+      terrainPreparationQueue.push({
+        prepare,
+        requestGeneration,
+        resolve,
+        reject,
+      });
+      scheduleTerrainPreparationPump();
+    });
+  }
+
+  function rejectQueuedTerrainPreparations() {
+    const queued = terrainPreparationQueue;
+    terrainPreparationQueue = [];
+    for (const job of queued) {
+      job.reject(stalePatchRequestError());
+    }
   }
 
   async function loadTerrainPatch(tileX, tileY, requestGeneration) {
@@ -8719,7 +9406,12 @@ export function createWorldRenderer({
     }
     let promise;
     promise = Promise.resolve()
-      .then(() => fetchTerrainPatch(tileX, tileY))
+      .then(() => {
+        if (requestGeneration !== generation || disposed) {
+          throw stalePatchRequestError();
+        }
+        return fetchTerrainPatch(tileX, tileY);
+      })
       .then(async (responseOrBuffer) => {
         const buffer = (
           responseOrBuffer instanceof ArrayBuffer
@@ -8728,32 +9420,39 @@ export function createWorldRenderer({
           ? responseOrBuffer
           : await responseOrBuffer.arrayBuffer();
         if (requestGeneration !== generation || disposed) {
-          const error = new Error('地形请求已过期');
-          error.code = 'STALE_PATCH_REQUEST';
-          throw error;
+          throw stalePatchRequestError();
         }
-        const patch = decodeTerrainPatch(buffer);
-        if (patch.tileX !== tileX || patch.tileY !== tileY) {
-          throw new Error(
-            `地形切片坐标不符：请求 ${tileX},${tileY}，响应 ${patch.tileX},${patch.tileY}`,
-          );
-        }
-        const mesh = buildTerrainPatchMesh(patch, layout);
-        const entry = {
-          key,
-          tileX,
-          tileY,
-          patch,
-          mesh,
-          gpu: null,
-          lastUsed: ++usageCounter,
-        };
-        uploadPatch(entry);
+        const entry = await enqueueTerrainPreparation(() => {
+          if (requestGeneration !== generation || disposed) {
+            throw stalePatchRequestError();
+          }
+          const patch = decodeTerrainPatch(buffer);
+          if (patch.tileX !== tileX || patch.tileY !== tileY) {
+            throw new Error(
+              `地形切片坐标不符：请求 ${tileX},${tileY}，响应 ${patch.tileX},${patch.tileY}`,
+            );
+          }
+          const mesh = buildTerrainPatchMesh(patch, layout);
+          const prepared = {
+            key,
+            tileX,
+            tileY,
+            patch,
+            mesh,
+            renderBounds: terrainRenderBoundsFor(mesh, tileX, tileY),
+            gpu: null,
+            lastUsed: ++usageCounter,
+          };
+          uploadPatch(prepared);
+          if (requestGeneration !== generation || disposed) {
+            deleteTerrainGpuMesh(gl, prepared.gpu);
+            throw stalePatchRequestError();
+          }
+          return prepared;
+        }, requestGeneration);
         if (requestGeneration !== generation || disposed) {
           deleteTerrainGpuMesh(gl, entry.gpu);
-          const error = new Error('地形请求已过期');
-          error.code = 'STALE_PATCH_REQUEST';
-          throw error;
+          throw stalePatchRequestError();
         }
         patches.set(key, entry);
         prunePatchCache();
@@ -8827,10 +9526,20 @@ export function createWorldRenderer({
     );
   }
 
-  function scheduleStreaming(force = false) {
+  function scheduleStreaming(force = false, timestamp = performance.now()) {
     if (!ready || !layout?.available || contextLost) {
       return;
     }
+    const now = Number.isFinite(Number(timestamp))
+      ? Number(timestamp)
+      : performance.now();
+    if (
+      !force
+      && now - lastStreamingScanAt < STREAMING_SCAN_INTERVAL_MS
+    ) {
+      return;
+    }
+    lastStreamingScanAt = now;
     const selfLocation = fallbackLocation();
     const center = patchCoordFromWorld(layout, selfLocation.x, selfLocation.y);
     if (!force && center.key === lastCenterKey && queue.length > 0) {
@@ -8890,6 +9599,7 @@ export function createWorldRenderer({
   }
 
   function clearTerrainEntries() {
+    rejectQueuedTerrainPreparations();
     if (patchRetryTimer !== null) {
       clearTimeout(patchRetryTimer);
       patchRetryTimer = null;
@@ -8904,6 +9614,7 @@ export function createWorldRenderer({
     desiredKeys = new Set();
     failureTimes = new Map();
     lastCenterKey = '';
+    lastStreamingScanAt = Number.NEGATIVE_INFINITY;
     elevationCache.clear();
     portalElevationCache.clear();
     propElevationCache.clear();
@@ -8922,6 +9633,15 @@ export function createWorldRenderer({
     const requestGeneration = generation;
     ready = false;
     clearTerrainEntries();
+    clearActorAnimationCache({ resetStats: true });
+    frameMaintenance.reset();
+    gpuUploadQueue.length = 0;
+    gpuUploadQueuedRecords = new WeakSet();
+    gpuUploadStats.queueLength = 0;
+    lastTerrainRenderStats = emptyTerrainRenderStats();
+    maxTerrainPreparationConcurrency = 0;
+    equipmentViewActive = false;
+    cameraBeforeEquipmentView = null;
     world = worldInput;
     resetRuntimeSceneSpatialIndexes();
     preparedFrustumProjection = null;
@@ -8960,6 +9680,9 @@ export function createWorldRenderer({
       nonWeaponAttachmentActors: 0,
       weaponAttachmentMeshes: 0,
       nonWeaponAttachmentMeshes: 0,
+      selfAttachmentMeshes: 0,
+      selfAttachmentLoading: 0,
+      selfAttachmentErrors: 0,
       attachmentLoading: 0,
       attachmentLoadingByKind: {},
       attachmentErrors: {},
@@ -9004,6 +9727,7 @@ export function createWorldRenderer({
     scatterPreloadCursor = 0;
     scatterPreloadPromise = null;
     scatterPreloadDiagnostics = emptyScenePreloadDiagnostics();
+    lastTerrainRenderStats = emptyTerrainRenderStats();
     lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
     pendingInteriorSceneBlendedEntries = [];
     propElevationCache.clear();
@@ -9015,6 +9739,7 @@ export function createWorldRenderer({
       fallbackEntry = {
         key: 'fallback',
         mesh,
+        renderBounds: terrainRenderBoundsFor(mesh, 0, 0),
         gpu: null,
         fallback: true,
         lastUsed: ++usageCounter,
@@ -9244,6 +9969,73 @@ export function createWorldRenderer({
     }
   }
 
+  function focusEquipment({ yawOffset = 0 } = {}) {
+    const selfItem = renderableActors().find((item) => item.kind === 'self');
+    if (!selfItem) {
+      return {
+        active: false,
+        reason: 'self-unavailable',
+        camera: getCamera(),
+      };
+    }
+    if (!equipmentViewActive) {
+      cameraBeforeEquipmentView = { ...camera };
+    }
+    equipmentViewActive = true;
+    const safeYawOffset = Number.isFinite(Number(yawOffset))
+      ? Number(yawOffset)
+      : 0;
+    const actorYaw = actorFacing(selfItem);
+    camera.distance = clamp(
+      EQUIPMENT_FOCUS_SPEC.distance * sceneClientUnitScale,
+      camera.minDistance,
+      camera.maxDistance,
+    );
+    camera.pitch = clampCameraPitch(EQUIPMENT_FOCUS_SPEC.pitch);
+    camera.heightOffset = clamp(
+      EQUIPMENT_FOCUS_SPEC.heightOffset * sceneClientUnitScale,
+      camera.minHeightOffset,
+      camera.maxHeightOffset,
+    );
+    camera.yaw = normalizeAngle(actorYaw + Math.PI + safeYawOffset);
+    lastViewProjection = null;
+    return {
+      active: true,
+      reason: null,
+      actorFacingYaw: actorYaw,
+      camera: getCamera(),
+    };
+  }
+
+  function resetEquipmentView() {
+    if (equipmentViewActive && cameraBeforeEquipmentView) {
+      camera = { ...cameraBeforeEquipmentView };
+    } else {
+      camera = { ...sceneDefaultCamera, yaw: spawnFacingYaw };
+    }
+    equipmentViewActive = false;
+    cameraBeforeEquipmentView = null;
+    lastViewProjection = null;
+    return {
+      active: false,
+      reason: null,
+      camera: getCamera(),
+    };
+  }
+
+  function equipmentViewState() {
+    return {
+      active: equipmentViewActive,
+      spec: {
+        distance: EQUIPMENT_FOCUS_SPEC.distance * sceneClientUnitScale,
+        pitch: EQUIPMENT_FOCUS_SPEC.pitch,
+        heightOffset:
+          EQUIPMENT_FOCUS_SPEC.heightOffset * sceneClientUnitScale,
+      },
+      camera: getCamera(),
+    };
+  }
+
   function setHighlighted(id) {
     highlightedId = id ?? null;
   }
@@ -9368,6 +10160,7 @@ export function createWorldRenderer({
 
   function drawTerrain(cameraEye, viewProjection) {
     if (!layout.available && hasRenderableInteriorScene()) {
+      lastTerrainRenderStats = emptyTerrainRenderStats();
       return;
     }
     const palette = activePalette;
@@ -9460,13 +10253,29 @@ export function createWorldRenderer({
       );
     }
 
-    const entries = layout.available
-      ? Array.from(patches.values()).filter((entry) => (
-        desiredKeys.size === 0 || desiredKeys.has(entry.key)
-      ))
-      : [fallbackEntry];
+    const stats = emptyTerrainRenderStats();
+    const planes = worldFrustumPlanesFor(viewProjection);
+    const entries = layout.available ? patches.values() : [fallbackEntry];
     for (const entry of entries) {
+      stats.total += 1;
+      if (
+        layout.available
+        && desiredKeys.size > 0
+        && !desiredKeys.has(entry?.key)
+      ) {
+        continue;
+      }
+      stats.desired += 1;
       if (!entry?.gpu) continue;
+      if (entry.renderBounds) {
+        stats.tested += 1;
+        if (!terrainEntryVisible(entry, planes)) {
+          stats.culledByFrustum += 1;
+          continue;
+        }
+      } else {
+        stats.invalidBounds += 1;
+      }
       gl.bindVertexArray(entry.gpu.vao);
       gl.uniform1f(
         resources.terrainUniforms.uFallback,
@@ -9478,7 +10287,10 @@ export function createWorldRenderer({
         gl.UNSIGNED_SHORT,
         0,
       );
+      stats.drawn += 1;
+      if (entry.gpu.fallback) stats.fallbackDrawn += 1;
     }
+    lastTerrainRenderStats = stats;
   }
 
   function drawInteriorScene(cameraEye, viewProjection) {
@@ -9492,7 +10304,11 @@ export function createWorldRenderer({
     stats.total = 1;
     const record = requestInteriorSceneModel(interiorScene);
     if (record?.status === 'ready' || record?.status === 'partial') {
-      uploadCharacterModelGpu(record);
+      queueCharacterModelGpuUpload(record, {
+        kind: 'interior',
+        priority: 15,
+        source: 'draw',
+      });
     }
     const renderData = record?.renderData ?? null;
     stats.primitives = renderData?.primitiveCount ?? 0;
@@ -9852,7 +10668,11 @@ export function createWorldRenderer({
         }
         continue;
       }
-      uploadCharacterModelGpu(modelRecord);
+      queueCharacterModelGpuUpload(modelRecord, {
+        kind: 'environment',
+        priority: 35,
+        source: 'draw',
+      });
       const bounds = modelRecord.renderData.bounds;
       const { placement, matrix } = buildEnvironmentModelMatrix(record, {
         elevation,
@@ -10012,7 +10832,11 @@ export function createWorldRenderer({
         }
         continue;
       }
-      uploadCharacterModelGpu(modelRecord);
+      queueCharacterModelGpuUpload(modelRecord, {
+        kind: 'environment',
+        priority: 35,
+        source: 'draw',
+      });
       const renderData = cachedSceneModelRenderData(
         entry,
         modelRecord,
@@ -10218,7 +11042,11 @@ export function createWorldRenderer({
         ? requestVillagePropModel(assetId)
         : null;
       if (record?.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'village-prop',
+          priority: 25,
+          source: 'draw',
+        });
       }
       const elevation = propElevation(prop);
       const renderState = resolveVillagePropRenderState(
@@ -10328,7 +11156,11 @@ export function createWorldRenderer({
       const renderState = resolvePortalModelRenderState(portal, record);
       const elevation = portalElevation(portal);
       if (renderState.mode === 'model' && record?.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'portal',
+          priority: 20,
+          source: 'draw',
+        });
         if (record.gpu?.batches?.length > 0) {
           const bounds = record.renderData.bounds;
           const { placement, matrix } = buildPortalModelMatrix({
@@ -10607,14 +11439,103 @@ export function createWorldRenderer({
     ) > 0.05;
   }
 
-  function ensureActorAnimationCache(key) {
+  function releaseActorAnimationCacheEntry(key, cache, reason) {
+    if (!cache) return;
+    if (
+      cache.texture
+      && typeof gl?.deleteTexture === 'function'
+      && !contextLost
+    ) {
+      gl.deleteTexture(cache.texture);
+    }
+    cache.texture = null;
+    cache.data = null;
+    cache.lastPose = null;
+    cache.lastPosePrepared = null;
+    cache.poseTarget = null;
+    actorAnimationCache.delete(key);
+    actorAnimationCacheEvictions += 1;
+    if (reason === 'ttl') {
+      actorAnimationCacheTtlEvictions += 1;
+    }
+  }
+
+  function pruneActorAnimationCache(timestamp, force = false) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : 0;
+    const ttlScanDue = (
+      force
+      || now - lastActorAnimationCachePruneAt >= 5_000
+    );
+    if (
+      !ttlScanDue
+      && actorAnimationCache.size <= ACTOR_ANIMATION_CACHE_LIMIT
+    ) {
+      return;
+    }
+    lastActorAnimationCachePruneAt = now;
+    if (ttlScanDue) {
+      for (const [key, cache] of actorAnimationCache.entries()) {
+        if (now - cache.lastUsedAt > ACTOR_ANIMATION_CACHE_TTL_MS) {
+          releaseActorAnimationCacheEntry(key, cache, 'ttl');
+        }
+      }
+    }
+    let guard = actorAnimationCache.size + 1;
+    while (
+      actorAnimationCache.size > ACTOR_ANIMATION_CACHE_LIMIT
+      && guard > 0
+    ) {
+      guard -= 1;
+      let oldestKey = null;
+      let oldestUsedAt = Number.POSITIVE_INFINITY;
+      for (const [key, cache] of actorAnimationCache.entries()) {
+        if (cache.lastUsedAt >= now) continue;
+        if (cache.lastUsedAt < oldestUsedAt) {
+          oldestKey = key;
+          oldestUsedAt = cache.lastUsedAt;
+        }
+      }
+      if (oldestKey === null) break;
+      releaseActorAnimationCacheEntry(
+        oldestKey,
+        actorAnimationCache.get(oldestKey),
+        'lru',
+      );
+    }
+  }
+
+  function clearActorAnimationCache({ resetStats = false } = {}) {
+    for (const [key, cache] of actorAnimationCache.entries()) {
+      if (
+        cache.texture
+        && typeof gl?.deleteTexture === 'function'
+        && !contextLost
+      ) {
+        gl.deleteTexture(cache.texture);
+      }
+      actorAnimationCache.delete(key);
+    }
+    lastActorAnimationCachePruneAt = Number.NEGATIVE_INFINITY;
+    if (resetStats) {
+      actorAnimationCacheEvictions = 0;
+      actorAnimationCacheTtlEvictions = 0;
+    }
+  }
+
+  function ensureActorAnimationCache(key, timestamp = 0) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : 0;
     let cache = actorAnimationCache.get(key);
-    if (cache) return cache;
+    if (cache) {
+      cache.lastUsedAt = now;
+      pruneActorAnimationCache(now);
+      return cache;
+    }
     cache = {
       texture: null,
       data: null,
       width: 0,
       height: 0,
+      lastUsedAt: now,
       lastPoseAt: Number.NEGATIVE_INFINITY,
       lastPoseAction: null,
       lastPoseStartedAt: null,
@@ -10636,12 +11557,13 @@ export function createWorldRenderer({
       },
     };
     actorAnimationCache.set(key, cache);
+    pruneActorAnimationCache(now);
     return cache;
   }
 
   function resolveActorPoseState(actor, prepared, timestamp, cacheKey = null) {
     const key = cacheKey ?? actor?.id;
-    const cache = ensureActorAnimationCache(key);
+    const cache = ensureActorAnimationCache(key, timestamp);
     const state = cache.state;
     const nonce = Number(actor?.animationNonce) || 0;
     const requestedRaw = typeof actor?.animationAction === 'string'
@@ -11190,6 +12112,9 @@ export function createWorldRenderer({
       nonWeaponAttachmentActors: 0,
       weaponAttachmentMeshes: 0,
       nonWeaponAttachmentMeshes: 0,
+      selfAttachmentMeshes: 0,
+      selfAttachmentLoading: 0,
+      selfAttachmentErrors: 0,
       attachmentLoading: 0,
       attachmentLoadingByKind: {},
       attachmentErrors: {},
@@ -11273,7 +12198,11 @@ export function createWorldRenderer({
       const resolved = item.resolved;
       const record = resolved.id ? characterModelCache.get(resolved.id) : null;
       if (record?.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'character',
+          priority: 10,
+          source: 'draw',
+        });
       }
       if (record?.status === 'ready' && record.gpu?.batches?.length > 0) {
         const bounds = record.renderData.bounds;
@@ -11438,6 +12367,7 @@ export function createWorldRenderer({
           const equipmentRecord = requestEquipmentMesh(attachment);
           if (equipmentRecord.status === 'loading') {
             stats.attachmentLoading += 1;
+            if (item.kind === 'self') stats.selfAttachmentLoading += 1;
             stats.attachmentLoadingByKind[attachmentKind] = (
               stats.attachmentLoadingByKind[attachmentKind] ?? 0
             ) + 1;
@@ -11449,6 +12379,7 @@ export function createWorldRenderer({
             stats.attachmentErrors[errorKey] = (
               stats.attachmentErrors[errorKey] ?? 0
             ) + 1;
+            if (item.kind === 'self') stats.selfAttachmentErrors += 1;
             const kindErrors = stats.attachmentErrorsByKind[attachmentKind]
               ?? {};
             kindErrors[errorKey] = (kindErrors[errorKey] ?? 0) + 1;
@@ -11456,7 +12387,11 @@ export function createWorldRenderer({
             continue;
           }
           if (equipmentRecord.status !== 'ready') continue;
-          uploadCharacterModelGpu(equipmentRecord);
+          queueCharacterModelGpuUpload(equipmentRecord, {
+            kind: 'equipment',
+            priority: 10,
+            source: 'draw',
+          });
           if (!equipmentRecord.gpu?.batches?.length) continue;
           const attachmentMatrix = poseWorldMatrices
             ? buildWeaponAttachmentMatrix(
@@ -11473,6 +12408,7 @@ export function createWorldRenderer({
             stats.attachmentErrors[errorKey] = (
               stats.attachmentErrors[errorKey] ?? 0
             ) + 1;
+            if (item.kind === 'self') stats.selfAttachmentErrors += 1;
             const kindErrors = stats.attachmentErrorsByKind[attachmentKind]
               ?? {};
             kindErrors[errorKey] = (kindErrors[errorKey] ?? 0) + 1;
@@ -11521,6 +12457,7 @@ export function createWorldRenderer({
             attachmentKind,
           });
           stats.attachmentMeshes += 1;
+          if (item.kind === 'self') stats.selfAttachmentMeshes += 1;
           if (attachmentKind === 'nonWeapon') {
             actorHasReadyNonWeapon = true;
             stats.nonWeaponAttachmentMeshes += 1;
@@ -11793,13 +12730,15 @@ export function createWorldRenderer({
       deltaSeconds = clamp((timestamp - lastFrameTimestamp) / 1000, 0, 0.1);
     }
     lastFrameTimestamp = timestamp;
-    scheduleStreaming();
+    const maintenanceStartedAt = monotonicNow();
+    frameMaintenance.next(timestamp);
+    pumpGpuUploadQueue();
+    const maintenanceMs = Math.max(0, monotonicNow() - maintenanceStartedAt);
     const frame = updateCamera(deltaSeconds);
-    preloadCharacterAssets();
-    preloadEnvironmentAssets();
-    preloadVegetationAssets();
-    preloadScatterAssets();
-    const timings = { totalStart: performance.now() };
+    const timings = {
+      totalStart: performance.now(),
+      maintenance: Number(maintenanceMs.toFixed(2)),
+    };
     const profileGpu = globalThis.__gayaxProfileGpuFrames === true;
     const measure = (name, callback) => {
       const startedAt = performance.now();
@@ -11838,23 +12777,44 @@ export function createWorldRenderer({
     event.preventDefault();
     contextLost = true;
     ready = false;
+    gpuUploadQueue.length = 0;
+    gpuUploadQueuedRecords = new WeakSet();
+    gpuUploadStats.queueLength = 0;
     for (const record of characterModelCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     for (const record of equipmentMeshCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     for (const record of portalModelCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     for (const record of villagePropModelCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     for (const record of environmentModelCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     for (const record of interiorSceneModelCache.values()) {
       record.gpu = null;
+      record.gpuBaseTexturesReady = false;
+      record.gpuUploadComplete = false;
+      record.gpuReady = false;
     }
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
@@ -11893,32 +12853,56 @@ export function createWorldRenderer({
     resources = createGlResources(gl);
     for (const record of characterModelCache.values()) {
       if (record.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'character',
+          priority: 10,
+          source: 'restore',
+        });
       }
     }
     for (const record of equipmentMeshCache.values()) {
       if (record.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'equipment',
+          priority: 10,
+          source: 'restore',
+        });
       }
     }
     for (const record of portalModelCache.values()) {
       if (record.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'portal',
+          priority: 20,
+          source: 'restore',
+        });
       }
     }
     for (const record of villagePropModelCache.values()) {
       if (record.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'village-prop',
+          priority: 25,
+          source: 'restore',
+        });
       }
     }
     for (const record of environmentModelCache.values()) {
       if (record.status === 'ready') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'environment',
+          priority: 35,
+          source: 'restore',
+        });
       }
     }
     for (const record of interiorSceneModelCache.values()) {
       if (record.status === 'ready' || record.status === 'partial') {
-        uploadCharacterModelGpu(record);
+        queueCharacterModelGpuUpload(record, {
+          kind: 'interior',
+          priority: 15,
+          source: 'restore',
+        });
       }
     }
     for (const entry of patches.values()) {
@@ -12044,6 +13028,10 @@ export function createWorldRenderer({
     zoomBy,
     getCamera,
     setCamera,
+    focusEquipment,
+    resetEquipmentView,
+    getEquipmentViewState: equipmentViewState,
+    getSchedulerDiagnostics: schedulerDiagnostics,
     setHighlighted,
     setHighlightedPortal,
     getCharacterAssetState,

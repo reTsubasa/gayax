@@ -234,6 +234,34 @@ export class GameHub {
     this.config = hubConfig;
     this.connections = new Set();
     this.runtimes = new Map();
+    const tickRate = Math.max(
+      1,
+      Number(this.config.tickRate) || Number(config.tickRate) || 20,
+    );
+    const snapshotRate = Math.max(
+      1,
+      Number(this.config.snapshotRate) || Number(config.snapshotRate) || 10,
+    );
+    const configuredMaxCatchUpMs = Number(
+      this.config.tickMaxCatchUpMs ?? config.tickMaxCatchUpMs,
+    );
+    const configuredPersistIntervalMs = Number(
+      this.config.persistIntervalMs ?? config.persistIntervalMs,
+    );
+    this.tickRate = tickRate;
+    this.snapshotRate = snapshotRate;
+    this.fixedStepMs = 1000 / tickRate;
+    this.snapshotIntervalMs = 1000 / snapshotRate;
+    this.persistIntervalMs = Number.isFinite(configuredPersistIntervalMs)
+      && configuredPersistIntervalMs > 0
+      ? configuredPersistIntervalMs
+      : 5_000;
+    this.maxCatchUpMs = Number.isFinite(configuredMaxCatchUpMs)
+      && configuredMaxCatchUpMs >= 0
+      ? configuredMaxCatchUpMs
+      : 500;
+    const initialWallNow = Number(this.now());
+    const scheduleBase = Number.isFinite(initialWallNow) ? initialWallNow : 0;
     for (const world of worlds.values()) {
       this.runtimes.set(world.id, {
         world,
@@ -241,10 +269,32 @@ export class GameHub {
         entities: new Map(),
         mobRuntime: null,
         lastMobRepopCheckAt: null,
+        nextSnapshotAt: scheduleBase + this.snapshotIntervalMs,
+        nextPersistAt: scheduleBase + this.persistIntervalMs,
       });
     }
     this.timer = null;
     this.lastTickAt = 0;
+    this.lastMaintenanceWallNow = scheduleBase;
+    this.schedulerStats = {
+      runs: 0,
+      steps: 0,
+      catchUpSteps: 0,
+      droppedSteps: 0,
+      droppedMs: 0,
+      snapshots: 0,
+      coalescedSnapshots: 0,
+      persists: 0,
+      coalescedPersists: 0,
+      wallClockResyncs: 0,
+      resyncs: 0,
+      maxStepsPerRun: 0,
+      lastElapsedMs: 0,
+      lastSimulatedMs: 0,
+      lastDroppedMs: 0,
+      lastSteps: 0,
+      lastRunAt: null,
+    };
   }
 
   start() {
@@ -252,9 +302,39 @@ export class GameHub {
       return;
     }
     this.lastTickAt = this.monotonicNow();
-    const intervalMs = Math.round(1000 / this.config.tickRate);
+    this.resetWallClockSchedules(this.now());
+    const intervalMs = Math.max(1, Math.round(this.fixedStepMs));
     this.timer = setInterval(() => this.tick(), intervalMs);
     this.timer.unref?.();
+  }
+
+  resetWallClockSchedules(wallNowMs) {
+    const base = Number.isFinite(Number(wallNowMs)) ? Number(wallNowMs) : 0;
+    for (const runtime of this.runtimes.values()) {
+      runtime.nextSnapshotAt = base + this.snapshotIntervalMs;
+      runtime.nextPersistAt = base + this.persistIntervalMs;
+    }
+  }
+
+  initializeRuntimeSchedules(runtime, wallNowMs) {
+    const base = Number.isFinite(Number(wallNowMs)) ? Number(wallNowMs) : 0;
+    if (!Number.isFinite(runtime.nextSnapshotAt)) {
+      runtime.nextSnapshotAt = base + this.snapshotIntervalMs;
+    }
+    if (!Number.isFinite(runtime.nextPersistAt)) {
+      runtime.nextPersistAt = base + this.persistIntervalMs;
+    }
+  }
+
+  schedulerDiagnostics() {
+    return {
+      tickRate: Math.round((1000 / this.fixedStepMs) * 1000) / 1000,
+      fixedStepMs: Math.round(this.fixedStepMs * 1000) / 1000,
+      maxCatchUpMs: this.maxCatchUpMs,
+      snapshotIntervalMs: Math.round(this.snapshotIntervalMs * 1000) / 1000,
+      persistIntervalMs: this.persistIntervalMs,
+      ...this.schedulerStats,
+    };
   }
 
   stop() {
@@ -458,8 +538,8 @@ export class GameHub {
         terrainCollision: terrainCollisionSnapshot(runtime.world.terrain),
       },
       tick: runtime.tick,
-      tickRate: this.config.tickRate,
-      snapshotRate: this.config.snapshotRate,
+      tickRate: this.tickRate,
+      snapshotRate: this.snapshotRate,
       players: Array.from(runtime.entities.values(), publicEntity),
       mobs,
     };
@@ -2284,16 +2364,7 @@ export class GameHub {
     return { steps: actions.length, attacks };
   }
 
-  tick() {
-    const now = this.monotonicNow();
-    const wallNowMs = this.now();
-    const dt = Math.min((now - this.lastTickAt) / 1000, 0.1);
-    this.lastTickAt = now;
-    const snapshotEvery = Math.max(
-      1,
-      Math.round(this.config.tickRate / this.config.snapshotRate),
-    );
-    const persistEvery = this.config.tickRate * 5;
+  runSimulationStep(dt, stepWallNowMs) {
     const activeConnectionsByEntityId = new Map();
     for (const connection of this.connections) {
       if (
@@ -2319,11 +2390,11 @@ export class GameHub {
         if (
           connection.entity.dead
           && Number.isFinite(connection.entity.respawnAt)
-          && wallNowMs >= connection.entity.respawnAt
+          && stepWallNowMs >= connection.entity.respawnAt
         ) {
           this.respawnConnection(connection, {
             reason: 'auto',
-            now: wallNowMs,
+            now: stepWallNowMs,
           });
         }
       }
@@ -2387,26 +2458,118 @@ export class GameHub {
       }
 
       this.stepRuntimeMobs(runtime, {
-        now: wallNowMs,
+        now: stepWallNowMs,
         dt,
       });
+    }
+  }
 
+  runWallClockMaintenance(wallNowMs) {
+    const stats = this.schedulerStats;
+    const finiteWallNow = Number(wallNowMs);
+    const wallNow = Number.isFinite(finiteWallNow) ? finiteWallNow : 0;
+    if (wallNow < this.lastMaintenanceWallNow) {
+      this.resetWallClockSchedules(wallNow);
+      for (const runtime of this.runtimes.values()) {
+        if (Number.isFinite(runtime.lastMobRepopCheckAt)) {
+          runtime.lastMobRepopCheckAt = wallNow;
+        }
+      }
+      stats.wallClockResyncs += 1;
+    }
+    this.lastMaintenanceWallNow = wallNow;
+    for (const runtime of this.runtimes.values()) {
+      this.initializeRuntimeSchedules(runtime, wallNow);
       if (
         runtime.mobRuntime
-        && wallNowMs - runtime.lastMobRepopCheckAt
-          >= this.config.mobRepopCheckIntervalMs
+        && (
+          !Number.isFinite(runtime.lastMobRepopCheckAt)
+          || wallNow - runtime.lastMobRepopCheckAt
+            >= this.config.mobRepopCheckIntervalMs
+        )
       ) {
-        runtime.mobRuntime.tick(wallNowMs);
-        runtime.lastMobRepopCheckAt = wallNowMs;
+        runtime.mobRuntime.tick(wallNow);
+        runtime.lastMobRepopCheckAt = wallNow;
       }
 
-      if (runtime.tick % snapshotEvery === 0) {
+      if (wallNow >= runtime.nextSnapshotAt) {
+        const lagMs = Math.max(0, wallNow - runtime.nextSnapshotAt);
+        const dueWindows = Math.floor(lagMs / this.snapshotIntervalMs) + 1;
+        runtime.nextSnapshotAt += dueWindows * this.snapshotIntervalMs;
         this.broadcastSnapshot(runtime);
+        stats.snapshots += 1;
+        stats.coalescedSnapshots += Math.max(0, dueWindows - 1);
       }
-      if (runtime.tick % persistEvery === 0) {
+      if (wallNow >= runtime.nextPersistAt) {
+        const lagMs = Math.max(0, wallNow - runtime.nextPersistAt);
+        const dueWindows = Math.floor(lagMs / this.persistIntervalMs) + 1;
+        runtime.nextPersistAt += dueWindows * this.persistIntervalMs;
         this.persistRuntime(runtime);
+        stats.persists += 1;
+        stats.coalescedPersists += Math.max(0, dueWindows - 1);
       }
     }
+  }
+
+  tick() {
+    const now = Number(this.monotonicNow());
+    const wallNowMs = Number(this.now());
+    const stats = this.schedulerStats;
+    stats.runs += 1;
+    stats.lastRunAt = wallNowMs;
+
+    let elapsedMs = now - this.lastTickAt;
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
+      elapsedMs = 0;
+      this.lastTickAt = Number.isFinite(now) ? now : 0;
+      stats.resyncs += 1;
+    }
+
+    let stepCount = 0;
+    let simulatedMs = 0;
+    let droppedMs = 0;
+    let droppedSteps = 0;
+    if (elapsedMs > this.maxCatchUpMs) {
+      const maximumSteps = Math.max(
+        0,
+        Math.floor((this.maxCatchUpMs + 1e-6) / this.fixedStepMs),
+      );
+      stepCount = maximumSteps;
+      simulatedMs = stepCount * this.fixedStepMs;
+      droppedMs = Math.max(0, elapsedMs - simulatedMs);
+      droppedSteps = Math.max(
+        0,
+        Math.floor((elapsedMs + 1e-6) / this.fixedStepMs) - stepCount,
+      );
+      this.lastTickAt = now;
+      stats.resyncs += 1;
+    } else {
+      stepCount = Math.floor((elapsedMs + 1e-6) / this.fixedStepMs);
+      simulatedMs = stepCount * this.fixedStepMs;
+      this.lastTickAt += simulatedMs;
+      if (now - this.lastTickAt <= 1e-6) {
+        this.lastTickAt = now;
+      }
+    }
+
+    stats.steps += stepCount;
+    stats.catchUpSteps += Math.max(0, stepCount - 1);
+    stats.droppedSteps += droppedSteps;
+    stats.droppedMs += droppedMs;
+    stats.maxStepsPerRun = Math.max(stats.maxStepsPerRun, stepCount);
+    stats.lastElapsedMs = elapsedMs;
+    stats.lastSimulatedMs = simulatedMs;
+    stats.lastDroppedMs = droppedMs;
+    stats.lastSteps = stepCount;
+
+    const dt = this.fixedStepMs / 1000;
+    for (let index = 0; index < stepCount; index += 1) {
+      const remainingSteps = stepCount - index - 1;
+      const stepWallNowMs = wallNowMs - remainingSteps * this.fixedStepMs;
+      this.runSimulationStep(dt, stepWallNowMs);
+    }
+
+    this.runWallClockMaintenance(wallNowMs);
   }
 
   broadcastSnapshot(runtime) {
@@ -2419,8 +2582,8 @@ export class GameHub {
       this.send(connection, 'world.snapshot', {
         tick: runtime.tick,
         serverTime,
-        tickRate: this.config.tickRate,
-        snapshotRate: this.config.snapshotRate,
+        tickRate: this.tickRate,
+        snapshotRate: this.snapshotRate,
         players,
         mobs: this.mobSnapshotDelta(runtime, connection),
       });

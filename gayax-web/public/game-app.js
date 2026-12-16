@@ -8,6 +8,7 @@ import {
   buildCombatFeedback,
   createCombatFeedbackRuntime,
 } from './combat-feedback.js';
+import { createGameFramePacer } from './frame-pacing.js';
 import { createMagicAssetClient } from './magic-assets.js';
 import {
   PREDICTION_CHARACTER_RADIUS,
@@ -41,6 +42,7 @@ const storageKey = 'gayax-web-session-v1';
 const MOB_DEATH_LINGER_MS = 2200;
 const ACTOR_INTERPOLATION_DELAY_MS = 120;
 const MAX_ACTOR_MOTION_SAMPLES = 6;
+const gameFramePacer = createGameFramePacer();
 const keyDirections = new Map([
   ['KeyW', 'forward'],
   ['ArrowUp', 'forward'],
@@ -174,6 +176,10 @@ const state = {
   gameReady: false,
   magicVisualResolver: null,
   magicAssetStatus: 'idle',
+  magicPreloadStatus: 'idle',
+  magicPreloadTotal: 0,
+  magicPreloadLoaded: 0,
+  magicPreloadFailed: 0,
   intentionalClose: false,
   sessionGeneration: 0,
   world: null,
@@ -268,10 +274,33 @@ function loadMagicVisualResolver() {
     .then((resolver) => {
       state.magicVisualResolver = resolver;
       state.magicAssetStatus = 'ready';
+      const updatePreloadState = (summary) => {
+        if (!summary || typeof summary !== 'object') return;
+        if (typeof summary.status === 'string') {
+          state.magicPreloadStatus = summary.status;
+        }
+        if (Number.isFinite(summary.total)) {
+          state.magicPreloadTotal = summary.total;
+        }
+        if (Number.isFinite(summary.loaded)) {
+          state.magicPreloadLoaded = summary.loaded;
+        }
+        if (Number.isFinite(summary.failed)) {
+          state.magicPreloadFailed = summary.failed;
+        }
+      };
+      state.magicPreloadStatus = 'loading';
+      magicAssetClient
+        .preload({ onProgress: updatePreloadState })
+        .then((preload) => updatePreloadState(preload))
+        .catch(() => {
+          state.magicPreloadStatus = 'error';
+        });
       return resolver;
     })
     .catch(() => {
       state.magicAssetStatus = 'error';
+      state.magicPreloadStatus = 'error';
       return null;
     });
   return magicVisualResolverPromise;
@@ -540,15 +569,16 @@ async function completeAuthentication(result) {
 }
 
 async function logout() {
+  const shouldRevokeSession = Boolean(state.token);
+  leaveWorld({ silent: true });
+  disposeCharacterStages();
   try {
-    if (state.token) {
+    if (shouldRevokeSession) {
       await api('/api/logout', { method: 'POST' });
     }
   } catch {
     // Local logout still succeeds when the session already expired.
   }
-  leaveWorld({ silent: true });
-  disposeCharacterStages();
   resetCharacterCreatorDraft();
   clearSession();
   state.worlds = [];
@@ -3381,6 +3411,7 @@ async function startGameSession(payload) {
   state.lastPortalLabelsAt = 0;
   state.lastAssetDiagnosticsAt = 0;
   delete $('#gameCanvas').dataset.characterAssets;
+  delete $('#gameCanvas').dataset.equipmentView;
   state.dead = false;
   state.respawnAt = null;
   state.respawnDelayMs = 3000;
@@ -4102,9 +4133,17 @@ function publishCharacterAssetDiagnostics(timestamp) {
       runtimeSource: state.magicVisualResolver
         ? 'client-grs-magic-png-resources'
         : 'web-replica-temporary',
+      preload: {
+        status: state.magicPreloadStatus,
+        preloadedFrameCount: state.magicPreloadLoaded,
+        totalFrameCount: state.magicPreloadTotal,
+        failedFrameCount: state.magicPreloadFailed,
+      },
     },
     render: assets.render,
     camera: state.renderer.getCamera?.() ?? null,
+    equipmentView: state.renderer.getEquipmentViewState?.() ?? null,
+    scheduler: state.renderer.getSchedulerDiagnostics?.() ?? null,
     movement: self ? {
       speed: self.moveSpeed ?? null,
       authoritativeX: self.x,
@@ -4136,9 +4175,14 @@ function publishCharacterAssetDiagnostics(timestamp) {
 
 function startGameLoop() {
   if (state.animationFrame) cancelAnimationFrame(state.animationFrame);
+  gameFramePacer.reset();
   const gameCanvas = $('#gameCanvas');
   const frame = (timestamp) => {
     if (!state.gameActive || !state.gameReady) return;
+    state.animationFrame = requestAnimationFrame(frame);
+    if (!gameFramePacer.shouldRender(timestamp)) {
+      return;
+    }
     const frameWorkStartedAt = performance.now();
     state.lastFrameAt = timestamp;
     for (const [id, mob] of state.dyingMobs) {
@@ -4209,7 +4253,6 @@ function startGameLoop() {
       hudMs: Number((performance.now() - hudStartedAt).toFixed(2)),
       totalMs: Number((performance.now() - frameWorkStartedAt).toFixed(2)),
     };
-    state.animationFrame = requestAnimationFrame(frame);
   };
   state.animationFrame = requestAnimationFrame(frame);
 }
@@ -5402,6 +5445,128 @@ function learnSkillFromDrawer(skillId) {
   renderCharacterDrawer();
 }
 
+function equipmentRenderSummary() {
+  const self = state.players.get(state.selfId);
+  const attachments = Array.isArray(self?.appearance?.attachments)
+    ? self.appearance.attachments
+    : [];
+  const renderStats = state.renderer?.getRenderStats?.() ?? {};
+  const attachmentErrors = Object.values(
+    renderStats.attachmentErrors ?? {},
+  ).reduce((total, count) => total + (Number(count) || 0), 0);
+  const appearanceEquippedCount = Number(
+    self?.appearance?.diagnostics?.equippedCount,
+  );
+  const selfAttachmentMeshes = Number(renderStats.selfAttachmentMeshes);
+  const selfAttachmentLoading = Number(renderStats.selfAttachmentLoading);
+  const selfAttachmentErrors = Number(renderStats.selfAttachmentErrors);
+  return {
+    attachmentCount: attachments.length,
+    equippedCount: Number.isFinite(appearanceEquippedCount)
+      ? appearanceEquippedCount
+      : attachments.length,
+    readyAttachmentMeshes: Number.isFinite(selfAttachmentMeshes)
+      ? selfAttachmentMeshes
+      : Number(renderStats.attachmentMeshes) || 0,
+    loadingAttachments: Number.isFinite(selfAttachmentLoading)
+      ? selfAttachmentLoading
+      : Number(renderStats.attachmentLoading) || 0,
+    attachmentErrors: Number.isFinite(selfAttachmentErrors)
+      ? selfAttachmentErrors
+      : attachmentErrors,
+  };
+}
+
+function syncEquipmentViewControls() {
+  const active = Boolean(
+    state.renderer?.getEquipmentViewState?.().active,
+  );
+  const canvas = $('#gameCanvas');
+  if (canvas) {
+    canvas.dataset.equipmentView = active ? 'focused' : 'default';
+  }
+  for (const button of document.querySelectorAll('button[data-equipment-view]')) {
+    const mode = button.dataset.equipmentView;
+    button.setAttribute(
+      'aria-pressed',
+      String(mode === 'focus' ? active : !active),
+    );
+  }
+}
+
+function setEquipmentView(mode) {
+  if (!state.gameActive || !state.gameReady || !state.renderer) {
+    showToast('3D 世界尚未就绪');
+    return;
+  }
+  if (mode === 'focus') {
+    const result = state.renderer.focusEquipment?.();
+    if (!result?.active) {
+      showToast('当前角色模型尚未就绪，暂时无法切换装备近景');
+      return;
+    }
+    syncEquipmentViewControls();
+    showToast('已切换到装备近景：拖拽旋转，滚轮缩放', 2400);
+    return;
+  }
+  state.renderer.resetEquipmentView?.();
+  syncEquipmentViewControls();
+  showToast('镜头已复位', 1800);
+}
+
+function createEquipmentViewSection(equippedCount = null) {
+  const section = document.createElement('section');
+  section.className = 'equipment-view-section';
+  const summary = equipmentRenderSummary();
+  const displayedCount = Number.isFinite(equippedCount)
+    ? equippedCount
+    : summary.equippedCount;
+  const statusParts = [];
+  if (displayedCount > 0) {
+    statusParts.push(`已穿戴 ${displayedCount} 件`);
+  } else {
+    statusParts.push('当前未穿戴装备');
+  }
+  statusParts.push(`当前模型已挂载 ${summary.readyAttachmentMeshes} 件装备网格`);
+  if (summary.loadingAttachments > 0) {
+    statusParts.push(`${summary.loadingAttachments} 件载入中`);
+  }
+  if (summary.attachmentErrors > 0) {
+    statusParts.push(`${summary.attachmentErrors} 个网格/贴图错误`);
+  }
+  appendTextElement(section, 'h3', '', '角色与装备近景');
+  appendTextElement(
+    section,
+    'p',
+    'equipment-view-summary',
+    `${statusParts.join(' · ')}。纯属性饰品或缺少独立几何的原版物品不会新增模型。`,
+  );
+  const actions = document.createElement('div');
+  actions.className = 'equipment-view-actions';
+  const focusButton = document.createElement('button');
+  focusButton.type = 'button';
+  focusButton.className = 'drawer-button';
+  focusButton.dataset.equipmentView = 'focus';
+  focusButton.textContent = '近景查看装备';
+  focusButton.disabled = !state.gameReady || !state.renderer;
+  focusButton.addEventListener('click', () => setEquipmentView('focus'));
+  const resetButton = document.createElement('button');
+  resetButton.type = 'button';
+  resetButton.className = 'drawer-button';
+  resetButton.dataset.equipmentView = 'reset';
+  resetButton.textContent = '复位镜头';
+  resetButton.disabled = !state.gameReady || !state.renderer;
+  resetButton.addEventListener('click', () => setEquipmentView('reset'));
+  actions.append(focusButton, resetButton);
+  section.append(actions);
+  const viewState = state.renderer?.getEquipmentViewState?.();
+  const active = Boolean(viewState?.active);
+  focusButton.setAttribute('aria-pressed', String(active));
+  resetButton.setAttribute('aria-pressed', String(!active));
+  syncEquipmentViewControls();
+  return section;
+}
+
 function renderCharacterDrawer() {
   if (state.drawerOpen !== 'character') return;
   $('#drawerTitle').textContent = '角色';
@@ -5448,6 +5613,7 @@ function renderCharacterDrawer() {
     grid.append(row);
   }
   body.append(grid);
+  body.append(createEquipmentViewSection());
 
   const skillSection = document.createElement('section');
   skillSection.className = 'drawer-section skill-section';
@@ -5628,13 +5794,14 @@ function renderInventoryDrawer(items) {
   $('#drawerTitle').textContent = '背包';
   const body = $('#drawerBody');
   body.replaceChildren();
+  const equippedCount = items.filter((entry) => entry.equippedSlot).length;
+  body.append(createEquipmentViewSection(equippedCount));
   if (!items.length) {
     appendTextElement(body, 'p', 'drawer-empty', '行囊空空如也。击败怪物可获得原版掉落。');
     return;
   }
   const summary = document.createElement('p');
   summary.className = 'rules-note';
-  const equippedCount = items.filter((entry) => entry.equippedSlot).length;
   summary.textContent =
     `共 ${items.length} 件物品，已装备 ${equippedCount} 件。装备后角色战斗属性会自动重算并持久化。`;
   body.append(summary);
@@ -6449,6 +6616,7 @@ function cleanupGame() {
     cancelAnimationFrame(state.animationFrame);
     state.animationFrame = null;
   }
+  gameFramePacer.reset();
   disposeRenderer();
   $('#gameLoading').hidden = true;
   $('#gameError').hidden = true;
@@ -6457,6 +6625,7 @@ function cleanupGame() {
   setDeathBackgroundInert(false);
   $('#gameCanvas').style.cursor = '';
   delete $('#gameCanvas').dataset.characterAssets;
+  delete $('#gameCanvas').dataset.equipmentView;
   clearNameplates();
   clearPortalLabels();
   $('#portalPrompt').hidden = true;

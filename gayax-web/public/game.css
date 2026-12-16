@@ -2207,6 +2207,12 @@ a {
   contain: layout paint style;
 }
 
+.combat-fx-layer:has(
+  .combat-vfx[data-active="true"][data-magic-blend="screen"]
+) {
+  mix-blend-mode: screen;
+}
+
 .combat-float,
 .combat-vfx {
   position: absolute;
@@ -2624,15 +2630,29 @@ a {
 }
 
 .combat-vfx[data-magic-asset]::before {
+  inset: 0;
+  width: auto;
+  height: auto;
   border: 0;
   border-radius: 0;
   background-color: transparent;
   background-image: var(--fx-magic-image);
-  background-position: center;
+  background-position: var(--fx-magic-position, center);
   background-repeat: no-repeat;
-  background-size: contain;
+  background-size: var(--fx-magic-size, contain);
   box-shadow: none;
-  filter: drop-shadow(0 0 9px var(--fx-glow));
+  filter: var(
+    --fx-magic-filter,
+    drop-shadow(0 0 9px var(--fx-glow))
+  );
+  mix-blend-mode: var(--fx-magic-blend, normal);
+}
+
+.combat-vfx[data-magic-asset][data-magic-blend="screen"]::before {
+  filter:
+    brightness(1.35)
+    saturate(1.25)
+    drop-shadow(0 0 9px var(--fx-glow));
 }
 
 .combat-vfx[data-magic-asset]::after {
@@ -3938,6 +3958,61 @@ a {
   gap: 0.7rem;
   align-items: center;
   justify-content: space-between;
+}
+
+.equipment-view-section {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.72rem;
+  border: 1px solid rgba(224, 205, 161, 0.16);
+  background:
+    linear-gradient(135deg, rgba(41, 67, 51, 0.42), rgba(4, 10, 8, 0.52));
+}
+
+.equipment-view-section h3 {
+  margin: 0;
+  color: var(--gold-400);
+  font-family: var(--serif);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.equipment-view-summary {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 0.68rem;
+  line-height: 1.6;
+}
+
+.equipment-view-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.42rem;
+}
+
+.equipment-view-actions button {
+  min-height: 2rem;
+  padding: 0.38rem 0.55rem;
+  border: 1px solid rgba(232, 202, 139, 0.28);
+  color: var(--gold-300);
+  font-size: 0.65rem;
+  background: rgba(38, 60, 46, 0.5);
+}
+
+.equipment-view-actions button[data-equipment-view="focus"] {
+  color: #19160e;
+  border-color: var(--gold-400);
+  background: linear-gradient(135deg, var(--gold-300), var(--gold-500));
+}
+
+.equipment-view-actions button:hover {
+  border-color: var(--gold-300);
+  filter: brightness(1.12);
+}
+
+.equipment-view-actions button:disabled {
+  cursor: wait;
+  opacity: 0.5;
 }
 
 .skill-point-badge,
@@ -5862,5 +5937,65 @@ a {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+  }
+
+  .combat-float[data-active="true"] {
+    opacity: 1 !important;
+    animation: none !important;
+  }
+
+  .combat-float[data-active="true"] .combat-float-value,
+  .combat-float[data-active="true"] .combat-float-badge {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  .combat-vfx[data-active="true"] {
+    opacity: 1 !important;
+    animation: none !important;
+    will-change: auto;
+  }
+
+  .combat-vfx[data-active="true"][data-vfx="projectile"] {
+    transform:
+      translate3d(
+        var(--fx-to-x, var(--fx-from-x, -999px)),
+        var(--fx-to-y, var(--fx-from-y, -999px)),
+        0
+      )
+      translate(-50%, -50%)
+      rotate(var(--fx-angle, 0deg)) !important;
+  }
+
+  .combat-vfx[data-active="true"]::before,
+  .combat-vfx[data-active="true"]::after {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  .combat-vfx[data-magic-asset][data-active="true"]::after {
+    display: none;
+  }
+
+  .player-damage-flash.is-active,
+  .player-damage-flash.is-active-alt {
+    opacity: 1 !important;
+    animation: none !important;
+  }
+
+  .player-damage-flash.is-active span,
+  .player-damage-flash.is-active-alt span {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  .hud-character.is-hit,
+  .hud-character.is-dodging,
+  .hud-character.is-hit-alt,
+  .hud-character.is-dodging-alt {
+    animation: none !important;
   }
 }

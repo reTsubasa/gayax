@@ -1,3 +1,5 @@
+import { magicFrameVisualStyle } from './magic-assets.js';
+
 export const COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
   source: 'web-replica-temporary',
   visualKind: 'temporary-web-vfx',
@@ -470,7 +472,57 @@ const VFX_CSS_VARIABLES = Object.freeze([
   '--fx-delay',
   '--fx-duration',
   '--fx-magic-image',
+  '--fx-magic-size',
+  '--fx-magic-position',
+  '--fx-magic-blend',
 ]);
+
+function safePositiveInteger(value) {
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric > 0 ? numeric : null;
+}
+
+function safeMagicCrop(entry, width, height) {
+  if (!entry || typeof entry !== 'object') return null;
+  const x = Number(entry.x);
+  const y = Number(entry.y);
+  const cropWidth = safePositiveInteger(entry.width);
+  const cropHeight = safePositiveInteger(entry.height);
+  const column = Number(entry.column);
+  const row = Number(entry.row);
+  const columns = safePositiveInteger(entry.columns);
+  const rows = safePositiveInteger(entry.rows);
+  if (
+    !Number.isInteger(x)
+    || !Number.isInteger(y)
+    || !cropWidth
+    || !cropHeight
+    || !Number.isInteger(column)
+    || !Number.isInteger(row)
+    || !columns
+    || !rows
+    || x < 0
+    || y < 0
+    || column < 0
+    || row < 0
+    || column >= columns
+    || row >= rows
+    || (width && x + cropWidth > width)
+    || (height && y + cropHeight > height)
+  ) {
+    return null;
+  }
+  return {
+    x,
+    y,
+    width: cropWidth,
+    height: cropHeight,
+    column,
+    row,
+    columns,
+    rows,
+  };
+}
 
 function safeMagicFrame(entry) {
   const rawUrl = typeof entry === 'string'
@@ -480,9 +532,21 @@ function safeMagicFrame(entry) {
       : '';
   const match = /^\/api\/magic-assets\/textures\/([a-z0-9]+_\d{2}\.png)$/.exec(rawUrl);
   if (!match) return null;
+  if (typeof entry === 'object' && entry.safe === false) return null;
+  const width = typeof entry === 'object'
+    ? safePositiveInteger(entry.width)
+    : null;
+  const height = typeof entry === 'object'
+    ? safePositiveInteger(entry.height)
+    : null;
   return {
     url: rawUrl,
     fileName: match[1],
+    width,
+    height,
+    crop: safeMagicCrop(entry?.crop, width, height),
+    blendMode: entry?.blendMode === 'screen' ? 'screen' : 'normal',
+    safe: true,
   };
 }
 
@@ -626,6 +690,8 @@ export function createCombatFeedbackRuntime({
     delete element.dataset.visualSource;
     delete element.dataset.magicAsset;
     delete element.dataset.magicFrameIndex;
+    delete element.dataset.magicBlend;
+    delete element.dataset.magicCrop;
     if (slot.kind === 'float') {
       if (slot.valueElement) slot.valueElement.textContent = '';
       if (slot.badgeElement) slot.badgeElement.textContent = '';
@@ -660,10 +726,29 @@ export function createCombatFeedbackRuntime({
 
   function applyMagicFrame(slot, magicAsset, frameIndex) {
     const frame = magicAsset.frames[frameIndex];
+    const visualStyle = magicFrameVisualStyle(frame);
     slot.frameIndex = frameIndex;
     slot.element.dataset.magicAsset = frame.fileName;
     slot.element.dataset.magicFrameIndex = String(frameIndex);
+    slot.element.dataset.magicBlend = visualStyle.blendMode;
+    if (frame.crop) {
+      slot.element.dataset.magicCrop = [
+        frame.crop.x,
+        frame.crop.y,
+        frame.crop.width,
+        frame.crop.height,
+      ].join(',');
+    } else {
+      delete slot.element.dataset.magicCrop;
+    }
     setCssVariable(slot.element, '--fx-magic-image', `url("${frame.url}")`);
+    setCssVariable(slot.element, '--fx-magic-size', visualStyle.backgroundSize);
+    setCssVariable(
+      slot.element,
+      '--fx-magic-position',
+      visualStyle.backgroundPosition,
+    );
+    setCssVariable(slot.element, '--fx-magic-blend', visualStyle.blendMode);
   }
 
   function startMagicFrameSequence(slot, magicAsset, token, delayMs) {
@@ -743,6 +828,8 @@ export function createCombatFeedbackRuntime({
     }
     delete element.dataset.magicAsset;
     delete element.dataset.magicFrameIndex;
+    delete element.dataset.magicBlend;
+    delete element.dataset.magicCrop;
     const magicAsset = safeMagicAsset(effect.magicAsset);
     element.dataset.visualSource = magicAsset
       ? magicAsset.source

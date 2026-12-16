@@ -590,7 +590,7 @@ test('渲染器与 Game App 源码契约覆盖预加载、部分降级、透明 
   );
   assert.match(
     rendererScript,
-    /if \(!layout\.available && hasRenderableInteriorScene\(\)\) \{\s*return;\s*\}/,
+    /if \(!layout\.available && hasRenderableInteriorScene\(\)\) \{\s*(?:lastTerrainRenderStats = emptyTerrainRenderStats\(\);\s*)?return;\s*\}/,
     '真实室内场景就绪后应隐藏 fallback 地面网格，避免遮挡负高程楼层',
   );
   assert.match(gameScript, /etcZoneModelBasePath: ETC_ZONE_MODEL_BASE_PATH/);

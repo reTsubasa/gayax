@@ -87,8 +87,10 @@ try {
 
   const browserResult = await page.evaluate(async () => {
     const {
+      collectMagicFrameUrls,
       createMagicAssetClient,
       createManifestVisualResolver,
+      magicFrameVisualStyle,
     } = await import('/magic-assets.js');
     const {
       buildCombatFeedback,
@@ -99,6 +101,8 @@ try {
     const manifest = await client.loadManifest();
     const resolver = await client.createResolver();
     const directResolver = createManifestVisualResolver(manifest);
+    const preloadedFrames = await client.preload();
+    const candidateFrameUrls = collectMagicFrameUrls(manifest);
 
     async function decodeFrame(url) {
       const response = await fetch(url);
@@ -132,6 +136,10 @@ try {
       tone: 'physical',
       effectType: 'slash',
     });
+    const physicalProjectile = resolver({
+      tone: 'physical',
+      effectType: 'projectile',
+    });
     const healAura = resolver({
       tone: 'heal',
       effectType: 'heal-aura',
@@ -146,6 +154,7 @@ try {
       fireProjectile.frames[1] ?? fireProjectile.frames[0],
       fireBurst.frames[0],
       physicalSlash.frames[0],
+      physicalProjectile.frames[0],
       healAura.frames[0],
     ].map((frame) => decodeFrame(frame.url)));
 
@@ -169,7 +178,7 @@ try {
     }, { magicVisualResolver: resolver });
     enrichedSpec.vfx[0].durationMs = 1200;
     enrichedSpec.vfx[1].delayMs = 600;
-    enrichedSpec.vfx[1].durationMs = 1000;
+    enrichedSpec.vfx[1].durationMs = 2600;
 
     function styled(tagName, styles, text = null) {
       const element = document.createElement(tagName);
@@ -242,6 +251,9 @@ try {
         margin: '0 auto 12px',
         objectFit: 'contain',
         filter: 'drop-shadow(0 0 16px rgba(255, 196, 104, .42))',
+        mixBlendMode: visual.frames[0]?.blendMode === 'screen'
+          ? 'screen'
+          : 'normal',
       });
       image.src = visual.url;
       image.alt = label;
@@ -306,9 +318,17 @@ try {
         tone: element.dataset.tone,
         magicAsset: element.dataset.magicAsset ?? null,
         magicFrameIndex: element.dataset.magicFrameIndex ?? null,
+        magicBlend: element.dataset.magicBlend ?? null,
+        magicCrop: element.dataset.magicCrop ?? null,
         visualSource: element.dataset.visualSource ?? null,
         cssImageVariable: element.style.getPropertyValue('--fx-magic-image'),
+        cssSizeVariable: element.style.getPropertyValue('--fx-magic-size'),
+        cssPositionVariable: element.style.getPropertyValue('--fx-magic-position'),
+        cssBlendVariable: element.style.getPropertyValue('--fx-magic-blend'),
         pseudoBackgroundImage: before.backgroundImage,
+        pseudoBackgroundSize: before.backgroundSize,
+        pseudoBackgroundPosition: before.backgroundPosition,
+        pseudoMixBlendMode: before.mixBlendMode,
         pseudoOpacity: before.opacity,
         animationName: getComputedStyle(element).animationName,
         animationDuration: getComputedStyle(element).animationDuration,
@@ -324,8 +344,17 @@ try {
     const activeVfx = captureActiveVfx();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const advancedVfx = captureActiveVfx();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    const delayedVfx = captureActiveVfx();
+    const delayedDeadline = performance.now() + 2600;
+    let delayedVfx = captureActiveVfx();
+    while (
+      !delayedVfx.some((entry) => (
+        entry.type === 'burst' && entry.magicAsset === '0074_02.png'
+      ))
+      && performance.now() < delayedDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      delayedVfx = captureActiveVfx();
+    }
 
     return {
       manifest: {
@@ -338,6 +367,14 @@ try {
         provenance: manifest.visualMappings.provenance,
         textureCount: manifest.textures.length,
         nifCount: manifest.nifs.length,
+        analyzedFrameCount: Object.keys(manifest.frameAnalysis ?? {}).length,
+      },
+      preload: {
+        candidateFrameCount: candidateFrameUrls.length,
+        status: preloadedFrames.status,
+        total: preloadedFrames.total,
+        loaded: preloadedFrames.loaded,
+        failed: preloadedFrames.failed,
       },
       visualMappings: {
         fireProjectile: {
@@ -351,20 +388,33 @@ try {
           stem: fireBurst.stem,
           frameCount: fireBurst.frameCount,
           url: fireBurst.url,
+          discardedLeadingFrame: fireBurst.discardedLeadingFrame,
         },
         physicalSlash: {
           stem: physicalSlash.stem,
           frameCount: physicalSlash.frameCount,
           url: physicalSlash.url,
+          blendedFrame: physicalSlash.frames[0]?.blendMode ?? null,
+          frameBlends: physicalSlash.frames.map((frame) => frame.blendMode),
+          discardedLeadingFrame: physicalSlash.discardedLeadingFrame,
         },
         healAura: {
           stem: healAura.stem,
           frameCount: healAura.frameCount,
           url: healAura.url,
+          discardedLeadingFrame: healAura.discardedLeadingFrame,
         },
         directMatch: {
           stem: directMatch.stem,
           frameCount: directMatch.frameCount,
+        },
+        physicalProjectile: {
+          stem: physicalProjectile.stem,
+          frameCount: physicalProjectile.frameCount,
+          crop: physicalProjectile.frames[0]?.crop ?? null,
+          style: physicalProjectile.frames[0]
+            ? magicFrameVisualStyle(physicalProjectile.frames[0])
+            : null,
         },
       },
       decodedFrames,
@@ -422,10 +472,19 @@ try {
     return {
       activeSlots: layer.querySelectorAll('[data-active="true"]').length,
       magicAssetAttributes: layer.querySelectorAll('[data-magic-asset]').length,
+      magicBlendAttributes: layer.querySelectorAll('[data-magic-blend]').length,
+      magicCropAttributes: layer.querySelectorAll('[data-magic-crop]').length,
       magicImageVariables: Array.from(
         layer.querySelectorAll('[data-combat-slot="vfx"]'),
       ).filter((element) => element.style.getPropertyValue('--fx-magic-image') !== '')
         .length,
+      magicStyleVariables: Array.from(
+        layer.querySelectorAll('[data-combat-slot="vfx"]'),
+      ).filter((element) => (
+        element.style.getPropertyValue('--fx-magic-size') !== ''
+        || element.style.getPropertyValue('--fx-magic-position') !== ''
+        || element.style.getPropertyValue('--fx-magic-blend') !== ''
+      )).length,
       magicFrameIndexAttributes: layer.querySelectorAll('[data-magic-frame-index]').length,
       decodedImages: Array.from(
         document.querySelectorAll('[data-smoke-image]'),
@@ -444,11 +503,47 @@ try {
   assert.equal(browserResult.manifest.sourceDds, 621);
   assert.equal(browserResult.manifest.provenance.confidence, 'B-inferred');
   assert.equal(browserResult.manifest.provenance.skillIdMapping, 'not-evidenced');
+  assert.equal(browserResult.manifest.analyzedFrameCount, 50);
+  assert.equal(browserResult.preload.status, 'ready');
+  assert.equal(browserResult.preload.total, browserResult.preload.candidateFrameCount);
+  assert.equal(browserResult.preload.loaded, browserResult.preload.total);
+  assert.equal(browserResult.preload.failed, 0);
   assert.equal(browserResult.visualMappings.fireProjectile.stem, '0176');
   assert.equal(browserResult.visualMappings.fireBurst.stem, '0074');
+  assert.equal(browserResult.visualMappings.fireBurst.frameCount, 3);
+  assert.equal(
+    browserResult.visualMappings.fireBurst.discardedLeadingFrame,
+    '0074_00.png',
+  );
   assert.equal(browserResult.visualMappings.physicalSlash.stem, '0003');
+  assert.equal(browserResult.visualMappings.physicalSlash.frameCount, 5);
+  assert.equal(
+    browserResult.visualMappings.physicalSlash.discardedLeadingFrame,
+    '0003_00.png',
+  );
+  assert.equal(browserResult.visualMappings.physicalSlash.blendedFrame, 'screen');
+  assert.deepEqual(
+    browserResult.visualMappings.physicalSlash.frameBlends,
+    ['screen', 'normal', 'normal', 'normal', 'normal'],
+  );
   assert.equal(browserResult.visualMappings.healAura.stem, '0093');
+  assert.equal(browserResult.visualMappings.healAura.frameCount, 5);
   assert.equal(browserResult.visualMappings.directMatch.stem, '0079');
+  assert.deepEqual(browserResult.visualMappings.physicalProjectile.crop, {
+    x: 128,
+    y: 0,
+    width: 64,
+    height: 64,
+    column: 2,
+    row: 0,
+    columns: 4,
+    rows: 2,
+  });
+  assert.deepEqual(browserResult.visualMappings.physicalProjectile.style, {
+    backgroundSize: '400% 200%',
+    backgroundPosition: '66.67% 0%',
+    blendMode: 'normal',
+  });
   for (const image of browserResult.decodedFrames) {
     assert.equal(image.status, 200, image.url);
     assert.equal(image.contentType, 'image/png', image.url);
@@ -472,9 +567,15 @@ try {
     browserResult.runtime.activeVfx[0].pseudoBackgroundImage,
     /\/api\/magic-assets\/textures\/0176_00\.png/,
   );
+  assert.equal(browserResult.runtime.activeVfx[0].magicBlend, 'normal');
+  assert.equal(browserResult.runtime.activeVfx[0].magicCrop, null);
+  assert.equal(browserResult.runtime.activeVfx[0].cssSizeVariable, 'contain');
+  assert.equal(browserResult.runtime.activeVfx[0].cssPositionVariable, 'center');
+  assert.equal(browserResult.runtime.activeVfx[0].cssBlendVariable, 'normal');
+  assert.equal(browserResult.runtime.activeVfx[0].pseudoMixBlendMode, 'normal');
   assert.equal(
     browserResult.runtime.activeVfx[1].magicAsset,
-    '0074_00.png',
+    '0074_01.png',
   );
   assert.equal(
     browserResult.runtime.activeVfx.every((entry) => (
@@ -490,18 +591,21 @@ try {
   );
   assert.equal(
     browserResult.runtime.advancedVfx[1].magicAsset,
-    '0074_00.png',
+    '0074_01.png',
     '延迟爆点在隐藏等待期不能提前推进',
   );
-  assert.equal(browserResult.runtime.delayedVfx[1].magicAsset, '0074_01.png');
+  assert.equal(browserResult.runtime.delayedVfx[1].magicAsset, '0074_02.png');
   assert.equal(browserResult.runtime.delayedVfx[1].magicFrameIndex, '1');
   assert.match(
     browserResult.runtime.delayedVfx[1].pseudoBackgroundImage,
-    /\/api\/magic-assets\/textures\/0074_01\.png/,
+    /\/api\/magic-assets\/textures\/0074_02\.png/,
   );
   assert.equal(cleanup.activeSlots, 0);
   assert.equal(cleanup.magicAssetAttributes, 0);
+  assert.equal(cleanup.magicBlendAttributes, 0);
+  assert.equal(cleanup.magicCropAttributes, 0);
   assert.equal(cleanup.magicImageVariables, 0);
+  assert.equal(cleanup.magicStyleVariables, 0);
   assert.equal(cleanup.magicFrameIndexAttributes, 0);
   assert.equal(cleanup.decodedImages.length, 4);
   assert.equal(cleanup.decodedImages.every((image) => (
@@ -517,7 +621,7 @@ try {
   const report = {
     schema: 1,
     status: 'passed',
-    date: '2026-12-16',
+    date: '2026-12-17',
     browser: 'Google Chrome headless / D3D11',
     baseUrl,
     result: browserResult,
