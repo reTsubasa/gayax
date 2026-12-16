@@ -1,10 +1,12 @@
-# 原版魔法特效资源归档、R-045 基线与 R-046 多帧接入
+# 原版魔法特效资源归档、R-045 基线、R-046 多帧接入与 E57 技能证据
 
-> 日期：2026-12-16
-> 证据：E56（R-045 第一阶段，续接 E55）
-> 范围：只读解码 `magic.grs`、`magic_png.grs`、`magic_dds.grs`；新增魔法 NIF/PNG/DDS 归档、清单与白名单 API，并把原版 PNG 候选帧接入现有固定槽位战斗反馈。未修改原客户端、旧服务端或 VMDK。
+> 日期：2026-12-16（E57 更新：2026-12-17）
+> 证据：E57 / R-049（续接 E56；R-045 第一阶段续接 E55）
+> 范围：只读解码 `magic.grs`、`magic_png.grs`、`magic_dds.grs` 与 `sounds.grs`；归档魔法 NIF/PNG/DDS、`art.dat` 与 `spellsound.txt`，并保持原版 PNG 候选帧多帧反馈。未修改原客户端、旧服务端或 VMDK。
 
-> **E56 / R-046 当前状态（2026-12-16）**：本文保留 R-045 第一阶段与 E55 历史记录；现行运行时已从“仅显示首帧”推进为 **`B-inferred` 候选帧闭包多帧回放**。16 个 VFX 槽按 `120 ms` Web 临时帧时长推进 `frames[]`（例如 `0176_00 → 0176_01`、`0074_00 → 0074_01`），槽复用与 `clear()` 会同时清理帧计时器；延迟 `230 ms` 的命中爆点只在延迟结束并展示首帧后才推进第二帧。原版 PNG 已放大显示，错误 0；最新 `magic-assets` + `combat-feedback` 定向 **13/13**。精确 `SkillID → magic ID`、真实帧间隔、3D 粒子、morph、内嵌 `NiPixelData`、DDS、事件帧/命中时刻与音效仍未闭合。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
+> **E57 / R-049 当前状态（2026-12-17）**：新增 `npm run import:spell-evidence`，从 `art.dat` 归档 **3,899 槽 / 3,889 声明 / 3,888 非占位记录 / 10 尾部空槽**，ArtID 范围 **11..70034**；归档 JSON 2,466,036 B / SHA-256 `c8ab39fb6fc76307875e379cbc3039139b0b5f519bc3e6ace804c03883bd9e93`，manifest 14,465 B / `3429dfeac753ae991852067ef5bbdf4e3fe113af86536d9b870252ffe7c6447c`，`art.dat` 源 SHA-256 `76209c55725cf465e5ffd7dd699c678c656d4c236a2eb7cd6b71e0bb068e015a`。`spellsound.txt` 解码为 **2,248 B / 109 条有效映射**（401–496 96 条、600–605 6 条、610–616 7 条；606–609 为空占位；源 SHA-256 `c75bfea0a077d2c2677a6ca6fbce800c1a71e9e49c6fb3d4a58fe50605a987b3`）；旧“95 条”口径作废。仅 `effectSourceIdToWav = spellsound.txt-only` 有表级证据；`skillIdToArtId / skillIdToMagicId / artIdToMagicId / skillIdToFieldToMagicResource / skillIdToEffectSourceId / playbackTiming` 均为 `not-evidenced`。`test/spell-evidence.test.js` **6/6**，8 个相关测试文件组合 **65/65**；全量 Node **453 tests / 452 pass / 1 fail**，唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+
+> **E56 / R-046 历史状态（2026-12-16）**：本文保留 R-045 第一阶段与 E55 历史记录；E56 运行时已从“仅显示首帧”推进为 **`B-inferred` 候选帧闭包多帧回放**。16 个 VFX 槽按 `120 ms` Web 临时帧时长推进 `frames[]`（例如 `0176_00 → 0176_01`、`0074_00 → 0074_01`），槽复用与 `clear()` 会同时清理帧计时器；延迟 `230 ms` 的命中爆点只在延迟结束并展示首帧后才推进第二帧。原版 PNG 已放大显示，错误 0；E56 `magic-assets` + `combat-feedback` 定向 **13/13**。精确 `SkillID → magic ID`、真实帧间隔、3D 粒子、morph、内嵌 `NiPixelData`、DDS、事件帧/命中时刻与音效仍未闭合。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 
 ## 1. 结论
 
@@ -166,15 +168,17 @@ node scripts/combat-feedback-smoke.mjs
 
 组合回归 **23/23** 通过（含 GRS、KF、门户按需扩展、魔法归档/确定性/白名单/HTTP/可选反馈注入）；E56 审查修复延迟爆点首帧后，`test/magic-assets.test.js` + `test/combat-feedback.test.js` 最新定向 **13/13** 通过。
 
+E57 技能证据定向：`node --test --test-reporter=spec test/spell-evidence.test.js` **6/6**，覆盖布局、哈希、篡改敏感性、异常输入、源归档与确定性重跑；含地形、装备、外观、运行时与入口等 8 个相关测试文件组合 **65/65**。E57 最终全量 Node 为 **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=241668.7713`），唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`；并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`）。E56 的 **441/440/1** 仅作历史。
+
 ## 8. 明确边界与后续
 
 本阶段可称为“原版魔法资源已归档，原版 PNG 候选帧已接入 Web 战斗反馈”，**不能**称为原版技能特效链已 1:1 恢复：
 
-- 尚未从 `Skill`、施法动作、脚本或二进制证据得到 `SkillID → magic ID` 精确映射表；当前主题选择仅为 `B-inferred`。
+- 尚未从 `Skill`、施法动作、脚本、`art.dat` 或二进制证据得到 `SkillID → ArtID / magic ID / effectSourceId` 精确映射表；当前主题选择仅为 `B-inferred`，E57 技能证据映射字段均明确为 `not-evidenced`。
 - 已播放候选 PNG 帧闭包（如 `0176_00 → 0176_01`、`0074_00 → 0074_01`），并在延迟爆点出现首帧后才推进；但这不等同于 `NiFlipController` 精确时序，帧时长 `120 ms` 仍是 Web 临时值。
 - 尚未实现 3D 粒子、billboard、路径/重力、morph 顶点完整求值、材质颜色/Alpha/UV 控制器的逐帧求值。
 - 尚未解码 643 个内嵌 `NiPixelData`，未在浏览器运行 DDS；`0204–0213` 当前无可直接显示 PNG。
-- 尚未恢复事件帧、命中时刻、投射物真实轨迹、音效与技能级差异；`magic.grs` 的完整资源/控制器证据与战斗事件时序仍需互证。
+- 尚未恢复事件帧、命中时刻、投射物真实轨迹、音效触发链与技能级差异；`art.dat` 已归档 3,888 条非占位记录，`spellsound.txt` 已确认 109 条 `effectSourceId → WAV` 表级映射，但 Art 字段业务语义、WAV 文件闭包与技能调用链仍未闭合；`magic.grs` 的完整资源/控制器证据与战斗事件时序仍需互证。
 - 固定跳字槽的伤害数字本身仍是 Web 临时表现；本轮只把 VFX 的视觉底图换成原版 PNG 候选，不改变服务端伤害公式与跳字规格。
 
 后续应优先闭合：技能/施法动作与 magic ID 证据、真实 `NiFlipController` 帧时长与控制器求值、透明/加色混合与粒子批处理、内嵌像素解码/DDS 运行时、命中事件帧与音效，以及隐藏技能/被动/治疗等全事件浏览器矩阵。

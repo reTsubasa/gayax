@@ -12,6 +12,20 @@ import {
 export const APPEARANCE_MESH_PACKAGE_FORMAT =
   'gayax-equipment-mesh-package-v1';
 
+export const APPEARANCE_NIF_CONTROLLER_BLOCK_TYPES = Object.freeze([
+  'NiAlphaController',
+  'NiFloatData',
+  'NiPathController',
+  'NiPosData',
+  'NiUVController',
+  'NiUVData',
+]);
+
+export const APPEARANCE_NIF_PARSE_OPTIONS = Object.freeze({
+  extraBlockTypes: APPEARANCE_NIF_CONTROLLER_BLOCK_TYPES,
+  parsedExtraBlockTypes: APPEARANCE_NIF_CONTROLLER_BLOCK_TYPES,
+});
+
 function inverseTranspose3(matrix) {
   const a = matrix[0];
   const b = matrix[1];
@@ -243,7 +257,7 @@ export function buildAppearanceMeshPackage({
     width: null,
     height: null,
   };
-  const parsed = parseNif(buffer);
+  const parsed = parseNif(buffer, APPEARANCE_NIF_PARSE_OPTIONS);
   const sceneLods = collectSceneLods(parsed);
   const primitives = [];
   const sourceShapes = [];

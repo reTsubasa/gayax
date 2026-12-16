@@ -12,7 +12,9 @@ tags:
 
 # 种族、职业与角色初始化 / 经验成长系统审计
 
-> **E56 / R-046 当前实施状态同步（2026-12-16）**：本文保留首轮只读取证与各历史轮次记录；涉及“当前 Web”时以本块为准。现行升级消费 1–100 级经验指引并重算 HP/MP/SP，恢复满资源，但**不新增技能点**（`original-player-level-up-awards-no-skill-point`）；学习技能仍消耗 1 点。战斗反馈已按 `magic_png.grs` 候选帧闭包多帧回放并修复延迟爆点首帧；装备 key `5/6/7/9/10/16/17` 的 8 个非武器挂点已进入统一 GPU 姿态管线，附件探针 **10/10**。最新全量 Node **441 tests / 440 pass / 1 fail**（`duration_ms=124948.4614`），唯一失败仍为既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](../R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
+> **E57 / R-049 当前实施状态同步（2026-12-17）**：本文保留首轮只读取证与各历史轮次记录；涉及“当前 Web”时以本块为准。现行升级消费 1–100 级经验指引并重算 HP/MP/SP，恢复满资源，但**不新增技能点**（`original-player-level-up-awards-no-skill-point`）；学习技能仍消耗 1 点。E56 战斗反馈与装备附件继续生效，E57 进一步把 `tinfo 0x80` 静态禁止格接入客户端预测、恢复 `135/189/294/305/307` 静态几何并归档 `art.dat`/`spellsound.txt` 最小技能证据；装备归档为 **248/248 NIF 可解析、0 unsupported**，M9 附件与 R-046 恢复装备探针均 **10/10**。最新全量 Node **453 tests / 452 pass / 1 fail**（`duration_ms=241668.7713`），唯一失败仍为既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](../R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+>
+> **E56 / R-046 历史实施状态同步（2026-12-16）**：战斗反馈按 `magic_png.grs` 候选帧闭包多帧回放并修复延迟爆点首帧；装备 key `5/6/7/9/10/16/17` 的 8 个非武器挂点进入统一 GPU 姿态管线，附件探针 **10/10**；当轮全量 **441/440/1**。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](../R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 >
 > **E54 历史实施状态同步（2026-12-16）**：建角/大厅 E54 接入 11 个玩家模型、39 张脸页 (`textureId = 256 + (model - 1) * 16 + face`，仅替换 `Head` 槽)；名册支持 `DELETE /api/characters/:id`（归属校验、在线 `409 CHARACTER_ONLINE`、离线级联删除）；移动使用 HP 百分比跑速表 `50/70/84/100`、20 Hz 权威积分与 120 ms 插值。E54 `client-entry-flow` **17/17**（删角 `#2`、移动平均 `100.36` 单位/秒、重登 `(3602,1531)`）；最终全量 Node 为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=302995.0656`，唯一失败仍为 VMDK 描述符 `1887 B ≠ 1909 B`）。真实 WebSocket 入场验证角色 `123123` 为 Lv.100、HP `8826/8826`、MP `93/93`、Zone 199 73 个 Mob。
 >

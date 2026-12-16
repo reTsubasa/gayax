@@ -1,3 +1,5 @@
+import { isTerrainCollisionForbidden } from './terrain-collision.js';
+
 export const PREDICTION_HARD_CORRECTION_DISTANCE = 96;
 export const PREDICTION_ACTIVE_CORRECTION_RATIO = 0.03;
 export const PREDICTION_IDLE_CORRECTION_RATIO = 0.35;
@@ -61,6 +63,13 @@ export function canOccupyPrediction(world, x, y, radius = PREDICTION_CHARACTER_R
     if (dx * dx + dy * dy < radiusSquared) {
       return false;
     }
+  }
+  if (
+    world?.terrain
+    && world?.terrainCollision
+    && isTerrainCollisionForbidden(world.terrainCollision, x, y)
+  ) {
+    return false;
   }
   return true;
 }

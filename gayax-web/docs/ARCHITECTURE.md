@@ -12,7 +12,9 @@
 
 > **E55 历史基线（2026-12-16）**：渲染热路径已消除逐节点 `subarray()`、逐 primitive 矩阵/调色板分配、每帧 DOM 尺寸读取与无变化名牌/传送标签写入，并增加静态场景包围球、视锥裁剪、预载扫描键与节流、静态场景记录 `WeakMap` 元数据缓存及失败资产 `Set` 缓存；Zone 199 4 秒同场景探针 draw calls 约 `478 → 115.95/帧`，渲染器 frame total p50/p95 `6.3 ms / 8.6 ms`，主循环 `renderMs` p50/p95 `6.6 ms / 9.4 ms`，主循环 total p50/p95 `7.3 ms / 10.0 ms`，解锁探针平均 `12.53 ms`（约 `79.8 FPS`）。E55 当时 `public/combat-feedback.js` 以固定 24 跳字槽 + 16 VFX 槽消费真实 `combat.event`，仍为 `web-replica-temporary`；E56 已接入原版 PNG 候选帧闭包多帧回放，但精确事件帧与音效仍未恢复。装备 overlay 改用独立 alpha 状态并按可见/视锥 candidate 按需加载，卸装/复装橙色护甲像素 `1,406 → 147 → 1,404`，卸装/复装差分 `10,114 / 1,064`、卸下→复装 `10,139`，实际 overlay `9 actors / 28 layers / 28 draw calls`；控制帧差分 `1,490`。817 条无几何装备归档为 137 条视觉槽缺几何、679 条纯属性饰品与 1 条非视觉槽；当时非武器 key 槽未渲染，E56 已接入已确认的 8 个 Dummy 挂点。详见 [RENDERING-PERFORMANCE-COMBAT-FEEDBACK.md](RENDERING-PERFORMANCE-COMBAT-FEEDBACK.md)。
 
-> **E56 / R-046 当前状态（2026-12-16）**：魔法 VFX 已从首帧候选推进为 `B-inferred` 候选帧闭包多帧回放，延迟爆点在 `delayMs + frameDurationMs` 后才推进第二帧；装备 key `5/6/7/9/10/16/17` 的非武器附件进入统一 `actorModel * boneWeb` GPU 管线，NPC 保证掉落与 3D 舞台同步等待附件；10 Hz Mob 快照改为首次全量、后续变化字段增量，Zone 120/199/499 字节缩减约 `33.7× / 22× / 20.4×`；客户端移动预测加入世界边界、障碍与 `blockedX/Y` 分轴滑动。入口 **17/17**、首输入 `43.6 ms`、移速均值 `99.9`、移动帧比 `1`、原始帧间隔 p95/max `33.5/33.6 ms`、主循环 p95/max `6.8/7.7 ms`；附件探针 `10/10`、延迟帧修复后定向 `13/13`，全量 Node **441/440/1**（唯一失败仍为外部 VMDK `1887 B ≠ 1909 B`）。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
+> **E57 / R-049 · R-046 · R-045 当前状态（2026-12-17）**：服务端从 `tinfo 0x80` 生成 `terrain-forbidden-rle-v1` 快照，经 `session.ready` / `travel.arrived` 的 `movementRules.terrainCollision` 下发，浏览器 `public/terrain-collision.js` 与预测移动共享坐标换算和禁格判定；入口 **18/18**，Zone 399 `2560×1280 / forbiddenCount=1673855 / runCount=5733 / usable=true`，移速均值 `100.17`、首输入 `40.3 ms`、raw gap p95/max `33.5/33.6 ms`、主循环 p95/max `9/9.3 ms`。`APPEARANCE_NIF_PARSE_OPTIONS` 恢复 `135/189/294/305/307` 5 个控制器装备 NIF 的静态几何，归档达到 **248/248 可解析、0 unsupported**；M9 附件探针与 R-046 恢复装备探针均 **10/10**。`art.dat` / `spellsound.txt` 技能证据切片已归档（109 条 `effectSourceId → WAV`），但 `SkillID → ArtID / magic ID / effectSourceId`、Art 到资源映射与播放时序仍为 `not-evidenced`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+
+> **E56 / R-046 历史基线（2026-12-16）**：魔法 VFX 已从首帧候选推进为 `B-inferred` 候选帧闭包多帧回放，延迟爆点在 `delayMs + frameDurationMs` 后才推进第二帧；装备 key `5/6/7/9/10/16/17` 的非武器附件进入统一 `actorModel * boneWeb` GPU 管线，NPC 保证掉落与 3D 舞台同步等待附件；10 Hz Mob 快照改为首次全量、后续变化字段增量，Zone 120/199/499 字节缩减约 `33.7× / 22× / 20.4×`；客户端移动预测加入世界边界、障碍与 `blockedX/Y` 分轴滑动。当时入口 **17/17**、首输入 `43.6 ms`、移速均值 `99.9`、移动帧比 `1`、原始帧间隔 p95/max `33.5/33.6 ms`、主循环 p95/max `6.8/7.7 ms`；附件探针 `10/10`、延迟帧修复后定向 `13/13`，全量 Node **441/440/1**（唯一失败仍为外部 VMDK `1887 B ≠ 1909 B`）。E57 已推进为权威禁止格预测与 248/248 装备解析。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 
 ## 数据流
 
@@ -53,9 +55,11 @@
   └─ scripts/import-gayax-terrain.js
        ├─ imports/gayax-terrain.json
        └─ imports/gayax-terrain.manifest.json
-            └─ src/terrain-format.js + src/terrain.js
+            └─ src/terrain-format.js + src/terrain.js + public/terrain-collision.js
                  ├─ src/worlds.js（权威碰撞与公开地形）
                  ├─ src/server.js（内容 API）
+                 ├─ src/realtime.js（sessionPayload.movementRules.terrainCollision RLE 快照）
+                 ├─ public/predicted-movement.js + public/game-app.js（入场/换图更新与客户端禁格预测）
                  └─ public/app.js（真实高程/禁止格预览）
 
 真实刷点与 Mob 定义
@@ -132,6 +136,12 @@
             ├─ src/server.js（GET /api/client-detail 与白名单 DDS）
             └─ public/client-detail-runtime.js + public/world-renderer.js（WebGL2 候选 A 地表层）
 
+原客户端技能证据最小切片
+  ├─ lang/936/dats/art.dat + Resource/sounds.grs → /spellsound.txt
+  └─ scripts/import-gayax-spell-evidence.js
+       ├─ imports/gayax-spell-evidence.json + manifest.json + source/
+       └─ src/spell-evidence-format.js（固定槽/描述/未知区哈希与严格 not-evidenced 边界）
+
 原服务端角色初始化资料
   ├─ CharBaseStatus、FactionGroup、Spell、StatBonus、SkillBonus、LevelBase
   ├─ 原服务端文本与已恢复的 zoned 建角常量/公式
@@ -165,10 +175,10 @@
        ├─ src/appearance.js + src/lookcode-presets.js + src/character-appearance.js + src/appearance-mesh.js
        ├─ src/realtime.js（登录/重连/装备/卸下同步 appearance）
        ├─ public/world-renderer.js（全 primitive 保留、互斥组过滤、装备 PNG、动态颜色近似、武器/盾牌静态网格与姿态骨骼挂接）
-       └─ src/server.js + /api/appearance-assets/* + /workbench（5 条接入链路、4 张贴图、4 个 NIF 样本、360 行索引）
+       └─ src/server.js + /api/appearance-assets/* + /workbench（248/248 NIF 可解析、5 条接入链路、6 项 unresolved、4 张贴图、4 个 NIF 样本、360 行索引）
 ```
 
-浏览器侧采用双入口：`/` 加载 `index.html`/`game-app.js`/`world-renderer.js` 与 WebGL2 3D 世界，提供三国新手村建角、角色删除、目标攻击与血条、真实 Merchant/Quester NPC 台词/买卖/临时任务、技能快捷栏/学习、背包装备、走入触发区自动换图、Mob 受击后追击/死亡复活、带骨骼动画的角色/怪物、真实建筑与经典植被/散布物、地图逐站传送和聊天；点击可见名牌也能选中被模型遮挡的目标。`/workbench` 加载 `workbench.html`/`app.js` 审阅真实内容、地形、底图、七系统资料、“原版角色与怪物模型贴图”区、“原版装备外观与换装协议”归档区、49 项客户端 Zone 档案及独立“NPC / 商店 / 任务证据归档”区。49 项档案分层为 17 个活跃可玩、29 个旧版拆分并入现代大区、1 个 420 仅服务端自由市场、2 个客户端名称占位（1/107），不伪装成 49 张独立可玩地图。模型贴图区直接读取 `/api/character-assets/manifest`，显示 95 角色/怪物、106 模型包、273,947 三角形、158 张可服务 PNG、95 个动画束、2,176 个 KF、1,191 个蒙皮 primitive、4 张 256×256 原版贴图抽样和 95 行模型/贴图索引；装备外观区读取 `/api/appearance-assets/manifest` 的 `protocol`/`webIntegration`，展示 248 NIF/112 PNG、32→22 槽、26 项预设、3 组主动武器、3 套颜色表、5 条已接入链路（含 GPU 乘法近似染色与武器/盾牌骨架挂接）、6 项 `unresolved`、4 张真实装备贴图与 360 行索引；NPC 归档、PatrolNode 统计与 17 节点/18 边/36 方向传送元数据由 `/api/reference` 的 `patrol`、`npcEconomy`、`npcArchive`、`zoneArchive` 与 `/api/travel-network` 驱动。工作台与游戏共享服务端只读归档，但不再把资料管理页面混入游戏主画面。
+浏览器侧采用双入口：`/` 加载 `index.html`/`game-app.js`/`world-renderer.js` 与 WebGL2 3D 世界，提供三国新手村建角、角色删除、目标攻击与血条、真实 Merchant/Quester NPC 台词/买卖/临时任务、技能快捷栏/学习、背包装备、走入触发区自动换图、Mob 受击后追击/死亡复活、带骨骼动画的角色/怪物、真实建筑与经典植被/散布物、地图逐站传送和聊天；点击可见名牌也能选中被模型遮挡的目标。`/workbench` 加载 `workbench.html`/`app.js` 审阅真实内容、地形、底图、七系统资料、“原版角色与怪物模型贴图”区、“原版装备外观与换装协议”归档区、49 项客户端 Zone 档案及独立“NPC / 商店 / 任务证据归档”区。49 项档案分层为 17 个活跃可玩、29 个旧版拆分并入现代大区、1 个 420 仅服务端自由市场、2 个客户端名称占位（1/107），不伪装成 49 张独立可玩地图。模型贴图区直接读取 `/api/character-assets/manifest`，显示 95 角色/怪物、106 模型包、273,947 三角形、158 张可服务 PNG、95 个动画束、2,176 个 KF、1,191 个蒙皮 primitive、4 张 256×256 原版贴图抽样和 95 行模型/贴图索引；装备外观区读取 `/api/appearance-assets/manifest` 的 `protocol`/`webIntegration`，E57 当前 manifest 为 **248/248 NIF 可解析、0 unsupported**，并继续展示 32→22 槽、26 项预设、3 组主动武器、3 套颜色表、5 条已接入链路、6 项 `unresolved`、4 张真实装备贴图与 360 行索引；旧 UI 验收报告的“243/5”数字仅作历史，需下次工作台 Chromium 复跑刷新。NPC 归档、PatrolNode 统计与 17 节点/18 边/36 方向传送元数据由 `/api/reference` 的 `patrol`、`npcEconomy`、`npcArchive`、`zoneArchive` 与 `/api/travel-network` 驱动。工作台与游戏共享服务端只读归档，但不再把资料管理页面混入游戏主画面。
 
 ## MySQL 5.0 解析
 
@@ -241,9 +251,9 @@ spawn  = (x_org - x_min, y_org - y_min)
 - `tinfoByte & 0x80` 是静态禁止格；`ti_node +2` 是运行中阻挡实体计数，当前刷怪运行时尚未接入该动态计数。
 - 高度世界 Z 为 `(sample - 10000) / 20`，位置采样为四点双线性插值。
 
-13 个拥有完整 height/tinfo 的可玩区域已接入 `canOccupy`、HTTP/WS 世界内容与工作台预览：24,442,765 个高度采样、14,713,287 个静态禁止格。审计发现源提取中的 Zone 321/322 此前漏导，现已复制原始文件并重建导入。派生 PNG 明确来自真实服务端高程和禁止格，不冒充尚未解码的原客户端 Zone 高度块/贴图。
+13 个拥有完整 height/tinfo 的可玩区域已接入 `canOccupy`、HTTP/WS 世界内容与工作台预览：24,442,765 个高度采样、14,713,287 个静态禁止格。审计发现源提取中的 Zone 321/322 此前漏导，现已复制原始文件并重建导入。派生 PNG 明确来自真实服务端高程和禁止格，不冒充尚未解码的原客户端 Zone 高度块/贴图。E57 起 `terrainCollisionSnapshot()` 将每区 `tinfo & 0x80` 缓存为 `terrain-forbidden-rle-v1` 并随 `session.ready` / `travel.arrived` 下发，浏览器共享 `public/terrain-collision.js` 对禁格做预测阻挡。
 
-碰撞仍保留 Zone 边界、角色半径与 `tinfo & 0x80`；物件碰撞、桥梁/水体规则和 `ti_node +2` 动态阻挡计数尚未实现，未知字段不猜作碰撞体。
+碰撞仍保留 Zone 边界、角色半径与 `tinfo & 0x80`；E57 已让浏览器预测消费权威禁止格快照，但物件碰撞、桥梁/水体规则、建筑/植被阻挡和 `ti_node +2` 动态阻挡计数尚未实现，未知字段不猜作碰撞体。
 
 ## 真实刷点与重生运行时
 
@@ -335,7 +345,7 @@ E52 后主入口不再使用领地卡片或大厅地图选择器：已有角色�
 - 攻击链路：`combat.attack`/`combat.skill` 经 20 次/秒限频、敌对/存活/距离/冷却/已学与 MP 校验后结算；`combat.event` 广播命中、暴击、伤害/治疗与目标剩余 HP。目标死亡后 `grantKillRewards()` 调用真实掉落和经验表，`applyCombatReward()` 在单个 `BEGIN IMMEDIATE` SQLite 事务中写入等级/经验/金币/HP/MP/SP、既有技能点与背包；`combat.reward` 以 `xp` 返回本次击杀经验、`xpTotal` 返回升级后的剩余经验。背包装不下时逐件加入 `skippedDrops[].reason = INVENTORY_FULL`，其余奖励仍原子提交。
 - 装备与技能：`validateEquipItem()` 校验真实槽位、等级、种族、职业与双手互斥；HTTP 装备/卸下成功后服务端主动刷新在线连接并推送 `player.updated`。`skill.learn` 消耗 1 技能点并持久化 `learned_skills_json`，`player.updated` 返回完整战斗面板、资源、技能点与可学技能。
 - 浏览器交互：桌面可点击画布目标或可见名牌选中目标；移动端将位移 `<9px` 的触摸视为轻触选怪、超过阈值才拖动镜头，并在 HUD 底部保留角色/背包/地图入口，避免被聊天、摇杆或技能栏遮挡。名牌只接收针对自身的点击，不拦截场景镜头拖动。
-- 当前边界：敌对 Mob 已由 M7 接入真实 `PatrolNode` 路径优先巡逻与 hybrid AI：E49 已把 MET 精确范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 固定 8 槽受击求援及仇恨/接敌标记清理接入运行时；E54 增加 `level < 20` 低等级被动（不主动索敌、不响应未交战 LinkMob 求援，受击后仍反击）、手攻 `×0.08`、AC `×0.05`，玩家受击、死亡锁操作与安全复活可用；六态状态机仍为 Web 编排层，整体保留 `MOB_AI_SOURCE = "web-replica-temporary"`。`checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链、16 Art 槽位、怪物技能与动态阻挡仍未闭合。角色/怪物已由 M8 接入蒙皮与核心 KF 动作，E40/M9/E44/E56 已接入装备驱动的真实 primitive 轮廓、装备 PNG 切换、非零颜色索引 GPU 乘法近似、武器/盾牌及已确认 key `5/6/7/9/10/16/17` 的 8 个非武器挂点；E54 另接脸部贴图、删除角色与 20 Hz 权威移动插值；Mob #649 已通过 NPC 手持长剑、击杀 5 件掉落与背包/SQLite/UI 回读探针，全量 1,314 个战斗人形中 334 个可生成 Web 手持附件，保证掉落人形怪还派生可渲染非武器附件，但其他非 primitive 骨架与未支持装备 NIF 仍受限，保证掉落穿戴标为 `web-replica-temporary` / `B-inferred`；`weapon_ammo`、不可解析模型、未知/条件 key 槽、原版精确颜色混合与索引 0 清除语义仍未完成，Mob 击败后的 2,200 ms 尸体滞留为 `web-replica-temporary`。
+- 当前边界：敌对 Mob 已由 M7 接入真实 `PatrolNode` 路径优先巡逻与 hybrid AI：E49 已把 MET 精确范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 固定 8 槽受击求援及仇恨/接敌标记清理接入运行时；E54 增加 `level < 20` 低等级被动（不主动索敌、不响应未交战 LinkMob 求援，受击后仍反击）、手攻 `×0.08`、AC `×0.05`，玩家受击、死亡锁操作与安全复活可用；六态状态机仍为 Web 编排层，整体保留 `MOB_AI_SOURCE = "web-replica-temporary"`。`checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链、16 Art 槽位、怪物技能与动态阻挡仍未闭合。角色/怪物已由 M8 接入蒙皮与核心 KF 动作，E40/M9/E44/E56/E57 已接入装备驱动的真实 primitive 轮廓、装备 PNG 切换、非零颜色索引 GPU 乘法近似、武器/盾牌及已确认 key `5/6/7/9/10/16/17` 的 8 个非武器挂点；E54 另接脸部贴图、删除角色与 20 Hz 权威移动插值；Mob #649 已通过 NPC 手持长剑、击杀 5 件掉落与背包/SQLite/UI 回读探针，全量 1,314 个战斗人形中 334 个可生成 Web 手持附件，保证掉落人形怪还派生可渲染非武器附件，但其他非 primitive 骨架仍受限，保证掉落穿戴标为 `web-replica-temporary` / `B-inferred`；`weapon_ammo`、路径/UV/Alpha 控制器运行时求值、未知/条件 key 槽、原版精确颜色混合与索引 0 清除语义仍未完成，Mob 击败后的 2,200 ms 尸体滞留为 `web-replica-temporary`。
 
 ## PatrolNode 与 Mob 主动 AI
 
@@ -381,7 +391,7 @@ E54 接入脸部贴图：`public/character-face-format.js` 以 `textureId = 256 
 
 首次接入时曾把整个 `pose` 对象误传为 `computePrimitivePalette()` 的矩阵数组，并由空 `catch` 吞掉异常，导致调色板全零、模型顶点塌缩不可见；现已改由 `updateActorPaletteTexture()` 把完整 `pose` 交给 `fillActorPaletteData()`，由 helper 显式校验并读取 `pose.worldMatrices` 调用 `computePrimitivePalette()`，同时把错误写入 `animationErrors` 并加入 `fillActorPaletteData` 单测与真实像素可见性断言。M8 Chromium 为 **9/9 PASS**，隐藏角色绘制后模型区域变化 261,373/360,000 像素（72.6%）；工作台为 **6/6 PASS**。完整证据见 `docs/M8-SKINNING-ANIMATION.md`。
 
-当前模型边界：绑定姿态模型包仍是稳定静态输入，蒙皮与 7 类核心 KF 在运行时应用；TBC/二次切线用线性/球面近似，每顶点最多 4 权重，135 个顶点发生截取。玩家保留全部命名 primitive，由装备 lookcode 切换互斥轮廓并替换装备 PNG；非零颜色索引已进入 WebGL 片元着色器按 `web-replica-temporary` / `gpu-multiply-approximation` 做乘法近似；武器/盾牌与 key `5/6/7/9/10/16/17` 的 8 个非武器 `Dummy_*` 挂点均经 `actorModel * boneWeb` 渲染（`web-replica-temporary` / `B-inferred`），原版 `replace/multiply/diffuse` 精确混合、索引 0 清除语义与材质参数组合仍未闭合。基础默认 8 组仍由 `web-replica-temporary` 策略提供，`lookcode.txt` 基础预设虽已归档并候选合成但尚未应用；`weapon_ammo`、五个不可解析模型与逐件精确轴向/尺度仍未闭合。
+当前模型边界：绑定姿态模型包仍是稳定静态输入，蒙皮与 7 类核心 KF 在运行时应用；TBC/二次切线用线性/球面近似，每顶点最多 4 权重，135 个顶点发生截取。玩家保留全部命名 primitive，由装备 lookcode 切换互斥轮廓并替换装备 PNG；非零颜色索引已进入 WebGL 片元着色器按 `web-replica-temporary` / `gpu-multiply-approximation` 做乘法近似；武器/盾牌与 key `5/6/7/9/10/16/17` 的 8 个非武器 `Dummy_*` 挂点均经 `actorModel * boneWeb` 渲染（`web-replica-temporary` / `B-inferred`），原版 `replace/multiply/diffuse` 精确混合、索引 0 清除语义与材质参数组合仍未闭合。基础默认 8 组仍由 `web-replica-temporary` 策略提供，`lookcode.txt` 基础预设虽已归档并候选合成但尚未应用；E57 后 248/248 装备 NIF 均可解析，但路径/UV/Alpha 控制器运行时求值、`weapon_ammo` 与逐件精确轴向/尺度仍未闭合。
 
 ### 装备外观协议与运行时（E40/M9）
 
@@ -389,11 +399,17 @@ E54 接入脸部贴图：`public/character-face-format.js` 以 `textureId = 256 
 
 客户端 `lookcode.txt` 有 73 条记录，运行时按 22 个 dword 解析；22 个视觉槽依次覆盖 Hair/Head/Ears/Beard/Body/Legs/Hands/Feet/Robebody/Longskirt/Shortskirt/Gloves01..03/Boots..Boots3/Surcoat/Mantle/Hood/All。模型选择器 `<100` 使用 primitive 预设表，`>=100` 使用物品 NIF；动态颜色分为 `hairBeard33`（槽 1/4）、`body65`（槽 0/2/3/5..20）与 `slot21_17`（槽 21）。当前 lookcode 引用的物品 NIF 在 `Resource/item.grs`，约 40 件 `ge_*`/`es_*` 独立装备 NIF 在 `Resource/TObjects/objects.grs` 及 `objects_png/dds.grs`；`TObjects` 28 个 GRS 已全量归档并导出 14 个历史回退陈设，真实环境另由 `gayax-environment.json` 恢复，两条资源链不能混同，`look_model/look_texture` 到 `TObjects` 组与 NIF 的最终装备 join 尚未闭合。
 
-该协议现已部分进入 Web：`src/appearance.js` 提供 lookcode 编解码、32 槽构建、22 视觉槽解析、26 项 primitive 预设、三套颜色表与武器挂点规则；`src/lookcode-presets.js` 将 `lookcode.txt` 73 条确定归档为 19 块（8 职业块 36 条、11 种族/性别块 37 条），按 B 级推断做 `race-gender-base + class-overlay` 候选合成并输出逐槽来源与告警，但 `runtimeApplied: false`（`ZERO_SLOT_FALLBACK_BEHAVIOR_UNRESOLVED`），不覆盖当前可见部件。`src/appearance-assets.js`、`src/appearance-mesh.js` 与导入器归档 **248 个 Item NIF、112 张 PNG**（243 个 NIF 可解析；`135/189/294/305/307` 原样保留；`121/126` 缺纹理；`136..139` 由 DDS 派生）。`src/character-appearance.js` 从在线装备派生 `appearance`、`weaponAttachments[]` 并附带基础预设候选诊断，`src/realtime.js` 在入场、重连、装备/卸下与连接刷新时同步给自身、快照及广播。`public/world-renderer.js` 以 `includeAllPrimitives` 保留全部命名部件，按 `visibleGroups` 过滤互斥组，按 `selectorTexture` 绑定 `/api/appearance-assets/textures/NNNN.png`，并通过 `resolveActorDynamicColors()` 把已解析的非零颜色索引映射到可见组，在片元着色器光照前按 `texel.rgb * uDynamicColor` 做 `gpu-multiply-approximation` 片元染色；E44 又通过 `/api/appearance-assets/meshes/NNNN.json?texture=NNNN` 获取 `gayax-equipment-mesh-package-v1`，以 `actorModel * boneWeb` 把 `weapon_L/R`、`weapon_2hand`、`weapon_range` 附件挂到 `Dummy_weapon_l/r` 与 `Dummy_shield`，含 alpha blend 的附件按实际世界位置参与透明排序；不再固定 `adventurer`，装备/卸下后的轮廓、贴图、动态颜色与武器/盾牌变化均已通过像素断言验证。
+该协议现已部分进入 Web：`src/appearance.js` 提供 lookcode 编解码、32 槽构建、22 视觉槽解析、26 项 primitive 预设、三套颜色表与武器挂点规则；`src/lookcode-presets.js` 将 `lookcode.txt` 73 条确定归档为 19 块（8 职业块 36 条、11 种族/性别块 37 条），按 B 级推断做 `race-gender-base + class-overlay` 候选合成并输出逐槽来源与告警，但 `runtimeApplied: false`（`ZERO_SLOT_FALLBACK_BEHAVIOR_UNRESOLVED`），不覆盖当前可见部件。`src/appearance-assets.js`、`src/appearance-mesh.js` 与导入器归档 **248 个 Item NIF、112 张 PNG**；E57 通过 `APPEARANCE_NIF_PARSE_OPTIONS` 启用 6 类控制器/数据块后达到 **248/248 可解析、0 unsupported**、2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles（`121/126` 缺纹理；`136..139` 由 DDS 派生）。`src/character-appearance.js` 从在线装备派生 `appearance`、`weaponAttachments[]` 并附带基础预设候选诊断，`src/realtime.js` 在入场、重连、装备/卸下与连接刷新时同步给自身、快照及广播。`public/world-renderer.js` 以 `includeAllPrimitives` 保留全部命名部件，按 `visibleGroups` 过滤互斥组，按 `selectorTexture` 绑定 `/api/appearance-assets/textures/NNNN.png`，并通过 `resolveActorDynamicColors()` 把已解析的非零颜色索引映射到可见组，在片元着色器光照前按 `texel.rgb * uDynamicColor` 做 `gpu-multiply-approximation` 片元染色；E44 又通过 `/api/appearance-assets/meshes/NNNN.json?texture=NNNN` 获取 `gayax-equipment-mesh-package-v1`，以 `actorModel * boneWeb` 把 `weapon_L/R`、`weapon_2hand`、`weapon_range` 附件挂到 `Dummy_weapon_l/r` 与 `Dummy_shield`，含 alpha blend 的附件按实际世界位置参与透明排序；不再固定 `adventurer`，装备/卸下后的轮廓、贴图、动态颜色与武器/盾牌变化均已通过像素断言验证。
 
-当前尚未闭合：`weapon_ammo` 无确定挂点；五个不可解析模型 `135/189/294/305/307` 输出 `UNSUPPORTED_EQUIPMENT_NIF`；未知/条件 key 槽继续输出诊断。key `5/6/7/9/10/16/17` 已接入 8 个 `Dummy_*` 挂点，但仍未完成逐装备原版局部轴向/尺度、条件分支与 11 个透明附件网格逐件验收。精确颜色混合、索引 0 清除、`TObjects` 装备 join、`lookcode.txt` 基础预设最终应用、槽 `22..31`、`0x83` payload 与外部 framing 仍未闭合。NPC 保证掉落与 3D 舞台已派生并绘制非武器附件，但其他非 primitive humanoid 与未支持装备 NIF 仍未覆盖。不能写成“完整原版换装”或原版二进制封包兼容。
+当前尚未闭合：`weapon_ammo` 无确定挂点；5 个恢复模型 `135/189/294/305/307` 的静态几何、纹理与挂点已可用，但 `NiPathController` / `NiUVController` / `NiAlphaController` 的运行时动画求值仍未实现；未知/条件 key 槽继续输出诊断。key `5/6/7/9/10/16/17` 已接入 8 个 `Dummy_*` 挂点，但仍未完成逐装备原版局部轴向/尺度、条件分支与 11 个透明附件网格逐件验收。精确颜色混合、索引 0 清除、`TObjects` 装备 join、`lookcode.txt` 基础预设最终应用、槽 `22..31`、`0x83` payload 与外部 framing 仍未闭合。NPC 保证掉落与 3D 舞台已派生并绘制非武器附件，但其他非 primitive humanoid 仍未完整覆盖。不能写成“完整原版换装”或原版二进制封包兼容。
 
-### E56 技能帧序、附件、移动预测与性能（当前）
+### E57 权威地形预测、控制器装备恢复与技能证据（当前）
+
+- `src/terrain.js` 生成每区缓存的 `terrain-forbidden-rle-v1` 快照；`src/realtime.js` 将其放入 `movementRules.terrainCollision`，`public/game-app.js` 在入场与换图载荷中刷新，`public/predicted-movement.js` 调用 `public/terrain-collision.js` 避开权威 `tinfo & 0x80` 禁格。入口 **18/18**，Zone 399 `forbiddenCount=1673855 / runCount=5733`，移速均值 `100.17`、首输入 `40.3 ms`、raw gap p95/max `33.5/33.6 ms`、主循环 p95/max `9/9.3 ms`。
+- `src/appearance-mesh.js` 与导入器共用 `APPEARANCE_NIF_PARSE_OPTIONS`，恢复 135/189/294/305/307 的静态几何；`src/appearance.js` 的 unsupported 名单清空。M9 附件探针 **10/10**，新增 `scripts/r046-recovered-equipment-probe.mjs` **10/10**，节锤/圆月盾经真实 API 与 GPU 像素链路验证。
+- `src/spell-evidence-format.js` 与 `scripts/import-gayax-spell-evidence.js` 归档 `art.dat`（3,899 槽 / 3,888 非占位）与 `spellsound.txt`（109 条有效映射）；所有 Skill/Art/Magic/Sound 调用、字段到资源与播放时序保持 `not-evidenced`。完整证据与边界见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+
+### E56 技能帧序、附件、移动预测与性能（历史基线）
 
 - `public/combat-feedback.js` 按 `magicAsset.frames[]` 推进原版 PNG 帧并清理帧计时器；`startMagicFrameSequence(..., delayMs)` 在 `delayMs + frameDurationMs` 后才切换第二帧，修复延迟爆点在隐藏期跳过首帧。`magic-assets-smoke` 验证 `0176_00 → 0176_01`、`0074_00 → 0074_01`，错误 0；映射仍为 `B-inferred`，3D 粒子/morph/DDS/事件帧/音效未接入。
 - `src/character-appearance.js` 与 `src/npc-appearance.js` 为 key `5/6/7/9/10/16/17` 输出可渲染附件，且 NPC 保证掉落同样派生；`character-stage.js` 同时等待/统计数据集武器与非武器附件。Zone 499 带就绪附件的战斗人形 actor `1,540 → 1,635`，新增 3,270 条就绪非武器附件；附件浏览器探针 **10/10**、GPU 附件 `2 → 10 → 2 → 10`。
@@ -405,8 +421,8 @@ E54 接入脸部贴图：`public/character-face-format.js` 以 `textureId = 256 
 - `public/skeletal-animation.js` 新增 `createPrimitivePalettePlan()`、`computePalettePlanInto()` 与无分配 `multiplyMatrix4RowOffsets()`，`buildSkeletalPose()` 不再逐节点创建 `subarray()`；`world-renderer.js` 以 `WeakMap` 缓存 primitive 调色板计划、复用 scratch，并缓存静态包围球、视锥裁剪与预载扫描键；静态场景记录另有 `WeakMap` 元数据缓存，失败资产以 `Set` 缓存，CPU profile 中 `collectSceneModelEntries` 样本显著下降。
 - `public/game-app.js` 主循环缓存视口尺寸，名牌/传送标签仅在文本、位置或显隐变化时写 DOM；诊断发布失败不打断 RAF。`public/combat-feedback.js` 固定槽位消费 `combat.event`，切图、退出与 `pagehide` 清理槽位和计时器；普攻实测 `-16` + slash，火控制 `skillId=20` 实测 `-20` + projectile + burst，动画结束后活动槽位为 0。
 - `world-renderer.js` 对装备 overlay 使用独立 `CHARACTER_MODEL_OVERLAY_ALPHA_STATE = { cutoff: 0, mask: false, blend: true, opacity: 1 }`，将可见 overlay 纳入透明 pass，按需请求/等待/重试纹理，并分别统计 `appearanceOverlayRequested*/Actors/Layers/DrawCalls`。
-- `src/appearance.js` 将 `model=0 || texture=0` 装备归为 `ITEM_LOOK_HAS_NO_GEOMETRY` 并拆分 `visual-slot-missing-geometry / attribute-only-accessory / non-visual-slot`；E56 已将 key `5/6/7/9/10/16/17` 的附件接入同一姿态骨骼绘制管线，不可解析项与无几何装备继续显式诊断。
-- 审查修复：`computePrimitivePalette()` 兼容普通数组；不可解析 NIF 不再重复报 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`；overlay-only 可独立绘制；新增 `nonWeaponAttachmentRecordCount` 区分原始记录数与逻辑附件数。
+- `src/appearance.js` 将 `model=0 || texture=0` 装备归为 `ITEM_LOOK_HAS_NO_GEOMETRY` 并拆分 `visual-slot-missing-geometry / attribute-only-accessory / non-visual-slot`；E56 已将 key `5/6/7/9/10/16/17` 的附件接入同一姿态骨骼绘制管线，无几何装备继续显式诊断。
+- 审查修复：`computePrimitivePalette()` 兼容普通数组；overlay-only 可独立绘制；新增 `nonWeaponAttachmentRecordCount` 区分原始记录数与逻辑附件数；E57 后 248 个 NIF 全部可解析。
 - 装备 overlay 最新 Chromium 报告 `m9-appearance-probe-report.json` 为 16,935 B / `e7a220eafd2c229854c030df8c53e141a8db76e0fba75ad2d23b46810a41534c`，`星辉旅者` 橙色护甲像素 **1,406 → 147 → 1,404**，差分 **10,114 / 1,064 / 10,139**、控制 **1,490**，实际 overlay **9 actors / 28 layers / 28 draw calls**；战斗反馈最新报告 `combat-feedback-browser-report.json` 为 1,507 B / `d200e407e95544d316d3ad37c239bd3d255448817d5aee8c4af0385cbece41c2`。此前 `1,384 → 118 → 1,385`、`7/22/22`、`15,470 B / 5ddfbe11...` 与 `1,405 → 143 → 1,480`、`2/10/10` 均标为历史复跑。
 - E55 定向 **80/80**、`skill-effects` Chromium **12/12**、全量 **407/406/1** 均作为历史；E56 审查修复后魔法/反馈定向 **13/13**，全量 **441/440/1**（`duration_ms=124948.4614`，唯一失败仍为 VMDK `1887 B ≠ 1909 B`）。
 
@@ -436,7 +452,7 @@ M1 接口继续保持：
 - `GET /api/character-assets/manifest`、`GET|HEAD /api/character-assets/models/:id.json`、`GET|HEAD /api/character-assets/animations/:id.json`、`GET|HEAD /api/character-assets/textures/:name.png`、`GET|HEAD /api/character-assets/faces/NNNN.png`：按正则白名单提供模型清单、模型包、动画束、贴图与 39 张脸页，不暴露整个 `imports` 目录。
 - `GET /api/portal-assets/manifest`、`GET|HEAD /api/portal-assets/meshes/(es_portal|ge_portal).json`、`GET|HEAD /api/portal-assets/textures/(es|ge)_portal_0[01].png`：提供原版静态传送门模型清单、两个 NIF 转换网格包与 4 张白名单 PNG，供 `es_portal`/`ge_portal` 门渲染与 404 回退使用。
 - `GET /api/village-prop-assets/manifest`、`GET|HEAD /api/village-prop-assets/meshes/:assetId.json`、`GET|HEAD /api/village-prop-assets/textures/:file.png`：提供三村临时陈设的 14 个静态网格包、35 张 PNG 与来源/布置元数据，按 manifest 白名单和路径约束读取；`world-renderer` 已通过该 API 将 25 个实例真实绘入 WebGL，`village-props` **11/11** 验证 GPU 上传、纹理、404 降级、上下文恢复与像素差。
-- `GET /api/appearance-assets/manifest`、`GET|HEAD /api/appearance-assets/nifs/:id.nif`、`GET|HEAD /api/appearance-assets/textures/:id.png`、`GET|HEAD /api/appearance-assets/meshes/:id.json?texture=NNNN`：按 `\d{1,4}` 白名单提供装备外观摘要、NIF、PNG 与 `gayax-equipment-mesh-package-v1` 网格包；网格路由以 400/404/422 区分非法 texture、缺失模型与不可解析 NIF。manifest 含 32→22 槽、26 项预设、3 组主动武器、3 套颜色表、基础预设归档（73 条/19 块、`runtimeApplied: false`）及 `webIntegration`（`connected=5`、`unresolved=6`），不开放任意 `imports` 路径。
+- `GET /api/appearance-assets/manifest`、`GET|HEAD /api/appearance-assets/nifs/:id.nif`、`GET|HEAD /api/appearance-assets/textures/:id.png`、`GET|HEAD /api/appearance-assets/meshes/:id.json?texture=NNNN`：按 `\d{1,4}` 白名单提供装备外观摘要、NIF、PNG 与 `gayax-equipment-mesh-package-v1` 网格包；网格路由保留 400/404/422 语义（非法 texture、缺失模型、未来不可解析 NIF）。E57 manifest 实测 `parsedItemNifs=248`、`unsupportedItemNifs=0`，并提供 32→22 槽、26 项预设、3 组主动武器、3 套颜色表、基础预设归档（73 条/19 块、`runtimeApplied: false`）及 `webIntegration`（`connected=5`、`unresolved=6`），不开放任意 `imports` 路径。
 - `GET /api/client-terrain`：返回原客户端 Zone 100、410 的区块边界、641×641 高度统计、`t/lay` 结构统计与派生 PNG（可用时含 `w`），以及 Zone 101/410 `grass`、Zone 403 `f` 统计和派生 PNG。
 - `GET /api/client-terrain/assets/:key.png`：按导入元数据白名单返回真实 grass 图集 PNG。
 - `GET /api/client-map`：返回地图包哈希/条目、39 个 `.tob` 覆盖与类型分布、Zone 410 PNG/DDS 头和 30 条记录。
@@ -447,7 +463,7 @@ M1 接口继续保持：
 - `POST /api/inventory/equip`：校验槽位、等级、种族、职业、拥有关系与双手互斥，成功后主动推送在线角色更新。
 - `POST /api/inventory/unequip`：卸下指定槽位，回滚双手状态并主动推送在线角色更新。
 
-实时服务端事件为 `player.updated`、`player.died`、`player.respawned`、`combat.event`、`combat.reward`、`skill.learned`、`travel.arrived`、`npc.dialog`、`shop.updated` 与 `quest.updated`；除原有快照、聊天和阶段事件外，攻击/技能动作受每秒 20 次限频，NPC 动作受每秒 12 次限频。`session.ready`、`player.updated`、公开实体与快照始终携带 `appearance`（可显式为 `null`）；装备/卸下会更新自身并广播 `world.snapshot`。`session.ready` 与 `player.updated` 含 `dead`、`respawnAt`。
+实时服务端事件为 `player.updated`、`player.died`、`player.respawned`、`combat.event`、`combat.reward`、`skill.learned`、`travel.arrived`、`npc.dialog`、`shop.updated` 与 `quest.updated`；除原有快照、聊天和阶段事件外，攻击/技能动作受每秒 20 次限频，NPC 动作受每秒 12 次限频。`session.ready`、`player.updated`、公开实体与快照始终携带 `appearance`（可显式为 `null`）；装备/卸下会更新自身并广播 `world.snapshot`。`session.ready` 与 `player.updated` 含 `dead`、`respawnAt`；`session.ready` / `travel.arrived` 的 `movementRules.terrainCollision` 携带 `terrain-forbidden-rle-v1`。
 
 ## 持久化与实时
 
@@ -462,8 +478,8 @@ SQLite 继续保存账号、会话、票据、角色、初始化快照、聊天�
 - 客户端 Zone 100 的 `h/w/t/lay`、Zone 410 的可玩世界对齐 `h/t/lay/grass`、Zone 101 `grass` 图集区域与 Zone 403 `f` 样例已解码并展示；`w/f` 回退已确认，`g` 与其余客户端区到可玩世界的对应、grass profile 选择与植物名称尚未完成。E54 已把 30 区 detailinfo/detail/decal/lg/lay 归档中的 detail/decal 候选 A 接入 WebGL2，三村 detail/decal 全部上传成功；但原版精确 `ColorOp/AlphaOp`、decal RGB、`lg` 用途、`.tob` 叠点与像素 UV/翻转仍未闭合。可玩 3D 世界碰撞继续使用原服务端 height/tinfo。
 - 4 个可玩区域缺少完整 height/tinfo（Zone 220/320 只有高度，Zone 120/520 无源文件），保持无地形状态。
 - 3D 角色舞台和建角预览当前只保留真实地形背景（`terrain-only`），移除门、陈设、环境/植被/室内场景与障碍层以突出人物肖像；这属于 `web-replica-temporary` 展示选择，不是原版大厅布局或完整世界画面 1:1。原版外观滑条到模型/材质的逐项映射、三村批量 `101/201/301→199/299/399` 的独立动态实跑与完整入世握手抓包仍未完成；详见 [M10-LOGIN-LOBBY-CREATION.md](M10-LOGIN-LOBBY-CREATION.md)。
-- 原版角色/怪物已接入 NIF 网格、PNG 贴图、核心 KF 动画与 NiSkin 蒙皮；7 类动作之外的浏览器动作与 TBC 插值近似未完成。E40/M9/E44/E56 已将 248 个 Item 外观 NIF/112 张 PNG、32 槽 lookcode、22 槽可见组、装备贴图、非零颜色索引的 GPU 乘法近似、武器/盾牌及 key `5/6/7/9/10/16/17` 的 8 个非武器挂点接入登录/装备/重连、NPC 与 WebGL2 渲染；`lookcode.txt` 73 条/19 块已完成候选合成归档但 `runtimeApplied: false`。仍保留 `weapon_ammo`、不可解析模型、逐装备原版轴向/尺度、原版精确颜色混合与索引 0 清除、装备 `TObjects` join、基础预设最终应用与其他非 primitive humanoid 边界。
+- 原版角色/怪物已接入 NIF 网格、PNG 贴图、核心 KF 动画与 NiSkin 蒙皮；7 类动作之外的浏览器动作与 TBC 插值近似未完成。E40/M9/E44/E56/E57 已将 248 个 Item 外观 NIF/112 张 PNG、32 槽 lookcode、22 槽可见组、装备贴图、非零颜色索引的 GPU 乘法近似、武器/盾牌及 key `5/6/7/9/10/16/17` 的 8 个非武器挂点接入登录/装备/重连、NPC 与 WebGL2 渲染，且 248/248 NIF 可解析；`lookcode.txt` 73 条/19 块已完成候选合成归档但 `runtimeApplied: false`。仍保留路径/UV/Alpha 控制器运行时求值、`weapon_ammo`、逐装备原版轴向/尺度、原版精确颜色混合与索引 0 清除、装备 `TObjects` join、基础预设最终应用与其他非 primitive humanoid 边界。
 - 建角属性、HP/MP/SP、默认装备/技能/法术书/快捷栏与阵营、三国新手村投影、逐站传送、装备限制、技能学习/施放、掉落/经验升级与成长表联动、NPCSay 展示、Goods 买卖和临时任务沙盒已实现；原版精确命中/伤害/掉落/技能效果/击杀经验公式、旧 Zone 101/201/301 独立运行、成长表冲突调用语义、`Merchant`/`NewQuest`/`NewQuestStep` 缺失数据与完整原版商店/任务链仍待完成。
-- **测试状态**：E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106`：外部 VMDK 描述符 `1887 B` ≠ 期望 `1909 B`，本轮未修改 VMDK；三个旧契约断言修正后定向 **15/15**。E54 定向/浏览器验收：`client-entry-flow` **17/17**（JSON 16,017 B / `EC6023A8817BB181D772915CE4543CC1641CFA1A641C5200B41BE94FC27E1B1A`；MD 1,824 B / `5F93D88523CF15331E58F901C9ED0F05E45A3AF5B3DF34B2F5BFC579D72ADE83`）、建筑/地表 **13/13**（JSON 1,522,587 B / `F514F5B1B0EC2F4311B4AF6CAB4BAAB714CFED2FF6109B95EBC0488428997D03`）、植被/散布 **19/19**（JSON 1,790,660 B / `4189F46C58936995968997E86C8B12967C3B7A54C7243E5D0C0E63CBE2558BF3`）、`portal-gates` **6/6**（JSON 6,526,633 B / `FA9E58E7C313F68594F0BA88141031EFE2A8A891FD1CDC893A8AB54C0BC20965`）、`gameplay-teleport-integration` **4/4**，战斗/传送定向 **86/86**；真实 WebSocket 入场验证角色 `123123` 为 Lv.100、HP `8826/8826`、MP `93/93`、Zone 199 73 个 Mob；真实删除 `id=3 巡夜旅人` 成功（角色 `5→4`）。E53 **344 tests / 343 pass / 1 fail**、E52 **339 / 338 / 1** 与 E51 **327/327** 均降为历史基线；历史 Chromium 报告（M6/M7/M8/M9、三村、门、陈设、工作台、M5）按各轮证据保留，旧 `m7-mob-ai-report` 9/9 不再证明当前 Lv.1 主动攻击。`Mob #649` 武装人形探针 JSON 32,002 B / `b522360c576fb4031b643de42ed1ab75577af360fd03d448ed799a27a1762bf7`、MD 1,429 B / `ec73fd4916c539588a2711f775b599865556c405b5701fc94b93d6903473a544`。完整证据另见 `docs/M10-LOGIN-LOBBY-CREATION.md`、`docs/ENVIRONMENT-LAYOUT.md`、`docs/M6-NPC-SHOPS-QUESTS.md`、`docs/M7-MOB-AI.md`、`docs/M8-SKINNING-ANIMATION.md`、`docs/M9-EQUIPMENT-APPEARANCE.md` 与 `docs/VILLAGE-PROPS.md`。
+- **测试状态**：E57 最终全量 Node（`--test-concurrency=2`，`duration_ms=241668.7713`）为 **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败为既有外部 VMDK `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`；并发复核曾出现一次 `character-assets-api.test.js` `ECONNRESET`，该文件单跑 **3/3 pass**（`duration_ms=6848.1759`），排除产品失败。E57 专项：入口 **18/18**、M9 附件 **10/10**、R-046 恢复装备 **10/10**、`spell-evidence` **6/6**、相关 8 文件组合 **65/65**。E56 全量 **441/440/1**、E54 **388/387/1**、E53 **344/343/1**、E52 **339/338/1**、E51 **327/327** 均为历史基线；历史 Chromium 报告按各轮证据保留。完整证据见 `docs/R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md`、`docs/M10-LOGIN-LOBBY-CREATION.md`、`docs/ENVIRONMENT-LAYOUT.md`、`docs/M6-NPC-SHOPS-QUESTS.md`、`docs/M7-MOB-AI.md`、`docs/M8-SKINNING-ANIMATION.md`、`docs/M9-EQUIPMENT-APPEARANCE.md` 与 `docs/VILLAGE-PROPS.md`。
 - 当前 Mob 已按兴趣裁剪，但同图玩家集合仍完整发送；扩大玩家规模前仍需玩家空间分区。
 - 单进程 SQLite 适合开发；生产部署需拆分认证、世界协调、存储、监控与备份。

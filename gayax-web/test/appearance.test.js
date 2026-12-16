@@ -1139,21 +1139,27 @@ test('activeWeapon 控制武器物品选择器的可见资格且不丢弃原始�
   assert.equal(result.diagnostics.visibleWeaponAttachmentCount, 1);
 });
 
-test('非武器附件对不可解析模型与无效纹理输出精确未渲染诊断', () => {
-  const unsupportedLookcodes = Array(32).fill(0);
-  unsupportedLookcodes[17] = encodeLookcode({
+test('非武器附件对已恢复模型与无效纹理输出精确诊断', () => {
+  const recoveredLookcodes = Array(32).fill(0);
+  recoveredLookcodes[17] = encodeLookcode({
     model: 135,
     texture: 10,
   });
-  const unsupported = resolveAppearance({
-    lookcodes: unsupportedLookcodes,
+  const recovered = resolveAppearance({
+    lookcodes: recoveredLookcodes,
   });
-  assert.equal(unsupported.attachments.length, 2);
-  for (const attachment of unsupported.attachments) {
-    assert.equal(attachment.webRenderReady, false);
-    assert.equal(attachment.notRenderedReason, 'UNSUPPORTED_EQUIPMENT_NIF');
+  assert.equal(recovered.attachments.length, 2);
+  for (const attachment of recovered.attachments) {
+    assert.equal(attachment.webRenderReady, true);
+    assert.equal(attachment.notRenderedReason, null);
     assert.equal(attachment.notRenderedDetail, null);
   }
+  assert.equal(
+    recovered.unresolved.some((entry) => (
+      entry.code === 'UNSUPPORTED_EQUIPMENT_NIF'
+    )),
+    false,
+  );
 
   const invalidTextureLookcodes = Array(32).fill(0);
   invalidTextureLookcodes[17] = encodeLookcode({

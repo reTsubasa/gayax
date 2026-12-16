@@ -269,6 +269,18 @@ test('新账号登录后可选三国新手村，角色跨图重连准确恢复�
     assert.equal(ready.payload.world.id, '299');
     assert.equal(ready.payload.self.x, traveler.x);
     assert.ok(Math.abs(ready.payload.self.y - traveler.y) <= 0.01);
+    assert.equal(
+      ready.payload.movementRules.terrainCollision.encoding,
+      'terrain-forbidden-rle-v1',
+    );
+    assert.equal(
+      ready.payload.movementRules.terrainCollision.width,
+      WORLDS.get('299').terrain.width,
+    );
+    assert.equal(
+      ready.payload.movementRules.terrainCollision.forbiddenCount,
+      WORLDS.get('299').terrain.forbiddenCount,
+    );
 
     const world299 = WORLDS.get('299');
     const direction = safeDirection(world299, traveler.x, traveler.y);
@@ -306,6 +318,14 @@ test('新账号登录后可选三国新手村，角色跨图重连准确恢复�
     const arrived = await firstSocket.waitFor(
       'travel.arrived',
       (message) => message.payload.world.id === '399',
+    );
+    assert.equal(
+      arrived.payload.movementRules.terrainCollision.width,
+      WORLDS.get('399').terrain.width,
+    );
+    assert.equal(
+      arrived.payload.movementRules.terrainCollision.forbiddenCount,
+      WORLDS.get('399').terrain.forbiddenCount,
     );
     const lastPosition = {
       worldId: '399',

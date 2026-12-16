@@ -913,11 +913,11 @@ test('无几何附件分别报告 MODEL_ZERO 与 TEXTURE_ZERO 且不生成资源
   assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 2);
 });
 
-test('非武器附件遇到不可解析 NIF 模型时输出独立未渲染原因', () => {
+test('非武器附件遇到已恢复 NIF 模型时进入可渲染状态', () => {
   const customItems = new Map([
     [99003, {
       id: 99003,
-      name: '不可解析护肩',
+      name: '恢复后的护肩',
       category: 'armor',
       equipmentSlotMask: 1n << 17n,
       look: {
@@ -962,28 +962,32 @@ test('非武器附件遇到不可解析 NIF 模型时输出独立未渲染原因
     assert.equal(attachment.targetNodeMode, KEY_ATTACHMENT_TARGET_NODE_MODE);
     assert.equal(attachment.keySlotMappingCertainty, 'resolved');
     assert.equal(attachment.bindingCertainty, 'A-confirmed');
-    assert.equal(attachment.webRenderReady, false);
-    assert.equal(attachment.notRenderedReason, 'UNSUPPORTED_EQUIPMENT_NIF');
+    assert.equal(attachment.webRenderReady, true);
+    assert.equal(attachment.notRenderedReason, null);
     assert.equal(attachment.notRenderedDetail, null);
   }
+  assert.equal(appearance.diagnostics.nonWeaponAttachmentCount, 2);
+  assert.equal(appearance.diagnostics.webRenderableNonWeaponAttachmentCount, 2);
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 0);
   assert.deepEqual(
     appearance.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
-    { UNSUPPORTED_EQUIPMENT_NIF: 2 },
+    {},
   );
   assert.deepEqual(
     appearance.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
     {},
   );
-  assert.deepEqual(appearance.diagnostics.nonWeaponAttachmentTargetBoneCounts, {});
-  const unsupported = appearance.unresolved.find(
-    (entry) => entry.code === 'UNSUPPORTED_EQUIPMENT_NIF',
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentTargetBoneCounts,
+    {
+      Dummy_shoulder_l: 1,
+      Dummy_shoulder_r: 1,
+    },
   );
-  assert.ok(unsupported);
-  assert.equal(unsupported.slot, 17);
-  assert.match(unsupported.message, /非武器附件模型 135/);
   assert.equal(
     appearance.unresolved.some((entry) => (
-      entry.code === 'ITEM_KEY_ATTACHMENT_NOT_RENDERED'
+      entry.code === 'UNSUPPORTED_EQUIPMENT_NIF'
+      || entry.code === 'ITEM_KEY_ATTACHMENT_NOT_RENDERED'
     )),
     false,
   );

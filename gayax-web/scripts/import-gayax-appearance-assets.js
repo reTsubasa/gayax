@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parsePngHeader } from '../src/client-map-format.js';
+import { APPEARANCE_NIF_PARSE_OPTIONS } from '../src/appearance-mesh.js';
 import { collectSceneLods, parseNif } from '../src/nif-format.js';
 import {
   createKeyStream,
@@ -379,7 +380,7 @@ export function importAppearanceAssets(options = {}) {
     let parsed = null;
     let parseError = null;
     try {
-      parsed = parseNif(decoded);
+      parsed = parseNif(decoded, APPEARANCE_NIF_PARSE_OPTIONS);
     } catch (error) {
       parseError = error.message;
       unparsedNifIds.push(id);

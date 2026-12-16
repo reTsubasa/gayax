@@ -945,7 +945,7 @@ test('战斗人形怪按保证掉落穿戴原版装备并挂载手持武器', ()
   assert.equal(appearance.guaranteedDrops.some((drop) => drop.itemId === 20741), false);
 });
 
-test('战斗人形怪派生真实非武器装备附件并保留不可解析诊断边界', () => {
+test('战斗人形怪派生真实非武器装备附件并恢复 NIF 诊断边界', () => {
   const sourceMob = {
     ...mockMob(30174),
     ...getMob(30174),
@@ -1009,9 +1009,9 @@ test('战斗人形怪派生真实非武器装备附件并保留不可解析诊�
     },
   );
 
-  const unsupportedShoulder = {
+  const recoveredShoulder = {
     id: 99003,
-    name: '不可解析护肩',
+    name: '恢复后的护肩',
     category: 'armor',
     equipmentSlotMask: 1n << 17n,
     look: {
@@ -1036,26 +1036,29 @@ test('战斗人形怪派生真实非武器装备附件并保留不可解析诊�
   }, {
     hasNpcRoles: false,
     lookupItem: (itemId) => (
-      Number(itemId) === 99003 ? unsupportedShoulder : null
+      Number(itemId) === 99003 ? recoveredShoulder : null
     ),
   }).appearance;
 
   assert.equal(boundary.attachments.length, 2);
   for (const attachment of boundary.attachments) {
     assert.equal(attachment.selectorModel, 135);
-    assert.equal(attachment.webRenderReady, false);
-    assert.equal(attachment.notRenderedReason, 'UNSUPPORTED_EQUIPMENT_NIF');
+    assert.equal(attachment.webRenderReady, true);
+    assert.equal(attachment.notRenderedReason, null);
   }
   assert.equal(boundary.diagnostics.attachmentCount, 2);
-  assert.equal(boundary.diagnostics.visibleNonWeaponAttachmentCount, 0);
-  assert.equal(boundary.diagnostics.unrenderedNonWeaponAttachmentCount, 2);
+  assert.equal(boundary.diagnostics.visibleNonWeaponAttachmentCount, 2);
+  assert.equal(boundary.diagnostics.unrenderedNonWeaponAttachmentCount, 0);
   assert.deepEqual(
     boundary.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
-    { UNSUPPORTED_EQUIPMENT_NIF: 2 },
+    {},
   );
   assert.deepEqual(
     boundary.diagnostics.nonWeaponAttachmentTargetBoneCounts,
-    {},
+    {
+      Dummy_shoulder_l: 1,
+      Dummy_shoulder_r: 1,
+    },
   );
 });
 

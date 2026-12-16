@@ -78,6 +78,7 @@ async function readWorldState(page) {
       environment: assets.environment ?? null,
       characterRender: assets.render ?? null,
       portals: assets.portals ?? null,
+      movement: assets.movement ?? null,
     };
   });
 }
@@ -226,6 +227,7 @@ async function measureBrowserMovement(page, initialCoords) {
               authoritativeX: movement.authoritativeX,
               authoritativeY: movement.authoritativeY,
               speed: movement.speed,
+              terrainCollisionUsable: movement.terrainCollisionUsable === true,
               frameTimings: canvas?.__gayaxFrameTimings ?? null,
               loopTimings: canvas?.__gayaxLoopTimings ?? null,
             };
@@ -339,6 +341,8 @@ async function measureBrowserMovement(page, initialCoords) {
     const lastLoopTimings = samples.at(-1)?.loopTimings ?? null;
     const sampleTimes = samples.map((sample) => sample.at);
     const distinctSampleTimes = new Set(sampleTimes).size;
+    const terrainCollisionUsable = samples.length > 0
+      && samples.every((sample) => sample.terrainCollisionUsable === true);
     const coordsChanged = Boolean(
       coords
       && (coords.x !== initialCoords.x || coords.y !== initialCoords.y)
@@ -374,6 +378,7 @@ async function measureBrowserMovement(page, initialCoords) {
       lastFrameTimings,
       lastLoopTimings,
       authoritativeSpeeds,
+      terrainCollisionUsable,
     };
     metrics.accepted = Boolean(
       coordsChanged
@@ -393,6 +398,7 @@ async function measureBrowserMovement(page, initialCoords) {
       && metrics.skippedFrameCount === 0
       && authoritativeSpeeds.length === 1
       && authoritativeSpeeds[0] === 100
+      && terrainCollisionUsable
     );
     attempts.push(metrics);
     if (metrics.accepted) {
@@ -700,6 +706,13 @@ try {
   assert.deepEqual(parseCoords(spawnedState.coords), { x: 3830, y: 1375 });
   assert.ok(spawnedState.environment.real > 0);
   assert.equal(spawnedState.characterRender.fallback, 0);
+  assert.equal(
+    spawnedState.movement?.terrainCollision?.encoding,
+    'terrain-forbidden-rle-v1',
+  );
+  assert.equal(spawnedState.movement?.terrainCollision?.usable, true);
+  assert.ok(spawnedState.movement?.terrainCollision?.forbiddenCount > 0);
+  assert.ok(spawnedState.movement?.terrainCollision?.runCount > 0);
   report.steps.registeredAndCreated = {
     cardText: createdCard.text,
     spawnedState,
@@ -927,6 +940,7 @@ try {
     lobbyStageCtaEntersWorld: true,
     playerCanMoveInBrowser: true,
     movementUsesOriginal100SpeedWithoutTenHzStepping: true,
+    clientPredictionUsesAuthoritativeTerrainForbiddenGrid: true,
     reconnectRestoresLastWorldAndCoordinates: true,
     browserAndServerDiagnosticsClean: true,
   };
@@ -961,6 +975,9 @@ try {
     report.steps.moved
       ? `- 移动实测：平均 \`${report.steps.moved.averageSpeed}\` 单位/秒，移动帧占比 \`${report.steps.moved.movingFrameRatio}\`，帧中位速度 \`${report.steps.moved.medianMovingFrameSpeed}\`，最大帧间隔 \`${report.steps.moved.rawMaxFrameGapMs}ms\``
       : '- 移动后坐标：未执行',
+    report.steps.moved?.terrainCollisionUsable
+      ? '- 客户端预测：已加载 `terrain-forbidden-rle-v1` 权威禁止格快照'
+      : '- 客户端预测：未验证权威禁止格快照',
     report.steps.persistedAfterDisconnect
       ? `- 移动后下线坐标：\`${report.steps.persistedAfterDisconnect.coords.x}, ${report.steps.persistedAfterDisconnect.coords.y}\``
       : '- 移动后下线坐标：未执行',

@@ -49,6 +49,7 @@ import {
   PLAYER_MOVE_SPEED_SOURCE,
   resolvePlayerMoveSpeed,
 } from './movement.js';
+import { terrainCollisionSnapshot } from './terrain.js';
 import {
   getStarterVillages,
   getTravelNeighbors,
@@ -454,6 +455,7 @@ export class GameHub {
         source: PLAYER_MOVE_SPEED_SOURCE,
         moveSpeed: this.moveSpeedForEntity(entity),
         characterRadius: this.config.characterRadius,
+        terrainCollision: terrainCollisionSnapshot(runtime.world.terrain),
       },
       tick: runtime.tick,
       tickRate: this.config.tickRate,

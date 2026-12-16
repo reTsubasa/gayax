@@ -1,11 +1,11 @@
-# M9 · E40/M9/E44 装备外观协议落地：真实轮廓/贴图、动态颜色近似与武器盾牌骨架挂接
+# M9 · E40/M9/E44/E56/E57 装备外观协议落地：真实轮廓/贴图、动态颜色近似与武器盾牌骨架挂接
 
 ## 结论
 
 E40 已恢复的装备外观协议已从“仅归档”推进到可在 `gayax-web` 真实运行的状态，并在 E43/E44 补齐 GPU 乘法近似染色与武器/盾牌骨架挂接：
 
 - 从原客户端 `Resource/item.grs`、`Resource/textures_png.grs` 与 `Resource/textures_dds.grs` 导入 **248 个 Item 外观 NIF、112 张 PNG**，覆盖 E40 lookcode、角色建角默认装备与全部 11,761 条 Item 的外观引用。
-- 248 个 NIF 共 **2,488,775 B**，其中 **243 个可解析、5 个按原始字节保留**（`135 / 189 / 294 / 305 / 307`，块表数量不匹配即写入显式 `parseError`，不伪造解析摘要）；112 张 PNG 共 **10,262,521 B**，其中 4 张由 DXT5 DDS 派生（`136 / 137 / 138 / 139`）；原包仍缺纹理仅 `121 / 126`。
+- 248 个 NIF 共 **2,488,775 B**，E57 启用 6 类控制器/数据块解析后 **248 个全部可解析、0 个 unsupported**（`135 / 189 / 294 / 305 / 307` 已恢复静态几何）；112 张 PNG 共 **10,262,521 B**，其中 4 张由 DXT5 DDS 派生（`136 / 137 / 138 / 139`）；原包仍缺纹理仅 `121 / 126`。
 - `src/appearance.js` 实现 32-bit lookcode 编解码、实例颜色覆盖、32 槽数组、22 视觉槽、26 项 primitive 预设、主动武器组、三套动态颜色表与武器挂点规则；`src/character-appearance.js` 从在线库存真实装备派生 32 槽 lookcode、可见组、装备纹理选择器、`weaponAttachments[]`、颜色与未决诊断。
 - `lookcode.txt` 73 条记录已进一步确定归档为 **19 个块**（8 职业块 36 条、11 种族/性别块 37 条），并实现 `race-gender-base + class-overlay` 的 B 级候选合成；该候选随 `appearance.baseLookcodePreset` 输出诊断，但 `runtimeApplied: false`，尚未覆盖当前可见部件。
 - `src/realtime.js` 在登录、重连、装备、卸下与刷新连接时重算并广播 `appearance`；`public/world-renderer.js` 保留玩家全部命名 primitive，按角色 `appearance.visibleGroups` 精确过滤，在装备槽对应的 primitive 上绑定真实装备 PNG，并把 `weapon_L/R`、`weapon_2hand`、`weapon_range` 的真实 `item.grs` NIF 经 GPU 静态网格与角色姿态骨骼矩阵 `actorModel * boneWeb` 挂到 `Dummy_weapon_l/r`、`Dummy_shield`。挂点、局部轴向与不添加伪造偏移的策略明确标为 `web-replica-temporary` / `B-inferred`；11 个含 alpha blend/mask 的武器网格进入附件透明批次，并按附件实际世界位置参与排序。
@@ -13,9 +13,11 @@ E40 已恢复的装备外观协议已从“仅归档”推进到可在 `gayax-we
 - 正式游戏已用真实装备验证：卸下胸甲、腿甲、鞋后，角色轮廓与橙色护甲像素明显变化，复装后恢复；`m9-appearance-probe` 报告 `fallback=0`、`animationErrors={}`，控制台、页面与网络错误均为 0。
 - `/workbench`“原版装备外观与换装协议”归档区展示资源闭包、32→22 槽、26 项 primitive 预设、3 组主动武器、3 套动态颜色表、5 条已接入链路（含 GPU 乘法近似染色与武器/盾牌骨架挂接）、6 项显式 `unresolved`、4 张真实装备贴图预览、4 个 NIF 样本与 360 行完整索引；协议与 E44 挂接边界文案同步后重跑 Chromium 专项 6/6 通过，桌面 1440×900 与移动端 390×844 均无溢出和错误。
 
-**当前实现是“装备驱动的真实 primitive 轮廓 + 真实装备 PNG 替换 + 32 槽 lookcode/实例颜色同步 + 非零颜色索引的 GPU 乘法近似 + 武器/盾牌与 8 个非武器挂点骨架挂接”，不是完整原版换装或原版精确染色。** `weapon_L/R`、`weapon_2hand`、`weapon_range` 与 key `5/6/7/9/10/16/17` 的附件已挂接；`weapon_ammo`、不可解析模型 `135/189/294/305/307`、未知/条件 key 槽仍保留诊断。逐装备原版姿态校准、`TObjects` join、`lookcode.txt` 基础预设最终合并与精确颜色混合仍未闭合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
+**当前实现是“装备驱动的真实 primitive 轮廓 + 真实装备 PNG 替换 + 32 槽 lookcode/实例颜色同步 + 非零颜色索引的 GPU 乘法近似 + 武器/盾牌与 8 个非武器挂点骨架挂接”，不是完整原版换装或原版精确染色。** `weapon_L/R`、`weapon_2hand`、`weapon_range` 与 key `5/6/7/9/10/16/17` 的附件已挂接，248/248 NIF 可解析；`weapon_ammo`、路径/UV/Alpha 控制器运行时求值、未知/条件 key 槽仍保留边界。逐装备原版姿态校准、`TObjects` join、`lookcode.txt` 基础预设最终合并与精确颜色混合仍未闭合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
 
-> **E56 / R-046 当前增量（2026-12-16）**：key `5/6/7/9/10/16/17` 已映射 8 个 `Dummy_*` 非武器挂点并进入统一姿态骨骼管线；角色、保证穿戴掉落的人形怪与 3D 舞台均派生、等待并统计数据附件。浏览器真实 API 装备/卸下 7 件物品覆盖全部 8 个挂点，**10/10** 通过：GPU 附件数基础 `2` → 穿戴 `10` → 卸下 `2` → 复装 `10`，`attachmentLoading=0`、`attachmentErrors={}`、`fallback=0`；基础→穿戴 13,138/7,884 像素变化，穿戴→卸下 12,818/7,877，基础→卸下漂移 972/234，卸下→复装 8,788/6,388。Zone 499 带就绪附件的战斗人形 actor `1,540 → 1,635`，新增 3,270 条就绪附件；10 个无附件角色保留诊断。E55 overlay 基线（橙色护甲 `1,406 → 147 → 1,404`、`9 actors / 28 layers / 28 draw calls`）继续有效。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
+> **E56 / R-046 历史增量（2026-12-16）**：key `5/6/7/9/10/16/17` 已映射 8 个 `Dummy_*` 非武器挂点并进入统一姿态骨骼管线；角色、保证穿戴掉落的人形怪与 3D 舞台均派生、等待并统计数据附件。浏览器真实 API 装备/卸下 7 件物品覆盖全部 8 个挂点，**10/10** 通过：GPU 附件数基础 `2` → 穿戴 `10` → 卸下 `2` → 复装 `10`，`attachmentLoading=0`、`attachmentErrors={}`、`fallback=0`；基础→穿戴 13,138/7,884 像素变化，穿戴→卸下 12,818/7,877，基础→卸下漂移 972/234，卸下→复装 8,788/6,388。Zone 499 带就绪附件的战斗人形 actor `1,540 → 1,635`，新增 3,270 条就绪附件；10 个无附件角色保留诊断。E55 overlay 基线（橙色护甲 `1,406 → 147 → 1,404`、`9 actors / 28 layers / 28 draw calls`）继续有效。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
+
+> **E57 / R-046 当前增量（2026-12-17）**：`APPEARANCE_NIF_PARSE_OPTIONS` 启用 `NiAlphaController / NiFloatData / NiPathController / NiPosData / NiUVController / NiUVData`，`src/appearance.js` 清空 `UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS`。248/248 NIF 可解析，归档 2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles；恢复模型 `135=15/168/188`、`189=4/238/360`、`294=13/203/206`、`305=9/392/620`、`307=13/360/592`（shapes/vertices/triangles）。M9 附件探针复跑 **10/10**（GPU `2 → 10 → 2 → 10`，JSON 211,417 B / `727063ed02ef44bb40f57bd4632df158bd26f2a7a54569fea5cfb48b6945d8c2`，MD 1,502 B / `e3aabe29b522efce4fd951650f482013936c29fb8ceacd2ff6ced6b8672c853b`）；新 `r046-recovered-equipment-probe.mjs` **10/10**，节锤（1039 / model 135 / texture 49 / `Dummy_weapon_r`）与圆月盾（1073 / model 189 / texture 55 / `Dummy_shield`）经真实 API 进入 GPU 与像素变化，报告 JSON 159,964 B / `867e43e98e440ff5c9353372fa616516ac18f6ad46e7226f180bf3d6cf1367b0`，MD 1,513 B / `fbfa018ed7ce50cd6712191ed852c15ade2a38d678936e692fee819f80426a63`。静态几何、纹理与挂点已恢复；路径/UV/Alpha 控制器运行时求值仍未实现。
 
 ## 1. 输入、产物与确定性
 
@@ -33,8 +35,8 @@ E40 已恢复的装备外观协议已从“仅归档”推进到可在 `gayax-we
 
 | 产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |
-| `imports/gayax-appearance-assets.json` | 344,629 | `6a779e4c59782879a59186a70e2fc189858da3a6faf53b06bf7d963aea9d436b` |
-| `imports/gayax-appearance-assets.manifest.json` | 285,676 | `fa63d9589f7d2aa4a6abb0ddc363499e25a90eae9f8d4b4cd3c911cd58d5124c` |
+| `imports/gayax-appearance-assets.json` | 347,874 | `76281ec44dfc25065c23c7564ea90cdb2a515fb9a78c26dea699571146df0efe` |
+| `imports/gayax-appearance-assets.manifest.json` | 285,651 | `d6ccd205b82cc64d5bb6ce388e004fa8cc01750f14f3fa24ef3c23223f4ec85a` |
 | `imports/gayax-lookcode-presets.json` | 51,529 | `c0f261a5e6abdd277a40e4c6c828217de5ed7c85cd15e9cca5fea04c0444129a` |
 | `imports/gayax-lookcode-presets.manifest.json` | 458 | `5431cfada641f7a257cefa83c089540c034bd9d6167144793b9422aa419a797d` |
 
@@ -54,7 +56,7 @@ imports/gayax-appearance-assets/
 | 建角默认装备 | 4 个规范模型 ID（另 3 个默认装备补充 ID） | 13（另 1 个补充纹理 ID） | 0 |
 | 全部 Item 非零 `look` | 248（加 16 个 primitive 选择器） | 114 个引用中出现 112 个可用 PNG | 仅 `121 / 126` |
 
-NIF 解析摘要覆盖 2,154 个块、302 个 shape、44,708 个顶点与 49,556 个三角形。`135 / 189 / 294 / 305 / 307` 五个文件保留完整原始解码字节与错误信息，不声称可动态挂接。
+NIF 解析摘要覆盖 2,568 个块、356 个 shape、46,069 个顶点与 51,522 个三角形。`135 / 189 / 294 / 305 / 307` 五个控制器模型均已恢复静态几何；其路径、UV、Alpha 控制器关键帧尚未在运行时求值。
 
 ## 2. 纯数据与协议解析
 
@@ -102,30 +104,30 @@ NIF 解析摘要覆盖 2,154 个块、302 个 shape、44,708 个顶点与 49,556
 - `GET /api/appearance-assets/manifest`：返回来源、统计、引用集合、NIF/纹理摘要，以及 `protocol`（32→22 槽、26 项 primitive 预设、3 组主动武器、3 套颜色表、基础预设归档与 `webIntegration.connected/unresolved` 边界）和 `baseLookcodePresets`（73 条/19 块、B 级候选、`runtimeApplied: false`）。
 - `GET|HEAD /api/appearance-assets/nifs/:id.nif`：匹配 `\d{1,4}`，返回已归档二进制；不存在、非法 ID 或路径穿越返回 404。
 - `GET|HEAD /api/appearance-assets/textures/:id.png`：匹配 `\d{1,4}`，校验 PNG 文件，不开放任意目录。
-- `GET|HEAD /api/appearance-assets/meshes/:id.json?texture=NNNN`：匹配 `\d{1,4}` 模型 ID，`texture` 缺省为 `1` 且必须解析为 `1..255` 的整数；200 返回 `gayax-equipment-mesh-package-v1` 网格包，非法 texture 返回 `400 APPEARANCE_MESH_TEXTURE_INVALID`，缺失模型返回 `404 APPEARANCE_MESH_NOT_FOUND`，五个不可解析 NIF 返回 `422 APPEARANCE_MESH_UNSUPPORTED`。
+- `GET|HEAD /api/appearance-assets/meshes/:id.json?texture=NNNN`：匹配 `\d{1,4}` 模型 ID，`texture` 缺省为 `1` 且必须解析为 `1..255` 的整数；200 返回 `gayax-equipment-mesh-package-v1` 网格包，非法 texture 返回 `400 APPEARANCE_MESH_TEXTURE_INVALID`，缺失模型返回 `404 APPEARANCE_MESH_NOT_FOUND`，422 `APPEARANCE_MESH_UNSUPPORTED` 仅作为未来解析失败保留语义；当前 248/248 模型均可解析。
 
 ## 5. 工作台归档与自动化验收
 
 ### 5.1 工作台 E40/M9 归档
 
-- 页面区块直接读取 `/api/appearance-assets/manifest` 与 `protocol` 摘要，显示 248 NIF / 112 PNG、243 可解析、5 个原样保留、4 张 DDS 派生、缺失纹理 `121/126`。
+- 页面区块直接读取 `/api/appearance-assets/manifest` 与 `protocol` 摘要。E57 当前 manifest 实测已为 **248 NIF / 112 PNG、248/248 可解析、0 unsupported**、4 张 DDS 派生、缺失纹理 `121/126`；旧 E56 Chromium 报告仍保留当时 UI 的 243 可解析 / 5 个原样保留读数，需在下一次工作台 UI 复跑后刷新报告，但不能再把 243/5 当作当前解析状态。
 - 协议区展示 22 个视觉槽、0–25 共 26 项 primitive 预设、3 组主动武器、3 套动态颜色表、`lookcode.txt` 73 条/19 块（36 职业 + 37 种族性别）和组合规则 `race-gender-base-then-class-overlay`；基础策略明确标记 `web-replica-temporary`。
 - 已接入与未闭合边界分栏显示：5 条已接入（真实 primitive 轮廓、真实装备贴图、32 槽 lookcode/主动武器组同步、动态颜色表/实例覆盖与 GPU 乘法近似、武器/盾牌与已确认的 8 个非武器 NIF 骨架挂接），6 项 `unresolved`（未映射/条件 key 槽附件 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`、原版动态颜色精确混合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）、`TObjects` join、基础预设合并、服务类/特殊 NPC 完整换装、条件 key 槽与 `b0/bit8/effect/sound`）。
 - 归档区包含 4 张真实装备贴图预览（`0004.png` 128×256、`0037.png` 256×256、`0105.png` 256×256、DDS 派生的 `0136.png` 256×512）、4 个真实 NIF 样本（`0108/0116/0130/0138`）与 **360 行** NIF/PNG 完整索引。
-- `output/playwright/workbench-appearance-report.json` / `.md` 为 **6/6 断言通过**：归档数字与样本、基础预设未应用显式状态、完整索引与边界、4 张贴图加载、桌面/移动端无溢出、浏览器与服务端无错误；桌面与移动端均显示 `connectedItems=5`、`unresolvedItems=6`。协议与武器挂接边界文案更新后报告为 `15,997 B` / SHA-256 `d51f9ff229de7fba537d4ae066a6ee3098b3b2a1ed1747a75518ae3c15d7887b`，`.md` 为 `1,043 B` / SHA-256 `9cb87c3875e187cd9685b1c51edd428453f096df0af7c708f649a59f0270f715`；截图：`workbench-appearance-desktop.png`、`workbench-appearance-index-desktop.png`、`workbench-appearance-mobile.png`。
+- `output/playwright/workbench-appearance-report.json` / `.md` 为 **6/6 断言通过**（E56 历史 UI 报告）：归档数字与样本、基础预设未应用显式状态、完整索引与边界、4 张贴图加载、桌面/移动端无溢出、浏览器与服务端无错误；报告当时桌面与移动端显示 `connectedItems=5`、`unresolvedItems=6`，以及 243 可解析 / 5 原样保留。E57 当前 API 实测为 248/248 可解析、0 unsupported，且 `/api/appearance-assets/manifest` 的 `protocol.webIntegration` 仍为 `connected=5 / unresolved=6`；旧报告数字需下次 UI 复跑刷新。协议与武器挂接边界文案更新后报告为 `15,997 B` / SHA-256 `d51f9ff229de7fba537d4ae066a6ee3098b3b2a1ed1747a75518ae3c15d7887b`，`.md` 为 `1,043 B` / SHA-256 `9cb87c3875e187cd9685b1c51edd428453f096df0af7c708f649a59f0270f715`；截图：`workbench-appearance-desktop.png`、`workbench-appearance-index-desktop.png`、`workbench-appearance-mobile.png`。
 
 ### 5.2 Node 测试
 
-以下为 E44 历史外观/武器定向清单，6 个测试文件 **30/30 通过**（E56 当前增量见上方与 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)）：
+以下为 E44 历史外观/武器定向清单，6 个测试文件 **30/30 通过**；E57 当前定向结果与最终全量口径见本节末：
 
 - `test/weapon-attachments.test.js`（5）：单手剑盾与双手剑挂点选择及冲突组屏蔽、真实装备 NIF 网格转换、URL/运行时挂点过滤、`p0001` idle/attack 姿态矩阵、装备网格 HTTP 路由及 400/404/422 语义。
 - `test/appearance.test.js`（9）：常量/槽位/预设/颜色表、位域、装备构建、冲突诊断、解析器、保留槽与不可变副本。
 - `test/character-appearance.test.js`（7，E44 历史数量）：真实默认装备派生、武器/盾牌挂点与 URL、互斥组覆盖、非武器 key 槽诊断、实例颜色、披风颜色诊断与安全降级；E56 将该文件扩展为覆盖 key `5/6/7/9/10/16/17` 与 8 个 Dummy 挂点。
-- `test/appearance-assets.test.js`（4）：全 Item 资源闭包、112 PNG/4 DDS 派生、5 个不可解析 NIF 原样保留、清单确定性与路径边界；导入测试通过 `outputProjectRoot` 在临时目录隔离，避免重写仓库 `imports/gayax-appearance-assets`。
+- `test/appearance-assets.test.js`（E57 当前口径）：全 Item 资源闭包、112 PNG/4 DDS 派生、**248/248 NIF 可解析且 unsupported=0**、5 个控制器模型静态几何恢复、清单确定性与路径边界；导入测试通过 `outputProjectRoot` 在临时目录隔离，避免重写仓库 `imports/gayax-appearance-assets`。
 - `test/appearance-assets-api.test.js`（1）：白名单 manifest/NIF/PNG、`protocol` 摘要、文件头与穿越拒绝。
 - `test/multiplayer.test.js`（4）：两客户端可见/移动/聊天/重连、Mob 兴趣裁剪、装备/卸下外观同步与重连、无效票据；外观用例覆盖 `weaponAttachments[]` 与真实网格 URL 在多端的同步。
 
-另列 `test/world-renderer.test.js` **16/16**、`test/dynamic-color-rendering.test.js` **4/4**、外观资源导入 **4/4**、API/武器/外观定向组合（`appearance-assets-api` 1 + `weapon-attachments` 5 + `character-appearance` 7）**13/13**；E54 传送定向 `portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` VMDK 描述符 `1887 B ≠ 1909 B`。历史 E44 42/220、E49 51/274、E52 339/338/1、E53 344/343/1 与旧 Chromium 工作台 6/6、武器挂接 10/10、动态染色 7/7、工作台归档 12/12、陈设 11/11、门模型 9/9、实体门 7/7、M7 9/9 均降为历史基线；E54 当前建筑/地表 **13/13**、植被/散布 **19/19**、`client-entry-flow` **17/17**。E54 脸部贴图按 `textureId = 256 + (model - 1) * 16 + face` 映射 39 张脸页并仅替换 `Head` 槽，不改变 E44 装备外观边界。E41 候选基础预设仍为 `runtimeApplied: false`，不得把它写成已应用外观。
+另列 `test/world-renderer.test.js` **16/16**、`test/dynamic-color-rendering.test.js` **4/4**、历史外观资源导入 4/4、历史 API/武器/外观定向组合 13/13；E54 传送定向 `portal-gates` **6/6**、`gameplay-teleport-integration` **4/4** 保留为历史基线。E57 当前 `test/spell-evidence.test.js` **6/6**，含地形/装备/外观/运行时/入口等 8 个相关文件组合 **65/65**。E57 最终全量 Node（`--test-concurrency=2`，`duration_ms=241668.7713`）为 **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全绿；并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`），不归为产品失败。历史 E54 最终全量 **388 tests / 387 pass / 1 fail**（`duration_ms=302995.0656`）、E56 **441/440/1**（`duration_ms=124948.4614`）、E44 42/220、E49 51/274、E52 339/338/1、E53 344/343/1，以及旧 Chromium 工作台 6/6、武器挂接 10/10、动态染色 7/7、工作台归档 12/12、陈设 11/11、门模型 9/9、实体门 7/7、M7 9/9 均仅作历史基线；E54 建筑/地表 **13/13**、植被/散布 **19/19**，E57 入口已推进为 **18/18**。E54 脸部贴图按 `textureId = 256 + (model - 1) * 16 + face` 映射 39 张脸页并仅替换 `Head` 槽，不改变 E44 装备外观边界。E41 候选基础预设仍为 `runtimeApplied: false`，不得把它写成已应用外观。
 
 ### 5.3 正式 Chromium 专项
 
@@ -185,18 +187,28 @@ NIF 解析摘要覆盖 2,154 个块、302 个 shape、44,708 个顶点与 49,556
 - E55 最新 `m9-appearance-probe-report.json`（16,935 B / SHA-256 `e7a220eafd2c229854c030df8c53e141a8db76e0fba75ad2d23b46810a41534c`，`status=passed`）：`星辉旅者` 卸下 `armor_chest/armor_legs/armor_feet` 后橙色护甲像素 **1,406 → 147**，复装 **1,404**；卸装差分 **10,114**、复装差分 **1,064**、卸下→复装 **10,139**、控制帧差分 **1,490**。实际 overlay `RequestedActors=9 / RequestedLayers=28 / Actors=9 / Layers=28 / DrawCalls=28`，外观纹理请求均 200，浏览器/动画错误为 0。
 - 截图：`m9-appearance-equipped.png`（388,685 B / `b25070d466c590f08700ab92213afd699257fab8a8a84e79bdedadaa4243784f`）、`m9-appearance-unequipped.png`（477,748 B / `2d2444d0e65faa78856cdf338583f84c82ce025043b1e6720832e249831b756b`）、`m9-appearance-restored.png`（458,434 B / `8ae9e5d65f1eeb4a00ce22dc2f5cab9ff3d9194a755ff17423081e2fa85f52c8`）。上一轮 `1,405 → 143 → 1,480`、`2/10/10`，中间缓存复跑 `1,384 → 118 → 1,385`、`7/22/22`，以及对应旧报告/截图身份均仅作历史。
 - E55 当轮非武器/无几何全量审计：817 条 `model=0 || texture=0` 拆分为 137 条视觉槽缺几何、679 条纯属性饰品与 1 条非视觉槽；当时非武器 key 槽附件未渲染，诊断完整保留。
-- E56 后续已解除“全部非武器未渲染”口径：key `5/6/7/9/10/16/17` 的 8 个 Dummy 挂点已在角色、NPC 与舞台实测；真实 API 附件探针 **10/10**，GPU 附件 `2 → 10 → 2 → 10`。未映射/不可解析项仍保留诊断。
+- E56 后续已解除“全部非武器未渲染”口径：key `5/6/7/9/10/16/17` 的 8 个 Dummy 挂点已在角色、NPC 与舞台实测；真实 API 附件探针 **10/10**，GPU 附件 `2 → 10 → 2 → 10`。未知/条件 key 槽、缺失纹理与无几何物品仍保留精确诊断。
 - 审查修复：`computePrimitivePalette()` 兼容普通数组；不可解析 NIF 不再重复报 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`；overlay-only 可独立绘制；新增 `nonWeaponAttachmentRecordCount` 区分原始记录数与逻辑附件数。
-- 验证收口：E56 装备/舞台/Mob Runtime 定向 **60/60**、关联批次 **19/19**、附件浏览器探针 **10/10**；全量 Node **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E55 的 `80/80`、`407/406/1` 仅作历史。
+- **E57 当前验证收口**：M9 附件探针 **10/10**，R-046 恢复装备探针 **10/10**；全量 Node **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=241668.7713`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`），排除产品失败。
+- **E56 历史验证收口**：装备/舞台/Mob Runtime 定向 **60/60**、关联批次 **19/19**、附件浏览器探针 **10/10**；全量 Node **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=124948.4614`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E55 的 `80/80`、`407/406/1` 仅作历史。
+
+### 5.7 E57 控制器装备静态恢复与恢复装备探针
+
+- `APPEARANCE_NIF_PARSE_OPTIONS` 按需启用 `NiAlphaController / NiFloatData / NiPathController / NiPosData / NiUVController / NiUVData`。归档现为 **248/248 NIF 可解析、unsupportedItemNifs=0**，合计 **2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles**。
+- 恢复模型几何：`135=15 shapes / 168 vertices / 188 triangles`、`189=4/238/360`、`294=13/203/206`、`305=9/392/620`、`307=13/360/592`；均保留原始贴图、shape 与骨骼挂点，静态网格 API 返回 200。
+- `r046-recovered-equipment-probe.mjs` **10/10**：真实 API 依次装备 `1039 节锤`（model 135 / texture 49 / `Dummy_weapon_r`）与 `1073 圆月盾`（model 189 / texture 55 / `Dummy_shield`），各生成 1 个 GPU ready 附件且卸下后归零；纹理 `0049/0055/0106/0107` 均 200。
+- 像素变化（变化 / 强变化）：基础→节锤 `13,691/9,311`；节锤→卸下 `15,098/9,874`；基础→圆月盾 `11,079/6,176`；圆月盾→卸下 `8,567/5,697`；基础→清空基线漂移 `2,336/441`。
+- 报告身份：JSON `159,964 B` / SHA-256 `867e43e98e440ff5c9353372fa616516ac18f6ad46e7226f180bf3d6cf1367b0`；MD `1,513 B` / `fbfa018ed7ce50cd6712191ed852c15ade2a38d678936e692fee819f80426a63`。
+- 严格边界：恢复的是静态几何、纹理与骨骼挂点；`NiPathController`（135/294）、`NiUVController`（305/307）与 `NiAlphaController`（189/305/307）的运行时动画求值尚未实现。
 
 ## 6. 明确边界
 
-1. **武器/盾牌与 8 个非武器挂点已上线，剩余范围明确**：武器/盾牌与 key `5/6/7/9/10/16/17` 的非武器附件已通过统一 GPU 静态网格与姿态骨骼矩阵渲染；`weapon_ammo` 保留 `WEAPON_ATTACHMENT_BONE_UNRESOLVED`；不可解析模型 `135/189/294/305/307` 输出 `UNSUPPORTED_EQUIPMENT_NIF`；未知/条件 key 槽保留 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`。817 条无几何装备继续分类为 137/679/1。逐装备原版轴向/尺度、条件分支与 11 个透明附件网格逐件验收仍未闭合。
+1. **武器/盾牌与 8 个非武器挂点已上线，剩余范围明确**：武器/盾牌与 key `5/6/7/9/10/16/17` 的非武器附件已通过统一 GPU 静态网格与姿态骨骼矩阵渲染；`weapon_ammo` 保留 `WEAPON_ATTACHMENT_BONE_UNRESOLVED`；`135/189/294/305/307` 已恢复静态几何、纹理与挂点，但路径/UV/Alpha 控制器运行时关键帧求值尚未实现；未知/条件 key 槽保留 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`。817 条无几何装备继续分类为 137/679/1。逐装备原版轴向/尺度、条件分支与 11 个透明附件网格逐件验收仍未闭合。
 2. **动态染色仅实现 GPU 乘法近似**：三套颜色表、实例颜色覆盖和解析结果已经同步，非零索引在片元着色器按 `texel.rgb * uDynamicColor` 执行 `gpu-multiply-approximation`；原版 `replace/multiply/diffuse` 精确混合、索引 0 清除语义与材质参数组合仍未确认（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
 3. **`TObjects` 已全量归档，陈设已渲染，但装备 join 未闭合**：`imports/gayax-tobjects.json` 已归档 28 个 GRS、5,029 个条目（757 NIF、1,911 PNG、2,160 DDS 等，`TOBJECTS_JOIN_UNRESOLVED`），并据此导出 14 个共享陈设资产；三村 25 个 `web-replica-temporary` 临时实例已真实绘入 WebGL 并通过 `village-props` 11/11（9/8/8；`collisionApplied=false`、`blocksMovement=false`）。但 `ObjectSpawn` join 与原版场景布局仍未闭合，且 `Resource/TObjects/objects.grs` / `objects_png.grs` / `objects_dds.grs` 的独立装备资源链尚未纳入 `gayax-appearance-assets`，`look_model/look_texture → TObjects` join 未闭合，当前 248 个 Item NIF 仍全部来自 `item.grs`。
 4. **基础预设尚未应用**：`lookcode.txt` 73 条已确定归档为 19 块并完成 B 级候选合成，但零值槽的最终清除/回退语义未闭合，`runtimeApplied: false`；当前可见基础组仍使用 `BASE_GROUP_POLICY_SOURCE = web-replica-temporary`，不能写成已合并。
 5. **协议未决项不变**：未知/条件 key 槽、`b0`、bit 8、effect/sound、颜色索引 0、线格式槽 `22..31`、`0x83` payload 与外部 socket framing 继续标记未决；原版动态颜色精确混合统一保留 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`。
-6. **NPC 附件仅覆盖保证掉落派生**：保证穿戴掉落且模型可渲染的人形怪会同步武器与非武器附件；服务职能 NPC、其他非 primitive humanoid 与未支持装备 NIF 不含完整 NPC 装备配置。
+6. **NPC 附件仅覆盖保证掉落派生**：保证穿戴掉落且模型可渲染的人形怪会同步武器与非武器附件；服务职能 NPC 与其他非 primitive humanoid 不含完整 NPC 装备配置，静态 NIF 恢复不等于 NPC 换装全量闭合。
 7. **原版封包未替代**：Web 使用 `appearance` 载荷与 HTTP 资源端点，不声称已实现 `0x30/0xaf` 二进制封包兼容。
 
 ## 7. 复现
@@ -210,7 +222,9 @@ node --test --test-reporter=spec
 node output/playwright/m9-appearance-probe.mjs
 node output/playwright/m9-dynamic-color-probe.mjs
 node output/playwright/m9-weapon-attachment-probe.mjs
+node scripts/m9-equipment-attachments-probe.mjs
+node scripts/r046-recovered-equipment-probe.mjs
 node output/playwright/workbench-appearance-smoke.mjs
 ```
 
-相关证据与协议：[EQUIPMENT-APPEARANCE-PROTOCOL.md](analysis/EQUIPMENT-APPEARANCE-PROTOCOL.md)、[SKILLS-AND-EQUIPMENT.md](analysis/SKILLS-AND-EQUIPMENT.md)、[M4-3D-CLIENT-CHARACTER-ASSETS.md](M4-3D-CLIENT-CHARACTER-ASSETS.md)、[M8-SKINNING-ANIMATION.md](M8-SKINNING-ANIMATION.md)。
+相关证据与协议：[EQUIPMENT-APPEARANCE-PROTOCOL.md](analysis/EQUIPMENT-APPEARANCE-PROTOCOL.md)、[SKILLS-AND-EQUIPMENT.md](analysis/SKILLS-AND-EQUIPMENT.md)、[M4-3D-CLIENT-CHARACTER-ASSETS.md](M4-3D-CLIENT-CHARACTER-ASSETS.md)、[M8-SKINNING-ANIMATION.md](M8-SKINNING-ANIMATION.md)、[R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。

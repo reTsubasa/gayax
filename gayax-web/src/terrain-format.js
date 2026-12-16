@@ -1,3 +1,7 @@
+import { terrainTileIndex } from '../public/terrain-collision.js';
+
+export { terrainTileIndex };
+
 export const TERRAIN_TILE_WORLD_SIZE = 7.8125;
 export const TERRAIN_HEIGHT_BASE = 10000;
 export const TERRAIN_HEIGHT_SCALE = 20;
@@ -17,33 +21,6 @@ export function expectedTerrainByteLengths(mapWidth, mapHeight) {
     tinfoBytes: tiles.width * tiles.height,
     heightBytes: (tiles.width + 1) * (tiles.height + 1) * 2,
   };
-}
-
-function roundHalfEven(value) {
-  const lower = Math.floor(value);
-  const fraction = value - lower;
-  if (fraction < 0.5) return lower;
-  if (fraction > 0.5) return lower + 1;
-  return lower % 2 === 0 ? lower : lower + 1;
-}
-
-export function terrainTileIndex(terrain, localX, localY) {
-  if (
-    !Number.isFinite(localX)
-    || !Number.isFinite(localY)
-    || localX < 0
-    || localY < 0
-    || localX > terrain.mapWidth
-    || localY > terrain.mapHeight
-  ) {
-    return null;
-  }
-  const x = roundHalfEven((localX * terrain.width) / terrain.mapWidth);
-  const y = roundHalfEven((localY * terrain.height) / terrain.mapHeight);
-  if (x < 0 || y < 0 || x >= terrain.width || y >= terrain.height) {
-    return null;
-  }
-  return { x, y, offset: y * terrain.width + x };
 }
 
 export function decodeTerrainHeights(buffer, terrain) {

@@ -12,6 +12,7 @@ import {
   getAppearanceAssetNif,
   getAppearanceAssetTexture,
 } from '../src/appearance-assets.js';
+import { APPEARANCE_NIF_PARSE_OPTIONS } from '../src/appearance-mesh.js';
 import { parsePngHeader } from '../src/client-map-format.js';
 import { collectSceneLods, parseNif } from '../src/nif-format.js';
 import {
@@ -127,9 +128,9 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
     inputs: 360,
     itemNifs: 248,
     textures: 112,
-    parsedItemNifs: 243,
-    unsupportedItemNifs: 5,
-    unsupportedItemNifIds: [135, 189, 294, 305, 307],
+    parsedItemNifs: 248,
+    unsupportedItemNifs: 0,
+    unsupportedItemNifIds: [],
     ddsDerivedTextures: 4,
     ddsDerivedTextureIds: [136, 137, 138, 139],
     lookcodeItemModels: 11,
@@ -144,10 +145,10 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
     additionalDefaultEquipmentTextures: [105],
     totalNifBytes: 2_488_775,
     totalTextureBytes: 10_262_521,
-    totalNifBlocks: 2_154,
-    totalShapes: 302,
-    totalVertices: 44_708,
-    totalTriangles: 49_556,
+    totalNifBlocks: 2_568,
+    totalShapes: 356,
+    totalVertices: 46_069,
+    totalTriangles: 51_522,
     missingReferences: {
       lookcodeItemModels: [],
       lookcodeTextures: [],
@@ -162,8 +163,8 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
     inputs: 360,
     itemNifs: 248,
     textures: 112,
-    parsedItemNifs: 243,
-    unsupportedItemNifs: 5,
+    parsedItemNifs: 248,
+    unsupportedItemNifs: 0,
     ddsDerivedTextures: 4,
     lookcodeItemModels: 11,
     lookcodeTextures: 25,
@@ -233,8 +234,11 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
   ]);
   assert.equal(nifById.get(247).entryName, '/0247.NIF');
   assert.equal(nifById.get(249).entryName, '/0249.NIF');
-  assert.equal(nifById.get(135).parseStatus, 'unsupported');
-  assert.match(nifById.get(135).parseError, /块表数量不匹配/);
+  assert.equal(nifById.get(135).parseStatus, 'parsed');
+  assert.equal(nifById.get(135).parseError, null);
+  assert.equal(nifById.get(135).summary.shapeCount, 15);
+  assert.equal(nifById.get(135).summary.vertexCount, 168);
+  assert.equal(nifById.get(135).summary.triangleCount, 188);
   for (const entry of metadata.nifs) {
     assert.match(entry.entryName, /^\/\d{4}\.NIF$/);
     assert.equal(entry.selectionRule, 'data/item/%04d.nif');
@@ -283,7 +287,7 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
       assert.equal(entry.parseStatus, 'unsupported');
       assert.ok(entry.parseError);
       assert.throws(
-        () => parseNif(bytes),
+        () => parseNif(bytes, APPEARANCE_NIF_PARSE_OPTIONS),
         (error) => error.message === entry.parseError,
       );
       unsupported.push(entry.id);
@@ -291,7 +295,7 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
     }
     assert.equal(entry.parseStatus, 'parsed');
     assert.equal(entry.parseError, null);
-    const parsed = parseNif(bytes);
+    const parsed = parseNif(bytes, APPEARANCE_NIF_PARSE_OPTIONS);
     const lods = collectSceneLods(parsed);
     const sceneShapes = lods.flatMap((lod) => lod.shapes);
     assert.equal(parsed.blockCount, entry.summary.blockCount);
@@ -312,12 +316,12 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
     vertices += entryVertices;
     triangles += entryTriangles;
   }
-  assert.deepEqual(unsupported, [135, 189, 294, 305, 307]);
+  assert.deepEqual(unsupported, []);
   assert.deepEqual({ blocks, shapes, vertices, triangles }, {
-    blocks: 2_154,
-    shapes: 302,
-    vertices: 44_708,
-    triangles: 49_556,
+    blocks: 2_568,
+    shapes: 356,
+    vertices: 46_069,
+    triangles: 51_522,
   });
   for (const entry of metadata.nifs.filter(
     (candidate) => candidate.referenceSets.includes('lookcode')
@@ -409,7 +413,7 @@ test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈�
   );
 });
 
-test('只读资源查询支持规范 ID，显式暴露 DDS 派生与不可解析 NIF', () => {
+test('只读资源查询支持规范 ID，显式暴露 DDS 派生并完整解析外观 NIF', () => {
   const metadata = readJson(metadataPath);
   assert.deepEqual(getAppearanceAssetManifest(), metadata);
   const summary = appearanceAssetSummary();
@@ -422,7 +426,7 @@ test('只读资源查询支持规范 ID，显式暴露 DDS 派生与不可解析
   assert.equal(summary.textures.length, 112);
   assert.equal(
     summary.nifs.filter((entry) => entry.parseStatus === 'unsupported').length,
-    5,
+    0,
   );
   assert.equal(summary.protocol.rulesSource, 'gayax-client+zoned-e40');
   assert.equal(summary.protocol.wordSlots, 32);
@@ -476,11 +480,13 @@ test('只读资源查询支持规范 ID，显式暴露 DDS 派生与不可解析
     assert.equal(nif.contentType, 'application/octet-stream');
     assert.equal(fs.readFileSync(nif.filePath).length, nif.bytes);
   }
-  const unsupported = getAppearanceAssetNif('0135');
-  assert.equal(unsupported.id, 135);
-  assert.equal(unsupported.parseStatus, 'unsupported');
-  assert.match(unsupported.parseError, /块表数量不匹配/);
-  assert.equal(unsupported.summary, null);
+  const recovered = getAppearanceAssetNif('0135');
+  assert.equal(recovered.id, 135);
+  assert.equal(recovered.parseStatus, 'parsed');
+  assert.equal(recovered.parseError, null);
+  assert.equal(recovered.summary.shapeCount, 15);
+  assert.equal(recovered.summary.vertexCount, 168);
+  assert.equal(recovered.summary.triangleCount, 188);
 
   for (const input of [4, '4', '0004', '0004.png', '0004.PNG']) {
     const texture = getAppearanceAssetTexture(input);
@@ -583,7 +589,7 @@ test('重复运行导入器输出完全确定且文件内容不变', () => {
       assert.deepEqual(fs.readFileSync(file.filePath), file.before);
     }
     assert.equal(metadata.summary.missingReferences.allItemsTextures.length, 2);
-    assert.equal(metadata.summary.unsupportedItemNifs, 5);
+    assert.equal(metadata.summary.unsupportedItemNifs, 0);
     assert.equal(manifest.counts.inputs, 360);
   } finally {
     const resolvedTempRoot = path.resolve(outputProjectRoot);

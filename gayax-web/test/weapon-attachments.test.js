@@ -138,22 +138,19 @@ test('单手剑盾与双手剑按 activeWeapon 选择骨架挂点并屏蔽冲突
   );
   assert.equal(twoHanded.diagnostics.visibleWeaponAttachmentCount, 1);
 
-  const unsupported = deriveCharacterAppearance({
+  const recovered = deriveCharacterAppearance({
     character: STARTER_CHARACTER,
     inventory: [equippedRow(20753, 'weapon_2hand')],
   });
-  assert.ok(unsupported);
-  assert.equal(unsupported.weaponAttachments.length, 1);
-  assert.equal(unsupported.weaponAttachments[0].selectorModel, 135);
-  assert.equal(unsupported.weaponAttachments[0].targetBoneName, 'Dummy_weapon_r');
-  assert.equal(unsupported.weaponAttachments[0].webRenderReady, false);
-  assert.equal(
-    unsupported.weaponAttachments[0].notRenderedReason,
-    'UNSUPPORTED_EQUIPMENT_NIF',
-  );
-  assert.ok(unsupported.unresolved.some((entry) => (
+  assert.ok(recovered);
+  assert.equal(recovered.weaponAttachments.length, 1);
+  assert.equal(recovered.weaponAttachments[0].selectorModel, 135);
+  assert.equal(recovered.weaponAttachments[0].targetBoneName, 'Dummy_weapon_r');
+  assert.equal(recovered.weaponAttachments[0].webRenderReady, true);
+  assert.equal(recovered.weaponAttachments[0].notRenderedReason, null);
+  assert.equal(recovered.unresolved.some((entry) => (
     entry.code === 'UNSUPPORTED_EQUIPMENT_NIF'
-  )));
+  )), false);
 });
 
 test('真实饰品与护甲附件按 Dummy 挂点进入统一装备解析，武器契约保持不变', () => {
@@ -218,12 +215,13 @@ test('真实饰品与护甲附件按 Dummy 挂点进入统一装备解析，武�
   );
 });
 
-test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引与纹理', () => {
+test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模型', () => {
   const cases = [
     {
       modelId: 116,
       textureId: 105,
       id: 'e0116',
+      primitives: 1,
       vertices: 40,
       triangles: 70,
       textureFile: '0105.png',
@@ -232,6 +230,7 @@ test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引�
       modelId: 247,
       textureId: 105,
       id: 'e0247',
+      primitives: 1,
       vertices: 42,
       triangles: 56,
       textureFile: '0105.png',
@@ -240,9 +239,55 @@ test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引�
       modelId: 249,
       textureId: 36,
       id: 'e0249',
+      primitives: 1,
       vertices: 122,
       triangles: 72,
       textureFile: '0036.png',
+    },
+    {
+      modelId: 135,
+      textureId: 49,
+      id: 'e0135',
+      primitives: 15,
+      vertices: 168,
+      triangles: 188,
+      textureFile: '0049.png',
+    },
+    {
+      modelId: 189,
+      textureId: 55,
+      id: 'e0189',
+      primitives: 4,
+      vertices: 238,
+      triangles: 360,
+      textureFile: '0055.png',
+    },
+    {
+      modelId: 294,
+      textureId: 107,
+      id: 'e0294',
+      primitives: 13,
+      vertices: 203,
+      triangles: 206,
+      textureFile: '0107.png',
+    },
+    {
+      modelId: 305,
+      textureId: 106,
+      id: 'e0305',
+      primitives: 9,
+      vertices: 392,
+      triangles: 620,
+      textureFile: '0106.png',
+    },
+    {
+      modelId: 307,
+      textureId: 106,
+      id: 'e0307',
+      primitives: 13,
+      vertices: 360,
+      triangles: 592,
+      textureFile: '0106.png',
     },
   ];
 
@@ -269,8 +314,10 @@ test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引�
     assert.equal(mesh.summary.vertexCount, expected.vertices);
     assert.equal(mesh.summary.triangleCount, expected.triangles);
     assert.equal(mesh.lods.length, 1);
-    assert.equal(mesh.lods[0].primitives.length, 1);
-    assert.equal(mesh.lods[0].primitives[0].group, 'equipment');
+    assert.equal(mesh.lods[0].primitives.length, expected.primitives);
+    for (const primitive of mesh.lods[0].primitives) {
+      assert.equal(primitive.group, 'equipment');
+    }
     assert.deepEqual(mesh.textures, [{
       kind: 'appearance',
       id: expected.textureId,
@@ -284,11 +331,22 @@ test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引�
     assert.ok(mesh.bounds.size.some((value) => value > 0));
 
     const decoded = decodeCharacterModelPackage(mesh);
-    const geometry = decoded.lods[0].primitives[0].geometry;
-    assert.equal(geometry.positions.length, expected.vertices * 3);
-    assert.equal(geometry.normals.length, expected.vertices * 3);
-    assert.equal(geometry.uvs.length, expected.vertices * 2);
-    assert.equal(geometry.indices.length, expected.triangles * 3);
+    assert.equal(decoded.lods.length, 1);
+    assert.equal(decoded.lods[0].primitives.length, expected.primitives);
+    let decodedVertices = 0;
+    let decodedTriangles = 0;
+    for (const primitive of decoded.lods[0].primitives) {
+      const geometry = primitive.geometry;
+      assert.equal(geometry.positions.length % 3, 0);
+      const vertexCount = geometry.positions.length / 3;
+      assert.equal(geometry.normals.length, vertexCount * 3);
+      assert.equal(geometry.uvs.length, vertexCount * 2);
+      assert.equal(geometry.indices.length % 3, 0);
+      decodedVertices += vertexCount;
+      decodedTriangles += geometry.indices.length / 3;
+    }
+    assert.equal(decodedVertices, expected.vertices);
+    assert.equal(decodedTriangles, expected.triangles);
     assert.equal(
       getAppearanceAssetMeshPackage(expected.modelId, {
         textureId: expected.textureId,
@@ -297,13 +355,6 @@ test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引�
     );
   }
 
-  assert.throws(
-    () => getAppearanceAssetMeshPackage(135, { textureId: 105 }),
-    (error) => {
-      assert.equal(error.code, 'APPEARANCE_MESH_UNSUPPORTED');
-      return true;
-    },
-  );
   assert.equal(getAppearanceAssetMeshPackage(999, { textureId: 105 }), null);
   assert.throws(
     () => getAppearanceAssetMeshPackage(116, { textureId: 0 }),
@@ -511,7 +562,7 @@ test('骨架挂点矩阵随 p0001 idle/attack 姿态中的武器与盾牌骨变�
   );
 });
 
-test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与不可解析', async () => {
+test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与已恢复模型', async () => {
   const app = createApplication({
     dbPath: ':memory:',
     logger: { error() {} },
@@ -575,14 +626,17 @@ test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与不可�
       'APPEARANCE_MESH_NOT_FOUND',
     );
 
-    const unsupported = await fetch(
+    const recovered = await fetch(
       `${baseUrl}/api/appearance-assets/meshes/0135.json?texture=0105`,
     );
-    assert.equal(unsupported.status, 422);
-    assert.equal(
-      (await unsupported.json()).error.code,
-      'APPEARANCE_MESH_UNSUPPORTED',
-    );
+    assert.equal(recovered.status, 200);
+    const recoveredMesh = await recovered.json();
+    assert.equal(recoveredMesh.id, 'e0135');
+    assert.equal(recoveredMesh.source.modelId, 135);
+    assert.equal(recoveredMesh.source.textureId, 105);
+    assert.equal(recoveredMesh.summary.vertexCount, 168);
+    assert.equal(recoveredMesh.summary.triangleCount, 188);
+    assert.equal(recoveredMesh.lods[0].primitives.length, 15);
   } finally {
     await app.close();
   }

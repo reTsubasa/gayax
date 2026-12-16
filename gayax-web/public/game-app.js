@@ -16,6 +16,10 @@ import {
   stepPrediction,
 } from './predicted-movement.js';
 import {
+  isTerrainCollisionSnapshotUsable,
+  terrainCollisionSnapshotSummary,
+} from './terrain-collision.js';
+import {
   resolveSkillPresentation,
   selectActionBarSkills,
 } from './skill-ui.js';
@@ -3387,6 +3391,13 @@ async function startGameSession(payload) {
   state.selfId = payload.selfId;
   state.playerInfo = payload.player;
   state.world = payload.world;
+  if (state.world) {
+    if (payload.movementRules?.terrainCollision) {
+      state.world.terrainCollision = payload.movementRules.terrainCollision;
+    } else {
+      delete state.world.terrainCollision;
+    }
+  }
   state.characterRadius = Math.max(
     1,
     finiteNumberOrNull(payload.movementRules?.characterRadius)
@@ -4115,6 +4126,9 @@ function publishCharacterAssetDiagnostics(timestamp) {
         ACTOR_INTERPOLATION_DELAY_MS,
         state.snapshotIntervalMs * 1.2,
       ),
+      terrainCollision: terrainCollisionSnapshotSummary(
+        state.world?.terrainCollision,
+      ),
     } : null,
   });
   state.lastAssetDiagnosticsAt = timestamp;
@@ -4154,6 +4168,9 @@ function startGameLoop() {
       speed: selfActor.moveSpeed ?? null,
       dirX: selfActor.dirX ?? 0,
       dirY: selfActor.dirY ?? 0,
+      terrainCollisionUsable: isTerrainCollisionSnapshotUsable(
+        state.world?.terrainCollision,
+      ),
     } : null;
     state.renderer.setActors(actorSnapshot());
     const renderStartedAt = performance.now();

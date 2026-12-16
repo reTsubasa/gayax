@@ -756,13 +756,7 @@ export function resolveClientWeaponAttachmentBranch({
   });
 }
 
-export const UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS = Object.freeze([
-  135,
-  189,
-  294,
-  305,
-  307,
-]);
+export const UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS = Object.freeze([]);
 
 function hexToRgb(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) {

@@ -1,5 +1,7 @@
 # M4 · 原版角色/怪物 NIF、贴图与 WebGL2 接入
 
+> **E57 / R-049 当前状态同步（2026-12-17）**：装备外观归档已提升为 **248/248 NIF 可解析、0 unsupported**，`135/189/294/305/307` 五个含控制器块的 NIF 已恢复静态几何、纹理与骨骼挂点；R-046 恢复装备探针 **10/10**，M9 附件探针 **10/10**。仍保留 `NiPathController` / `NiUVController` / `NiAlphaController` 运行时求值、`weapon_ammo`、未知/条件 key 槽、逐装备轴向/尺度、`TObjects` join 与基础预设最终合并边界。E57 全量 Node 为 **453 tests / 452 pass / 1 fail**，唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+
 ## 结论
 
 游戏入口已从无贴图的低模代理升级为使用原客户端资源的 WebGL2 3D 画面：
@@ -11,7 +13,7 @@
 - 正式游戏以八种族/性别和怪物 `model` 编号选择模型，上传真实 UV 与 PNG，按材质/纹理/Alpha 状态合批绘制；缺失资源或旧版占位角色才回退代理模型，并输出诊断计数。
 - 角色创建已同步接入原服务端 `CharBaseStatus`、资源公式与默认物品/技能/法术书/快捷栏/阵营初始化；每服每账号 3 个角色的上限只统计 `initial_state_json IS NOT NULL` 的原版角色。旧数据库中的无初始化档案明确标记为 `legacy-web-profile`，继续可进入但明确标注并回退代理模型，不冒充原版外观。
 - `/workbench` 的“原版角色与怪物模型贴图”区展示 95 角色/怪物、106 模型包、273,947 三角形、158 张可服务 PNG，并已扩展为展示 95 个动画束、2,176 个 KF、1,191 个蒙皮 primitive、22 个刚性挂件与 7 类核心动作覆盖；提供 4 张 256×256 原版贴图抽样与 95 行模型/贴图索引。
-- E40/M9 装备外观资源已单独归档 248 个 Item NIF 与 112 张 PNG（243 个 NIF 可解析，`135/189/294/305/307` 原样保留，`121/126` 缺纹理，`136..139` 由 DDS 派生）；角色现在按真实装备派生 32 槽 lookcode，并切换互斥 primitive 轮廓、装备 PNG 与非零颜色索引的 GPU 乘法近似，不再固定 `adventurer`。详见 [M9-EQUIPMENT-APPEARANCE.md](M9-EQUIPMENT-APPEARANCE.md)。
+- E40/M9/E57 装备外观资源已单独归档 248 个 Item NIF 与 112 张 PNG（**248/248 NIF 可解析、0 unsupported**；E57 已恢复 `135/189/294/305/307` 的静态几何，`121/126` 缺纹理，`136..139` 由 DDS 派生）；角色现在按真实装备派生 32 槽 lookcode，并切换互斥 primitive 轮廓、装备 PNG 与非零颜色索引的 GPU 乘法近似，不再固定 `adventurer`。详见 [M9-EQUIPMENT-APPEARANCE.md](M9-EQUIPMENT-APPEARANCE.md)。
 
 模型 JSON 仍是兼容的绑定姿态输入包；M8 已在独立动画束中归档 `NiSkinInstance/NiSkinData` 骨骼绑定、四权重与 KF，并由浏览器运行时完成蒙皮和核心动作播放。不能把模型 JSON 仍含绑定姿态误写成浏览器只显示静态姿态；完整增量与像素级验收见 [M8-SKINNING-ANIMATION.md](M8-SKINNING-ANIMATION.md)。
 
@@ -95,7 +97,7 @@ Hair01, Head, Ears, Robebody, Longskirt, Gloves01, Boots, Mantle
 - `p0010` 源模型没有 `Ears`，默认仅显示 7 组。
 - `p0019` 额外包含 `Beard01..03`，默认隐藏，共隐藏 18 组。
 
-装备存在时，`deriveCharacterAppearance()` 生成完整 32 槽 lookcode、`visibleGroups`、`weaponAttachments[]` 与 `attachments[]`：装备 primitive 覆盖同槽并替换互斥组；`visibleGroupDetails[]` 携带真实 `selectorTexture`，`world-renderer.js` 为 lookcode 覆盖项替换装备 PNG，基础组继续使用原角色贴图。登录、重连、装备/卸下与连接刷新都会重新派生并广播。`weapon_L/R`、`weapon_2hand`、`weapon_range` 挂到 `Dummy_weapon_l/r`、`Dummy_shield`；E56 的 key `5/6/7/9/10/16/17` 挂到 8 个非武器 `Dummy_*` 挂点并通过探针 10/10。`weapon_ammo`、不可解析模型 `135/189/294/305/307` 与未知/条件 key 槽仍保留诊断。
+装备存在时，`deriveCharacterAppearance()` 生成完整 32 槽 lookcode、`visibleGroups`、`weaponAttachments[]` 与 `attachments[]`：装备 primitive 覆盖同槽并替换互斥组；`visibleGroupDetails[]` 携带真实 `selectorTexture`，`world-renderer.js` 为 lookcode 覆盖项替换装备 PNG，基础组继续使用原角色贴图。登录、重连、装备/卸下与连接刷新都会重新派生并广播。`weapon_L/R`、`weapon_2hand`、`weapon_range` 挂到 `Dummy_weapon_l/r`、`Dummy_shield`；E56 的 key `5/6/7/9/10/16/17` 挂到 8 个非武器 `Dummy_*` 挂点并通过探针 10/10。E57 已恢复 `135/189/294/305/307` 的静态几何、纹理与挂点；`weapon_ammo`、控制器运行时求值与未知/条件 key 槽仍保留诊断。
 
 八种族玩家模型映射：
 
@@ -228,7 +230,7 @@ npm test
 ## 尚未完成
 
 1. 把 7 类核心动作之外的浏览器动作选择、原版 TBC/二次插值器、缺失动作语义与更多表情/技能动作补齐；当前运行时在关键姿态间做线性/球面近似。
-2. 完成剩余附件边界：补证 `weapon_ammo` 挂点与逐武器局部轴向/偏移的原版参考帧，处理五个不可解析模型 `135/189/294/305/307` 与非武器 key 槽条件分支；当前武器/盾牌已通过骨架挂接渲染，不再把全部 `model >= 100` 视为未挂接。
+2. 完成剩余附件边界：补证 `weapon_ammo` 挂点与逐武器局部轴向/偏移的原版参考帧，求值 `NiPathController` / `NiUVController` / `NiAlphaController`，并处理非武器 key 槽条件分支；当前 248/248 装备 NIF 已可解析，`135/189/294/305/307` 的静态几何、纹理与挂点已恢复，不再把全部 `model >= 100` 视为未挂接。
 3. 动态染色原版精确混合语义尚未闭合：后续 E43/M9 已将非零颜色索引按 `gpu-multiply-approximation` 接入片元着色器；原版 `replace/multiply/diffuse` 精确混合、索引 0 清除语义与材质参数组合仍待确认（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
 4. `TObjects` 已全量归档（28 个 GRS、5,029 个条目），三村 25 个临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11（`collisionApplied=false`、`blocksMovement=false`）；但还需闭合 `look_model/look_texture → TObjects` 装备资源链 join、将对应资源纳入换装渲染；确认零值槽回退/清除语义，再把已归档并候选合成的 `lookcode.txt` 基础预设应用到渲染；补齐 key 槽 0/1/2/16、`b0/bit8/params` 等未决分支。
 5. 实现 NPC 装备外观覆盖；当前 NPC 使用模板模型与默认基础策略，尚未由 NPC 配置切换装备外观。

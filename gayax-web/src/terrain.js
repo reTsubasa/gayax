@@ -8,6 +8,9 @@ import {
   sampleTerrainHeight,
   terrainTileIndex,
 } from './terrain-format.js';
+import {
+  encodeTerrainForbiddenRle,
+} from '../public/terrain-collision.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const terrainPath = path.join(projectRoot, 'imports', 'gayax-terrain.json');
@@ -21,6 +24,7 @@ const terrainByZone = new Map(
 );
 const tinfoCache = new Map();
 const heightCache = new Map();
+const collisionSnapshotCache = new Map();
 
 function terrainFile(terrain, relativePath, expectedSize) {
   const filePath = path.join(projectRoot, relativePath);
@@ -68,6 +72,25 @@ export function getTerrainHeights(terrain) {
 
 export function getTerrainTinfo(terrain) {
   return terrain ? loadTinfo(terrain) : null;
+}
+
+export function terrainCollisionSnapshot(terrain) {
+  if (!terrain) return null;
+  const id = String(terrain.id);
+  if (collisionSnapshotCache.has(id)) {
+    return collisionSnapshotCache.get(id);
+  }
+  const tinfo = loadTinfo(terrain);
+  const width = terrain.width;
+  const height = terrain.height;
+  const snapshot = encodeTerrainForbiddenRle(
+    terrain,
+    (x, y) => (
+      tinfo[(height - 1 - y) * width + x] & TERRAIN_FORBIDDEN_MASK
+    ) !== 0,
+  );
+  collisionSnapshotCache.set(id, snapshot);
+  return snapshot;
 }
 
 export function isTerrainForbidden(terrain, localX, localY) {
