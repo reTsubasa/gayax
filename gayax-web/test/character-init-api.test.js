@@ -228,7 +228,7 @@ test('建角选项、真实初始资源、默认装备归档与角色初始化�
     assert.equal(character.sp, 38);
     assert.equal(character.maxSp, 38);
     assert.deepEqual(character.initialization.skillIds, [20, 41]);
-    assert.equal(character.initialization.spellbook.slots[1].spellIds[0], 2511);
+    assert.equal(character.initialization.spellbook.slots[1].spellIds[0], 31);
     assert.equal(character.initialization.shortcut.slots[9], 3001);
     assert.equal(character.initialization.factionRelationSummary.total, 200);
 

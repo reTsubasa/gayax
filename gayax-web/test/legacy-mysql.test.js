@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   parseLegacyFrm,
   readLegacyTable,
+  readLegacyTableBuffers,
 } from '../scripts/legacy-mysql.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -70,4 +72,33 @@ test('MySQL MYD 行布局适用于 Mob、SpawnGroup 与 NPCSpawn', () => {
 
 test('损坏的 FRM 文件被拒绝', () => {
   assert.throws(() => parseLegacyFrm(Buffer.from('not a mysql frm')));
+});
+
+test('MYD 活跃行过滤默认保持 0xff，允许 Art 显式纳入 0xfd 并校验状态范围', () => {
+  const artSourceRoot = path.join(
+    projectRoot,
+    'imports',
+    'gayax-combat-art',
+    'source',
+  );
+  const frmBuffer = fs.readFileSync(path.join(artSourceRoot, 'Art.frm'));
+  const dataBuffer = fs.readFileSync(path.join(artSourceRoot, 'Art.MYD'));
+  const defaultTable = readLegacyTableBuffers(frmBuffer, dataBuffer);
+  assert.equal(defaultTable.physicalRowCount, 3889);
+  assert.equal(defaultTable.rows.length, 1734);
+
+  const allActiveStates = readLegacyTableBuffers(frmBuffer, dataBuffer, {
+    activeStates: [0xff, 0xfd],
+  });
+  assert.equal(allActiveStates.rows.length, 3889);
+  assert.ok(allActiveStates.rows.some((row) => row.ArtID === 31));
+
+  assert.throws(
+    () => readLegacyTableBuffers(frmBuffer, dataBuffer, { activeStates: [] }),
+    RangeError,
+  );
+  assert.throws(
+    () => readLegacyTableBuffers(frmBuffer, dataBuffer, { activeStates: [256] }),
+    RangeError,
+  );
 });

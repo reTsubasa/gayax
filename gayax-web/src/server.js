@@ -33,6 +33,10 @@ import {
   magicAssetSummary,
 } from './magic-assets.js';
 import {
+  combatArtSummary,
+  getCombatArtSound,
+} from './combat-art-assets.js';
+import {
   getVillagePropMeshPackage,
   getVillagePropTexture,
   villagePropAssetSummary,
@@ -914,6 +918,36 @@ export function createApplication(overrides = {}) {
           404,
           'MAGIC_TEXTURE_NOT_FOUND',
           '魔法特效贴图不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
+      return;
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD')
+      && route === '/api/combat-art/manifest'
+    ) {
+      const body = JSON.stringify(combatArtSummary());
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const combatArtSoundMatch =
+      /^\/api\/combat-art\/sounds\/([A-Za-z0-9_]+\.wav)$/i.exec(route);
+    if (combatArtSoundMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = getCombatArtSound(combatArtSoundMatch[1]);
+      if (!asset) {
+        throw new AppError(
+          404,
+          'COMBAT_ART_SOUND_NOT_FOUND',
+          'Art 音效资源不存在',
         );
       }
       sendCachedAsset(res, method, asset);

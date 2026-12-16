@@ -25,10 +25,20 @@ export const ENVIRONMENT_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiUVController',
   'NiUVData',
   'NiGravity',
+  'NiDirectionalLight',
+  'NiShadeProperty',
+  'NiPalette',
+  'NiGeomMorpherController',
+  'NiMorphData',
 ]);
 export const ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiUVController',
   'NiUVData',
+  'NiDirectionalLight',
+  'NiShadeProperty',
+  'NiPalette',
+  'NiGeomMorpherController',
+  'NiMorphData',
 ]);
 
 function inverseTranspose3(matrix) {
@@ -462,6 +472,10 @@ export function buildEnvironmentMeshPackage({
               componentLabel,
               shapeBlockIndex: shape.blockIndex,
               requestedTexture: textureFile.normalizedFileName,
+              sourcePngFileName: textureFile.sourcePngFileName,
+              outputPngFileName: textureFile.pngFileName,
+              aliasApplied: textureFile.aliasApplied,
+              aliasStatus: textureFile.aliasStatus,
             });
             if (!texture?.fileName) {
               const error = new Error(

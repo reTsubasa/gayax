@@ -13,11 +13,13 @@ E40 已恢复的装备外观协议已从“仅归档”推进到可在 `gayax-we
 - 正式游戏已用真实装备验证：卸下胸甲、腿甲、鞋后，角色轮廓与橙色护甲像素明显变化，复装后恢复；`m9-appearance-probe` 报告 `fallback=0`、`animationErrors={}`，控制台、页面与网络错误均为 0。
 - `/workbench`“原版装备外观与换装协议”归档区展示资源闭包、32→22 槽、26 项 primitive 预设、3 组主动武器、3 套动态颜色表、5 条已接入链路（含 GPU 乘法近似染色与武器/盾牌骨架挂接）、6 项显式 `unresolved`、4 张真实装备贴图预览、4 个 NIF 样本与 360 行完整索引；协议与 E44 挂接边界文案同步后重跑 Chromium 专项 6/6 通过，桌面 1440×900 与移动端 390×844 均无溢出和错误。
 
-**当前实现是“装备驱动的真实 primitive 轮廓 + 真实装备 PNG 替换 + 32 槽 lookcode/实例颜色同步 + 非零颜色索引的 GPU 乘法近似 + 武器/盾牌与 8 个非武器挂点骨架挂接”，不是完整原版换装或原版精确染色。** `weapon_L/R`、`weapon_2hand`、`weapon_range` 与 key `5/6/7/9/10/16/17` 的附件已挂接，248/248 NIF 可解析；`weapon_ammo`、路径/UV/Alpha 控制器运行时求值、未知/条件 key 槽仍保留边界。逐装备原版姿态校准、`TObjects` join、`lookcode.txt` 基础预设最终合并与精确颜色混合仍未闭合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
+**当前实现是“装备驱动的真实 primitive 轮廓 + 真实装备 PNG 替换 + 32 槽 lookcode/实例颜色同步 + 非零颜色索引的 GPU 乘法近似 + 武器/盾牌与 8 个非武器挂点骨架挂接”，不是完整原版换装或原版精确染色。** `weapon_L/R`、`weapon_2hand`、`weapon_range` 与 key `5/6/7/9/10/16/17` 的附件已挂接，248/248 NIF 可解析；E59 运行时跳过 `NiBillboardNode` 下 34 个静态特效平面，节锤 `1/112/160`、圆月盾 `4/238/360`，装备近景与 R-046 恢复装备探针均通过。`weapon_ammo`、路径/UV/Alpha 控制器运行时求值、未知/条件 key 槽仍保留边界。逐装备原版姿态校准、`TObjects` join、`lookcode.txt` 基础预设最终合并与精确颜色混合仍未闭合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）。
+
+> **E59 / C46 当前增量（2026-12-17）**：刷新依赖后的 `gayax-character-init.json`（1,292,677 B / `16ef3c6f3bb8a9087df4a6f78f88af7a828b6160d28b195e108eb3d08bab35f6`）、`gayax-appearance-assets.json`（347,874 B / `ebea7871a64bb063f385ce69de8cc5be02c11cb9df23d54660ee3f61bdca973d`）与 manifest（285,651 B / `fe6f84eba97d53d71b1c880847bdf94fa40c4f7ceea902199834527cdae1ccf`）继续为 **248/248 NIF 可解析、0 unsupported**。E59 装备近景 **8/8**（baseline→focused `264,909/119,713`、focused→reset `263,878/119,280`、baseline→reset drift `1,796/442`），R-046 恢复装备探针 **10/10**（节锤 `9,662/3,479`、圆月盾 `9,471/6,053`、drift `0/0`）；报告身份见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。E59 全量 Node **495 tests / 494 pass / 1 fail**（`duration_ms=158476.7236`）；E57 的 `453/452/1` 与 M9 附件探针 **10/10** 均作历史。
 
 > **E56 / R-046 历史增量（2026-12-16）**：key `5/6/7/9/10/16/17` 已映射 8 个 `Dummy_*` 非武器挂点并进入统一姿态骨骼管线；角色、保证穿戴掉落的人形怪与 3D 舞台均派生、等待并统计数据附件。浏览器真实 API 装备/卸下 7 件物品覆盖全部 8 个挂点，**10/10** 通过：GPU 附件数基础 `2` → 穿戴 `10` → 卸下 `2` → 复装 `10`，`attachmentLoading=0`、`attachmentErrors={}`、`fallback=0`；基础→穿戴 13,138/7,884 像素变化，穿戴→卸下 12,818/7,877，基础→卸下漂移 972/234，卸下→复装 8,788/6,388。Zone 499 带就绪附件的战斗人形 actor `1,540 → 1,635`，新增 3,270 条就绪附件；10 个无附件角色保留诊断。E55 overlay 基线（橙色护甲 `1,406 → 147 → 1,404`、`9 actors / 28 layers / 28 draw calls`）继续有效。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 
-> **E57 / R-046 当前增量（2026-12-17）**：`APPEARANCE_NIF_PARSE_OPTIONS` 启用 `NiAlphaController / NiFloatData / NiPathController / NiPosData / NiUVController / NiUVData`，`src/appearance.js` 清空 `UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS`。248/248 NIF 可解析，归档 2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles；恢复模型 `135=15/168/188`、`189=4/238/360`、`294=13/203/206`、`305=9/392/620`、`307=13/360/592`（shapes/vertices/triangles）。M9 附件探针复跑 **10/10**（GPU `2 → 10 → 2 → 10`，JSON 211,417 B / `727063ed02ef44bb40f57bd4632df158bd26f2a7a54569fea5cfb48b6945d8c2`，MD 1,502 B / `e3aabe29b522efce4fd951650f482013936c29fb8ceacd2ff6ced6b8672c853b`）；新 `r046-recovered-equipment-probe.mjs` **10/10**，节锤（1039 / model 135 / texture 49 / `Dummy_weapon_r`）与圆月盾（1073 / model 189 / texture 55 / `Dummy_shield`）经真实 API 进入 GPU 与像素变化，报告 JSON 159,964 B / `867e43e98e440ff5c9353372fa616516ac18f6ad46e7226f180bf3d6cf1367b0`，MD 1,513 B / `fbfa018ed7ce50cd6712191ed852c15ade2a38d678936e692fee819f80426a63`。静态几何、纹理与挂点已恢复；路径/UV/Alpha 控制器运行时求值仍未实现。
+> **E57 / R-046 历史增量（2026-12-17）**：`APPEARANCE_NIF_PARSE_OPTIONS` 启用 `NiAlphaController / NiFloatData / NiPathController / NiPosData / NiUVController / NiUVData`，`src/appearance.js` 清空 `UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS`。248/248 NIF 可解析，归档 2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles；恢复模型 `135=15/168/188`、`189=4/238/360`、`294=13/203/206`、`305=9/392/620`、`307=13/360/592`（shapes/vertices/triangles）。M9 附件探针复跑 **10/10**（GPU `2 → 10 → 2 → 10`，JSON 211,417 B / `727063ed02ef44bb40f57bd4632df158bd26f2a7a54569fea5cfb48b6945d8c2`，MD 1,502 B / `e3aabe29b522efce4fd951650f482013936c29fb8ceacd2ff6ced6b8672c853b`）；新 `r046-recovered-equipment-probe.mjs` **10/10**，节锤（1039 / model 135 / texture 49 / `Dummy_weapon_r`）与圆月盾（1073 / model 189 / texture 55 / `Dummy_shield`）经真实 API 进入 GPU 与像素变化，报告 JSON 159,964 B / `867e43e98e440ff5c9353372fa616516ac18f6ad46e7226f180bf3d6cf1367b0`，MD 1,513 B / `fbfa018ed7ce50cd6712191ed852c15ade2a38d678936e692fee819f80426a63`。静态几何、纹理与挂点已恢复；路径/UV/Alpha 控制器运行时求值仍未实现。
 
 ## 1. 输入、产物与确定性
 
@@ -35,8 +37,8 @@ E40 已恢复的装备外观协议已从“仅归档”推进到可在 `gayax-we
 
 | 产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |
-| `imports/gayax-appearance-assets.json` | 347,874 | `76281ec44dfc25065c23c7564ea90cdb2a515fb9a78c26dea699571146df0efe` |
-| `imports/gayax-appearance-assets.manifest.json` | 285,651 | `d6ccd205b82cc64d5bb6ce388e004fa8cc01750f14f3fa24ef3c23223f4ec85a` |
+| `imports/gayax-appearance-assets.json` | 347,874 | `ebea7871a64bb063f385ce69de8cc5be02c11cb9df23d54660ee3f61bdca973d` |
+| `imports/gayax-appearance-assets.manifest.json` | 285,651 | `fe6f84eba97d53d71b1c880847bdf94fa40c4f7ceea902199834527cd6ae1ccf` |
 | `imports/gayax-lookcode-presets.json` | 51,529 | `c0f261a5e6abdd277a40e4c6c828217de5ed7c85cd15e9cca5fea04c0444129a` |
 | `imports/gayax-lookcode-presets.manifest.json` | 458 | `5431cfada641f7a257cefa83c089540c034bd9d6167144793b9422aa419a797d` |
 
@@ -110,24 +112,24 @@ NIF 解析摘要覆盖 2,568 个块、356 个 shape、46,069 个顶点与 51,522
 
 ### 5.1 工作台 E40/M9 归档
 
-- 页面区块直接读取 `/api/appearance-assets/manifest` 与 `protocol` 摘要。E57 当前 manifest 实测已为 **248 NIF / 112 PNG、248/248 可解析、0 unsupported**、4 张 DDS 派生、缺失纹理 `121/126`；旧 E56 Chromium 报告仍保留当时 UI 的 243 可解析 / 5 个原样保留读数，需在下一次工作台 UI 复跑后刷新报告，但不能再把 243/5 当作当前解析状态。
+- 页面区块直接读取 `/api/appearance-assets/manifest` 与 `protocol` 摘要。E59 当前 manifest 为 **248 NIF / 112 PNG、248/248 可解析、0 unsupported**、4 张 DDS 派生、缺失纹理 `121/126`；旧 E56 Chromium 报告的 243 可解析 / 5 个原样保留读数仅作历史，不能再当作当前解析状态。
 - 协议区展示 22 个视觉槽、0–25 共 26 项 primitive 预设、3 组主动武器、3 套动态颜色表、`lookcode.txt` 73 条/19 块（36 职业 + 37 种族性别）和组合规则 `race-gender-base-then-class-overlay`；基础策略明确标记 `web-replica-temporary`。
 - 已接入与未闭合边界分栏显示：5 条已接入（真实 primitive 轮廓、真实装备贴图、32 槽 lookcode/主动武器组同步、动态颜色表/实例覆盖与 GPU 乘法近似、武器/盾牌与已确认的 8 个非武器 NIF 骨架挂接），6 项 `unresolved`（未映射/条件 key 槽附件 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`、原版动态颜色精确混合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）、`TObjects` join、基础预设合并、服务类/特殊 NPC 完整换装、条件 key 槽与 `b0/bit8/effect/sound`）。
 - 归档区包含 4 张真实装备贴图预览（`0004.png` 128×256、`0037.png` 256×256、`0105.png` 256×256、DDS 派生的 `0136.png` 256×512）、4 个真实 NIF 样本（`0108/0116/0130/0138`）与 **360 行** NIF/PNG 完整索引。
-- `output/playwright/workbench-appearance-report.json` / `.md` 为 **6/6 断言通过**（E56 历史 UI 报告）：归档数字与样本、基础预设未应用显式状态、完整索引与边界、4 张贴图加载、桌面/移动端无溢出、浏览器与服务端无错误；报告当时桌面与移动端显示 `connectedItems=5`、`unresolvedItems=6`，以及 243 可解析 / 5 原样保留。E57 当前 API 实测为 248/248 可解析、0 unsupported，且 `/api/appearance-assets/manifest` 的 `protocol.webIntegration` 仍为 `connected=5 / unresolved=6`；旧报告数字需下次 UI 复跑刷新。协议与武器挂接边界文案更新后报告为 `15,997 B` / SHA-256 `d51f9ff229de7fba537d4ae066a6ee3098b3b2a1ed1747a75518ae3c15d7887b`，`.md` 为 `1,043 B` / SHA-256 `9cb87c3875e187cd9685b1c51edd428453f096df0af7c708f649a59f0270f715`；截图：`workbench-appearance-desktop.png`、`workbench-appearance-index-desktop.png`、`workbench-appearance-mobile.png`。
+- `output/playwright/workbench-appearance-report.json` / `.md` 为 **6/6 断言通过**（E56 历史 UI 报告）：归档数字与样本、基础预设未应用显式状态、完整索引与边界、4 张贴图加载、桌面/移动端无溢出、浏览器与服务端无错误；报告当时桌面与移动端显示 `connectedItems=5`、`unresolvedItems=6`，以及 243 可解析 / 5 原样保留。E59 当前 API 为 248/248 可解析、0 unsupported，`/api/appearance-assets/manifest` 的 `protocol.webIntegration` 仍为 `connected=5 / unresolved=6`；E57 报告身份 `15,997 B / d51f9ff2...` 与 `.md` `1,043 B / 9cb87c38...` 均仅作历史。E59 刷新依赖后的归档为 `ebea7871...` / `fe6f84eb...`；截图：`workbench-appearance-desktop.png`、`workbench-appearance-index-desktop.png`、`workbench-appearance-mobile.png`。
 
 ### 5.2 Node 测试
 
-以下为 E44 历史外观/武器定向清单，6 个测试文件 **30/30 通过**；E57 当前定向结果与最终全量口径见本节末：
+以下为 E44 历史外观/武器定向清单，6 个测试文件 **30/30 通过**；E59 当前定向结果与最终全量口径见本节末，E57 的 `453/452/1` 与 M9 附件 **10/10** 均作历史：
 
 - `test/weapon-attachments.test.js`（5）：单手剑盾与双手剑挂点选择及冲突组屏蔽、真实装备 NIF 网格转换、URL/运行时挂点过滤、`p0001` idle/attack 姿态矩阵、装备网格 HTTP 路由及 400/404/422 语义。
 - `test/appearance.test.js`（9）：常量/槽位/预设/颜色表、位域、装备构建、冲突诊断、解析器、保留槽与不可变副本。
 - `test/character-appearance.test.js`（7，E44 历史数量）：真实默认装备派生、武器/盾牌挂点与 URL、互斥组覆盖、非武器 key 槽诊断、实例颜色、披风颜色诊断与安全降级；E56 将该文件扩展为覆盖 key `5/6/7/9/10/16/17` 与 8 个 Dummy 挂点。
-- `test/appearance-assets.test.js`（E57 当前口径）：全 Item 资源闭包、112 PNG/4 DDS 派生、**248/248 NIF 可解析且 unsupported=0**、5 个控制器模型静态几何恢复、清单确定性与路径边界；导入测试通过 `outputProjectRoot` 在临时目录隔离，避免重写仓库 `imports/gayax-appearance-assets`。
+- `test/appearance-assets.test.js`（E59 当前口径）：全 Item 资源闭包、112 PNG/4 DDS 派生、**248/248 NIF 可解析且 unsupported=0**、5 个控制器模型静态几何恢复、清单确定性与路径边界；导入测试通过 `outputProjectRoot` 在临时目录隔离，避免重写仓库 `imports/gayax-appearance-assets`。
 - `test/appearance-assets-api.test.js`（1）：白名单 manifest/NIF/PNG、`protocol` 摘要、文件头与穿越拒绝。
 - `test/multiplayer.test.js`（4）：两客户端可见/移动/聊天/重连、Mob 兴趣裁剪、装备/卸下外观同步与重连、无效票据；外观用例覆盖 `weaponAttachments[]` 与真实网格 URL 在多端的同步。
 
-另列 `test/world-renderer.test.js` **16/16**、`test/dynamic-color-rendering.test.js` **4/4**、历史外观资源导入 4/4、历史 API/武器/外观定向组合 13/13；E54 传送定向 `portal-gates` **6/6**、`gameplay-teleport-integration` **4/4** 保留为历史基线。E57 当前 `test/spell-evidence.test.js` **6/6**，含地形/装备/外观/运行时/入口等 8 个相关文件组合 **65/65**。E57 最终全量 Node（`--test-concurrency=2`，`duration_ms=241668.7713`）为 **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全绿；并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`），不归为产品失败。历史 E54 最终全量 **388 tests / 387 pass / 1 fail**（`duration_ms=302995.0656`）、E56 **441/440/1**（`duration_ms=124948.4614`）、E44 42/220、E49 51/274、E52 339/338/1、E53 344/343/1，以及旧 Chromium 工作台 6/6、武器挂接 10/10、动态染色 7/7、工作台归档 12/12、陈设 11/11、门模型 9/9、实体门 7/7、M7 9/9 均仅作历史基线；E54 建筑/地表 **13/13**、植被/散布 **19/19**，E57 入口已推进为 **18/18**。E54 脸部贴图按 `textureId = 256 + (model - 1) * 16 + face` 映射 39 张脸页并仅替换 `Head` 槽，不改变 E44 装备外观边界。E41 候选基础预设仍为 `runtimeApplied: false`，不得把它写成已应用外观。
+另列 `test/world-renderer.test.js` **30/30**、`test/dynamic-color-rendering.test.js` **4/4**、历史外观资源导入 4/4、历史 API/武器/外观定向组合 13/13；E54 传送定向 `portal-gates` **6/6**、`gameplay-teleport-integration` **4/4** 保留为历史基线。E59 当前 `test/appearance-assets.test.js` **4/4**、`test/combat-art.test.js` **7/7**、Art/建角/反馈 7 文件 **52/52**、R050 相关 10 文件 **105/105**，装备近景 **8/8**、R-046 恢复装备 **10/10**。E59 最终全量 Node（`--test-concurrency=2`，`duration_ms=158476.7236`）为 **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全绿。E57 的 `spell-evidence` **6/6**、相关 8 文件组合 **65/65**、M9 附件探针 **10/10** 与全量 **453/452/1** 均作历史。历史 E54 最终全量 **388 tests / 387 pass / 1 fail**（`duration_ms=302995.0656`）、E56 **441/440/1**（`duration_ms=124948.4614`）、E58 **479/478/1**、E44 42/220、E49 51/274、E52 339/338/1、E53 344/343/1，以及旧 Chromium 工作台 6/6、武器挂接 10/10、动态染色 7/7、工作台归档 12/12、陈设 11/11、门模型 9/9、实体门 7/7、M7 9/9 均仅作历史基线；E54 建筑/地表 **13/13**、植被/散布 **19/19**，E59 入口保持 **18/18**。E54 脸部贴图按 `textureId = 256 + (model - 1) * 16 + face` 映射 39 张脸页并仅替换 `Head` 槽，不改变 E44 装备外观边界。E41 候选基础预设仍为 `runtimeApplied: false`，不得把它写成已应用外观。
 
 ### 5.3 正式 Chromium 专项
 
@@ -189,11 +191,12 @@ NIF 解析摘要覆盖 2,568 个块、356 个 shape、46,069 个顶点与 51,522
 - E55 当轮非武器/无几何全量审计：817 条 `model=0 || texture=0` 拆分为 137 条视觉槽缺几何、679 条纯属性饰品与 1 条非视觉槽；当时非武器 key 槽附件未渲染，诊断完整保留。
 - E56 后续已解除“全部非武器未渲染”口径：key `5/6/7/9/10/16/17` 的 8 个 Dummy 挂点已在角色、NPC 与舞台实测；真实 API 附件探针 **10/10**，GPU 附件 `2 → 10 → 2 → 10`。未知/条件 key 槽、缺失纹理与无几何物品仍保留精确诊断。
 - 审查修复：`computePrimitivePalette()` 兼容普通数组；不可解析 NIF 不再重复报 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`；overlay-only 可独立绘制；新增 `nonWeaponAttachmentRecordCount` 区分原始记录数与逻辑附件数。
-- **E57 当前验证收口**：M9 附件探针 **10/10**，R-046 恢复装备探针 **10/10**；全量 Node **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=241668.7713`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`），排除产品失败。
-- **E56 历史验证收口**：装备/舞台/Mob Runtime 定向 **60/60**、关联批次 **19/19**、附件浏览器探针 **10/10**；全量 Node **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=124948.4614`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E55 的 `80/80`、`407/406/1` 仅作历史。
+- **E59 当前验证收口**：装备近景 **8/8**（baseline→focused `264,909/119,713`、focused→reset `263,878/119,280`、drift `1,796/442`），R-046 恢复装备探针 **10/10**（节锤 `9,662/3,479`、圆月盾 `9,471/6,053`、drift `0/0`）；全量 Node **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=158476.7236`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。E57 的 M9 附件探针 **10/10** 与 `453/452/1` 仅作历史。
+- **E58 历史验证收口**：装备近景 **8/8**（默认→近景 `262,043` 像素、近景→复位 `261,009`、漂移 `1,788`），过滤 34 个 `NiBillboardNode` 静态特效平面；全量 Node **479/478/1**（`duration_ms=90472.8862`）。**E56 历史验证收口**：装备/舞台/Mob Runtime 定向 **60/60**、关联批次 **19/19**、附件浏览器探针 **10/10**；全量 Node **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=124948.4614`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E55 的 `80/80`、`407/406/1` 仅作历史。
 
 ### 5.7 E57 控制器装备静态恢复与恢复装备探针
 
+- **E59 复跑**：装备近景 **8/8** 检查默认/近景/复位像素与退出登录；R-046 恢复装备探针 **10/10**，节锤 `9,662/3,479`、圆月盾 `9,471/6,053`、卸下对称、基线漂移 `0/0`；报告 JSON 190,337 B / `4861ce9d061cea22aac55e7811817d7a84f50f59054fcf9a88551e88fffec7b1`，Markdown 2,017 B / `712911fd8bb90e348e8b585bb52722e86adebb19cf2014fb1de57ce330c95655`。
 - `APPEARANCE_NIF_PARSE_OPTIONS` 按需启用 `NiAlphaController / NiFloatData / NiPathController / NiPosData / NiUVController / NiUVData`。归档现为 **248/248 NIF 可解析、unsupportedItemNifs=0**，合计 **2,568 blocks / 356 shapes / 46,069 vertices / 51,522 triangles**。
 - 恢复模型几何：`135=15 shapes / 168 vertices / 188 triangles`、`189=4/238/360`、`294=13/203/206`、`305=9/392/620`、`307=13/360/592`；均保留原始贴图、shape 与骨骼挂点，静态网格 API 返回 200。
 - `r046-recovered-equipment-probe.mjs` **10/10**：真实 API 依次装备 `1039 节锤`（model 135 / texture 49 / `Dummy_weapon_r`）与 `1073 圆月盾`（model 189 / texture 55 / `Dummy_shield`），各生成 1 个 GPU ready 附件且卸下后归零；纹理 `0049/0055/0106/0107` 均 200。

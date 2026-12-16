@@ -31,6 +31,7 @@ const diagnostics = {
   pageErrors: [],
   requestFailures: [],
   failedResponses: [],
+  audioResponses: [],
 };
 
 const app = createApplication({
@@ -298,6 +299,12 @@ try {
     );
   });
   page.on('response', (response) => {
+    if (/\/api\/combat-art\/sounds\/[^/]+\.wav$/i.test(response.url())) {
+      diagnostics.audioResponses.push({
+        url: response.url(),
+        status: response.status(),
+      });
+    }
     if (response.status() >= 400) {
       diagnostics.failedResponses.push({
         url: response.url(),
@@ -378,7 +385,7 @@ try {
     }
   };
 
-  const waitForFeedbackClear = async (timeout = 4_000) => {
+  const waitForFeedbackClear = async (timeout = 6_500) => {
     await page.waitForFunction(() => (
       document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
     ), null, { timeout });
@@ -457,6 +464,31 @@ try {
     }, { timeout });
   };
 
+  const waitForArtStage = async (
+    stage,
+    { actorId = null, minOpacity = 0.35, timeout = 6_000 } = {},
+  ) => {
+    await page.waitForFunction(({
+      artStage,
+      actor,
+      threshold,
+    }) => Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+      ),
+    ).some((element) => {
+      if (element.dataset.artStage !== artStage) return false;
+      if (actor !== null && element.dataset.actorId !== actor) return false;
+      const before = getComputedStyle(element, '::before');
+      return getComputedStyle(element).visibility !== 'hidden'
+        && Number.parseFloat(before.opacity) >= threshold;
+    }), {
+      artStage: stage,
+      actor: actorId === null ? null : String(actorId),
+      threshold: minOpacity,
+    }, { timeout });
+  };
+
   const readFeedbackVisualState = async (targetId) => page.evaluate(
     (actorId) => {
       const numericOpacity = (value) => {
@@ -506,6 +538,9 @@ try {
           tone: element.dataset.tone ?? '',
           phase: element.dataset.phase ?? '',
           visualSource: element.dataset.visualSource ?? '',
+          delayVariable: element.style.getPropertyValue('--combat-delay'),
+          valueAnimationDelay: valueStyle?.animationDelay ?? '',
+          badgeAnimationDelay: badgeStyle?.animationDelay ?? '',
           opacity: numericOpacity(style.opacity),
           visibility: style.visibility,
           animationName: style.animationName,
@@ -527,9 +562,14 @@ try {
           skillId: element.dataset.skillId ?? null,
           tone: element.dataset.tone ?? '',
           actorId: element.dataset.actorId ?? '',
+          artId: element.dataset.artId ?? null,
+          artStage: element.dataset.artStage ?? null,
+          artVisualId: element.dataset.artVisualId ?? null,
+          artVisualSlot: element.dataset.artVisualSlot ?? null,
           visualSource: element.dataset.visualSource ?? '',
           magicAsset: element.dataset.magicAsset ?? null,
           magicFrameIndex: element.dataset.magicFrameIndex ?? null,
+          animationDelay: style.animationDelay,
           opacity: numericOpacity(style.opacity),
           visibility: style.visibility,
           animationName: style.animationName,
@@ -564,16 +604,22 @@ try {
     return Array.from(files).sort();
   };
 
-  const assertPaintedFeedback = (state, label, { requireMagic = true } = {}) => {
-    assert.ok(state.floats.length > 0, `${label} 没有激活的伤害跳字`);
-    assert.ok(
-      state.floats.every((entry) => (
-        entry.opacity > 0
-        && entry.valueOpacity > 0.15
-        && entry.visibility !== 'hidden'
-      )),
-      `${label} 伤害跳字计算样式不可见`,
-    );
+  const assertPaintedFeedback = (
+    state,
+    label,
+    { requireMagic = true, requireFloat = true } = {},
+  ) => {
+    if (requireFloat) {
+      assert.ok(state.floats.length > 0, `${label} 没有激活的伤害跳字`);
+      assert.ok(
+        state.floats.every((entry) => (
+          entry.opacity > 0
+          && entry.valueOpacity > 0.15
+          && entry.visibility !== 'hidden'
+        )),
+        `${label} 伤害跳字计算样式不可见`,
+      );
+    }
     const paintedVfx = state.vfx.filter((entry) => (
       entry.opacity > 0
       && entry.visibility !== 'hidden'
@@ -808,66 +854,135 @@ try {
   connection.entity.lastAttackAt = 0;
   connection.entity.mp = connection.entity.maxMp;
   app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
-  await waitForFeedbackPaint(target.id, {
-    vfxType: 'projectile',
+  await waitForArtStage('start', {
+    actorId: connection.entity.id,
     minOpacity: 0.2,
     timeout: 3000,
   });
   await delay(15);
-  const fireProjectileState = await readFeedbackVisualState(target.id);
-  const fireProjectileShot = await captureFeedbackShot(
+  const fireCastState = await readFeedbackVisualState(target.id);
+  const fireCastShot = await captureFeedbackShot(
     'combat-feedback-skill.png',
     fireCrop,
   );
-  const fireProjectilePixelDiff = analyzeFeedbackPixels(
+  const fireCastPixelDiff = analyzeFeedbackPixels(
     fireBefore.pixels,
-    fireProjectileShot.pixels,
+    fireCastShot.pixels,
   );
-  assertPaintedFeedback(fireProjectileState, '火控制投射物');
-  assertPixelFeedback(fireProjectilePixelDiff, '火控制投射物');
-  const fireProjectileMagicFiles = assertNoAtlasAt00(
-    fireProjectileState,
-    '火控制投射物',
+  const fireCastPaintedVfx = assertPaintedFeedback(
+    fireCastState,
+    '舞动的火花施法阶段',
+    { requireFloat: false },
+  );
+  assertPixelFeedback(fireCastPixelDiff, '舞动的火花施法阶段');
+  const fireCastMagicFiles = assertNoAtlasAt00(
+    fireCastState,
+    '舞动的火花施法阶段',
   );
   assert.ok(
-    fireProjectileState.floats.some((entry) => entry.badge === '火控制'),
-    '火控制没有显示技能名称徽章',
+    fireCastState.floats.every((entry) => (
+      entry.delayVariable === '2500ms'
+      && Number.parseFloat(entry.valueAnimationDelay) === 2.5
+      && entry.valueOpacity < 0.05
+    )),
+    '舞动的火花伤害跳字必须延迟到 Art 命中阶段显示',
   );
-  assert.ok(fireProjectileState.vfx.some((entry) => (
-    entry.type === 'projectile'
-    && entry.skillId === '20'
-    && entry.tone === 'fire'
-  )));
+  assert.ok(
+    fireCastPaintedVfx.some((entry) => (
+      entry.artId === '31'
+      && entry.artStage === 'start'
+      && entry.artVisualId === '65'
+      && entry.magicAsset === '0065_00.png'
+    )),
+    '舞动的火花施法阶段未绘制 Art 31 start / visual 65',
+  );
+  assert.ok(
+    fireCastState.vfx.some((entry) => (
+      entry.type === 'burst'
+      && entry.skillId === '20'
+      && entry.artId === '31'
+      && entry.artStage === 'charge'
+      && entry.artVisualId === '26'
+      && entry.magicAsset === '0026_00.png'
+    )),
+    '舞动的火花蓄力阶段未映射 Art 31 charge / visual 26',
+  );
 
-  await waitForFeedbackPaint(target.id, {
-    vfxType: 'burst',
+  await waitForArtStage('hit', {
+    actorId: target.id,
     minOpacity: 0.35,
-    timeout: 3000,
+    timeout: 6000,
   });
+  await page.waitForFunction((targetId) => Array.from(
+    document.querySelectorAll(
+      '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+    ),
+  ).some((element) => {
+    if (element.dataset.actorId !== targetId) return false;
+    const value = element.querySelector('.combat-float-value');
+    return value
+      && Number.parseFloat(getComputedStyle(value).opacity) >= 0.35;
+  }), target.id, { timeout: 2000 });
   await delay(25);
-  const fireBurstState = await readFeedbackVisualState(target.id);
-  const fireBurstShot = await captureFeedbackShot(
+  const fireHitState = await readFeedbackVisualState(target.id);
+  const fireHitShot = await captureFeedbackShot(
     'combat-feedback-skill-burst.png',
     fireCrop,
   );
-  const fireBurstPixelDiff = analyzeFeedbackPixels(
+  const fireHitPixelDiff = analyzeFeedbackPixels(
     fireBefore.pixels,
-    fireBurstShot.pixels,
+    fireHitShot.pixels,
   );
-  assertPaintedFeedback(fireBurstState, '火控制爆点');
-  assertPixelFeedback(fireBurstPixelDiff, '火控制爆点');
-  const fireBurstMagicFiles = assertNoAtlasAt00(
-    fireBurstState,
-    '火控制爆点',
+  const fireHitPaintedVfx = assertPaintedFeedback(
+    fireHitState,
+    '舞动的火花命中阶段',
+  );
+  assertPixelFeedback(fireHitPixelDiff, '舞动的火花命中阶段');
+  const fireHitMagicFiles = assertNoAtlasAt00(
+    fireHitState,
+    '舞动的火花命中阶段',
   );
   assert.ok(
-    fireBurstState.vfx.some((entry) => entry.type === 'burst'),
-    '火控制没有显示命中爆点',
+    fireHitState.floats.some((entry) => (
+      entry.badge.length > 0
+      && entry.valueOpacity > 0.15
+      && /^-\d+$/.test(entry.text)
+    )),
+    '舞动的火花命中时没有显示伤害数值与技能徽章',
+  );
+  assert.ok(
+    fireHitPaintedVfx.some((entry) => (
+      entry.artId === '31'
+      && entry.artStage === 'hit'
+      && entry.artVisualId === '27'
+      && entry.actorId === target.id
+      && /^0027_\d{2}\.png$/.test(entry.magicAsset ?? '')
+    )),
+    '舞动的火花命中阶段未绘制 Art 31 hit / visual 27',
   );
   const fireMagicFiles = Array.from(new Set([
-    ...fireProjectileMagicFiles,
-    ...fireBurstMagicFiles,
+    ...fireCastMagicFiles,
+    ...fireHitMagicFiles,
   ])).sort();
+  for (const expectedFrame of ['0065_00.png', '0026_00.png']) {
+    assert.ok(
+      fireMagicFiles.includes(expectedFrame),
+      `舞动的火花缺少 Art 帧 ${expectedFrame}`,
+    );
+  }
+  assert.ok(
+    fireMagicFiles.some((fileName) => /^0027_\d{2}\.png$/.test(fileName)),
+    '舞动的火花缺少 Art hit visual 27 帧',
+  );
+  for (const soundFile of ['fire_cast1.wav', 'fire_hit2.wav']) {
+    assert.ok(
+      diagnostics.audioResponses.some((entry) => (
+        entry.status === 200
+        && entry.url.endsWith(`/api/combat-art/sounds/${soundFile}`)
+      )),
+      `舞动的火花未加载 Art 音效 ${soundFile}`,
+    );
+  }
 
   await waitForFeedbackClear();
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -881,8 +996,8 @@ try {
   connection.entity.lastAttackAt = 0;
   connection.entity.mp = connection.entity.maxMp;
   app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
-  await waitForFeedbackPaint(target.id, {
-    vfxType: 'projectile',
+  await waitForArtStage('hit', {
+    actorId: target.id,
     minOpacity: 0.9,
     timeout: 2500,
   });
@@ -902,6 +1017,14 @@ try {
   );
   assertPixelFeedback(reducedPixelDiff, '减弱动效技能');
   const reducedMagicFiles = assertNoAtlasAt00(reducedState, '减弱动效技能');
+  assert.ok(
+    reducedPaintedVfx.some((entry) => (
+      entry.artId === '31'
+      && entry.artStage === 'hit'
+      && /^0027_\d{2}\.png$/.test(entry.magicAsset ?? '')
+    )),
+    '减弱动效下未静态显示 Art 31 命中帧',
+  );
   assert.equal(reducedState.reducedMotion, true, '浏览器未启用减弱动效媒体查询');
   assert.ok(
     reducedState.floats.every((entry) => (
@@ -991,15 +1114,16 @@ try {
       pixelDiff: basicPixelDiff,
     },
     skill: {
-      projectile: {
-        state: fireProjectileState,
-        magicFiles: fireProjectileMagicFiles,
-        pixelDiff: fireProjectilePixelDiff,
+      artId: 31,
+      cast: {
+        state: fireCastState,
+        magicFiles: fireCastMagicFiles,
+        pixelDiff: fireCastPixelDiff,
       },
-      burst: {
-        state: fireBurstState,
-        magicFiles: fireBurstMagicFiles,
-        pixelDiff: fireBurstPixelDiff,
+      hit: {
+        state: fireHitState,
+        magicFiles: fireHitMagicFiles,
+        pixelDiff: fireHitPixelDiff,
       },
       magicFiles: fireMagicFiles,
     },

@@ -2286,6 +2286,7 @@ a {
   display: block;
   opacity: 0;
   animation-duration: var(--combat-duration, 950ms);
+  animation-delay: var(--combat-delay, 0ms);
   animation-timing-function: cubic-bezier(0.18, 0.74, 0.24, 1);
   animation-fill-mode: both;
 }
@@ -2309,6 +2310,7 @@ a {
   box-shadow: 0 0 12px rgba(0, 0, 0, 0.46);
   opacity: 0;
   animation-duration: var(--combat-duration, 950ms);
+  animation-delay: var(--combat-delay, 0ms);
   animation-timing-function: cubic-bezier(0.2, 0.72, 0.24, 1);
   animation-fill-mode: both;
 }

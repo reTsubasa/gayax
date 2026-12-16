@@ -290,7 +290,7 @@ node --test --test-reporter=spec test/client-detail.test.js
 - 真实 30 Zone / 3,000 行 / 268 detail / 137 引用 / 76 decal / 19 lg / 3,000 lay 统计；
 - 逐区块掩码回算、ID 与文件闭包、decal 覆盖、manifest 全输入哈希和 11 张预览 PNG 哈希。
 
-运行与浏览器验证（2026-12-16，E54）：
+运行与浏览器验证（E59 当前；E54 快照仅作历史）：
 
 ```powershell
 node --test --test-reporter=spec test/client-detail.test.js test/client-detail-runtime.test.js
@@ -298,7 +298,7 @@ node scripts/environment-render-smoke.mjs
 node scripts/vegetation-render-smoke.mjs
 ```
 
-- `test/client-detail.test.js` **11/11**、`test/client-detail-runtime.test.js` **2/2**；连同移动、脸部、删除、舞台的文件组合为 **32/32**。
-- 建筑/地表 Chromium **13/13 通过**：三村启动页分别上传并渲染 `49 detail + 20 decal`、`77 detail + 20 decal`、`83 detail + 20 decal`，`clientDetail.status = runtime-ready`、`failedAssetCount = 0`；真实建筑近场绘制 `55/13/10`，出生点临时门模型 `0`。
-- 植被/散布 Chromium **19/19 通过**：199/299/399/499 近场真实植被绘制 `29/11/13/2`、散布物绘制 `211/163/163/1`，三村与 Zone 499 均无可见门模型；散布物非零 flags 的旋转分支仍标 `unresolved`，19 个失败散布模型不会伪造网格。
-- 报告身份：`environment-render-report.json` 1,522,587 B / SHA-256 `F514F5B1B0EC2F4311B4AF6CAB4BAAB714CFED2FF6109B95EBC0488428997D03`；`vegetation-render-report.json` 1,790,660 B / SHA-256 `4189F46C58936995968997E86C8B12967C3B7A54C7243E5D0C0E63CBE2558BF3`。
+- `test/client-detail.test.js` **11/11**、`test/client-detail-runtime.test.js` **2/2**；E54 曾以移动、脸部、删除、舞台文件组合 **32/32**，仅作历史。
+- E59 环境/地表 Chromium **13/13**（SwiftShader）：199/299/399 近场实绘 `5/5/2`，三村 detail/decal 上传与 `frustumTested / real / culledByFrustum / total` 视锥守恒通过，出生点可见临时门 `0`。
+- E59 植被/散布 Chromium **19/19**（SwiftShader）：199/299/399/499 近场实绘 `5/7/5/0`、`drawElements` 中位 `88/370/155/23`；旋转分支已全部解码，零失败模型时 `skipReasons['expected-model-failure'] ?? 0` 安全取零，仅 `object-ge-smoke` 保留失败诊断。
+- E59 报告：`environment-render-report.json` 1,573,367 B / `0014917d9152c97933287b4b35bdcbb2dcb0ea3e35a6023a37fb4287c5df8ee5`；`vegetation-render-report.json` 1,861,549 B / `4b5467dff8179481962362df95200c1b9f0728024dd23988d33852c8945dfc71`。E54 的 `55/13/10`、`29/11/13/2`、`211/163/163/1`、19 个失败散布模型及旧报告哈希仅作历史。

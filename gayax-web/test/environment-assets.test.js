@@ -31,20 +31,43 @@ import {
   createClientTransformMatrix,
   parseGobBuffer,
   parseTobBuffer,
+  resolveTobTransformScale,
 } from '../src/environment-layout.js';
 import {
   classifyEnvironmentShapeCollision,
+  ENVIRONMENT_EXTRA_BLOCK_TYPES,
   ENVIRONMENT_MESH_PACKAGE_FORMAT,
+  ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
   ENVIRONMENT_WORLD_SCALE,
 } from '../src/environment-mesh.js';
+import {
+  collectSceneLods,
+  NIF_OBSERVED_BLOCK_TYPES,
+  parseNif,
+  textureIdFromSourceFile,
+} from '../src/nif-format.js';
 import { createApplication } from '../src/server.js';
 import { getTobjectsArchiveMetadata } from '../src/tobjects-archive.js';
 import { WORLDS, publicWorld, worldSummary } from '../src/worlds.js';
-import { importEnvironment } from '../scripts/import-gayax-environment.js';
+import {
+  claimEnvironmentTextureOutputAlias,
+  importEnvironment,
+} from '../scripts/import-gayax-environment.js';
+import {
+  createKeyStream,
+  decodeGrsResource,
+  readGrsFile,
+} from '../scripts/grs.js';
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
+);
+const clientDir = path.resolve(
+  projectRoot,
+  '..',
+  'Gayax辉煌客户端',
+  'Gayax辉煌客户端',
 );
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -99,7 +122,8 @@ test('TOB/GOB 布局解析恢复 6 个现代区、旧区边界映射与精确越
       scatterMappedRecords: layout.summary.scatterMappedRecords,
       scatterOutOfBoundsRecords: layout.summary.scatterOutOfBoundsRecords,
       scatterUnresolvedReferences: layout.summary.scatterUnresolvedReferences,
-      type10UnresolvedRecords: layout.summary.type10UnresolvedRecords,
+      type6NoconvertRecords: layout.summary.type6NoconvertRecords,
+      type10ColorEffectRecords: layout.summary.type10ColorEffectRecords,
       referencedUniqueGroups: layout.summary.referencedUniqueGroups,
     },
     {
@@ -123,7 +147,8 @@ test('TOB/GOB 布局解析恢复 6 个现代区、旧区边界映射与精确越
       scatterMappedRecords: 6126,
       scatterOutOfBoundsRecords: 2,
       scatterUnresolvedReferences: 8,
-      type10UnresolvedRecords: 636,
+      type6NoconvertRecords: 10,
+      type10ColorEffectRecords: 636,
       referencedUniqueGroups: 40,
     },
   );
@@ -283,7 +308,8 @@ test('TOB/GOB 布局解析恢复 6 个现代区、旧区边界映射与精确越
         },
       },
     },
-    rotationBranchUnresolvedRecordCount: 6136,
+    rotationBranchDecodedRecordCount: 6136,
+    rotationBranchUnresolvedRecordCount: 0,
     referencedUniqueModelCount: 375,
     referencedType3ModelCount: 291,
     referencedType4ModelCount: 84,
@@ -401,29 +427,191 @@ test('TOB/GOB 布局解析恢复 6 个现代区、旧区边界映射与精确越
   assert.equal(flaggedScatter.kind, 'scatter-special');
   assert.equal(flaggedScatter.assetId, 'special-siege-gun03-01');
   assert.equal(flaggedScatter.flags, 1);
-  assert.equal(flaggedScatter.rotationBranchStatus, 'unresolved');
+  assert.equal(
+    flaggedScatter.flagsStatus,
+    'nonzero-rotation-decoded-other-bits-unverified',
+  );
+  assert.equal(flaggedScatter.rotationBranchStatus, 'decoded');
+  assert.deepEqual(flaggedScatter.rotationBranch, {
+    status: 'decoded',
+    flagsLowByte: 1,
+    flagsHighBitSet: false,
+    appliedYawSource: 'transformA',
+    branchSemantics: 'decoded-low-byte-bit15',
+    axis: 'client-x',
+    quarterTurns: 1,
+  });
   assert.deepEqual(flaggedScatter.placementStatus, {
     collisionApplied: false,
     elevationAuthoritative: false,
   });
+
+  const rodScatter = layout.scatter.layoutsByZone['199'].records.find(
+    (record) => record.instanceId === '199:s:z101:1101',
+  );
+  assert.equal(rodScatter.flags, 3);
+  assert.equal(rodScatter.rotationBranchStatus, 'decoded');
+  assert.equal(rodScatter.rotationBranch.axis, 'client-x');
+  assert.equal(rodScatter.rotationBranch.quarterTurns, 3);
+  near(rodScatter.derivedTransform.scale, 3.705, 1e-6, 'rod scale');
+
+  const highBitScatter = layout.scatter.layoutsByZone['299'].records.find(
+    (record) => record.instanceId === '299:s:z203:89',
+  );
+  assert.equal(highBitScatter.flags, 32771);
+  assert.equal(highBitScatter.rotationBranch.axis, 'client-y');
+  assert.equal(highBitScatter.rotationBranch.quarterTurns, 3);
+
+  const flaggedBuilding = layout.layoutsByZone['299'].records.find(
+    (record) => record.instanceId === '299:z201:65',
+  );
+  assert.equal(flaggedBuilding.flags, 32769);
+  assert.equal(
+    flaggedBuilding.flagsStatus,
+    'nonzero-rotation-decoded-other-bits-unverified',
+  );
+  assert.equal(flaggedBuilding.rotationBranchStatus, 'decoded');
+  assert.deepEqual(flaggedBuilding.rotationBranch, {
+    status: 'decoded',
+    flagsLowByte: 1,
+    flagsHighBitSet: true,
+    appliedYawSource: 'transformA',
+    branchSemantics: 'decoded-low-byte-bit15',
+    axis: 'client-y',
+    quarterTurns: 1,
+  });
+  near(flaggedBuilding.derivedTransform.scale, 0.955, 1e-6, 'building scale');
+
   for (const zone of Object.values(layout.scatter.layoutsByZone)) {
     for (const record of zone.records) {
-      assert.equal(record.rotationBranchStatus, 'unresolved');
+      assert.equal(record.rotationBranchStatus, 'decoded');
       assert.equal(record.placementStatus.collisionApplied, false);
       assert.equal(record.placementStatus.elevationAuthoritative, false);
     }
   }
+  for (const [input, expected] of [
+    [0, 1],
+    [-0, 1],
+    [-2.5, 2.5],
+    [2.5, 2.5],
+    [Number.NaN, 1],
+    [undefined, 1],
+  ]) {
+    assert.equal(resolveTobTransformScale(input), expected);
+  }
 
-  assert.equal(layout.unresolvedType10.renderable, false);
-  assert.equal(layout.unresolvedType10.recordCount, 636);
-  assert.equal(layout.unresolvedType10.modernSourceRecordCount, 366);
-  assert.equal(layout.unresolvedType10.nonModernSourceRecordCount, 270);
+  assert.equal(layout.type6Noconvert.recordCount, 10);
+  assert.equal(layout.type6Noconvert.modernSourceRecordCount, 10);
+  assert.equal(layout.type6Noconvert.nonModernSourceRecordCount, 0);
+  assert.equal(layout.type6Noconvert.renderable, false);
+  assert.equal(layout.type6Noconvert.visibleGateGenerated, false);
+  assert.equal(layout.type6Noconvert.preserveExistingInvisibleTriggerZones, true);
+  assert.deepEqual(layout.type6Noconvert.byKind, { portal: 10, fire: 0 });
+  assert.deepEqual(layout.type6Noconvert.byModelName, {
+    'el_portal.NIF': 2,
+    'es_portal.NIF': 2,
+    'ge_portal.NIF': 2,
+    'portal_1.NIF': 4,
+  });
   assert.equal(
-    layout.unresolvedType10.records.every(
+    layout.type6Noconvert.records.every(
+      (record) => (
+        record.type === 6
+        && record.flags === 0
+        && record.model?.packageKey === 'noconvert'
+        && record.model?.lookupPath.startsWith('tobjects/noconvert/')
+        && record.renderable === false
+        && record.visibleGateEmitted === false
+        && record.status === 'CLASSIFIED_NOCONVERT_NOT_EMITTED_AS_VISIBLE_GATE'
+      ),
+    ),
+    true,
+  );
+  assert.deepEqual(
+    layout.type6Noconvert.records.map((record) => [
+      record.sourceZoneId,
+      record.recordIndex,
+      record.id,
+      record.model.fileName,
+    ]).sort((left, right) => (
+      left[0] - right[0] || left[1] - right[1]
+    )),
+    [
+      [102, 856, 2, 'ge_portal.NIF'],
+      [103, 411, 3, 'portal_1.NIF'],
+      [104, 389, 2, 'ge_portal.NIF'],
+      [201, 604, 1, 'es_portal.NIF'],
+      [203, 28, 3, 'portal_1.NIF'],
+      [203, 453, 3, 'portal_1.NIF'],
+      [204, 1124, 1, 'es_portal.NIF'],
+      [301, 473, 0, 'el_portal.NIF'],
+      [303, 75, 3, 'portal_1.NIF'],
+      [303, 246, 0, 'el_portal.NIF'],
+    ],
+  );
+  const serverPortals = [...WORLDS.values()].flatMap((world) => world.portals);
+  assert.equal(serverPortals.length, 36);
+  assert.equal(
+    serverPortals.every(
+      (portal) => portal.visible === false && portal.visibleInWorld === false,
+    ),
+    true,
+  );
+  const type6InstanceIds = new Set(
+    layout.type6Noconvert.records.map((record) => record.instanceId),
+  );
+  const emittedEnvironmentInstanceIds = [
+    ...Object.values(layout.layoutsByZone).flatMap((zone) => (
+      zone.records.map((record) => record.instanceId)
+    )),
+    ...Object.values(layout.scatter.layoutsByZone).flatMap((zone) => (
+      zone.records.map((record) => record.instanceId)
+    )),
+  ];
+  assert.equal(
+    emittedEnvironmentInstanceIds.some((id) => type6InstanceIds.has(id)),
+    false,
+  );
+
+  assert.equal(layout.type10ColorEffects.renderable, false);
+  assert.equal(layout.type10ColorEffects.modelBound, false);
+  assert.equal(layout.type10ColorEffects.meshGap, false);
+  assert.equal(layout.type10ColorEffects.recordCount, 636);
+  assert.equal(layout.type10ColorEffects.modernSourceRecordCount, 366);
+  assert.equal(layout.type10ColorEffects.nonModernSourceRecordCount, 270);
+  assert.equal(
+    layout.type10ColorEffects.fieldSchema.paddingBytes
+      .observedNonZeroRecordCount,
+    0,
+  );
+  assert.equal(
+    layout.type10ColorEffects.fieldSchema.colorGroups[0].scaling,
+    'byte * 0.01, no clamp',
+  );
+  assert.equal(
+    layout.type10ColorEffects.fieldSchema.observedMaxEncodedColorByte,
+    150,
+  );
+  assert.equal(
+    layout.type10ColorEffects.fieldSchema.observedOver100EncodedColorRecordCount,
+    3,
+  );
+  assert.equal(
+    layout.type10ColorEffects.records.every(
       (record) => (
         record.type === 10
-        && record.layoutStatus === 'unresolved-type-layout'
+        && record.layoutStatus === 'decoded-fun-0057d7b0'
         && /^[0-9a-f]{64}$/.test(record.rawHex)
+        && record.colorGroups.length === 3
+        && record.colorGroups.every(
+          (group) => (
+            group.encodedBytes.length === 3
+            && group.scaledValues.length === 3
+            && group.scaledValues.every(Number.isFinite)
+          ),
+        )
+        && Object.values(record.clientEntityFloats).every(Number.isFinite)
+        && record.paddingBytes.length === 3
         && !('raw' in record)
         && !('coordinate' in record)
       ),
@@ -434,8 +622,159 @@ test('TOB/GOB 布局解析恢复 6 个现代区、旧区边界映射与精确越
     (record) => record.type === 10,
   );
   assert.equal(rawType10.rawHex, '0a000000000964646400646464000000c0b436c8d07f52493313ad446f12833a');
+  assert.deepEqual(rawType10.colorGroups, [
+    { encodedBytes: [0, 9, 100], scaledValues: [0, 0.09, 1] },
+    { encodedBytes: [100, 100, 0], scaledValues: [1, 1, 0] },
+    { encodedBytes: [100, 100, 100], scaledValues: [1, 1, 1] },
+  ]);
+  assert.deepEqual(rawType10.paddingBytes, [0, 0, 0]);
+  assert.deepEqual(rawType10.clientEntityFloats, {
+    field0x50: -187091,
+    field0x54: 862205,
+    field0x58: 1384.599976,
+    field0x11c: 0.001,
+  });
   assert.equal('raw' in rawType10, false);
   assert.equal('coordinate' in rawType10, false);
+});
+
+test('16 个 NIF 块表缺口按环境扩展块严格恢复且不污染全局观察表', () => {
+  const archive = getEnvironmentAssetArchive();
+  const extraTypes = [
+    'NiDirectionalLight',
+    'NiShadeProperty',
+    'NiPalette',
+    'NiGeomMorpherController',
+    'NiMorphData',
+  ];
+  for (const type of extraTypes) {
+    assert.equal(NIF_OBSERVED_BLOCK_TYPES.includes(type), false, type);
+    assert.equal(ENVIRONMENT_EXTRA_BLOCK_TYPES.includes(type), true, type);
+    assert.equal(
+      ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES.includes(type),
+      true,
+      type,
+    );
+  }
+
+  const expected = {
+    'object-ge-helm01': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-helm02': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-helm03': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-partizan02': { blocks: 14, shapes: 2, extras: { NiDirectionalLight: 2 } },
+    'object-ge-runestone1': { blocks: 24, shapes: 3, extras: { NiPalette: 1 } },
+    'object-ge-runestone2': { blocks: 24, shapes: 3, extras: { NiPalette: 1 } },
+    'object-ge-runestone3': { blocks: 24, shapes: 3, extras: { NiPalette: 1 } },
+    'object-ge-runestone4': { blocks: 29, shapes: 4, extras: { NiPalette: 1 } },
+    'object-ge-runestone5': { blocks: 29, shapes: 4, extras: { NiPalette: 1 } },
+    'object-ge-runestone6': { blocks: 24, shapes: 3, extras: { NiPalette: 1 } },
+    'object-ge-shoulder01': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-shoulder02': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-shoulder03': { blocks: 10, shapes: 1, extras: { NiDirectionalLight: 2 } },
+    'object-ge-tent01': { blocks: 226, shapes: 60, extras: { NiShadeProperty: 1 } },
+    'object-ge-well01': {
+      blocks: 30,
+      shapes: 4,
+      extras: { NiGeomMorpherController: 1, NiMorphData: 1 },
+    },
+    'special-es-milestone': { blocks: 25, shapes: 3, extras: { NiPalette: 3 } },
+  };
+  const packageCache = new Map();
+  const readSourceNif = (source) => {
+    const packagePath = path.join(clientDir, source.packagePath);
+    if (!packageCache.has(packagePath)) {
+      packageCache.set(packagePath, readGrsFile(packagePath));
+    }
+    const { buffer, index } = packageCache.get(packagePath);
+    const entry = index.entries.find((candidate) => (
+      candidate.name.replaceAll('\\', '/').split('/').pop().toLowerCase()
+      === source.normalizedEntryName
+    ));
+    assert.ok(entry, `${source.packagePath}:${source.normalizedEntryName}`);
+    return decodeGrsResource(buffer, index, entry, createKeyStream());
+  };
+  const bufferByAssetId = new Map();
+  for (const [assetId, descriptor] of Object.entries(expected)) {
+    const asset = archive.assets.find((candidate) => candidate.id === assetId);
+    assert.ok(asset, assetId);
+    const buffer = readSourceNif(asset.source);
+    bufferByAssetId.set(assetId, buffer);
+    assert.throws(() => parseNif(buffer), /块表数量不匹配/, assetId);
+    const parsed = parseNif(buffer, {
+      extraBlockTypes: ENVIRONMENT_EXTRA_BLOCK_TYPES,
+      parsedExtraBlockTypes: ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
+    });
+    assert.equal(parsed.blockCount, descriptor.blocks, assetId);
+    assert.equal(
+      collectSceneLods(parsed).flatMap((lod) => lod.shapes).length,
+      descriptor.shapes,
+      assetId,
+    );
+    for (const [type, count] of Object.entries(descriptor.extras)) {
+      assert.equal(parsed.typeCounts[type], count, `${assetId}:${type}`);
+    }
+    const extraBlocks = parsed.blocks.filter(
+      (block) => extraTypes.includes(block.type),
+    );
+    assert.equal(extraBlocks.every((block) => block.parsed === true), true);
+    for (const block of extraBlocks.filter(
+      (candidate) => candidate.type === 'NiDirectionalLight',
+    )) {
+      assert.ok(Number.isFinite(block.dimmer) && block.dimmer >= 0);
+      assert.ok([...block.ambient, ...block.diffuse, ...block.specular]
+        .every(Number.isFinite));
+    }
+    for (const block of extraBlocks.filter(
+      (candidate) => candidate.type === 'NiPalette',
+    )) {
+      assert.equal(block.entries.length, block.entryCount);
+      assert.ok(block.entries.every(
+        (rgba) => rgba.length === 4 && rgba.every(
+          (channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255,
+        ),
+      ));
+    }
+    for (const block of extraBlocks.filter(
+      (candidate) => candidate.type === 'NiShadeProperty',
+    )) {
+      assert.equal(typeof block.decoded.smooth, 'boolean');
+      assert.equal(block.decoded.smooth, (block.flags & 1) !== 0);
+    }
+  }
+
+  const parseWithEnvironmentExtras = (buffer) => parseNif(buffer, {
+    extraBlockTypes: ENVIRONMENT_EXTRA_BLOCK_TYPES,
+    parsedExtraBlockTypes: ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
+  });
+  const lightBuffer = Buffer.from(bufferByAssetId.get('object-ge-helm01'));
+  const lightParsed = parseWithEnvironmentExtras(lightBuffer);
+  const lightBlock = lightParsed.blocks.find(
+    (block) => block.type === 'NiDirectionalLight',
+  );
+  const negativeDimmer = Buffer.from(bufferByAssetId.get('object-ge-helm01'));
+  negativeDimmer.writeFloatLE(-1, lightBlock.endOffset - 40);
+  assert.throws(
+    () => parseWithEnvironmentExtras(negativeDimmer),
+    /light\.dimmer 无效/,
+  );
+  const nonFiniteAmbient = Buffer.from(bufferByAssetId.get('object-ge-helm01'));
+  nonFiniteAmbient.writeFloatLE(Number.NaN, lightBlock.endOffset - 36);
+  assert.throws(
+    () => parseWithEnvironmentExtras(nonFiniteAmbient),
+    /light\.ambient\[0\] 不是有限浮点数/,
+  );
+
+  const paletteBuffer = Buffer.from(bufferByAssetId.get('object-ge-runestone1'));
+  const paletteParsed = parseWithEnvironmentExtras(paletteBuffer);
+  const paletteBlock = paletteParsed.blocks.find(
+    (block) => block.type === 'NiPalette',
+  );
+  const invalidPalette = Buffer.from(bufferByAssetId.get('object-ge-runestone1'));
+  invalidPalette.writeUInt32LE(17, paletteBlock.offset + 14);
+  assert.throws(
+    () => parseWithEnvironmentExtras(invalidPalette),
+    /NiPalette 条目数无效：17/,
+  );
 });
 
 test('环境形状可见性按 APP_CULLED 与 collision 分支分类，不误伤 ncol 分支', () => {
@@ -535,6 +874,7 @@ test('户外环境使用原版 Z-up 变换、扁平 GOB 兄弟组件与反射补
   assert.doesNotMatch(archive.evidence.composition, /301–304→399/);
   assert.match(archive.evidence.transformBoundary, /group 容器下的兄弟组件/);
   assert.match(archive.evidence.transformBoundary, /\(x,y,z\)->\(x,z,\+y\)/);
+  assert.match(archive.evidence.transformBoundary, /transformB===0 \? 1 : ABS/);
 
   const stableMesh = getEnvironmentMeshPackage('building-el-stable');
   assert.equal(stableMesh.coordinateSystem.transform, '(x, y, z) -> (x, z, y)');
@@ -819,7 +1159,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.deepEqual(summary.summary, archive.summary);
   assert.deepEqual(summary.layoutsByZone, archive.layoutsByZone);
   assert.deepEqual(summary.scatter, archive.scatter);
-  assert.deepEqual(summary.unresolvedType10, archive.unresolvedType10);
+  assert.deepEqual(summary.type6Noconvert, archive.type6Noconvert);
+  assert.deepEqual(summary.type10ColorEffects, archive.type10ColorEffects);
 
   assert.deepEqual(
     {
@@ -850,31 +1191,31 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       failedMeshComponents: archive.summary.failedMeshComponents,
     },
     {
-      assets: 607,
-      modelAssets: 239,
-      scatterOnlyAssets: 242,
-      scatterSharedAssets: 114,
-      scatterAssets: 356,
+      assets: 625,
+      modelAssets: 240,
+      scatterOnlyAssets: 259,
+      scatterSharedAssets: 115,
+      scatterAssets: 374,
       groupAssets: 40,
       vegetationAssets: 86,
-      buildingAssets: 279,
-      failedModelAssets: 1,
-      failedScatterAssets: 18,
-      failedMeshAssets: 19,
-      scatterFailedModelAssets: 19,
-      scatterFailedInstances: 98,
-      scatterDrawableInstances: 6028,
+      buildingAssets: 280,
+      failedModelAssets: 0,
+      failedScatterAssets: 1,
+      failedMeshAssets: 1,
+      scatterFailedModelAssets: 1,
+      scatterFailedInstances: 18,
+      scatterDrawableInstances: 6108,
       failedGroupAssets: 0,
       failedVegetationAssets: 0,
-      textures: 1208,
-      outputShapes: 11150,
-      sourceShapes: 54036,
-      skippedCollisionShapes: 42886,
+      textures: 1233,
+      outputShapes: 11189,
+      sourceShapes: 54139,
+      skippedCollisionShapes: 42950,
       skippedUntexturedShapes: 0,
-      materialColoredShapes: 18,
-      vertices: 1012996,
-      triangles: 691519,
-      failedMeshComponents: 1,
+      materialColoredShapes: 21,
+      vertices: 1017747,
+      triangles: 695080,
+      failedMeshComponents: 0,
     },
   );
   assert.equal(archive.placementStatus.originalLayoutRecovered, true);
@@ -883,9 +1224,15 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(archive.outOfBoundsRecords.length, 9);
   assert.equal(archive.scatter.placementStatus.collisionApplied, false);
   assert.equal(archive.scatter.placementStatus.elevationAuthoritative, false);
-  assert.equal(archive.scatter.placementStatus.rotationAuthoritative, false);
-  assert.equal(archive.unresolvedType10.renderable, false);
-  assert.equal(archive.unresolvedType10.recordCount, 636);
+  assert.equal(archive.scatter.placementStatus.rotationAuthoritative, true);
+  assert.equal(archive.scatter.summary.rotationBranchDecodedRecordCount, 6136);
+  assert.equal(archive.scatter.summary.rotationBranchUnresolvedRecordCount, 0);
+  assert.equal(archive.type6Noconvert.recordCount, 10);
+  assert.equal(archive.type6Noconvert.renderable, false);
+  assert.equal(archive.type6Noconvert.records.length, 10);
+  assert.equal(archive.type10ColorEffects.renderable, false);
+  assert.equal(archive.type10ColorEffects.recordCount, 636);
+  assert.equal(archive.type10ColorEffects.records.length, 636);
 
   const tobjects = getTobjectsArchiveMetadata();
   for (const pkg of archive.packages) {
@@ -910,33 +1257,20 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     }
   }
   const tent02 = archive.assets.find((asset) => asset.id === 'group-el-tent02');
-  assert.equal(tent02.summary.failedComponents, 1);
-  assert.equal(tent02.source.failedComponents[0].entryName, '/ge_partizan02.NIF');
-  assert.match(tent02.source.failedComponents[0].error, /块表数量不匹配/);
+  assert.equal(tent02.summary.sourceComponents, 23);
+  assert.equal(tent02.summary.renderedComponents, 23);
+  assert.equal(tent02.summary.failedComponents, 0);
+  assert.deepEqual(tent02.source.failedComponents, []);
+  assert.equal(
+    tent02.source.components.find((component) => (
+      component.entryName === '/ge_partizan02.NIF'
+    )).outputPrimitiveCount,
+    2,
+  );
 
   assert.deepEqual(
     archive.failures.meshFailures.map((failure) => failure.assetId).sort(),
-    [
-      'object-es-cart01-c',
-      'object-es-cart02-w2',
-      'object-ge-helm01',
-      'object-ge-helm02',
-      'object-ge-helm03',
-      'object-ge-partizan02',
-      'object-ge-runestone1',
-      'object-ge-runestone2',
-      'object-ge-runestone3',
-      'object-ge-runestone4',
-      'object-ge-runestone5',
-      'object-ge-runestone6',
-      'object-ge-shoulder01',
-      'object-ge-shoulder02',
-      'object-ge-shoulder03',
-      'object-ge-smoke',
-      'object-ge-tent01',
-      'object-ge-well01',
-      'special-es-milestone',
-    ],
+    ['object-ge-smoke'],
   );
   const scatterFailureIds = new Set(
     archive.failures.scatterMeshFailures.map((failure) => failure.assetId),
@@ -951,7 +1285,7 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       } else {
         assert.ok(assetIds.has(record.assetId), record.assetId);
       }
-      assert.equal(record.rotationBranchStatus, 'unresolved');
+      assert.equal(record.rotationBranchStatus, 'decoded');
       assert.equal(record.flagsLowByte, record.flags & 0xff);
       assert.equal(record.flagsHighBitSet, (record.flags & 0x8000) !== 0);
       assert.equal(record.placementStatus.collisionApplied, false);
@@ -959,12 +1293,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     }
   }
   assert.equal(scatterRecordCount, 6126);
-  assert.equal(scatterFailedRecordCount, 98);
-  assert.equal(scatterRecordCount - scatterFailedRecordCount, 6028);
-  const partizan = archive.failures.meshFailures.find(
-    (failure) => failure.assetId === 'object-ge-partizan02',
-  );
-  assert.equal(partizan.failedComponents.length, 1);
+  assert.equal(scatterFailedRecordCount, 18);
+  assert.equal(scatterRecordCount - scatterFailedRecordCount, 6108);
 
   const deepTower = archive.assets.find(
     (asset) => asset.id === 'building-ge-tru-ston05',
@@ -1023,6 +1353,113 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     assert.ok(recovered, recoveredId);
     assert.ok(recovered.summary.outputShapes > 0, recoveredId);
   }
+  for (const [assetId, outputShapes] of [
+    ['object-es-cart01-c', 2],
+    ['object-es-cart02-w2', 4],
+    ['object-ge-helm01', 1],
+    ['object-ge-helm02', 1],
+    ['object-ge-helm03', 1],
+    ['object-ge-partizan02', 2],
+    ['object-ge-runestone1', 1],
+    ['object-ge-runestone2', 1],
+    ['object-ge-runestone3', 1],
+    ['object-ge-runestone4', 1],
+    ['object-ge-runestone5', 1],
+    ['object-ge-runestone6', 1],
+    ['object-ge-shoulder01', 1],
+    ['object-ge-shoulder02', 1],
+    ['object-ge-shoulder03', 1],
+    ['object-ge-tent01', 12],
+    ['object-ge-well01', 2],
+    ['special-es-milestone', 3],
+  ]) {
+    const recovered = archive.assets.find((asset) => asset.id === assetId);
+    assert.ok(recovered, assetId);
+    assert.equal(recovered.summary.outputShapes, outputShapes, assetId);
+    assert.equal(recovered.summary.failedComponents, 0, assetId);
+    assert.ok(recovered.summary.triangleCount > 0, assetId);
+  }
+
+  assert.deepEqual(
+    textureIdFromSourceFile('TObjects/es_cart01(C)_00.dds'),
+    {
+      normalizedFileName: 'TObjects/es_cart01(C)_00.dds',
+      baseName: 'es_cart01(C)_00.dds',
+      sourcePngFileName: 'es_cart01(c)_00.png',
+      sourceTextureId: 'es_cart01(C)_00',
+      textureId: 'es_cart01-C_00',
+      pngFileName: 'es_cart01-C_00.png',
+      safePngFileName: 'es_cart01-C_00.png',
+      aliasApplied: true,
+      aliasStatus: 'sanitized-alias',
+    },
+  );
+  const aliasRegistry = new Map();
+  assert.equal(
+    claimEnvironmentTextureOutputAlias(
+      aliasRegistry,
+      'Es_Cart01-C_00.PNG',
+      'es_cart01(c)_00.png',
+    ),
+    'es_cart01-c_00.png',
+  );
+  assert.equal(
+    claimEnvironmentTextureOutputAlias(
+      aliasRegistry,
+      'es_cart01-c_00.png',
+      'ES_CART01(C)_00.PNG',
+    ),
+    'es_cart01-c_00.png',
+  );
+  assert.throws(
+    () => claimEnvironmentTextureOutputAlias(
+      aliasRegistry,
+      'es_cart01-c_00.png',
+      'es_cart01-c_00.png',
+    ),
+    (error) => error.code === 'ENVIRONMENT_TEXTURE_ALIAS_COLLISION',
+  );
+  assert.throws(
+    () => claimEnvironmentTextureOutputAlias(
+      new Map(),
+      'es_cart01(c)_00.png',
+      'es_cart01(c)_00.png',
+    ),
+    /输出文件名无效/,
+  );
+  assert.throws(
+    () => claimEnvironmentTextureOutputAlias([], 'safe.png', 'source.png'),
+    /必须是 Map/,
+  );
+  const aliasTextures = archive.textures
+    .filter((texture) => (
+      texture.sourceFileName === 'es_cart01(c)_00.png'
+      || texture.sourceFileName === 'es_cart01(c)_01.png'
+      || texture.sourceFileName === 'es_cart02(w2)_00.png'
+      || texture.sourceFileName === 'es_cart02(w2)_01.png'
+    ))
+    .sort((left, right) => left.fileName.localeCompare(right.fileName));
+  assert.deepEqual(
+    aliasTextures.map((texture) => [
+      texture.fileName,
+      texture.sourceFileName,
+      texture.sourceNifFileName,
+      texture.aliasApplied,
+      texture.aliasStatus,
+      texture.sourcePackage,
+    ]),
+    [
+      ['es_cart01-c_00.png', 'es_cart01(c)_00.png', 'es_cart01(C)_00.dds', true, 'sanitized-alias', 'objectsPng'],
+      ['es_cart01-c_01.png', 'es_cart01(c)_01.png', 'es_cart01(C)_01.dds', true, 'sanitized-alias', 'objectsPng'],
+      ['es_cart02-w2_00.png', 'es_cart02(w2)_00.png', 'es_cart02(W2)_00.dds', true, 'sanitized-alias', 'objectsPng'],
+      ['es_cart02-w2_01.png', 'es_cart02(w2)_01.png', 'es_cart02(W2)_01.dds', true, 'sanitized-alias', 'objectsPng'],
+    ],
+  );
+  assert.equal(getEnvironmentTexture('es_cart01(c)_00.png'), null);
+  assert.equal(
+    getEnvironmentTexture('es_cart01-c_00.png').sourceFileName,
+    'es_cart01(c)_00.png',
+  );
 
   const textureNames = new Set(archive.textures.map((texture) => texture.fileName));
   assert.equal(textureNames.size, archive.summary.textures);
@@ -1052,6 +1489,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(
     basketSpecial.textures[0].fileName,
     'specialspng__ge_basket01_00.png',
+  );
+  assert.equal(
+    basketSpecial.textures[0].aliasStatus,
+    'package-collision-alias',
   );
   assert.notEqual(
     basketObject.textures[0].sha256,
@@ -1136,9 +1577,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(scatterLayout199.unresolvedRecordCount, 8);
   assert.equal(scatterScene199.records.length, 2561);
   assert.equal(scatterScene199.unresolvedRecords.length, 8);
-  assert.equal(scatterScene199.summary.failedMeshInstanceCount, 70);
-  assert.equal(scatterScene199.summary.drawableInstanceCount, 2491);
-  assert.equal(scatterScene199.failedAssetIds.length, 16);
+  assert.equal(scatterScene199.summary.failedMeshAssetCount, 1);
+  assert.equal(scatterScene199.summary.failedMeshInstanceCount, 18);
+  assert.equal(scatterScene199.summary.drawableInstanceCount, 2543);
+  assert.deepEqual(scatterScene199.failedAssetIds, ['object-ge-smoke']);
   assert.deepEqual(
     scatterScene199.failedAssetIds,
     [...scatterScene199.failedAssetIds].sort(),
@@ -1151,10 +1593,13 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   );
   assert.equal(scatterScene199.placementStatus.collisionApplied, false);
   assert.equal(scatterScene199.placementStatus.elevationAuthoritative, false);
+  assert.equal(scatterScene199.placementStatus.rotationAuthoritative, true);
+  assert.equal(scatterScene199.summary.rotationBranchDecodedCount, 2569);
+  assert.equal(scatterScene199.summary.rotationBranchUnresolvedCount, 0);
   assert.equal(
     scatterScene199.records.every(
       (record) => (
-        record.rotationBranchStatus === 'unresolved'
+        record.rotationBranchStatus === 'decoded'
         && record.status === 'IN_MODERN_BOUNDS'
         && record.referenceStatus === 'resolved'
         && (record.kind === 'scatter-object' || record.kind === 'scatter-special')
@@ -1195,20 +1640,26 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
     );
     const manifest = JSON.parse(manifestBytes.toString('utf8'));
     assert.equal(manifest.status, 'ready');
-    assert.equal(manifest.summary.assets, 607);
+    assert.equal(manifest.summary.assets, 625);
     assert.equal(manifest.summary.scatterMappedRecords, 6126);
     assert.equal(manifest.summary.scatterOutOfBoundsRecords, 2);
     assert.equal(manifest.summary.scatterUnresolvedReferences, 8);
-    assert.equal(manifest.summary.scatterDrawableInstances, 6028);
-    assert.equal(manifest.summary.type10UnresolvedRecords, 636);
+    assert.equal(manifest.summary.scatterDrawableInstances, 6108);
+    assert.equal(manifest.summary.type6NoconvertRecords, 10);
+    assert.equal(manifest.summary.type10ColorEffectRecords, 636);
     assert.equal(manifest.summary.modernBuildingRecordsInBounds, 1098);
     assert.equal(manifest.layoutsByZone['199'].directBuildingCount, 298);
     assert.equal(manifest.outOfBoundsRecords.length, 9);
     assert.equal(manifest.scatter.summary.mappedRecordCount, 6126);
     assert.equal(manifest.scatter.placementStatus.collisionApplied, false);
     assert.equal(manifest.scatter.placementStatus.elevationAuthoritative, false);
-    assert.equal(manifest.unresolvedType10.renderable, false);
-    assert.equal(manifest.unresolvedType10.records.length, 636);
+    assert.equal(manifest.type6Noconvert.recordCount, 10);
+    assert.equal(manifest.type6Noconvert.renderable, false);
+    assert.equal(manifest.type6Noconvert.visibleGateGenerated, false);
+    assert.equal(manifest.type10ColorEffects.renderable, false);
+    assert.equal(manifest.type10ColorEffects.modelBound, false);
+    assert.equal(manifest.type10ColorEffects.meshGap, false);
+    assert.equal(manifest.type10ColorEffects.recordCount, 636);
     assert.equal(manifest.placementStatus.originalLayoutRecovered, true);
 
     const manifestHead = await rawRequest(
@@ -1251,7 +1702,9 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
         (record) => (
           record.assetId === 'object-ge-rod02'
           && record.flags === 3
-          && record.rotationBranchStatus === 'unresolved'
+          && record.rotationBranchStatus === 'decoded'
+          && record.rotationBranch.axis === 'client-x'
+          && record.rotationBranch.quarterTurns === 3
         ),
       ),
       true,
@@ -1311,6 +1764,7 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
 
     for (const textureName of [
       'es_bottle01_00.png',
+      'es_cart01-c_00.png',
       'specialspng__ge_basket01_00.png',
     ]) {
       const textureResponse = await fetch(
@@ -1333,6 +1787,14 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
       assert.equal(Number(head.headers.get('content-length')), bytes.length);
       assert.equal((await head.arrayBuffer()).byteLength, 0);
     }
+    const rawAliasName = await fetch(
+      `${baseUrl}/api/environment-assets/textures/es_cart01(c)_00.png`,
+    );
+    assert.equal(rawAliasName.status, 404);
+    assert.equal(
+      (await rawAliasName.json()).error.code,
+      'NOT_FOUND',
+    );
 
     const missingMesh = await fetch(
       `${baseUrl}/api/environment-assets/meshes/group-missing.json`,
@@ -1378,12 +1840,12 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
 
 test('六区 world.scatterScene 独立暴露散布布局、失败边界与未决记录', () => {
   const expected = {
-    199: [2561, 2385, 176, 2491],
-    299: [2198, 1556, 642, 2174],
-    399: [539, 380, 159, 538],
+    199: [2561, 2385, 176, 2543],
+    299: [2198, 1556, 642, 2198],
+    399: [539, 380, 159, 539],
     410: [13, 6, 7, 13],
-    499: [499, 416, 83, 497],
-    599: [316, 308, 8, 315],
+    499: [499, 416, 83, 499],
+    599: [316, 308, 8, 316],
   };
   for (const [zoneId, [instances, objects, specials, drawable]] of Object.entries(
     expected,
@@ -1399,9 +1861,11 @@ test('六区 world.scatterScene 独立暴露散布布局、失败边界与未决
     assert.equal(scene.summary.drawableInstanceCount, drawable);
     assert.equal(scene.placementStatus.collisionApplied, false);
     assert.equal(scene.placementStatus.elevationAuthoritative, false);
+    assert.equal(scene.placementStatus.rotationAuthoritative, true);
+    assert.equal(scene.summary.rotationBranchUnresolvedCount, 0);
     assert.equal(
       scene.records.every(
-        (record) => record.rotationBranchStatus === 'unresolved',
+        (record) => record.rotationBranchStatus === 'decoded',
       ),
       true,
     );
@@ -1445,7 +1909,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'meshes',
         ),
       ).length,
-      607,
+      625,
     );
     assert.equal(
       fs.readdirSync(
@@ -1456,7 +1920,7 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
           'textures',
         ),
       ).length,
-      1208,
+      1233,
     );
   } finally {
     const resolvedTemp = path.resolve(outputRoot);

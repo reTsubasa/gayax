@@ -50,7 +50,7 @@ export const CLASS_DEFINITIONS = Object.freeze(
       legacyKey: 'slaughter',
       factionBlockId: 21,
       defaultSkillId: 18,
-      spellbookSecondEntry: 31,
+      spellbookSecondEntry: 2511,
     },
     {
       id: 4,
@@ -58,7 +58,7 @@ export const CLASS_DEFINITIONS = Object.freeze(
       legacyKey: 'mystic',
       factionBlockId: 22,
       defaultSkillId: 34,
-      spellbookSecondEntry: 1011,
+      spellbookSecondEntry: 4111,
     },
     {
       id: 5,
@@ -66,7 +66,7 @@ export const CLASS_DEFINITIONS = Object.freeze(
       legacyKey: 'templar',
       factionBlockId: 23,
       defaultSkillId: 26,
-      spellbookSecondEntry: 4111,
+      spellbookSecondEntry: 1011,
     },
     {
       id: 6,
@@ -74,7 +74,7 @@ export const CLASS_DEFINITIONS = Object.freeze(
       legacyKey: 'wizard',
       factionBlockId: 24,
       defaultSkillId: 20,
-      spellbookSecondEntry: 2511,
+      spellbookSecondEntry: 31,
     },
     {
       id: 7,

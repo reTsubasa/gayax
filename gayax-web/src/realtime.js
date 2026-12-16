@@ -4,18 +4,23 @@ import { WebSocket } from 'ws';
 
 import { config } from './config.js';
 import { deriveCharacterAppearance } from './character-appearance.js';
+import {
+  buildCombatArtPlan,
+  resolveCombatArtSelection,
+} from './combat-art.js';
 import { AppError } from './errors.js';
 import {
   applyXpAndLevels,
-  castSkill,
   getCharacterCombatStats,
   getGameplayRules,
   getLearnableSkills,
   getMobFactionRelation,
   getSkillRuntimeState,
   learnSkill,
+  prepareSkillCast,
   resolveBasicAttack,
   resolveKillRewards,
+  resolvePreparedSkillCast,
 } from './gameplay-engine.js';
 import {
   getItem,
@@ -100,6 +105,26 @@ function normalizeChatText(value) {
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function collectLearnedArtIds(character) {
+  const spellbook = character?.initialState?.spellbook
+    ?? character?.spellbook
+    ?? null;
+  if (!spellbook || !Array.isArray(spellbook.slots)) return null;
+  const artIds = new Set();
+  for (const slot of spellbook.slots) {
+    const candidates = Array.isArray(slot?.spellIds)
+      ? slot.spellIds
+      : Array.isArray(slot?.artIds)
+        ? slot.artIds
+        : [];
+    for (const candidate of candidates) {
+      const artId = Number(candidate);
+      if (Number.isSafeInteger(artId) && artId > 0) artIds.add(artId);
+    }
+  }
+  return Array.from(artIds);
 }
 
 function findSafeArrivalPoint(world, x, y, radius, { avoidTransitions = false } = {}) {
@@ -1592,26 +1617,66 @@ export class GameHub {
       target = targetContext.target;
     }
     const entity = connection.entity;
-    const result = castSkill({
+    const castTarget = target
+      ? { ...target, attackable: true, hostile: true }
+      : null;
+    const prepared = prepareSkillCast({
       character: connection.character,
       attacker: {
         ...entity,
         ...connection.combatStats,
         skillCooldowns: entity.skillCooldowns,
-        random: this.random,
       },
-      target: target
-        ? { ...target, attackable: true, hostile: true }
-        : null,
+      target: castTarget,
       skill,
       learnedSkills: entity.learnedSkills,
       now,
-      random: this.random,
     });
-    if (!result.ok) {
-      this.sendError(connection, result.code, result.message);
+    if (!prepared.ok) {
+      this.sendError(connection, prepared.code, prepared.message);
       return;
     }
+    const classId = Number(
+      connection.character?.classId
+      ?? connection.character?.initialState?.classId
+      ?? entity.classId
+      ?? 0,
+    ) || null;
+    const hasExplicitArt = payload.artId !== undefined
+      && payload.artId !== null
+      && payload.artId !== '';
+    const learnedArtIds = collectLearnedArtIds(connection.character);
+    const artRequest = {
+      skillId,
+      classId,
+      skillLevel: prepared.skillLevel,
+      artId: hasExplicitArt ? payload.artId : null,
+      ...(learnedArtIds ? { learnedArtIds } : {}),
+    };
+    if (hasExplicitArt) {
+      const selection = resolveCombatArtSelection(artRequest);
+      if (!selection.ok) {
+        const explicitError = {
+          'invalid-art-id': ['ART_NOT_FOUND', 'Art 编号无效'],
+          'art-not-found': ['ART_NOT_FOUND', '原版 Art 表中不存在该 Art'],
+          'skill-mismatch': ['ART_SKILL_MISMATCH', 'Art 与当前技能不匹配'],
+          'class-incompatible': ['ART_CLASS_INCOMPATIBLE', '当前职业不能使用该 Art'],
+          'art-not-scribed': ['ART_NOT_SCRIBED', '该 Art 尚未抄写进角色法术书'],
+          'level-incompatible': ['ART_LEVEL_INCOMPATIBLE', 'Art 等级要求与当前技能等级不符'],
+          'art-catalog-unavailable': ['COMBAT_ART_UNAVAILABLE', '原版 Art 归档尚未就绪'],
+        }[selection.reason] ?? ['ART_NOT_USABLE', '该 Art 当前不可使用'];
+        this.sendError(connection, explicitError[0], explicitError[1]);
+        return;
+      }
+    }
+    const artPlan = buildCombatArtPlan(artRequest, {
+      distance: prepared.distance,
+      effectKind: isHeal ? 'heal' : 'damage',
+    });
+    const resolvedArtPlan = artPlan?.ok === true ? artPlan : null;
+    const result = resolvePreparedSkillCast(prepared, {
+      random: this.random,
+    });
     entity.mp = result.mpAfter;
     entity.skillCooldowns[skillId] = result.nextReadyAt;
     if (result.kind === 'heal') {
@@ -1634,6 +1699,7 @@ export class GameHub {
         mpAfter: entity.mp,
         defeated: false,
         rulesSource: result.source,
+        ...(resolvedArtPlan ? { artPlan: resolvedArtPlan } : {}),
       });
       this.emitPlayerUpdate(connection);
       this.persistConnection(connection);
@@ -1664,6 +1730,7 @@ export class GameHub {
       defeated: damageResult.killed,
       distance: result.distance,
       rulesSource: result.source,
+      ...(resolvedArtPlan ? { artPlan: resolvedArtPlan } : {}),
     });
     this.emitPlayerUpdate(connection);
     this.persistConnection(connection);

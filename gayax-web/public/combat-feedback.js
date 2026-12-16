@@ -8,6 +8,14 @@ export const COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
     '临时 Web 战斗表现层；技能特效按技能分类映射，尚未接入原版 magic.grs / magic_png.grs 精确动画序列。',
 });
 
+export const ART_COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
+  source: 'gayax-combat-art',
+  visualKind: 'original-art-stage-png-and-wav',
+  originalAssetStatus: 'ART_STAGE_PNG_AND_WAV_INTEGRATED',
+  note:
+    '按服务端 Art 阶段播放原版 magic PNG 帧与 sounds.grs WAV；阶段排期为显式标注的 Web fallback，无 Art 时回退到临时 VFX。',
+});
+
 export const COMBAT_FLOAT_CAPACITY = 24;
 export const COMBAT_VFX_CAPACITY = 16;
 export const COMBAT_FX_CAPACITY = COMBAT_FLOAT_CAPACITY + COMBAT_VFX_CAPACITY;
@@ -246,11 +254,167 @@ function attachMagicVisuals(vfx, resolver, context) {
   }
 }
 
+function safeArtSoundUrl(value) {
+  if (typeof value !== 'string') return null;
+  const url = value.trim();
+  return /^\/api\/combat-art\/sounds\/[A-Za-z0-9_]+\.wav$/.test(url)
+    ? url
+    : null;
+}
+
+function safeArtVisual(visual) {
+  if (!isRecord(visual)) return null;
+  const visualId = finiteNumber(visual.visualId, null);
+  if (!Number.isInteger(visualId) || visualId <= 0) return null;
+  const frameDurationMs = finiteNumber(visual.frameDurationMs, null);
+  return {
+    visualId,
+    slot: finiteNumber(visual.slot, 0),
+    status: visual.status === 'resolved' ? 'resolved' : 'missing',
+    durationMs: Math.max(120, Math.min(3000, Math.round(
+      finiteNumber(visual.durationMs, 300),
+    ))),
+    frameDurationMs: frameDurationMs === null
+      ? 120
+      : Math.max(60, Math.min(500, Math.round(frameDurationMs))),
+  };
+}
+
+function attachArtVisual(entry, visualResolver, context) {
+  if (typeof visualResolver !== 'function') return;
+  let visual;
+  try {
+    visual = visualResolver({
+      visualId: context.visualId,
+      effectType: entry.type,
+      style: entry.type,
+      tone: entry.tone,
+      impactTone: entry.tone,
+      frameDurationMs: context.frameDurationMs,
+      timingSource: 'web-replica-art-stage',
+      artId: context.artId,
+      stage: context.stage,
+    });
+  } catch {
+    visual = null;
+  }
+  if (!visual || typeof visual !== 'object' || typeof visual.then === 'function') {
+    return;
+  }
+  entry.magicAsset = {
+    ...visual,
+    frameDurationMs: context.frameDurationMs,
+    loop: false,
+    timingSource: 'web-replica-art-stage',
+  };
+}
+
+function buildArtFeedback(
+  artPlan,
+  {
+    attackerId,
+    targetId,
+    tone,
+    visualResolver,
+  } = {},
+) {
+  const stages = Array.isArray(artPlan.stages) ? artPlan.stages : [];
+  const fallbackTone = safeCssToken(tone, 'arcane');
+  const vfx = [];
+  const audio = [];
+  for (const stage of stages) {
+    if (!isRecord(stage)) continue;
+    const delayMs = artDelayValue(stage.delayMs, 0);
+    const soundUrl = safeArtSoundUrl(stage.sound?.url);
+    if (soundUrl && stage.sound?.status === 'resolved') {
+      audio.push({
+        url: soundUrl,
+        delayMs,
+        stage: normalizeText(stage.name, 24),
+        soundId: finiteNumber(stage.soundId, null),
+        volume: 1,
+        source: 'gayax-combat-art',
+      });
+    }
+    if (!Array.isArray(stage.visuals)) continue;
+    for (const rawVisual of stage.visuals) {
+      const visual = safeArtVisual(rawVisual);
+      if (!visual || visual.status !== 'resolved') continue;
+      const anchor = normalizeText(stage.anchor, 24).toLowerCase();
+      const vfxType = safeCssToken(
+        stage.vfxType,
+        stage.name === 'hit' || stage.name === 'end'
+          ? 'burst'
+          : stage.name === 'bullet'
+            ? 'projectile'
+            : 'burst',
+      );
+      const isProjectile = vfxType === 'projectile'
+        || anchor === 'projectile';
+      const onTarget = anchor === 'target';
+      const actorId = isProjectile || onTarget ? targetId : attackerId;
+      const entry = buildVfxEntry(vfxType, {
+        actorId,
+        fromId: attackerId,
+        toId: isProjectile || onTarget ? targetId : attackerId,
+        tone: fallbackTone,
+        delayMs,
+        durationMs: visual.durationMs,
+      });
+      entry.source = 'gayax-combat-art';
+      entry.art = {
+        artId: finiteNumber(artPlan.artId, null),
+        stage: normalizeText(stage.name, 24),
+        visualId: visual.visualId,
+        visualSlot: visual.slot,
+        start: finiteNumber(rawVisual.start, 0),
+        end: finiteNumber(rawVisual.end, 0),
+        delaySource: normalizeText(stage.delaySource, 40),
+      };
+      attachArtVisual(entry, visualResolver, {
+        artId: artPlan.artId,
+        stage: stage.name,
+        visualId: visual.visualId,
+        frameDurationMs: visual.frameDurationMs,
+      });
+      vfx.push(entry);
+    }
+  }
+  return { vfx, audio };
+}
+
+function summarizeArtPlan(artPlan, vfx, audio) {
+  return {
+    artId: artPlan.artId,
+    skillId: artPlan.skillId,
+    selectionSource: artPlan.selectionSource ?? null,
+    name: artPlan.name ?? null,
+    hitAtMs: artDelayValue(artPlan.timeline?.hitAtMs, 0),
+    stageTiming: artPlan.timeline?.hitAtSource ?? 'web-replica-ordered-fallback',
+    visualCount: vfx.length,
+    audioCount: audio.length,
+    resolvedVisualCount: (artPlan.stages ?? [])
+      .flatMap((stage) => stage.visuals ?? [])
+      .filter((visual) => visual.status === 'resolved')
+      .length,
+    resolvedSoundCount: (artPlan.stages ?? [])
+      .filter((stage) => stage.sound?.status === 'resolved')
+      .length,
+  };
+}
+
 export function buildCombatFeedback(payload, options = {}) {
   if (!isRecord(payload)) return null;
   const safeOptions = isRecord(options) ? options : {};
   const magicVisualResolver = typeof safeOptions.magicVisualResolver === 'function'
     ? safeOptions.magicVisualResolver
+    : null;
+  const artPlan = (
+    isRecord(payload.artPlan)
+    && payload.artPlan.ok === true
+    && payload.hit !== false
+  )
+    ? payload.artPlan
     : null;
   const attackerId = normalizeActorId(payload.attackerId);
   const targetId = normalizeActorId(payload.targetId);
@@ -402,13 +566,49 @@ export function buildCombatFeedback(payload, options = {}) {
     skillName,
   });
 
-  const degraded = (
-    attackerId === null
-    || targetId === null
-    || mode === 'unknown'
-    || (isSkill && skillId === null && !skillName)
-    || Boolean(skillVfx?.inferred)
-  );
+  const artFeedback = artPlan
+    ? buildArtFeedback(artPlan, {
+        attackerId,
+        targetId,
+        tone: defeated
+          ? 'kill'
+          : critical
+            ? 'critical'
+            : skillVfx?.tone ?? (isHeal ? 'heal' : 'arcane'),
+        visualResolver: magicVisualResolver,
+      })
+    : { vfx: [], audio: [] };
+  if (artFeedback.vfx.length > 0) {
+    vfx.splice(0, vfx.length, ...artFeedback.vfx);
+  }
+  if (artPlan) {
+    const hitDelayMs = artDelayValue(artPlan.timeline?.hitAtMs, 0);
+    if (hitDelayMs > 0) {
+      float.delayMs = hitDelayMs;
+    }
+  }
+
+  const artVisuals = artPlan
+    ? (Array.isArray(artPlan.stages) ? artPlan.stages : [])
+      .flatMap((stage) => (
+        Array.isArray(stage?.visuals) ? stage.visuals : []
+      ))
+    : [];
+  const hasUnresolvedArtVisuals = artVisuals.some((visual) => (
+    visual?.status !== 'resolved'
+  ));
+  const degraded = artPlan
+    ? artFeedback.vfx.length === 0 || hasUnresolvedArtVisuals
+    : (
+        attackerId === null
+        || targetId === null
+        || mode === 'unknown'
+        || (isSkill && skillId === null && !skillName)
+        || Boolean(skillVfx?.inferred)
+      );
+  const artProvenance = artFeedback.vfx.length > 0
+    ? ART_COMBAT_FEEDBACK_PROVENANCE
+    : COMBAT_FEEDBACK_PROVENANCE;
 
   return {
     eventType: tags[0],
@@ -431,7 +631,13 @@ export function buildCombatFeedback(payload, options = {}) {
     floats: [float],
     skillVfx,
     vfx,
-    provenance: COMBAT_FEEDBACK_PROVENANCE,
+    ...(artPlan
+      ? {
+          art: summarizeArtPlan(artPlan, artFeedback.vfx, artFeedback.audio),
+          audio: artFeedback.audio,
+        }
+      : {}),
+    provenance: artProvenance,
   };
 }
 
@@ -449,6 +655,11 @@ function clampDuration(value, fallback, minimum, maximum) {
 function delayValue(value, fallback = 0) {
   const number = finiteNumber(value, fallback);
   return Math.max(0, Math.min(2000, Math.round(number)));
+}
+
+function artDelayValue(value, fallback = 0) {
+  const number = finiteNumber(value, fallback);
+  return Math.max(0, Math.min(10000, Math.round(number)));
 }
 
 function setCssVariable(element, name, value) {
@@ -576,6 +787,7 @@ function safeMagicAsset(asset) {
     fileName: frames[0].fileName,
     frames,
     frameDurationMs,
+    loop: asset.loop !== false,
     source: typeof asset.provenance?.source === 'string'
       ? asset.provenance.source
       : 'client-grs-magic-png-resources',
@@ -585,6 +797,7 @@ function safeMagicAsset(asset) {
 export function createCombatFeedbackRuntime({
   layer = null,
   projectActor = null,
+  playSound = null,
   setTimeout: scheduleTimeout = null,
   clearTimeout: cancelTimeout = null,
 } = {}) {
@@ -601,6 +814,9 @@ export function createCombatFeedbackRuntime({
   const clearTimer = typeof cancelTimeout === 'function'
     ? cancelTimeout
     : (timer) => globalThis.clearTimeout(timer);
+  const soundPlayer = typeof playSound === 'function' ? playSound : null;
+  const audioTimers = new Set();
+  let audioGeneration = 0;
 
   function makeSlot(element, kind) {
     return {
@@ -692,12 +908,17 @@ export function createCombatFeedbackRuntime({
     delete element.dataset.magicFrameIndex;
     delete element.dataset.magicBlend;
     delete element.dataset.magicCrop;
+    delete element.dataset.artId;
+    delete element.dataset.artStage;
+    delete element.dataset.artVisualId;
+    delete element.dataset.artVisualSlot;
     if (slot.kind === 'float') {
       if (slot.valueElement) slot.valueElement.textContent = '';
       if (slot.badgeElement) slot.badgeElement.textContent = '';
       removeCssVariable(element, '--combat-x');
       removeCssVariable(element, '--combat-y');
       removeCssVariable(element, '--combat-duration');
+      removeCssVariable(element, '--combat-delay');
     } else {
       for (const variable of VFX_CSS_VARIABLES) {
         removeCssVariable(element, variable);
@@ -757,10 +978,23 @@ export function createCombatFeedbackRuntime({
     if (magicAsset.frames.length < 2) return;
 
     let frameIndex = 0;
+    const lastFrameIndex = magicAsset.frames.length - 1;
     const scheduleNext = () => {
       if (slot.token !== token || !slot.active) return;
-      frameIndex = (frameIndex + 1) % magicAsset.frames.length;
+      if (frameIndex >= lastFrameIndex) {
+        if (!magicAsset.loop) {
+          slot.frameTimer = null;
+          return;
+        }
+        frameIndex = 0;
+      } else {
+        frameIndex += 1;
+      }
       applyMagicFrame(slot, magicAsset, frameIndex);
+      if (!magicAsset.loop && frameIndex >= lastFrameIndex) {
+        slot.frameTimer = null;
+        return;
+      }
       slot.frameTimer = setTimer(scheduleNext, magicAsset.frameDurationMs);
     };
     const initialDelay = Math.max(0, Number(delayMs) || 0)
@@ -770,6 +1004,7 @@ export function createCombatFeedbackRuntime({
 
   function populateFloatSlot(slot, spec, float, projected) {
     const durationMs = clampDuration(float.durationMs, 950, 250, 5000);
+    const delayMs = artDelayValue(float.delayMs, 0);
     const jitter = FLOAT_JITTER[floatSequence % FLOAT_JITTER.length];
     floatSequence += 1;
     const actorId = float.actorId ?? spec.targetId ?? spec.attackerId;
@@ -797,7 +1032,8 @@ export function createCombatFeedbackRuntime({
     );
     setCssVariable(element, '--combat-y', `${(projected.y - 12).toFixed(1)}px`);
     setCssVariable(element, '--combat-duration', `${durationMs}ms`);
-    activateSlot(slot, durationMs + 80);
+    setCssVariable(element, '--combat-delay', `${delayMs}ms`);
+    activateSlot(slot, delayMs + durationMs + 80);
   }
 
   function populateVfxSlot(slot, spec, effect, projected) {
@@ -808,7 +1044,9 @@ export function createCombatFeedbackRuntime({
       120,
       3000,
     );
-    const delayMs = delayValue(effect.delayMs, 0);
+    const delayMs = effect.art
+      ? artDelayValue(effect.delayMs, 0)
+      : delayValue(effect.delayMs, 0);
     const { element } = slot;
     const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;
     element.dataset.vfx = type;
@@ -830,6 +1068,23 @@ export function createCombatFeedbackRuntime({
     delete element.dataset.magicFrameIndex;
     delete element.dataset.magicBlend;
     delete element.dataset.magicCrop;
+    delete element.dataset.artId;
+    delete element.dataset.artStage;
+    delete element.dataset.artVisualId;
+    delete element.dataset.artVisualSlot;
+    if (isRecord(effect.art)) {
+      const artId = finiteNumber(effect.art.artId, null);
+      const visualId = finiteNumber(effect.art.visualId, null);
+      const visualSlot = finiteNumber(effect.art.visualSlot, null);
+      if (artId !== null) element.dataset.artId = String(artId);
+      if (typeof effect.art.stage === 'string' && effect.art.stage.trim()) {
+        element.dataset.artStage = effect.art.stage.trim().slice(0, 24);
+      }
+      if (visualId !== null) element.dataset.artVisualId = String(visualId);
+      if (visualSlot !== null) {
+        element.dataset.artVisualSlot = String(visualSlot);
+      }
+    }
     const magicAsset = safeMagicAsset(effect.magicAsset);
     element.dataset.visualSource = magicAsset
       ? magicAsset.source
@@ -866,9 +1121,57 @@ export function createCombatFeedbackRuntime({
     }
   }
 
+  function normalizeAudioCue(rawCue) {
+    if (!isRecord(rawCue)) return null;
+    const url = safeArtSoundUrl(rawCue.url);
+    if (!url) return null;
+    const rawSoundId = finiteNumber(rawCue.soundId, null);
+    const rawVolume = finiteNumber(rawCue.volume, 1);
+    return {
+      url,
+      delayMs: artDelayValue(rawCue.delayMs, 0),
+      stage: normalizeText(rawCue.stage, 24),
+      soundId: Number.isSafeInteger(rawSoundId) ? rawSoundId : null,
+      volume: Math.max(0, Math.min(1, rawVolume)),
+      source: safeCssToken(rawCue.source, 'gayax-combat-art'),
+    };
+  }
+
+  function scheduleAudioCue(rawCue) {
+    if (!soundPlayer) return;
+    const cue = normalizeAudioCue(rawCue);
+    if (!cue) return;
+    const generation = audioGeneration;
+    let timer = null;
+    let fired = false;
+    const run = () => {
+      fired = true;
+      if (timer !== null && timer !== undefined) audioTimers.delete(timer);
+      if (generation !== audioGeneration) return;
+      try {
+        const playback = soundPlayer({ ...cue });
+        if (playback && typeof playback.catch === 'function') {
+          playback.catch(() => {});
+        } else if (playback && typeof playback.then === 'function') {
+          playback.then(() => {}, () => {});
+        }
+      } catch {
+      }
+    };
+    timer = setTimer(run, cue.delayMs);
+    if (!fired && timer !== null && timer !== undefined) {
+      audioTimers.add(timer);
+    }
+  }
+
   function play(spec) {
     const result = { floats: 0, vfx: 0, skipped: 0 };
-    if (!layer || !isRecord(spec)) return result;
+    if (!isRecord(spec)) return result;
+
+    if (Array.isArray(spec.audio)) {
+      for (const cue of spec.audio) scheduleAudioCue(cue);
+    }
+    if (!layer) return result;
 
     if (typeof spec.provenance?.source === 'string') {
       layer.dataset.visualSource = spec.provenance.source;
@@ -956,6 +1259,14 @@ export function createCombatFeedbackRuntime({
   }
 
   function clear() {
+    audioGeneration += 1;
+    for (const timer of audioTimers) {
+      try {
+        clearTimer(timer);
+      } catch {
+      }
+    }
+    audioTimers.clear();
     floatCursor = 0;
     vfxCursor = 0;
     floatSequence = 0;

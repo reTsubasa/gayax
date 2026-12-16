@@ -161,11 +161,60 @@ export function resolveMagicAssetVisual(
   options = {},
 ) {
   if (!manifest || typeof manifest !== 'object') return null;
+  const textures = Array.isArray(manifest.textures) ? manifest.textures : [];
+  const textureBaseUrl = normalizeBaseUrl(
+    options.textureBaseUrl ?? descriptor.textureBaseUrl,
+  );
+  const numericVisualId = Number(descriptor.visualId);
+  if (
+    Number.isInteger(numericVisualId)
+    && numericVisualId > 0
+    && numericVisualId <= 9999
+  ) {
+    const visualId = numericVisualId;
+    const stem = String(visualId).padStart(4, '0');
+    const frames = textures
+      .filter((texture) => (
+        texture
+        && texture.stem === stem
+        && Number.isInteger(texture.frameIndex)
+        && VALID_TEXTURE_FILE.test(texture.fileName)
+      ))
+      .sort((left, right) => left.frameIndex - right.frameIndex)
+      .map((texture) => normalizeMagicFrame(texture, textureBaseUrl, manifest))
+      .filter(Boolean);
+    if (frames.length === 0) return null;
+    const requestedFrameDuration = Number(descriptor.frameDurationMs);
+    const frameDurationMs = Number.isFinite(requestedFrameDuration)
+      ? Math.min(500, Math.max(60, Math.round(requestedFrameDuration)))
+      : 120;
+    return {
+      mode: 'original-art-visual-id',
+      visualId,
+      stem,
+      frameCount: frames.length,
+      frameDurationMs,
+      timingSource: descriptor.timingSource ?? 'web-replica-temporary',
+      loop: false,
+      url: frames[0].url,
+      primaryFrameUrl: frames[0].url,
+      frames,
+      discardedLeadingFrame: null,
+      provenance: {
+        confidence: 'B-inferred',
+        evidence: 'visual-id-to-four-digit-magic-resource-stem',
+        source: 'client-grs-art-visual-png-resources',
+        skillIdMapping: 'not-evidenced',
+        timing: descriptor.timingSource ?? 'web-replica-temporary',
+        note: 'Art visualID 按四位 stem 关联 magic.grs / magic_png.grs；PNG 帧播放为 Web 映射，NIF 网格与控制器尚未在浏览器重建。',
+      },
+      fallbackCss: true,
+    };
+  }
   const mappings = manifest.visualMappings;
   if (!mappings || typeof mappings !== 'object') return null;
   const presets = mappings.presets;
   if (!presets || typeof presets !== 'object') return null;
-  const textures = Array.isArray(manifest.textures) ? manifest.textures : [];
 
   const requestedTone = normalizeToken(
     descriptor.tone ?? descriptor.impactTone,
@@ -187,9 +236,6 @@ export function resolveMagicAssetVisual(
   const stem = normalizeToken(candidate?.stem, '');
   if (!stem) return null;
 
-  const textureBaseUrl = normalizeBaseUrl(
-    options.textureBaseUrl ?? descriptor.textureBaseUrl,
-  );
   const normalizedFrames = textures
     .filter((texture) => (
       texture
@@ -235,6 +281,14 @@ export function resolveMagicAssetVisual(
     },
     fallbackCss: true,
   };
+}
+
+export function resolveMagicVisualId(
+  visualId,
+  manifest,
+  options = {},
+) {
+  return resolveMagicAssetVisual({ visualId }, manifest, options);
 }
 
 export function collectMagicFrameUrls(

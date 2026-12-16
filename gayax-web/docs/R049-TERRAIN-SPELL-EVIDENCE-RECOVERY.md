@@ -5,6 +5,10 @@
 > 链路：C44
 > 范围：在既有原客户端/服务端资源与逆向证据上，补齐服务端 `tinfo 0x80` 地形禁止格的浏览器预测快照、恢复 5 个含控制器块的装备 NIF 静态几何、归档 `art.dat` / `spellsound.txt` 最小技能证据切片，并完成浏览器与 Node 验证；未修改原客户端、旧服务端、资源包或 VMDK，未操作虚拟机 GUI。
 
+> **E58 / R-050 进展（2026-12-17）**：在本文 E57 最小证据切片之上，已新增 `gayax-combat-art` 归档，读取 `Art.{frm,MYD}` 3,889 行（3,888 有效、1 占位）并与 `art.dat` 非占位 ArtID 逐项匹配，闭合 54 个 WAV 与 152/153 个 visual ID；默认 Art 映射、显式 Art 校验、`combat.event.artPlan` 与 Art 31 浏览器的 PNG/WAV/延迟跳字链路已接入。E57 的 `not-evidenced` 记录保留为当轮边界；未闭合项现为 Art 阶段排期、`visualstart/visualend` 语义、visual 108、6 个缺失 sound ID、3D NIF/粒子与精确事件帧，详见 [R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md](R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md)。
+
+> **E59 / R-051 进展（2026-12-17）**：Art 归档字段拼写已修正并重导为 32,323,450 B / `18839c73...`；外观归档因依赖 `gayax-character-init.json` 刷新为 `ebea7871...`，E57 测试口径由 8 文件 65/65 保留为历史。E59 同时补齐环境旋转/缩放、环境 NIF 与括号贴图恢复、`type6/type10` 分类，并将全量 Node 推进至 **495 tests / 494 pass / 1 fail**（唯一失败仍为既有外部 VMDK 漂移）；现行状态见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
+
 ## 1. 结论
 
 1. **地形碰撞预测已使用权威禁止格**：服务端从 `zoned/tinfo*.raw` 的 `0x80` 位生成 `terrain-forbidden-rle-v1` RLE 快照，经 `sessionPayload.movementRules.terrainCollision` 在入场与换图时下发；浏览器共享 `public/terrain-collision.js` 的坐标映射与 RLE 判定，客户端预测不再只检查世界边界和静态矩形障碍。Zone 399 实测 `width=2560, height=1280, forbiddenCount=1673855, runCount=5733, usable=true`；入口 **18/18**，移速均值 **100.17**、首输入 **40.3 ms**、原始帧间隔 p95/max **33.5/33.6 ms**、主循环 p95/max **9/9.3 ms**。
@@ -44,7 +48,7 @@
 
 - `src/appearance-mesh.js` 新增 `APPEARANCE_NIF_CONTROLLER_BLOCK_TYPES` 与 `APPEARANCE_NIF_PARSE_OPTIONS`；`buildAppearanceMeshPackage()` 与 `scripts/import-gayax-appearance-assets.js` 使用同一配置解析 6 类额外控制器/数据块。
 - `src/appearance.js` 清空 `UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS`；归档清单更新为 **248 个 NIF 全部可解析、0 个 unsupported**。
-- 归档总量：2,568 blocks、356 shapes、46,069 vertices、51,522 triangles；累计 `imports/gayax-appearance-assets.json` 347,874 B / SHA-256 `76281ec44dfc25065c23c7564ea90cdb2a515fb9a78c26dea699571146df0efe`，manifest 285,651 B / SHA-256 `d6ccd205b82cc64d5bb6ce388e004fa8cc01750f14f3fa24ef3c23223f4ec85a`。
+- 归档总量：2,568 blocks、356 shapes、46,069 vertices、51,522 triangles；E59 刷新依赖后 `imports/gayax-appearance-assets.json` 347,874 B / SHA-256 `ebea7871a64bb063f385ce69de8cc5be02c11cb9df23d54660ee3f61bdca973d`，manifest 285,651 B / SHA-256 `fe6f84eba97d53d71b1c880847bdf94fa40c4f7ceea902199834527cd6ae1ccf`；E57 的 `76281ec4... / d6ccd205...` 仅作历史。
 
 | 恢复模型 | Shapes | Vertices | Triangles | 控制器边界 |
 | --- | ---: | ---: | ---: | --- |

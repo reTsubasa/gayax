@@ -1,0 +1,962 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { CLASS_DEFINITIONS } from './character-init-format.js';
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const COMBAT_ART_METADATA_PATH = path.join(
+  projectRoot,
+  'imports',
+  'gayax-combat-art.json',
+);
+
+export const ART_TIMING_TICK_MS = 100;
+export const ART_BULLET_DISTANCE_FACTOR = 200;
+export const DEFAULT_COMMON_ART_ID = 3001;
+
+export const STAGE_DEFINITIONS = Object.freeze([
+  Object.freeze({
+    name: 'start',
+    order: 0,
+    animationField: 'startanimation',
+    soundField: 'startsound',
+  }),
+  Object.freeze({
+    name: 'charge',
+    order: 1,
+    animationField: 'chargeanimation',
+    soundField: 'chargesound',
+  }),
+  Object.freeze({
+    name: 'cast',
+    order: 2,
+    animationField: 'castanimation',
+    soundField: 'castsound',
+  }),
+  Object.freeze({
+    name: 'bullet',
+    order: 3,
+    animationField: null,
+    soundField: null,
+  }),
+  Object.freeze({
+    name: 'hit',
+    order: 4,
+    animationField: null,
+    soundField: 'hitsound',
+  }),
+  Object.freeze({
+    name: 'end',
+    order: 5,
+    animationField: 'endanimation',
+    soundField: 'endsound',
+  }),
+]);
+
+export const DEFAULT_CLASS_ART_MAPPINGS = Object.freeze(
+  [
+    [1, 19, 2011],
+    [2, 56, 5521],
+    [3, 18, 2511],
+    [4, 34, 4111],
+    [5, 26, 1011],
+    [6, 20, 31],
+  ].map(([classId, skillId, artId]) => {
+    const characterClass = CLASS_DEFINITIONS.find(
+      (candidate) => candidate.id === classId,
+    );
+    return Object.freeze({
+      classId,
+      classKey: characterClass?.key ?? null,
+      skillId,
+      artId,
+    });
+  }),
+);
+
+export const DEFAULT_COMMON_ART_MAPPING = Object.freeze({
+  skillId: 41,
+  artId: DEFAULT_COMMON_ART_ID,
+});
+
+export const COMBAT_ART_TIMING_EVIDENCE = Object.freeze({
+  unit: 'ticks-of-100ms',
+  tickMs: ART_TIMING_TICK_MS,
+  heartbeat: {
+    address: '0x080632b0',
+    note: 'perform_cast / perform_bullet / perform_recast 每 500ms 执行一次，每次推进 5 tick。',
+  },
+  casting: {
+    address: '0x080a16c8',
+    note: 'Art.castingtime 经施法速度修正后按 100ms 的 5-tick 脉冲推进。',
+  },
+  cooldown: {
+    addresses: ['0x080a2dec', '0x080a2ef8', '0x080a3a14'],
+    note: 'Art.downtime / recastingtime 沿用服务端 100ms tick 单位。',
+  },
+  bullet: {
+    addresses: ['0x08100a94', '0x08100d00'],
+    formula: 'travelTicks = round(200 * distance / bulletspeed)',
+    note: 'bullet 每 500ms 推进 5 tick，到达后执行命中 Arts。',
+  },
+  stageOrder: {
+    status: 'web-replica-ordered-fallback',
+    note: 'start/charge/cast/bullet/hit/end 的相对排期用于 Web 渲染；Art visualstart/visualend 仅保留原值，不解释为 PNG 帧号。',
+  },
+});
+
+const ENUM_FIELDS = Object.freeze([
+  'aimtype',
+  'selection',
+  'hostile',
+  'target',
+  'vs_resist',
+  'style',
+  'scribe_type',
+  'zonetype',
+]);
+const SET_FIELDS = Object.freeze(['class', 'national', 'req_item1', 'req_item2']);
+
+let catalogCache = null;
+const catalogIndexCache = new WeakMap();
+
+function finiteInteger(value, fallback = null) {
+  const numeric = Number(value);
+  return Number.isSafeInteger(numeric) ? numeric : fallback;
+}
+
+function positiveInteger(value) {
+  const numeric = finiteInteger(value, null);
+  return numeric !== null && numeric > 0 ? numeric : null;
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, Math.round(value)));
+}
+
+function enumLabel(columns, name, value) {
+  if (!Number.isInteger(value) || value <= 0) return null;
+  const column = columns?.find((candidate) => candidate.name === name);
+  const labels = column?.intervalLabels ?? column?.enumLabels;
+  return labels?.[value - 1] ?? null;
+}
+
+function setLabels(columns, name, mask) {
+  const column = columns?.find((candidate) => candidate.name === name);
+  const labels = column?.intervalLabels ?? column?.enumLabels;
+  if (!labels) return [];
+  const bits = BigInt(mask ?? 0);
+  return labels.filter(
+    (_, index) => ((bits >> BigInt(index)) & 1n) === 1n,
+  );
+}
+
+function rowField(recordOrRow, name) {
+  if (!recordOrRow || typeof recordOrRow !== 'object') return 0;
+  if (recordOrRow.row && typeof recordOrRow.row === 'object') {
+    return recordOrRow.row[name];
+  }
+  return recordOrRow[name];
+}
+
+function recordArtId(record) {
+  return finiteInteger(record?.artId ?? record?.row?.ArtID, 0);
+}
+
+function recordRow(record) {
+  return record?.row && typeof record.row === 'object' ? record.row : record;
+}
+
+export function buildArtStages(row) {
+  if (finiteInteger(row?.ArtID, 0) === 0) return [];
+  return STAGE_DEFINITIONS.map((definition) => {
+    const visuals = [];
+    for (let slot = 1; slot <= 4; slot += 1) {
+      const visualId = finiteInteger(row[`${definition.name}visual${slot}`], 0);
+      if (visualId <= 0) continue;
+      visuals.push({
+        slot,
+        visualId,
+        start: finiteInteger(row[`${definition.name}visualstart${slot}`], 0),
+        end: finiteInteger(row[`${definition.name}visualend${slot}`], 0),
+      });
+    }
+    return {
+      name: definition.name,
+      order: definition.order,
+      animationId: definition.animationField
+        ? finiteInteger(row[definition.animationField], 0)
+        : 0,
+      soundId: definition.soundField
+        ? finiteInteger(row[definition.soundField], 0)
+        : 0,
+      visuals,
+    };
+  });
+}
+
+export function normalizeArtTableRow(row, columns) {
+  const artId = finiteInteger(row.ArtID, 0);
+  const rawClassMask = finiteInteger(row.class, 0);
+  const runtimeClassMask = rawClassMask === 0x100 ? 0xff : rawClassMask;
+  const placeholder = artId === 0;
+  return {
+    artId,
+    placeholder,
+    skillId: finiteInteger(row.SkillID, 0),
+    baseSkillId: finiteInteger(row.Base_SkillID, 0),
+    upgradeArtId: finiteInteger(row.upgrade_artid, 0),
+    minSkillValue: finiteInteger(row.minskillvalue, 0),
+    maxSkillValue: finiteInteger(row.maxskillvalue, 0),
+    styleId: finiteInteger(row.style, 0),
+    styleKey: enumLabel(columns, 'style', row.style),
+    scribeTypeId: finiteInteger(row.scribe_type, 0),
+    scribeTypeKey: enumLabel(columns, 'scribe_type', row.scribe_type),
+    classMaskRaw: rawClassMask,
+    classMaskRuntime: runtimeClassMask,
+    classAll: rawClassMask === 0x100,
+    classKeys: setLabels(columns, 'class', rawClassMask),
+    hostileId: finiteInteger(row.hostile, 0),
+    hostileKey: enumLabel(columns, 'hostile', row.hostile),
+    selectionId: finiteInteger(row.selection, 0),
+    selectionKey: enumLabel(columns, 'selection', row.selection),
+    targetId: finiteInteger(row.target, 0),
+    targetKey: enumLabel(columns, 'target', row.target),
+    vsResistId: finiteInteger(row.vs_resist, 0),
+    vsResistKey: enumLabel(columns, 'vs_resist', row.vs_resist),
+    zoneTypeId: finiteInteger(row.zonetype, 0),
+    zoneTypeKey: enumLabel(columns, 'zonetype', row.zonetype),
+    nationalMask: finiteInteger(row.national, 0),
+    nationalKeys: setLabels(columns, 'national', row.national),
+    reqItem1Mask: finiteInteger(row.req_item1, 0),
+    reqItem1Keys: setLabels(columns, 'req_item1', row.req_item1),
+    reqItem2Mask: finiteInteger(row.req_item2, 0),
+    reqItem2Keys: setLabels(columns, 'req_item2', row.req_item2),
+    timingTicks: {
+      casting: finiteInteger(row.castingtime, 0),
+      recasting: finiteInteger(row.recastingtime, 0),
+      min: finiteInteger(row.mintime, 0),
+      max: finiteInteger(row.maxtime, 0),
+      downtime: finiteInteger(row.downtime, 0),
+    },
+    animationIds: {
+      start: finiteInteger(row.startanimation, 0),
+      charge: finiteInteger(row.chargeanimation, 0),
+      cast: finiteInteger(row.castanimation, 0),
+      end: finiteInteger(row.endanimation, 0),
+    },
+    soundIds: {
+      start: finiteInteger(row.startsound, 0),
+      charge: finiteInteger(row.chargesound, 0),
+      cast: finiteInteger(row.castsound, 0),
+      hit: finiteInteger(row.hitsound, 0),
+      end: finiteInteger(row.endsound, 0),
+    },
+    bulletSpeed: finiteInteger(row.bulletspeed, 0),
+    range: finiteInteger(row.range, 0),
+    nameId: finiteInteger(row.name, 0),
+    description: typeof row.description === 'string' ? row.description : '',
+    iconId: finiteInteger(row.iconid, 0),
+  };
+}
+
+export function isArtUsableByClass(recordOrRow, classId) {
+  const normalizedClassId = positiveInteger(classId);
+  if (normalizedClassId === null || normalizedClassId > 8) return false;
+  const rawMask = finiteInteger(
+    rowField(recordOrRow, 'class') ?? recordOrRow?.classMaskRaw,
+    0,
+  );
+  if (rawMask === 0x100) return true;
+  return ((rawMask >> (normalizedClassId - 1)) & 1) === 1;
+}
+
+export function isArtLevelAllowed(
+  recordOrRow,
+  skillLevel,
+  { enforceMaximum = true } = {},
+) {
+  const level = positiveInteger(skillLevel) ?? 1;
+  const row = rowField(recordOrRow, 'minskillvalue') !== undefined
+    ? recordOrRow?.row ?? recordOrRow
+    : null;
+  const normalized = recordOrRow?.normalized ?? recordOrRow;
+  const minimum = finiteInteger(
+    row ? row.minskillvalue : normalized?.minSkillValue,
+    0,
+  );
+  const maximum = finiteInteger(
+    row ? row.maxskillvalue : normalized?.maxSkillValue,
+    0,
+  );
+  if (level < minimum) return false;
+  if (enforceMaximum && maximum > 0 && level > maximum) return false;
+  return true;
+}
+
+export function resolveDefaultArtId({ skillId, classId } = {}) {
+  const normalizedSkillId = positiveInteger(skillId);
+  const normalizedClassId = positiveInteger(classId);
+  if (normalizedSkillId === null) return null;
+  if (normalizedSkillId === DEFAULT_COMMON_ART_MAPPING.skillId) {
+    return {
+      artId: DEFAULT_COMMON_ART_MAPPING.artId,
+      source: 'default-shared',
+    };
+  }
+  const mapping = DEFAULT_CLASS_ART_MAPPINGS.find(
+    (candidate) => (
+      candidate.classId === normalizedClassId
+      && candidate.skillId === normalizedSkillId
+    ),
+  );
+  return mapping
+    ? { artId: mapping.artId, source: 'default-class' }
+    : null;
+}
+
+export function buildDefaultArtMappings(artRows = null) {
+  const validate = (entry) => {
+    if (!Array.isArray(artRows)) return entry;
+    const row = artRows.find((candidate) => (
+      finiteInteger(candidate?.ArtID ?? candidate?.artId, 0) === entry.artId
+    ));
+    if (!row) {
+      throw new Error(`默认 Art ${entry.artId} 不在 Art 表中`);
+    }
+    const sourceRow = row.row ?? row;
+    if (finiteInteger(sourceRow.SkillID ?? row.normalized?.skillId, 0) !== entry.skillId) {
+      throw new Error(`默认 Art ${entry.artId} 与 Skill ${entry.skillId} 不匹配`);
+    }
+    if (entry.classId && !isArtUsableByClass(row, entry.classId)) {
+      throw new Error(`默认 Art ${entry.artId} 不适用于职业 ${entry.classId}`);
+    }
+    return entry;
+  };
+  return {
+    shared: [validate({ ...DEFAULT_COMMON_ART_MAPPING })],
+    byClass: DEFAULT_CLASS_ART_MAPPINGS.map(validate),
+  };
+}
+
+function indexCatalog(catalog) {
+  if (!catalog || typeof catalog !== 'object') {
+    return {
+      byId: new Map(),
+      visualAssets: new Map(),
+      soundAssets: new Map(),
+    };
+  }
+  const cached = catalogIndexCache.get(catalog);
+  if (cached) return cached;
+  const index = {
+    byId: new Map(
+      (catalog.arts ?? []).map((record) => [recordArtId(record), record]),
+    ),
+    visualAssets: new Map(
+      (catalog.visualAssets ?? []).map((asset) => [asset.visualId, asset]),
+    ),
+    soundAssets: new Map(
+      (catalog.sounds ?? []).map((asset) => [asset.soundId, asset]),
+    ),
+  };
+  catalogIndexCache.set(catalog, index);
+  return index;
+}
+
+export function loadCombatArtCatalog({
+  metadataPath = COMBAT_ART_METADATA_PATH,
+  reload = false,
+} = {}) {
+  const resolvedPath = path.resolve(metadataPath);
+  if (!reload && catalogCache?.path === resolvedPath) {
+    return catalogCache.value;
+  }
+  if (!fs.existsSync(resolvedPath)) {
+    return null;
+  }
+  const value = JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
+  if (!value || typeof value !== 'object' || !Array.isArray(value.arts)) {
+    throw new Error('gayax-combat-art.json 缺少 arts 表');
+  }
+  if (!reload) {
+    catalogCache = { path: resolvedPath, value };
+  }
+  return value;
+}
+
+export function getCombatArtRecord(artId, { catalog = null } = {}) {
+  const id = positiveInteger(artId);
+  if (id === null) return null;
+  const resolvedCatalog = catalog ?? loadCombatArtCatalog();
+  if (!resolvedCatalog) return null;
+  return indexCatalog(resolvedCatalog).byId.get(id) ?? null;
+}
+
+function normalizeRequest(request = {}, context = {}) {
+  const source = { ...request, ...context };
+  const rawArtId = source.artId ?? source.ArtID ?? null;
+  const requestedArtId = rawArtId === null || rawArtId === ''
+    ? null
+    : positiveInteger(rawArtId);
+  return {
+    skillId: positiveInteger(source.skillId ?? source.SkillID),
+    classId: positiveInteger(source.classId ?? source.class ?? source.classIdOrKey),
+    skillLevel: positiveInteger(source.skillLevel ?? source.level) ?? 1,
+    requestedArtId,
+    hasExplicitArtId: rawArtId !== null && rawArtId !== '',
+    learnedArtIds: Array.isArray(source.learnedArtIds)
+      ? new Set(
+          source.learnedArtIds
+            .map((value) => positiveInteger(
+              typeof value === 'object'
+                ? value?.artId ?? value?.spellId ?? value?.id
+                : value,
+            ))
+            .filter((value) => value !== null),
+        )
+      : null,
+  };
+}
+
+function failedSelection(request, reason, extra = {}) {
+  return {
+    ok: false,
+    resolved: false,
+    artId: null,
+    source: null,
+    reason,
+    requestedArtId: request.requestedArtId,
+    skillId: request.skillId,
+    classId: request.classId,
+    skillLevel: request.skillLevel,
+    record: null,
+    candidates: [],
+    ...extra,
+  };
+}
+
+function validateArtForRequest(record, request, { enforceMaximumLevel = true } = {}) {
+  if (!record || recordArtId(record) === 0) {
+    return { ok: false, reason: 'art-not-found' };
+  }
+  const row = recordRow(record);
+  const skillId = finiteInteger(row.SkillID, 0);
+  if (request.skillId !== null && skillId !== request.skillId) {
+    return { ok: false, reason: 'skill-mismatch' };
+  }
+  if (
+    request.classId !== null
+    && !isArtUsableByClass(record, request.classId)
+  ) {
+    return { ok: false, reason: 'class-incompatible' };
+  }
+  if (
+    request.learnedArtIds
+    && !request.learnedArtIds.has(recordArtId(record))
+  ) {
+    return { ok: false, reason: 'art-not-scribed' };
+  }
+  if (!isArtLevelAllowed(record, request.skillLevel, {
+    enforceMaximum: enforceMaximumLevel,
+  })) {
+    return { ok: false, reason: 'level-incompatible' };
+  }
+  return { ok: true, reason: null };
+}
+
+export function resolveCombatArtSelection(
+  request = {},
+  { catalog = null } = {},
+) {
+  const normalized = normalizeRequest(request);
+  if (normalized.skillId === null) {
+    return failedSelection(normalized, 'invalid-skill-id');
+  }
+  if (
+    normalized.classId !== null
+    && (normalized.classId < 1 || normalized.classId > 8)
+  ) {
+    return failedSelection(normalized, 'invalid-class-id');
+  }
+  if (normalized.hasExplicitArtId && normalized.requestedArtId === null) {
+    return failedSelection(normalized, 'invalid-art-id');
+  }
+  const resolvedCatalog = catalog ?? loadCombatArtCatalog();
+  if (!resolvedCatalog) {
+    return failedSelection(normalized, 'art-catalog-unavailable');
+  }
+  const index = indexCatalog(resolvedCatalog);
+
+  if (normalized.hasExplicitArtId) {
+    const record = index.byId.get(normalized.requestedArtId) ?? null;
+    const validation = validateArtForRequest(record, normalized);
+    if (!validation.ok) {
+      return failedSelection(normalized, validation.reason, {
+        candidates: record ? [recordArtId(record)] : [],
+      });
+    }
+    return {
+      ok: true,
+      resolved: true,
+      artId: recordArtId(record),
+      source: 'explicit',
+      reason: null,
+      requestedArtId: normalized.requestedArtId,
+      skillId: normalized.skillId,
+      classId: normalized.classId,
+      skillLevel: normalized.skillLevel,
+      record,
+      candidates: [recordArtId(record)],
+    };
+  }
+
+  const defaultMapping = resolveDefaultArtId(normalized);
+  if (defaultMapping) {
+    const record = index.byId.get(defaultMapping.artId) ?? null;
+    const validation = validateArtForRequest(record, {
+      ...normalized,
+      learnedArtIds: null,
+    }, { enforceMaximumLevel: false });
+    if (validation.ok) {
+      return {
+        ok: true,
+        resolved: true,
+        artId: recordArtId(record),
+        source: defaultMapping.source,
+        reason: null,
+        requestedArtId: null,
+        skillId: normalized.skillId,
+        classId: normalized.classId,
+        skillLevel: normalized.skillLevel,
+        record,
+        candidates: [recordArtId(record)],
+      };
+    }
+  }
+
+  const candidates = (resolvedCatalog.arts ?? []).filter((record) => {
+    const row = recordRow(record);
+    return (
+      recordArtId(record) > 0
+      && finiteInteger(row.SkillID, 0) === normalized.skillId
+      && finiteInteger(row.scribe_type, 0) === 2
+      && finiteInteger(row.minskillvalue, -1) === normalized.skillLevel
+      && (
+        normalized.classId === null
+        || isArtUsableByClass(record, normalized.classId)
+      )
+    );
+  });
+  const candidateArtIds = candidates.map(recordArtId).sort((left, right) => left - right);
+  if (candidateArtIds.length === 1) {
+    const record = candidates[0];
+    return {
+      ok: true,
+      resolved: true,
+      artId: candidateArtIds[0],
+      source: 'unique-scribe',
+      reason: null,
+      requestedArtId: null,
+      skillId: normalized.skillId,
+      classId: normalized.classId,
+      skillLevel: normalized.skillLevel,
+      record,
+      candidates: candidateArtIds,
+    };
+  }
+  if (candidateArtIds.length > 1) {
+    return failedSelection(normalized, 'ambiguous-scribe-candidates', {
+      candidates: candidateArtIds,
+    });
+  }
+  return failedSelection(normalized, 'no-art-candidate');
+}
+
+function nifDurationMs(asset) {
+  const value = Number(asset?.nif?.durationMs);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function visualDuration(visual, asset, rawEnd) {
+  const rawSpanMs = rawEnd > visual.start
+    ? (rawEnd - visual.start) * ART_TIMING_TICK_MS
+    : null;
+  const nifMs = nifDurationMs(asset);
+  const frameCount = asset?.pngFrames?.length ?? 0;
+  if (rawSpanMs && rawSpanMs > 0) {
+    return {
+      durationMs: clamp(rawSpanMs, 120, 3000),
+      source: 'art-start-end-span-fallback',
+    };
+  }
+  if (nifMs) {
+    return {
+      durationMs: clamp(nifMs, 120, 3000),
+      source: 'nif-keyframe-duration',
+    };
+  }
+  return {
+    durationMs: clamp(Math.max(1, frameCount) * 120, 120, 3000),
+    source: 'frame-count-fallback',
+  };
+}
+
+function resolveStageSchedule({
+  stages,
+  castingMs,
+  travelMs,
+  durationsByStage,
+}) {
+  const present = new Set(stages.filter((stage) => (
+    stage.animationId > 0
+    || stage.soundId > 0
+    || stage.visuals.length > 0
+  )).map((stage) => stage.name));
+  const startDelay = 0;
+  const chargeDelay = present.has('charge')
+    ? (
+        present.has('start') && castingMs > 0
+          ? clamp(Math.min(350, castingMs / 2), 0, 3000)
+          : 0
+      )
+    : 0;
+  const castDelay = present.has('cast') ? castingMs : 0;
+  const bulletDelay = present.has('bullet') ? castingMs : 0;
+  const hitDelay = castingMs + travelMs;
+  const hitDuration = durationsByStage.get('hit') ?? 450;
+  const endDelay = present.has('end') ? hitDelay + hitDuration : 0;
+  const delays = {
+    start: startDelay,
+    charge: chargeDelay,
+    cast: castDelay,
+    bullet: bulletDelay,
+    hit: hitDelay,
+    end: endDelay,
+  };
+  return {
+    present,
+    delays,
+    hitAtMs: hitDelay,
+    castEndMs: castingMs,
+    totalMs: Math.max(
+      hitDelay + hitDuration,
+      ...stages.map((stage) => (
+        delays[stage.name] + (durationsByStage.get(stage.name) ?? 300)
+      )),
+    ),
+  };
+}
+
+function resolveStagePresentation(stage, context = {}) {
+  const styleKey = context.styleKey ?? null;
+  const effectKind = context.effectKind ?? null;
+  const hostile = context.hostileKey === 'TRUE'
+    || context.hostileId === 1;
+  if (stage.name === 'bullet') {
+    return { anchor: 'projectile', vfxType: 'projectile' };
+  }
+  if (stage.name === 'hit' || stage.name === 'end') {
+    return {
+      anchor: 'target',
+      vfxType: effectKind === 'heal'
+        ? 'heal-aura'
+        : styleKey === 'melee'
+          ? 'slash'
+          : 'burst',
+    };
+  }
+  if (styleKey === 'melee' && hostile) {
+    return { anchor: 'target', vfxType: 'slash' };
+  }
+  if (effectKind === 'heal' && stage.name === 'cast') {
+    return { anchor: 'target', vfxType: 'heal-aura' };
+  }
+  return { anchor: 'attacker', vfxType: 'burst' };
+}
+
+export function buildCombatArtPlan(
+  request = {},
+  {
+    catalog = null,
+    distance = null,
+    effectKind = null,
+  } = {},
+) {
+  const normalizedInput = normalizeRequest(request);
+  const selection = request?.ok === true && request.record
+    ? {
+        ...request,
+        skillId: normalizedInput.skillId ?? request.skillId,
+        classId: normalizedInput.classId ?? request.classId,
+        skillLevel: normalizedInput.skillLevel ?? request.skillLevel,
+      }
+    : resolveCombatArtSelection(request, { catalog });
+  if (!selection.ok) {
+    return {
+      ok: false,
+      schema: 1,
+      source: 'gayax-combat-art',
+      artId: null,
+      unresolved: {
+        reason: selection.reason,
+        requestedArtId: selection.requestedArtId ?? null,
+        skillId: selection.skillId ?? normalizedInput.skillId,
+        classId: selection.classId ?? normalizedInput.classId,
+        skillLevel: selection.skillLevel ?? normalizedInput.skillLevel,
+        candidates: selection.candidates ?? [],
+      },
+    };
+  }
+  const resolvedCatalog = catalog ?? loadCombatArtCatalog();
+  const assetIndex = indexCatalog(resolvedCatalog);
+  const record = selection.record;
+  const row = recordRow(record);
+  const normalized = normalizeArtTableRow(row, resolvedCatalog.columns ?? []);
+  const client = record.client ?? null;
+  const rawStages = Array.isArray(record.stages) && record.stages.length > 0
+    ? record.stages
+    : buildArtStages(row);
+
+  const castingTicks = finiteInteger(row.castingtime, 0);
+  const recastTicks = finiteInteger(row.recastingtime, 0);
+  const downtimeTicks = finiteInteger(row.downtime, 0);
+  const minTimeTicks = finiteInteger(row.mintime, 0);
+  const maxTimeTicks = finiteInteger(row.maxtime, 0);
+  const castingMs = castingTicks * ART_TIMING_TICK_MS;
+  const bulletSpeed = finiteInteger(row.bulletspeed, 0);
+  const numericDistance = Number(distance);
+  const safeDistance = Number.isFinite(numericDistance) && numericDistance >= 0
+    ? numericDistance
+    : null;
+  const travelTicks = (
+    bulletSpeed > 0
+    && safeDistance !== null
+  )
+    ? Math.round(
+        (ART_BULLET_DISTANCE_FACTOR * safeDistance) / bulletSpeed,
+      )
+    : 0;
+  const travelMs = travelTicks * ART_TIMING_TICK_MS;
+
+  const durationsByStage = new Map();
+  const unresolved = [];
+  const enrichedStages = rawStages.map((rawStage) => {
+    const visuals = (rawStage.visuals ?? []).map((visual) => {
+      const asset = assetIndex.visualAssets.get(visual.visualId) ?? null;
+      const duration = visualDuration(visual, asset, visual.end);
+      const assetResolved = asset?.status === 'resolved';
+      if (!assetResolved) {
+        unresolved.push({
+          kind: 'visual-asset',
+          stage: rawStage.name,
+          slot: visual.slot,
+          visualId: visual.visualId,
+          reason: asset?.missingReason ?? 'visual-asset-missing',
+        });
+      }
+      return {
+        slot: visual.slot,
+        visualId: visual.visualId,
+        start: visual.start,
+        end: visual.end,
+        startEndSemantics: 'raw-table-values-not-png-frame-indices',
+        status: assetResolved ? 'resolved' : 'missing',
+        durationMs: duration.durationMs,
+        durationSource: duration.source,
+        frameCount: asset?.pngFrames?.length ?? 0,
+        frameDurationMs: assetResolved && asset.pngFrames.length > 1
+          ? clamp(duration.durationMs / asset.pngFrames.length, 60, 500)
+          : duration.durationMs,
+        nifFileName: asset?.nif?.fileName ?? null,
+        pngFrames: (asset?.pngFrames ?? []).map((frame) => frame.fileName),
+      };
+    });
+    const soundAsset = rawStage.soundId > 0
+      ? assetIndex.soundAssets.get(rawStage.soundId) ?? null
+      : null;
+    if (rawStage.soundId > 0 && soundAsset?.status !== 'resolved') {
+      unresolved.push({
+        kind: 'sound-asset',
+        stage: rawStage.name,
+        soundId: rawStage.soundId,
+        reason: soundAsset?.missingReason ?? 'sound-asset-missing',
+      });
+    }
+    const rawDuration = visuals.length > 0
+      ? Math.max(...visuals.map((visual) => visual.durationMs))
+      : (
+          rawStage.name === 'bullet' && travelMs > 0
+            ? clamp(travelMs, 120, 3000)
+            : 300
+        );
+    durationsByStage.set(rawStage.name, rawDuration);
+    return {
+      name: rawStage.name,
+      order: rawStage.order,
+      animationId: finiteInteger(rawStage.animationId, 0),
+      soundId: finiteInteger(rawStage.soundId, 0),
+      sound: soundAsset?.status === 'resolved'
+        ? {
+            soundId: soundAsset.soundId,
+            status: 'resolved',
+            fileName: soundAsset.fileName,
+            url: soundAsset.url,
+            bytes: soundAsset.bytes,
+            sha256: soundAsset.sha256,
+          }
+        : rawStage.soundId > 0
+          ? {
+              soundId: rawStage.soundId,
+              status: soundAsset?.status ?? 'missing',
+              reason: soundAsset?.missingReason ?? 'sound-asset-missing',
+              fileName: null,
+              url: null,
+            }
+          : null,
+      visuals,
+    };
+  });
+
+  const schedule = resolveStageSchedule({
+    stages: enrichedStages,
+    castingMs,
+    travelMs,
+    durationsByStage,
+  });
+  const hostileKey = enumLabel(resolvedCatalog.columns ?? [], 'hostile', row.hostile)
+    ?? normalized.hostileKey;
+  const styleKey = enumLabel(resolvedCatalog.columns ?? [], 'style', row.style)
+    ?? normalized.styleKey;
+  const stages = enrichedStages.map((stage) => ({
+    ...stage,
+    delayMs: schedule.delays[stage.name],
+    delaySource: 'web-replica-ordered-fallback',
+    durationMs: stage.name === 'bullet' && travelMs > 0
+      ? clamp(travelMs, 120, 3000)
+      : durationsByStage.get(stage.name) ?? 300,
+    ...resolveStagePresentation(stage, {
+      styleKey,
+      hostileKey,
+      hostileId: row.hostile,
+      effectKind,
+    }),
+  }));
+
+  return {
+    ok: true,
+    schema: 1,
+    source: 'gayax-combat-art',
+    artId: selection.artId,
+    skillId: selection.skillId,
+    classId: selection.classId,
+    skillLevel: selection.skillLevel,
+    selectionSource: selection.source,
+    name: client?.name ?? null,
+    description: client?.descriptions?.[0] !== '0'
+      ? client?.descriptions?.[0] ?? row.description ?? ''
+      : row.description ?? '',
+    styleId: normalized.styleId,
+    styleKey,
+    scribeTypeId: normalized.scribeTypeId,
+    scribeTypeKey: normalized.scribeTypeKey,
+    hostileId: normalized.hostileId,
+    hostileKey,
+    selectionId: normalized.selectionId,
+    selectionKey: normalized.selectionKey,
+    classMaskRaw: normalized.classMaskRaw,
+    classMaskRuntime: normalized.classMaskRuntime,
+    classAll: normalized.classAll,
+    timing: {
+      unit: '100ms',
+      tickMs: ART_TIMING_TICK_MS,
+      rawTicks: {
+        casting: castingTicks,
+        recasting: recastTicks,
+        downtime: downtimeTicks,
+        min: minTimeTicks,
+        max: maxTimeTicks,
+      },
+      castingMs,
+      recastingMs: recastTicks * ART_TIMING_TICK_MS,
+      downtimeMs: downtimeTicks * ART_TIMING_TICK_MS,
+      minTimeMs: minTimeTicks * ART_TIMING_TICK_MS,
+      maxTimeMs: maxTimeTicks * ART_TIMING_TICK_MS,
+      evidence: COMBAT_ART_TIMING_EVIDENCE,
+    },
+    travel: {
+      distance: safeDistance,
+      bulletSpeed,
+      ticks: travelTicks,
+      ms: travelMs,
+      formula: 'round(200 * distance / bulletspeed) * 100ms',
+      active: bulletSpeed > 0 && safeDistance !== null,
+    },
+    timeline: {
+      castStartMs: 0,
+      castEndMs: schedule.castEndMs,
+      hitAtMs: schedule.hitAtMs,
+      totalMs: schedule.totalMs,
+      hitAtSource: 'web-replica-ordered-fallback',
+      stages: stages.map((stage) => ({
+        name: stage.name,
+        delayMs: stage.delayMs,
+        durationMs: stage.durationMs,
+      })),
+    },
+    stages,
+    unresolved,
+    provenance: {
+      confidence: 'A-table-and-runtime-evidence',
+      table: 'Art.frm/Art.MYD + art.dat',
+      defaultBookAddresses: ['0x08077340', '0x08077418'],
+      selectionAddresses: [
+        '0x080a4854',
+        '0x0809dd58',
+        '0x0809e574',
+        '0x0809e638',
+        '0x0809cc38',
+        '0x0809cd64',
+      ],
+      timingEvidence: COMBAT_ART_TIMING_EVIDENCE,
+      stageTiming: 'web-replica-ordered-fallback',
+      startEndSemantics: 'raw-table-values-not-png-frame-indices',
+      visualMapping: 'visual-id-to-four-digit-magic-resource-stem',
+    },
+  };
+}
+
+export function summarizeCombatArtPlan(plan) {
+  if (!plan || typeof plan !== 'object' || plan.ok !== true) return null;
+  return {
+    artId: plan.artId,
+    skillId: plan.skillId,
+    selectionSource: plan.selectionSource,
+    name: plan.name,
+    styleKey: plan.styleKey,
+    hitAtMs: plan.timeline?.hitAtMs ?? 0,
+    stageCount: plan.stages?.length ?? 0,
+    resolvedVisualCount: (plan.stages ?? [])
+      .flatMap((stage) => stage.visuals ?? [])
+      .filter((visual) => visual.status === 'resolved')
+      .length,
+    resolvedSoundCount: (plan.stages ?? [])
+      .filter((stage) => stage.sound?.status === 'resolved')
+      .length,
+  };
+}
+
+export function decodeCombatArtEnum(columns, fieldName, value) {
+  if (!ENUM_FIELDS.includes(fieldName)) {
+    throw new Error(`未知 Art 枚举字段: ${fieldName}`);
+  }
+  return enumLabel(columns, fieldName, value);
+}
+
+export function decodeCombatArtSet(columns, fieldName, value) {
+  if (!SET_FIELDS.includes(fieldName)) {
+    throw new Error(`未知 Art 集合字段: ${fieldName}`);
+  }
+  return setLabels(columns, fieldName, value);
+}

@@ -123,6 +123,7 @@ const AV_OBJECT_TYPES = new Set([
   'NiNode',
   'NiLODNode',
   'NiBillboardNode',
+  'NiDirectionalLight',
   'NiParticleMeshes',
   'NiPointLight',
   'NiTriShape',
@@ -135,6 +136,7 @@ const GEOMETRY_TYPES = new Set(['NiTriShapeData', 'NiTriStripsData']);
 const PROPERTY_TYPES = new Set([
   'NiAlphaProperty',
   'NiMaterialProperty',
+  'NiShadeProperty',
   'NiStencilProperty',
   'NiTexturingProperty',
   'NiVertexColorProperty',
@@ -523,6 +525,63 @@ function parseMaterialProperty(reader) {
     emissive,
     glossiness,
     alpha,
+  };
+}
+
+function parseShadeProperty(reader) {
+  const base = parseObjectNet(reader);
+  const flags = reader.u16('flags');
+  return {
+    ...base,
+    flags,
+    decoded: {
+      smooth: (flags & 0x0001) !== 0,
+    },
+  };
+}
+
+function parseDirectionalLight(reader) {
+  const base = parseAvObjectBase(reader);
+  const dimmer = reader.f32('dimmer');
+  const ambient = reader.color3('ambient');
+  const diffuse = reader.color3('diffuse');
+  const specular = reader.color3('specular');
+  assertFiniteArray(ambient, `块 #${reader.blockIndex} light.ambient`);
+  assertFiniteArray(diffuse, `块 #${reader.blockIndex} light.diffuse`);
+  assertFiniteArray(specular, `块 #${reader.blockIndex} light.specular`);
+  if (!Number.isFinite(dimmer) || dimmer < 0) {
+    throw new NifError(`块 #${reader.blockIndex} light.dimmer 无效：${dimmer}`);
+  }
+  return {
+    ...base,
+    dimmer,
+    ambient,
+    diffuse,
+    specular,
+  };
+}
+
+function parsePalette(reader) {
+  const hasAlpha = reader.u8('hasAlpha');
+  const entryCount = reader.u32('entryCount');
+  if (entryCount !== 16 && entryCount !== 256) {
+    throw new NifError(
+      `块 #${reader.blockIndex} NiPalette 条目数无效：${entryCount}`,
+    );
+  }
+  const entries = [];
+  for (let index = 0; index < entryCount; index += 1) {
+    entries.push([
+      reader.u8(`entries[${index}].r`),
+      reader.u8(`entries[${index}].g`),
+      reader.u8(`entries[${index}].b`),
+      reader.u8(`entries[${index}].a`),
+    ]);
+  }
+  return {
+    hasAlpha,
+    entryCount,
+    entries,
   };
 }
 
@@ -1343,14 +1402,17 @@ const BLOCK_PARSERS = new Map([
 
 const EXTRA_BLOCK_PARSERS = new Map([
   ['NiAlphaController', parseDataController],
+  ['NiDirectionalLight', parseDirectionalLight],
   ['NiFlipController', parseFlipController],
   ['NiFloatData', parseFloatData],
   ['NiGeomMorpherController', parseGeomMorpherController],
   ['NiKeyframeController', parseDataController],
   ['NiMaterialColorController', parseDataController],
   ['NiMorphData', parseMorphData],
+  ['NiPalette', parsePalette],
   ['NiPathController', parsePathController],
   ['NiPosData', parsePosData],
+  ['NiShadeProperty', parseShadeProperty],
   ['NiUVController', parseUvController],
   ['NiUVData', parseUvData],
   ['NiVisController', parseDataController],
@@ -1900,11 +1962,36 @@ export function textureIdFromSourceFile(fileName) {
   const normalized = String(fileName || '').replaceAll('\\', '/');
   const baseName = normalized.split('/').pop() || '';
   const withoutExtension = baseName.replace(/\.[^.]+$/, '');
+  const sourcePngFileName = `${withoutExtension}.png`.toLowerCase();
+  const isAlreadySafe = (
+    /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(withoutExtension)
+    && !withoutExtension.includes('..')
+  );
+  const safeStem = isAlreadySafe
+    ? withoutExtension
+    : (
+      withoutExtension
+        .replace(/\(([^()]*)\)/g, '-$1')
+        .replace(/[^A-Za-z0-9_.-]+/g, '-')
+        .replace(/\.{2,}/g, '.')
+        .replace(/-{2,}/g, '-')
+        .replace(/^[^A-Za-z0-9]+/, '')
+        .replace(/[-.]+$/, '')
+      || 'texture'
+    );
+  const pngFileName = `${safeStem}.png`;
   return {
     normalizedFileName: normalized,
     baseName,
-    textureId: withoutExtension,
-    pngFileName: `${withoutExtension}.png`,
+    sourcePngFileName,
+    sourceTextureId: withoutExtension,
+    textureId: safeStem,
+    pngFileName,
+    safePngFileName: pngFileName,
+    aliasApplied: pngFileName.toLowerCase() !== sourcePngFileName,
+    aliasStatus: pngFileName.toLowerCase() === sourcePngFileName
+      ? 'identity'
+      : 'sanitized-alias',
   };
 }
 

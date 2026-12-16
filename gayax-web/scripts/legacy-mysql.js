@@ -244,13 +244,26 @@ function readColumnValue(record, column) {
   }
 }
 
-export function readLegacyTableBuffers(frmBuffer, dataBuffer, { decoder = null } = {}) {
+export function readLegacyTableBuffers(
+  frmBuffer,
+  dataBuffer,
+  { decoder = null, activeStates = [0xff] } = {},
+) {
   const definition = parseLegacyFrm(frmBuffer);
   const data = dataBuffer;
   if (data.length % definition.recordLength !== 0) {
     throw new Error(
       `MYD 长度 ${data.length} 不是记录宽度 ${definition.recordLength} 的整数倍`,
     );
+  }
+  const activeStateSet = new Set(activeStates);
+  if (
+    activeStateSet.size === 0
+    || Array.from(activeStateSet).some((state) => (
+      !Number.isInteger(state) || state < 0 || state > 0xff
+    ))
+  ) {
+    throw new RangeError('MYD activeStates 必须是 0..255 的整数数组');
   }
 
   const physicalRowCount = data.length / definition.recordLength;
@@ -260,7 +273,7 @@ export function readLegacyTableBuffers(frmBuffer, dataBuffer, { decoder = null }
       rowIndex * definition.recordLength,
       (rowIndex + 1) * definition.recordLength,
     );
-    if (record[0] !== 0xff) {
+    if (!activeStateSet.has(record[0])) {
       continue;
     }
     const row = {};

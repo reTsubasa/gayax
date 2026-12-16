@@ -247,9 +247,30 @@ const state = {
   initialPatchTarget: 9,
 };
 
+function playCombatArtSound(cue) {
+  const url = typeof cue?.url === 'string' ? cue.url : '';
+  if (!/^\/api\/combat-art\/sounds\/[A-Za-z0-9_]+\.wav$/.test(url)) {
+    return undefined;
+  }
+  const AudioConstructor = globalThis.Audio;
+  if (typeof AudioConstructor !== 'function') return undefined;
+  try {
+    const audio = new AudioConstructor(url);
+    const rawVolume = Number(cue.volume);
+    audio.volume = Number.isFinite(rawVolume)
+      ? Math.max(0, Math.min(1, rawVolume))
+      : 1;
+    audio.preload = 'auto';
+    return audio.play?.();
+  } catch {
+    return undefined;
+  }
+}
+
 const combatFeedback = createCombatFeedbackRuntime({
   layer: $('#combatFxLayer'),
   projectActor: (actorId) => state.renderer?.projectActor?.(actorId) ?? null,
+  playSound: playCombatArtSound,
 });
 const magicAssetClient = createMagicAssetClient();
 let magicVisualResolverPromise = null;

@@ -454,7 +454,7 @@ async function waitForSceneAssets(page, zone, expected) {
       ))
       && scatter.placementStatus?.collisionApplied === false
       && scatter.placementStatus?.elevationAuthoritative === false
-      && scatter.placementStatus?.rotationAuthoritative === false
+      && scatter.placementStatus?.rotationAuthoritative === true
     );
     const scatterModelsReady = scatterPreloadAssetIds.every((assetId) => (
       scatterModels[assetId]?.status === 'ready'
@@ -626,13 +626,13 @@ function validateState(state, zone, expected) {
     expected.scatter.failedAssetIds,
   );
   assert.equal(
-    state.scatter.skipReasons['expected-model-failure'],
+    state.scatter.skipReasons['expected-model-failure'] ?? 0,
     expected.scatter.failedInstanceCount,
   );
   assert.equal(state.scatter.placementStatus.collisionApplied, false);
   assert.equal(state.scatter.placementStatus.elevationAuthoritative, false);
-  assert.equal(state.scatter.placementStatus.rotationAuthoritative, false);
-  assert.equal(state.scatter.rotationBranchStatus, 'unresolved');
+  assert.equal(state.scatter.placementStatus.rotationAuthoritative, true);
+  assert.equal(state.scatter.rotationBranchStatus, 'decoded');
   assert.equal(state.scatter.flagsPreserved, true);
   validatePortalPlacements(state, zone, expected);
   assert.equal(state.characterRender.fallback, 0);
@@ -1156,12 +1156,12 @@ try {
         ))
       ),
     ),
-    scatterDiagnosticsNeverClaimUnresolvedAuthority: report.villages.every(
+    scatterDiagnosticsUseDecodedAuthority: report.villages.every(
       (entry) => (
         entry.state.scatter.placementStatus.collisionApplied === false
         && entry.state.scatter.placementStatus.elevationAuthoritative === false
-        && entry.state.scatter.placementStatus.rotationAuthoritative === false
-        && entry.state.scatter.rotationBranchStatus === 'unresolved'
+        && entry.state.scatter.placementStatus.rotationAuthoritative === true
+        && entry.state.scatter.rotationBranchStatus === 'decoded'
         && entry.state.scatter.flagsPreserved === true
       ),
     ),

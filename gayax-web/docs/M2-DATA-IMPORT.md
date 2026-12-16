@@ -84,7 +84,7 @@ npm run import:content
 npm test
 ```
 
-当时 M2 验收为 15 项通过。历史全量基线：E44 **42/220**、技能分类轮 **48/248**、E49 **51/274**、E51 **61 文件 327/327**、E52 **339/338/1**、E53 **344/343/1** 均作历史。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` VMDK 描述符 `1887 B ≠ 1909 B`。后续覆盖已扩展到 `ZoningPoint` 自动触发区换图、detail/decal 地表、607 网格/1,208 PNG 环境与散布、角色/怪物资源、KF 蒙皮、建角/删角/脸部贴图、移动插值、刷点重生、Lv.<20 被动与手攻/AC 缩放等链路。
+当时 M2 验收为 15 项通过。历史全量基线：E44 **42/220**、技能分类轮 **48/248**、E49 **51/274**、E51 **61 文件 327/327**、E52 **339/338/1**、E53 **344/343/1**、E54 **388/387/1** 均作历史。E59 最终全量 Node（`--test-concurrency=2`，`duration_ms=158476.7236`）为 **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` VMDK 描述符 `1887 B ≠ 1909 B`。当前覆盖已扩展到 `ZoningPoint` 自动触发区换图、detail/decal 地表、**625 网格/1,233 PNG** 环境与 6,108 可绘制散布、旋转与缩放、`type6/type10`、Art 3,889 记录与 54 WAV、角色/怪物资源、KF 蒙皮、建角/删角/脸部贴图、移动插值、刷点重生、Lv.<20 被动与手攻/AC 缩放等链路。
 
 新增覆盖：
 
@@ -108,7 +108,7 @@ npm test
 
 ## 当前增量快照（2026-12-16，E54）
 
-> E54 当前口径：统一环境归档已扩充为 **58,650,757 B / SHA-256 `744bab458c208d179688642dbe5ccbc1da12f34f7068ab93ec61f29251788f6d`**，含 607 网格、1,208 PNG、6,028 可绘制散布物与 5,649 经典植被；建筑/地表 **13/13**、植被/散布 **19/19**。传送 36 个方向改为不可见 `triggerBox` 触发区自动换图与零可见门模型（`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**）；Mob 增加 Lv.<20 被动、手攻 `0.08`/AC `0.05`；E54 最终全量 Node 为 **388 tests / 387 pass / 1 fail**。下方 E49 段保留为历史快照。
+> E59 当前口径：统一环境归档为 **61,254,863 B / SHA-256 `1972bc63c6983960a7b527769d94040f05b955f72983960b31d48e15098811b9`**，含 **625 网格、1,233 PNG、11,189 子网格、1,017,747 顶点、695,080 三角**、6,108 可绘制散布物与 5,649 经典植被；环境/地表 **13/13**、植被/散布 **19/19**（SwiftShader）。Art 归档为 **3,889 行 / 152/153 visual / 54 WAV**，全量 Node **495/494/1**；E54 的 607/1,208 与旧浏览器读数仅作历史（E54 当时记录为 58,650,757 B / `744bab45...`、全量 388/387/1）。传送 36 个方向仍为不可见 `triggerBox` 自动换图与零可见门模型，`type6` 10 条为 portal 诊断且不生成可见门，`type10` 636 条为颜色/效果实体；下方 E49 段保留为历史快照。
 
 - 输出：`imports/gayax-content.json`，schema v6
 - 大小：31,018,491 字节
@@ -119,7 +119,7 @@ npm test
 - NPC/商店/任务：NPCSay 21 组 / 269 条中文源文本 / 正概率槽位 99 个已解析（缺 `1005101`）；Goods 2,783 条 / 119 个 MerchantID，Merchant 21 有 24 项；`QuesterID 1–10` 共 10 个实体均在 Zone 199。`Merchant`、`NewQuest`、`NewQuestStep` 原始数据行缺失，成交价与三杀任务均标 `web-replica-temporary`
 - E49 历史传送快照：`ZoningPoint` 归档仍固定 110 原始行 / 17 字段 / 17 条活跃双向边 + 1 条 `499↔410` 组合区映射（17 节点/18 边/36 方向），`webDerivedEdges=0`；三村到 599 为 1/2/3 跳，票券暂不强制/扣除。E49 旧实现为 6 `es_portal` + 30 `ge_portal` 可见门与 `F` 交互（旧 `portal-models` 9/9、`portal-gates` 7/7）；E54 已改为 36 方向不可见触发区，按 `triggerBox` 穿越与命中点 + `delta` 投影自动换图，零可见门模型，`499↔410` 以成员矩形/220 单位带近似，当前 `portal-gates` **6/6**。
 - TObjects 与陈设：`imports/gayax-tobjects.json` 已全量只读归档 28 个 GRS、5,029 个条目、757 NIF、1,911 PNG、2,160 DDS、139 SPT、14 TXT、48 GOB，`TOBJECTS_JOIN_UNRESOLVED`；据此导出 14 个共享陈设资产、4 个源包、35 张 PNG、89 个带贴图子网格、6,135 顶点、5,475 三角（444 个无基础槽贴图子网格跳过），为三村形成 25 个 `web-replica-temporary` 临时实例（9/8/8，`collisionApplied=false`、`blocksMovement=false`）。三村陈设已真实绘入 WebGL 并通过新拓扑 `village-props` **11/11**（`status=passed`）：Zone 199/299/399 渲染 8/7/7 个模型，实例命中 9/9、8/8、8/8，实体门 6/6、6/6、5/5，全部 `hasGpu=true`，网格/PNG 请求 200；正常/降级 720×450 差分为 `144,278/324,000=44.53%`（差≥12）、`107,350/324,000=33.13%`（差≥28）、平均绝对通道差 28.00；拦截 8 个模型为 404 时 Zone 199 9/9 实例安全跳过并记 `VILLAGE_PROP_MESH_NOT_FOUND`，WebGL 上下文丢失 1307 ms 重建且无额外 GPU 请求，移动端 390×844 仍命中 9/9。报告固定为 JSON 117,143 B / SHA-256 `c984a1e6694db1583863c175614aca741527d65ef7904fbf2dd0606a933a99a1`、MD 2,041 B / SHA-256 `a8f19a960485a2127c6a4a4631ed3c65ec7ff691ba0f61ff87229800d877f3b2`；落点仍非原版布局，`ObjectSpawn` join 未闭合。
-- E54 环境快照：`scripts/import-gayax-environment.js` 生成 `imports/gayax-environment.json`（58,650,757 B / SHA-256 `744bab458c208d179688642dbe5ccbc1da12f34f7068ab93ec61f29251788f6d`），含 607 网格、1,208 PNG、11,150 子网格、1,012,996 顶点、691,519 三角；6,028 可绘制散布实例、5,456 经典树与 193 草。E54 Chromium 建筑/地表 **13/13**（199/299/399 绘制 `55/13/10`）、植被/散布 **19/19**（植被 `29/11/13/2`、散布 `211/163/163/1`）。R-031 的 364/727、10/10、12/12 仅为历史；SPT/268 DDS/type6/10/碰撞/动画/阴影仍未完成。
+- E59 环境快照：`scripts/import-gayax-environment.js` 生成 `imports/gayax-environment.json`（61,254,863 B / `1972bc63...8811b9`）与 manifest（44,851 B / `29d52654...321eaf4`），含 625 网格、1,233 PNG、11,189 子网格、1,017,747 顶点、695,080 三角；6,108 可绘制散布实例、5,456 经典树与 193 草，6,136 条散布旋转全部解码。E59 SwiftShader Chromium 环境/地表 **13/13**（199/299/399 绘制 `5/5/2`）、植被/散布 **19/19**（植被 `5/7/5/0`）。E54 的 607/1,208、6,028、`55/13/10`、`29/11/13/2` 与 `211/163/163/1` 均仅作历史；SPT/268 DDS/碰撞/动画/阴影仍未完成。
 - 技能分类：65 条 Skill 全有 `skillRuntime`；42 条原表开放记录为 23 主动 + 13 被动 + 3 系谱 + 1 未确认 `62` + 2 系统专用 `79/80`，可学习 40；23 个主动映射仍为 `web-replica-temporary`，不可施放技能稳定返回 `SKILL_EFFECT_UNRESOLVED`。
 - E54 验证：最终全量 **388 tests / 387 pass / 1 fail**（`--test-concurrency=2`，`duration_ms=302995.0656`，唯一失败既有 VMDK 漂移）；战斗/传送定向 **86/86**；`client-entry-flow` **17/17**、建筑/地表 **13/13**、植被/散布 **19/19**、`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**。E49 的 51/274、83/83 Chromium、旧门模型 9/9、实体门 7/7、M7 9/9、建筑 10/10、植被 12/12 均仅作历史。
 - 在线复核：正式 `3000` 当前源码可访问，`/api/health` 返回 17 个可玩世界；`/`、`/workbench` 与 `demo_player` 登录可用；鉴权 `/api/travel-network` 为 17 节点/18 边/17 条直接 ZoningPoint 边 + 1 条组合区映射、`webDerivedEdges=0`；陈设 API 为 14 资产/35 贴图/89 个带贴图子网格，传送门 API 为 2 模型/4 贴图。

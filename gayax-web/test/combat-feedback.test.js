@@ -5,12 +5,16 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ART_COMBAT_FEEDBACK_PROVENANCE,
   buildCombatFeedback,
   COMBAT_FEEDBACK_PROVENANCE,
   COMBAT_FLOAT_CAPACITY,
   COMBAT_VFX_CAPACITY,
   createCombatFeedbackRuntime,
 } from '../public/combat-feedback.js';
+import { resolveMagicAssetVisual } from '../public/magic-assets.js';
+import { buildCombatArtPlan } from '../src/combat-art.js';
+import { magicAssetSummary } from '../src/magic-assets.js';
 import { createApplication } from '../src/server.js';
 
 const projectRoot = path.resolve(
@@ -492,6 +496,382 @@ test('投射物从施法者投影飞向目标投影，未知/缺失投影不抛�
   );
 });
 
+test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳字', () => {
+  const manifest = magicAssetSummary();
+  const magicVisualResolver = (descriptor) => resolveMagicAssetVisual(
+    descriptor,
+    manifest,
+  );
+  const artPlan = buildCombatArtPlan({
+    skillId: 20,
+    classId: 6,
+    skillLevel: 1,
+  });
+  assert.equal(artPlan.ok, true);
+  const spec = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    attackerName: '法师',
+    targetId: 'm-2',
+    targetName: '狼',
+    skillId: 20,
+    skillName: '舞动的火花',
+    effectKind: 'damage',
+    hit: true,
+    damage: 77,
+    artPlan,
+  }, { magicVisualResolver });
+
+  assert.equal(spec.provenance, ART_COMBAT_FEEDBACK_PROVENANCE);
+  assert.equal(spec.provenance.source, 'gayax-combat-art');
+  assert.equal(spec.float.delayMs, 2500);
+  assert.equal(spec.float.text, '-77');
+  assert.deepEqual(spec.art, {
+    artId: 31,
+    skillId: 20,
+    selectionSource: 'default-class',
+    name: '舞动的火花',
+    hitAtMs: 2500,
+    stageTiming: 'web-replica-ordered-fallback',
+    visualCount: 3,
+    audioCount: 2,
+    resolvedVisualCount: 3,
+    resolvedSoundCount: 2,
+  });
+  assert.deepEqual(spec.audio, [
+    {
+      url: '/api/combat-art/sounds/fire_cast1.wav',
+      delayMs: 350,
+      stage: 'charge',
+      soundId: 404,
+      volume: 1,
+      source: 'gayax-combat-art',
+    },
+    {
+      url: '/api/combat-art/sounds/fire_hit2.wav',
+      delayMs: 2500,
+      stage: 'hit',
+      soundId: 445,
+      volume: 1,
+      source: 'gayax-combat-art',
+    },
+  ]);
+  assert.deepEqual(
+    spec.vfx.map((entry) => ({
+      type: entry.type,
+      actorId: entry.actorId,
+      delayMs: entry.delayMs,
+      durationMs: entry.durationMs,
+      artStage: entry.art.stage,
+      visualId: entry.art.visualId,
+      frames: entry.magicAsset.frames.map((frame) => frame.fileName),
+    })),
+    [
+      {
+        type: 'burst',
+        actorId: 'p-1',
+        delayMs: 0,
+        durationMs: 1600,
+        artStage: 'start',
+        visualId: 65,
+        frames: ['0065_00.png'],
+      },
+      {
+        type: 'burst',
+        actorId: 'p-1',
+        delayMs: 350,
+        durationMs: 3000,
+        artStage: 'charge',
+        visualId: 26,
+        frames: ['0026_00.png'],
+      },
+      {
+        type: 'burst',
+        actorId: 'm-2',
+        delayMs: 2500,
+        durationMs: 2200,
+        artStage: 'hit',
+        visualId: 27,
+        frames: ['0027_00.png', '0027_01.png', '0027_02.png'],
+      },
+    ],
+  );
+  assert.ok(spec.vfx.every((entry) => entry.source === 'gayax-combat-art'));
+  assert.ok(spec.vfx.every((entry) => entry.magicAsset.loop === false));
+
+  const miss = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    skillId: 20,
+    skillName: '舞动的火花',
+    effectKind: 'damage',
+    hit: false,
+    damage: 0,
+    artPlan,
+  }, { magicVisualResolver });
+  assert.equal(Object.hasOwn(miss, 'art'), false);
+  assert.equal(Object.hasOwn(miss, 'audio'), false);
+  assert.equal(Object.hasOwn(miss.float, 'delayMs'), false);
+  assert.equal(miss.provenance, COMBAT_FEEDBACK_PROVENANCE);
+  assert.deepEqual(miss.vfx.map((entry) => entry.tone), ['dodge']);
+  assert.equal(miss.vfx[0].art, undefined);
+});
+
+test('缺失 Art visual 保留临时 VFX 并明确降级证据', () => {
+  const manifest = magicAssetSummary();
+  const magicVisualResolver = (descriptor) => resolveMagicAssetVisual(
+    descriptor,
+    manifest,
+  );
+  const artPlan = buildCombatArtPlan({
+    artId: 3151,
+    skillId: 80,
+    classId: 1,
+    skillLevel: 9,
+  });
+  assert.equal(artPlan.ok, true);
+  assert.equal(artPlan.unresolved[0].visualId, 108);
+
+  const spec = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    skillId: 80,
+    skillName: '魔法技能初始化',
+    effectKind: 'magic',
+    hit: true,
+    damage: 12,
+    artPlan,
+  }, { magicVisualResolver });
+
+  assert.equal(spec.degraded, true);
+  assert.equal(spec.provenance, COMBAT_FEEDBACK_PROVENANCE);
+  assert.equal(spec.provenance.source, 'web-replica-temporary');
+  assert.equal(spec.art.visualCount, 0);
+  assert.equal(spec.art.resolvedVisualCount, 0);
+  assert.ok(spec.vfx.length > 0);
+  assert.ok(spec.vfx.every((entry) => entry.art === undefined));
+  assert.ok(spec.vfx.every((entry) => entry.source !== 'gayax-combat-art'));
+});
+
+test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 音效', () => {
+  const layer = createFakeLayer({ floats: 2, vfx: 4 });
+  const scheduler = createScheduler();
+  const played = [];
+  const runtime = createCombatFeedbackRuntime({
+    layer,
+    projectActor: (actorId) => (
+      actorId === 'p-1'
+        ? { visible: true, x: 100, y: 200 }
+        : { visible: true, x: 280, y: 120 }
+    ),
+    playSound: (cue) => {
+      played.push(cue);
+    },
+    setTimeout: scheduler.setTimeout,
+    clearTimeout: scheduler.clearTimeout,
+  });
+  const manifest = magicAssetSummary();
+  const artPlan = buildCombatArtPlan({
+    skillId: 20,
+    classId: 6,
+    skillLevel: 1,
+  });
+  const spec = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    skillId: 20,
+    skillName: '舞动的火花',
+    effectKind: 'damage',
+    hit: true,
+    damage: 77,
+    artPlan,
+  }, {
+    magicVisualResolver: (descriptor) => resolveMagicAssetVisual(
+      descriptor,
+      manifest,
+    ),
+  });
+
+  assert.deepEqual(runtime.play(spec), { floats: 1, vfx: 3, skipped: 0 });
+  const float = layer.floats[0].element;
+  assert.equal(float.dataset.active, 'true');
+  assert.equal(float.style.getPropertyValue('--combat-delay'), '2500ms');
+  assert.equal(float.style.getPropertyValue('--combat-duration'), '950ms');
+  assert.ok(
+    Array.from(scheduler.jobs.values()).some(
+      (job) => !job.cancelled && job.delay === 3530,
+    ),
+  );
+
+  const startVfx = layer.vfx[0].element;
+  const chargeVfx = layer.vfx[1].element;
+  const hitVfx = layer.vfx[2].element;
+  assert.equal(startVfx.dataset.artStage, 'start');
+  assert.equal(startVfx.dataset.artVisualId, '65');
+  assert.equal(startVfx.style.getPropertyValue('--fx-delay'), '0ms');
+  assert.equal(chargeVfx.dataset.artStage, 'charge');
+  assert.equal(chargeVfx.dataset.artVisualId, '26');
+  assert.equal(chargeVfx.style.getPropertyValue('--fx-delay'), '350ms');
+  assert.equal(chargeVfx.style.getPropertyValue('--fx-duration'), '3000ms');
+  assert.equal(hitVfx.dataset.artStage, 'hit');
+  assert.equal(hitVfx.dataset.artVisualId, '27');
+  assert.equal(hitVfx.style.getPropertyValue('--fx-delay'), '2500ms');
+  assert.equal(hitVfx.style.getPropertyValue('--fx-duration'), '2200ms');
+  assert.equal(hitVfx.dataset.magicAsset, '0027_00.png');
+
+  const activationJobs = Array.from(scheduler.jobs.entries());
+  const chargeAudio = activationJobs.find(([, job]) => (
+    !job.cancelled && job.delay === 350
+  ));
+  const hitAudio = activationJobs.find(([, job]) => (
+    !job.cancelled && job.delay === 2500
+  ));
+  assert.ok(chargeAudio, '蓄力阶段 WAV 应按 350ms 延迟调度');
+  assert.ok(hitAudio, '命中阶段 WAV 应按 2500ms 延迟调度');
+  assert.equal(scheduler.fire(hitAudio[0]), true);
+  assert.deepEqual(played, [{
+    url: '/api/combat-art/sounds/fire_hit2.wav',
+    delayMs: 2500,
+    stage: 'hit',
+    soundId: 445,
+    volume: 1,
+    source: 'gayax-combat-art',
+  }]);
+  assert.equal(scheduler.fire(chargeAudio[0]), true);
+  assert.equal(played.length, 2);
+  assert.equal(played[1].url, '/api/combat-art/sounds/fire_cast1.wav');
+  assert.equal(played[1].stage, 'charge');
+
+  const hitFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 3000
+  ));
+  assert.ok(hitFrameTimer, '命中 3 帧应在 2500ms 延迟后按 500ms 推进');
+  assert.equal(scheduler.fire(hitFrameTimer[0]), true);
+  assert.equal(hitVfx.dataset.magicFrameIndex, '1');
+  assert.equal(hitVfx.dataset.magicAsset, '0027_01.png');
+  const secondFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 500
+  ));
+  assert.ok(secondFrameTimer);
+  assert.equal(scheduler.fire(secondFrameTimer[0]), true);
+  assert.equal(hitVfx.dataset.magicFrameIndex, '2');
+  assert.equal(hitVfx.dataset.magicAsset, '0027_02.png');
+  assert.equal(
+    Array.from(scheduler.jobs.values()).filter((job) => (
+      !job.cancelled && job.delay === 500
+    )).length,
+    0,
+    'loop=false 的 Art 帧序列到末帧后不得循环重排',
+  );
+
+  const activeJobsBeforeClear = Array.from(scheduler.jobs.entries())
+    .filter(([, job]) => !job.cancelled)
+    .map(([id]) => id);
+  runtime.clear();
+  assert.deepEqual(runtime.snapshot().active, { floats: 0, vfx: 0 });
+  assert.equal(float.style.getPropertyValue('--combat-delay'), '');
+  assert.equal(startVfx.dataset.artStage, undefined);
+  assert.equal(Object.hasOwn(hitVfx.dataset, 'artId'), false);
+  assert.ok(activeJobsBeforeClear.every((id) => scheduler.fire(id) === false));
+
+  const throwingLayer = createFakeLayer({ floats: 1, vfx: 2 });
+  const throwingScheduler = createScheduler();
+  const throwingRuntime = createCombatFeedbackRuntime({
+    layer: throwingLayer,
+    projectActor: () => ({ visible: true, x: 100, y: 100 }),
+    playSound: () => {
+      throw new Error('blocked');
+    },
+    setTimeout: throwingScheduler.setTimeout,
+    clearTimeout: throwingScheduler.clearTimeout,
+  });
+  const singleAudioSpec = {
+    floats: [],
+    vfx: [],
+    audio: [{
+      url: '/api/combat-art/sounds/fire_hit2.wav',
+      delayMs: 0,
+      stage: 'hit',
+      soundId: 445,
+      volume: 1,
+      source: 'gayax-combat-art',
+    }],
+  };
+  assert.deepEqual(
+    throwingRuntime.play(singleAudioSpec),
+    { floats: 0, vfx: 0, skipped: 0 },
+  );
+  const audioTimer = Array.from(throwingScheduler.jobs.keys())[0];
+  assert.doesNotThrow(() => throwingScheduler.fire(audioTimer));
+});
+
+test('无 loop 声明的旧多帧资源仍循环，clear() 取消尚未触发的音效', () => {
+  const layer = createFakeLayer({ floats: 1, vfx: 1 });
+  const scheduler = createScheduler();
+  const played = [];
+  const runtime = createCombatFeedbackRuntime({
+    layer,
+    projectActor: () => ({ visible: true, x: 120, y: 90 }),
+    playSound: (cue) => {
+      played.push(cue);
+      return Promise.reject(new Error('autoplay blocked'));
+    },
+    setTimeout: scheduler.setTimeout,
+    clearTimeout: scheduler.clearTimeout,
+  });
+  const result = runtime.play({
+    floats: [],
+    vfx: [{
+      type: 'burst',
+      actorId: 'm-1',
+      tone: 'arcane',
+      delayMs: 0,
+      durationMs: 400,
+      magicAsset: {
+        frames: [
+          { url: '/api/magic-assets/textures/0003_01.png', fileName: '0003_01.png' },
+          { url: '/api/magic-assets/textures/0003_02.png', fileName: '0003_02.png' },
+        ],
+        frameDurationMs: 100,
+      },
+    }],
+    audio: [{
+      url: '/api/combat-art/sounds/fire_hit2.wav',
+      delayMs: 200,
+      stage: 'hit',
+      soundId: 445,
+      volume: 0.5,
+      source: 'gayax-combat-art',
+    }],
+  });
+  assert.deepEqual(result, { floats: 0, vfx: 1, skipped: 0 });
+  const element = layer.vfx[0].element;
+  assert.equal(element.dataset.magicAsset, '0003_01.png');
+  const firstFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 100
+  ));
+  assert.ok(firstFrameTimer);
+  assert.equal(scheduler.fire(firstFrameTimer[0]), true);
+  assert.equal(element.dataset.magicAsset, '0003_02.png');
+  const secondFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 100
+  ));
+  assert.ok(secondFrameTimer);
+  assert.equal(scheduler.fire(secondFrameTimer[0]), true);
+  assert.equal(element.dataset.magicAsset, '0003_01.png');
+
+  const audioTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 200
+  ));
+  assert.ok(audioTimer);
+  runtime.clear();
+  assert.equal(scheduler.fire(audioTimer[0]), false);
+  assert.deepEqual(played, []);
+});
+
 test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清理', () => {
   const indexHtml = fs.readFileSync(
     path.join(projectRoot, 'public', 'index.html'),
@@ -539,9 +919,16 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   assert.match(gameCss, /\.combat-vfx\[data-vfx="projectile"\]/);
   assert.match(gameCss, /\.combat-vfx\[data-vfx="heal-aura"\]/);
   assert.match(gameCss, /\.player-damage-flash\.is-active-alt/);
+  assert.equal(
+    (gameCss.match(/animation-delay:\s*var\(--combat-delay,\s*0ms\);/g) ?? [])
+      .length,
+    2,
+  );
 
   assert.match(gameApp, /from '\.\/combat-feedback\.js'/);
   assert.match(gameApp, /createCombatFeedbackRuntime\(\{/);
+  assert.match(gameApp, /playSound: playCombatArtSound/);
+  assert.match(gameApp, /new AudioConstructor\(url\)/);
   assert.match(
     gameApp,
     /projectActor: \(actorId\) => state\.renderer\?\.projectActor\?\.\(actorId\)/,

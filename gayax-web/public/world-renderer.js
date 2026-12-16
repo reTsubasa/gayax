@@ -2070,6 +2070,114 @@ export function environmentTextureUrl(
   return `${String(basePath).replace(/\/+$/, '')}/${normalized}`;
 }
 
+function environmentSourceScale(record) {
+  const value = Number(
+    record?.derivedTransform?.scale
+      ?? record?.scale
+      ?? record?.raw?.transformB,
+  );
+  if (!Number.isFinite(value) || value === 0) return 1;
+  return Math.abs(value);
+}
+
+function environmentFlags(record) {
+  if (record?.flags !== undefined && record?.flags !== null) {
+    const value = Number(record.flags);
+    if (Number.isInteger(value) && value >= 0) {
+      return Math.trunc(value) & 0xffff;
+    }
+  }
+  const lowByte = Number(record?.flagsLowByte);
+  const normalizedLowByte = Number.isInteger(lowByte) && lowByte >= 0
+    ? Math.trunc(lowByte) & 0xff
+    : 0;
+  return record?.flagsHighBitSet
+    ? normalizedLowByte | 0x8000
+    : normalizedLowByte;
+}
+
+function environmentWebglRotation(yawRadians, flags) {
+  const yawCosine = Math.cos(yawRadians);
+  const yawSine = Math.sin(yawRadians);
+  const yawRotation = [
+    yawCosine, yawSine, 0,
+    -yawSine, yawCosine, 0,
+    0, 0, 1,
+  ];
+  let clientRotation = yawRotation;
+  if (flags !== 0) {
+    const quarterTurn = (flags & 0xff) % 4;
+    const axisCosine = quarterTurn === 0
+      ? 1
+      : quarterTurn === 2
+        ? -1
+        : 0;
+    const axisSine = quarterTurn === 1
+      ? 1
+      : quarterTurn === 3
+        ? -1
+        : 0;
+    const axisRotation = (flags & 0x8000) === 0
+      ? [
+        1, 0, 0,
+        0, axisCosine, axisSine,
+        0, -axisSine, axisCosine,
+      ]
+      : [
+        axisCosine, 0, -axisSine,
+        0, 1, 0,
+        axisSine, 0, axisCosine,
+      ];
+    clientRotation = [
+      yawRotation[0] * axisRotation[0]
+        + yawRotation[1] * axisRotation[3]
+        + yawRotation[2] * axisRotation[6],
+      yawRotation[0] * axisRotation[1]
+        + yawRotation[1] * axisRotation[4]
+        + yawRotation[2] * axisRotation[7],
+      yawRotation[0] * axisRotation[2]
+        + yawRotation[1] * axisRotation[5]
+        + yawRotation[2] * axisRotation[8],
+      yawRotation[3] * axisRotation[0]
+        + yawRotation[4] * axisRotation[3]
+        + yawRotation[5] * axisRotation[6],
+      yawRotation[3] * axisRotation[1]
+        + yawRotation[4] * axisRotation[4]
+        + yawRotation[5] * axisRotation[7],
+      yawRotation[3] * axisRotation[2]
+        + yawRotation[4] * axisRotation[5]
+        + yawRotation[5] * axisRotation[8],
+      yawRotation[6] * axisRotation[0]
+        + yawRotation[7] * axisRotation[3]
+        + yawRotation[8] * axisRotation[6],
+      yawRotation[6] * axisRotation[1]
+        + yawRotation[7] * axisRotation[4]
+        + yawRotation[8] * axisRotation[7],
+      yawRotation[6] * axisRotation[2]
+        + yawRotation[7] * axisRotation[5]
+        + yawRotation[8] * axisRotation[8],
+    ];
+  }
+  return [
+    clientRotation[0], clientRotation[6], clientRotation[3],
+    clientRotation[2], clientRotation[8], clientRotation[5],
+    clientRotation[1], clientRotation[7], clientRotation[4],
+  ];
+}
+
+function environmentGroundOffset(bounds, yawRadians, flags) {
+  const min = bounds?.min;
+  const max = bounds?.max;
+  if (!isFiniteVector3(min)) return 0;
+  if (!isFiniteVector3(max)) return -Number(min[1]);
+  const rotation = environmentWebglRotation(yawRadians, flags);
+  const minimumY =
+    Math.min(rotation[1] * min[0], rotation[1] * max[0])
+    + Math.min(rotation[4] * min[1], rotation[4] * max[1])
+    + Math.min(rotation[7] * min[2], rotation[7] * max[2]);
+  return Number.isFinite(minimumY) ? -minimumY : 0;
+}
+
 export function resolveEnvironmentPlacement(
   record,
   {
@@ -2077,33 +2185,45 @@ export function resolveEnvironmentPlacement(
     recommendedScale = ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
   } = {},
 ) {
-  const sourceScale = Number(record?.derivedTransform?.scale ?? record?.scale);
-  const scaleMultiplier = Number.isFinite(sourceScale) && sourceScale > 0
-    ? sourceScale
-    : 1;
+  const scaleMultiplier = environmentSourceScale(record);
   const baseScale = Number(recommendedScale);
   if (!Number.isFinite(baseScale) || baseScale <= 0) {
     return null;
   }
+  const flags = environmentFlags(record);
+  const flagsLowByte = flags & 0xff;
+  const flagsHighBitSet = (flags & 0x8000) !== 0;
   const yawRadians = Number(
     record?.derivedTransform?.yawRadians ?? record?.yawRadians,
   );
-  const groundMinimum = Array.isArray(bounds?.min)
-    ? Number(bounds.min[1])
-    : 0;
+  const normalizedYawRadians = Number.isFinite(yawRadians) ? yawRadians : 0;
   return {
     assetId: String(record?.assetId ?? '').trim().toLowerCase() || null,
     sourceZoneId: record?.sourceZoneId ?? null,
     sourceScale: scaleMultiplier,
     recommendedScale: baseScale,
     scale: baseScale * scaleMultiplier,
-    yawRadians: Number.isFinite(yawRadians) ? yawRadians : 0,
-    groundOffset: Number.isFinite(groundMinimum) ? -groundMinimum : 0,
+    yawRadians: normalizedYawRadians,
+    groundOffset: environmentGroundOffset(
+      bounds,
+      normalizedYawRadians,
+      flags,
+    ),
     placementSource:
       record?.placementSource ?? 'client-tob-gob-tobjects-original-layout',
     collisionApplied: false,
     elevationAuthoritative: false,
-    nonZeroFlagsPreserved: Boolean(record?.flags),
+    rotationAuthoritative: true,
+    flags,
+    flagsLowByte,
+    flagsHighBitSet,
+    quarterTurns: flagsLowByte % 4,
+    rotationAxis: flags === 0
+      ? null
+      : flagsHighBitSet
+        ? 'client-y'
+        : 'client-x',
+    nonZeroFlagsPreserved: flags !== 0,
   };
 }
 
@@ -2125,12 +2245,23 @@ export function buildEnvironmentModelMatrix(
   const x = finiteNumber(Number(record?.x), 0);
   const y = finiteNumber(Number(elevation), 0);
   const z = finiteNumber(Number(record?.y), 0);
-  const cosine = Math.cos(placement.yawRadians) * placement.scale;
-  const sine = Math.sin(placement.yawRadians) * placement.scale;
+  const rotation = environmentWebglRotation(
+    placement.yawRadians,
+    placement.flags,
+  );
   const matrix = new Float32Array([
-    cosine, 0, -sine, 0,
-    0, placement.scale, 0, 0,
-    sine, 0, cosine, 0,
+    rotation[0] * placement.scale,
+    rotation[1] * placement.scale,
+    rotation[2] * placement.scale,
+    0,
+    rotation[3] * placement.scale,
+    rotation[4] * placement.scale,
+    rotation[5] * placement.scale,
+    0,
+    rotation[6] * placement.scale,
+    rotation[7] * placement.scale,
+    rotation[8] * placement.scale,
+    0,
     x,
     y + placement.groundOffset * placement.scale,
     z,
@@ -8797,7 +8928,7 @@ export function createWorldRenderer({
       ...(scene?.placementStatus ?? {}),
       collisionApplied: false,
       elevationAuthoritative: false,
-      rotationAuthoritative: false,
+      rotationAuthoritative: true,
     };
     return {
       models,
@@ -8819,11 +8950,12 @@ export function createWorldRenderer({
         zoneId: scene?.zoneId ?? null,
         source: scene?.source ?? null,
         placementStatus,
-        rotationBranchStatus: 'unresolved',
+        rotationBranchStatus: 'decoded',
         flagsPreserved: true,
         nonzeroFlagRecordCount: summary?.nonzeroFlagRecordCount ?? 0,
-        rotationBranchUnresolvedCount:
-          summary?.rotationBranchUnresolvedCount ?? 0,
+        rotationBranchDecodedCount:
+          summary?.rotationBranchDecodedCount ?? 0,
+        rotationBranchUnresolvedCount: 0,
         expectedFailedAssetIds,
         expectedFailedAssetCount: expectedFailedAssetIds.length,
         expectedFailedInstanceCount:

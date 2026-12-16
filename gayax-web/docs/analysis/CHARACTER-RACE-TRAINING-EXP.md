@@ -12,7 +12,7 @@ tags:
 
 # 种族、职业与角色初始化 / 经验成长系统审计
 
-> **E57 / R-049 当前实施状态同步（2026-12-17）**：本文保留首轮只读取证与各历史轮次记录；涉及“当前 Web”时以本块为准。现行升级消费 1–100 级经验指引并重算 HP/MP/SP，恢复满资源，但**不新增技能点**（`original-player-level-up-awards-no-skill-point`）；学习技能仍消耗 1 点。E56 战斗反馈与装备附件继续生效，E57 进一步把 `tinfo 0x80` 静态禁止格接入客户端预测、恢复 `135/189/294/305/307` 静态几何并归档 `art.dat`/`spellsound.txt` 最小技能证据；装备归档为 **248/248 NIF 可解析、0 unsupported**，M9 附件与 R-046 恢复装备探针均 **10/10**。最新全量 Node **453 tests / 452 pass / 1 fail**（`duration_ms=241668.7713`），唯一失败仍为既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](../R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+> **E59 / C46 当前实施状态同步（2026-12-17）**：本文保留首轮只读取证与各历史轮次记录；涉及“当前 Web”时以本块为准。现行升级消费 1–100 级经验指引并重算 HP/MP/SP，恢复满资源，但**不新增技能点**（`original-player-level-up-awards-no-skill-point`）；学习技能仍消耗 1 点。E59 已接入 `tinfo 0x80` 静态禁止格预测、恢复 `135/189/294/305/307` 静态几何，并以原版 `Art.{frm,MYD}` 的 3,889 行、152/153 个 visual 与 54 个 WAV 驱动技能阶段 PNG/WAV 与命中延迟跳字；阶段排期仍为 `web-replica-ordered-fallback`，服务端即时结算，visual 108 与 sound `23/55/617/618/619/620` 未闭合。装备归档 **248/248 NIF 可解析、0 unsupported**，装备近景 **8/8**、R-046 恢复装备探针 **10/10**。E59 全量 Node **495 tests / 494 pass / 1 fail**（`duration_ms=158476.7236`），唯一失败仍为既有外部 VMDK `1887 B ≠ 1909 B`；E57 的 **453/452/1** 与 M9 附件探针 **10/10** 仅作历史。详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](../R051-ART-RUNTIME-WORLD-FIDELITY.md)。
 >
 > **E56 / R-046 历史实施状态同步（2026-12-16）**：战斗反馈按 `magic_png.grs` 候选帧闭包多帧回放并修复延迟爆点首帧；装备 key `5/6/7/9/10/16/17` 的 8 个非武器挂点进入统一 GPU 姿态管线，附件探针 **10/10**；当轮全量 **441/440/1**。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](../R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 >

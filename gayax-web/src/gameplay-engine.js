@@ -1874,14 +1874,13 @@ function cooldownUntil(attacker, skillId) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-export function castSkill({
+export function prepareSkillCast({
   character,
   attacker,
   target = null,
   skill: skillOrId,
   learnedSkills = null,
   now = Date.now(),
-  random = attacker?.random ?? Math.random,
 } = {}) {
   const context = normalizeCharacterContext(character);
   requireObject(attacker, '施法者');
@@ -2051,28 +2050,17 @@ export function castSkill({
         source: GAMEPLAY_RULES_SOURCE,
       };
     }
-    const roll = randomBetween(baseForHeal.min, baseForHeal.max, random);
-    const healRolled = Math.max(
-      1,
-      Math.round(
-        (roll.value * effect.power + (effect.flat ?? 0)) * levelMultiplier,
-      ),
-    );
-    const heal = Math.min(healRolled, Math.max(0, maxHp - hpBefore));
-    const targetHpAfter = Math.min(maxHp, hpBefore + heal);
     return {
       ok: true,
       accepted: true,
       kind: 'heal',
-      skillId: Number(skill.id),
-      skillName: skill.name,
+      skill,
+      effect,
       skillLevel,
-      heal,
-      healRolled,
+      levelMultiplier,
       hpBefore,
-      targetHpBefore: hpBefore,
-      targetHpAfter,
-      defeated: false,
+      maxHp,
+      baseRange: baseForHeal,
       distance: round(distance, 3),
       range: effect.range,
       mpBefore,
@@ -2080,12 +2068,6 @@ export function castSkill({
       mpAfter,
       cooldownMs: effect.cooldownMs,
       nextReadyAt,
-      randomRoll: roll.roll,
-      source: GAMEPLAY_RULES_SOURCE,
-      diagnostics: {
-        temporaryEffectMapping: true,
-        mappingFound: effect.mappingFound,
-      },
     };
   }
 
@@ -2125,27 +2107,17 @@ export function castSkill({
         min: Number(attacker.attackMin ?? attacker.minDamage ?? 1),
         max: Number(attacker.attackMax ?? attacker.maxDamage ?? 1),
       };
-  const roll = randomBetween(damageBase.min, damageBase.max, random);
-  const rawDamage = Math.max(
-    1,
-    Math.round(roll.value * effect.power * levelMultiplier),
-  );
-  const defended = applyMeleeDefense(rawDamage, target);
-  const damage = Math.min(Math.round(hpBefore), defended.damage);
-  const targetHpAfter = Math.max(0, hpBefore - damage);
   return {
     ok: true,
     accepted: true,
     kind: 'damage',
-    skillId: Number(skill.id),
-    skillName: skill.name,
+    skill,
+    effect,
+    target,
     skillLevel,
-    damage,
-    rolledDamage: defended.damage,
-    rawDamage,
-    targetHpBefore: hpBefore,
-    targetHpAfter,
-    defeated: targetHpAfter <= 0,
+    levelMultiplier,
+    hpBefore,
+    baseRange: damageBase,
     distance: round(distance, 3),
     range: effect.range,
     mpBefore,
@@ -2153,6 +2125,99 @@ export function castSkill({
     mpAfter,
     cooldownMs: effect.cooldownMs,
     nextReadyAt,
+  };
+}
+
+export function resolvePreparedSkillCast(
+  prepared,
+  { random = Math.random } = {},
+) {
+  if (!prepared || prepared.ok !== true) return prepared;
+  if (prepared.kind === 'heal') {
+    const roll = randomBetween(
+      prepared.baseRange.min,
+      prepared.baseRange.max,
+      random,
+    );
+    const healRolled = Math.max(
+      1,
+      Math.round(
+        (
+          roll.value * prepared.effect.power
+          + (prepared.effect.flat ?? 0)
+        ) * prepared.levelMultiplier,
+      ),
+    );
+    const heal = Math.min(
+      healRolled,
+      Math.max(0, prepared.maxHp - prepared.hpBefore),
+    );
+    const targetHpAfter = Math.min(prepared.maxHp, prepared.hpBefore + heal);
+    return {
+      ok: true,
+      accepted: true,
+      kind: 'heal',
+      skillId: Number(prepared.skill.id),
+      skillName: prepared.skill.name,
+      skillLevel: prepared.skillLevel,
+      heal,
+      healRolled,
+      hpBefore: prepared.hpBefore,
+      targetHpBefore: prepared.hpBefore,
+      targetHpAfter,
+      defeated: false,
+      distance: prepared.distance,
+      range: prepared.range,
+      mpBefore: prepared.mpBefore,
+      mpCost: prepared.mpCost,
+      mpAfter: prepared.mpAfter,
+      cooldownMs: prepared.cooldownMs,
+      nextReadyAt: prepared.nextReadyAt,
+      randomRoll: roll.roll,
+      source: GAMEPLAY_RULES_SOURCE,
+      diagnostics: {
+        temporaryEffectMapping: true,
+        mappingFound: prepared.effect.mappingFound,
+      },
+    };
+  }
+  const roll = randomBetween(
+    prepared.baseRange.min,
+    prepared.baseRange.max,
+    random,
+  );
+  const rawDamage = Math.max(
+    1,
+    Math.round(
+      roll.value * prepared.effect.power * prepared.levelMultiplier,
+    ),
+  );
+  const defended = applyMeleeDefense(rawDamage, prepared.target);
+  const damage = Math.min(
+    Math.round(prepared.hpBefore),
+    defended.damage,
+  );
+  const targetHpAfter = Math.max(0, prepared.hpBefore - damage);
+  return {
+    ok: true,
+    accepted: true,
+    kind: 'damage',
+    skillId: Number(prepared.skill.id),
+    skillName: prepared.skill.name,
+    skillLevel: prepared.skillLevel,
+    damage,
+    rolledDamage: defended.damage,
+    rawDamage,
+    targetHpBefore: prepared.hpBefore,
+    targetHpAfter,
+    defeated: targetHpAfter <= 0,
+    distance: prepared.distance,
+    range: prepared.range,
+    mpBefore: prepared.mpBefore,
+    mpCost: prepared.mpCost,
+    mpAfter: prepared.mpAfter,
+    cooldownMs: prepared.cooldownMs,
+    nextReadyAt: prepared.nextReadyAt,
     randomRoll: roll.roll,
     currentAC: defended.currentAc,
     defenseFactor: round(defended.defenseFactor, 6),
@@ -2160,12 +2225,22 @@ export function castSkill({
     source: GAMEPLAY_RULES_SOURCE,
     diagnostics: {
       temporaryEffectMapping: true,
-      mappingFound: effect.mappingFound,
-      effectKind: effect.kind,
-      power: effect.power,
-      levelMultiplier: round(levelMultiplier, 3),
+      mappingFound: prepared.effect.mappingFound,
+      effectKind: prepared.effect.kind,
+      power: prepared.effect.power,
+      levelMultiplier: round(prepared.levelMultiplier, 3),
     },
   };
+}
+
+export function castSkill({
+  random = null,
+  ...options
+} = {}) {
+  const prepared = prepareSkillCast(options);
+  return resolvePreparedSkillCast(prepared, {
+    random: random ?? options.attacker?.random ?? Math.random,
+  });
 }
 
 export function resolveKillRewards({

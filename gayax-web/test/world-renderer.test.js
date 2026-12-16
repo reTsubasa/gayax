@@ -24,6 +24,15 @@ import {
   decodeCharacterModelPackage,
 } from '../public/character-mesh-format.js';
 import {
+  createClientTransformMatrix,
+} from '../src/environment-layout.js';
+import {
+  getEnvironmentAssetArchive,
+} from '../src/environment-assets.js';
+import {
+  WORLDS,
+} from '../src/worlds.js';
+import {
   buildSkeletalPose,
   prepareSkeletalAnimation,
 } from '../public/skeletal-animation.js';
@@ -1606,6 +1615,10 @@ test('真实环境资产 URL、矩阵、预载筛选与纹理缓存键保持确�
   near(placement.scale, 0.0405);
   near(placement.yawRadians, -0.725);
   assert.equal(placement.collisionApplied, false);
+  assert.equal(placement.rotationAuthoritative, true);
+  assert.equal(placement.flagsLowByte, 4);
+  assert.equal(placement.quarterTurns, 0);
+  assert.equal(placement.rotationAxis, 'client-x');
   assert.equal(placement.nonZeroFlagsPreserved, true);
   const { matrix } = buildEnvironmentModelMatrix(record, {
     elevation: 12.5,
@@ -1706,6 +1719,184 @@ test('真实环境资产 URL、矩阵、预载筛选与纹理缓存键保持确�
       fileName: 'SHARED.PNG',
     }, '/api/character-assets/textures/shared.png'),
   );
+});
+
+test('TOB flags 旋转与 transformB 缩放保持原客户端矩阵反射等价', () => {
+  const baseScale = 0.05;
+  const bounds = {
+    min: [-10, -3, -20],
+    max: [30, 40, 60],
+  };
+  const elevation = 12.5;
+  const yawRadians = -1.1375;
+  const x = 885.25;
+  const y = 12815.95;
+  for (const flags of [
+    0,
+    1,
+    2,
+    3,
+    4,
+    0x00ff,
+    0x8000,
+    0x8001,
+    0x8002,
+    0x8003,
+    0x80ff,
+  ]) {
+    const { placement, matrix } = buildEnvironmentModelMatrix({
+      x,
+      y,
+      yawRadians,
+      scale: 2.5,
+      flags,
+      raw: { transformB: 2.5 },
+    }, {
+      elevation,
+      bounds,
+      recommendedScale: baseScale,
+    });
+    assert.equal(placement.flags, flags);
+    assert.equal(placement.flagsLowByte, flags & 0xff);
+    assert.equal(placement.flagsHighBitSet, (flags & 0x8000) !== 0);
+    assert.equal(placement.quarterTurns, (flags & 0xff) % 4);
+    assert.equal(
+      placement.rotationAxis,
+      flags === 0
+        ? null
+        : (flags & 0x8000) !== 0
+          ? 'client-y'
+          : 'client-x',
+    );
+    assert.equal(placement.rotationAuthoritative, true);
+    const client = createClientTransformMatrix({
+      x,
+      y,
+      z: elevation + placement.groundOffset * placement.scale,
+      yaw: yawRadians,
+      scale: placement.scale,
+      flags,
+    });
+    const expected = [
+      client[0], client[8], client[4], 0,
+      client[2], client[10], client[6], 0,
+      client[1], client[9], client[5], 0,
+      client[3], client[11], client[7], 1,
+    ];
+    expected.forEach((value, index) => (
+      near(matrix[index], value, index >= 12 ? 1e-3 : 1e-6)
+    ));
+    let minimumWorldY = Number.POSITIVE_INFINITY;
+    for (let corner = 0; corner < 8; corner += 1) {
+      const localX = corner & 1 ? bounds.max[0] : bounds.min[0];
+      const localY = corner & 2 ? bounds.max[1] : bounds.min[1];
+      const localZ = corner & 4 ? bounds.max[2] : bounds.min[2];
+      const worldY =
+        matrix[1] * localX
+        + matrix[5] * localY
+        + matrix[9] * localZ
+        + matrix[13];
+      minimumWorldY = Math.min(minimumWorldY, worldY);
+    }
+    near(minimumWorldY, elevation, 1e-4);
+    const expectedGroundOffsets = new Map([
+      [0, -bounds.min[1]],
+      [1, bounds.max[2]],
+      [2, bounds.max[1]],
+      [3, -bounds.min[2]],
+      [0x8001, -bounds.min[0]],
+    ]);
+    if (expectedGroundOffsets.has(flags)) {
+      near(placement.groundOffset, expectedGroundOffsets.get(flags), 1e-6);
+    }
+  }
+
+  const zeroFlagsMatrix = buildEnvironmentModelMatrix({
+    x: 3,
+    y: 4,
+    yawRadians: 0.75,
+    scale: 2,
+    flags: 0,
+  }, {
+    elevation: 5,
+    bounds: null,
+    recommendedScale: 1,
+  }).matrix;
+  const yawCosine = Math.cos(0.75) * 2;
+  const yawSine = Math.sin(0.75) * 2;
+  assert.deepEqual(
+    Array.from(zeroFlagsMatrix),
+    Array.from(new Float32Array([
+      yawCosine, 0, -yawSine, 0,
+      0, 2, 0, 0,
+      yawSine, 0, yawCosine, 0,
+      3, 5, 4, 1,
+    ])),
+  );
+
+  for (const rawScale of [0, -0, -2.5, 2.5, Number.NaN, Infinity]) {
+    const expectedScale = Number.isFinite(rawScale) && rawScale !== 0
+      ? Math.abs(rawScale)
+      : 1;
+    for (const scaleRecord of [
+      { raw: { transformB: rawScale } },
+      { scale: rawScale },
+      { derivedTransform: { scale: rawScale } },
+    ]) {
+      const { placement, matrix } = buildEnvironmentModelMatrix({
+        assetId: 'building-ge-tru-ston02',
+        x: 1,
+        y: 2,
+        yawRadians: 0,
+        flags: 0,
+        ...scaleRecord,
+      }, {
+        elevation: 0,
+        bounds: null,
+        recommendedScale: 0.05,
+      });
+      near(placement.sourceScale, expectedScale);
+      near(placement.scale, expectedScale * 0.05);
+      near(matrix[0], expectedScale * 0.05);
+      near(matrix[5], expectedScale * 0.05);
+      near(matrix[10], expectedScale * 0.05);
+    }
+  }
+
+  const environmentAssets = new Map(
+    getEnvironmentAssetArchive().assets.map((asset) => [asset.id, asset]),
+  );
+  let rotatedInstanceCount = 0;
+  for (const world of WORLDS.values()) {
+    for (const scene of [world.environmentScene, world.scatterScene]) {
+      for (const instance of scene?.records ?? []) {
+        if (!instance.flags) continue;
+        const asset = environmentAssets.get(instance.assetId);
+        assert.ok(asset, `${instance.assetId} 应有真实环境模型包围盒`);
+        const { matrix } = buildEnvironmentModelMatrix(instance, {
+          elevation: 0,
+          bounds: asset.bounds,
+          recommendedScale: asset.recommendedScale,
+        });
+        let minimumWorldY = Number.POSITIVE_INFINITY;
+        for (let corner = 0; corner < 8; corner += 1) {
+          const localX = corner & 1 ? asset.bounds.max[0] : asset.bounds.min[0];
+          const localY = corner & 2 ? asset.bounds.max[1] : asset.bounds.min[1];
+          const localZ = corner & 4 ? asset.bounds.max[2] : asset.bounds.min[2];
+          minimumWorldY = Math.min(
+            minimumWorldY,
+            matrix[1] * localX
+              + matrix[5] * localY
+              + matrix[9] * localZ
+              + matrix[13],
+          );
+        }
+        near(minimumWorldY, 0, 1e-3);
+        rotatedInstanceCount += 1;
+      }
+    }
+  }
+  assert.equal(rotatedInstanceCount, 133);
 });
 
 test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊断与上下文恢复', () => {
@@ -1850,7 +2041,7 @@ test('真实散布物按需请求过滤失败模型，并接入独立预载、�
     ['散布物帧维护预载', /name: 'scatter',[\s\S]*?run: \(\) => preloadScatterAssets\(\{[\s\S]*?SCATTER_PRELOAD_MAINTENANCE_LIMIT/],
     ['散布物状态诊断', /function scatterAssetState\(\)/],
     ['散布物状态进入角色诊断', /scatterModels: scatterState\.models,[\s\S]*?scatter: scatterState\.render,/],
-    ['散布物不冒充旋转权威', /rotationAuthoritative: false/],
+    ['散布物声明旋转权威', /rotationAuthoritative: true/],
     ['散布物保留未决 flags', /nonzeroFlagRecordCount:/],
     ['散布物独立诊断接口', /getScatterAssetState: scatterAssetState/],
     ['散布物复用环境模型缓存', /function preloadScatterAssets[\s\S]*?requestEnvironmentModel\(assetId\)/],

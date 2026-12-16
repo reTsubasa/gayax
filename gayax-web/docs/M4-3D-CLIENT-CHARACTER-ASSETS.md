@@ -1,6 +1,6 @@
 # M4 · 原版角色/怪物 NIF、贴图与 WebGL2 接入
 
-> **E57 / R-049 当前状态同步（2026-12-17）**：装备外观归档已提升为 **248/248 NIF 可解析、0 unsupported**，`135/189/294/305/307` 五个含控制器块的 NIF 已恢复静态几何、纹理与骨骼挂点；R-046 恢复装备探针 **10/10**，M9 附件探针 **10/10**。仍保留 `NiPathController` / `NiUVController` / `NiAlphaController` 运行时求值、`weapon_ammo`、未知/条件 key 槽、逐装备轴向/尺度、`TObjects` join 与基础预设最终合并边界。E57 全量 Node 为 **453 tests / 452 pass / 1 fail**，唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+> **E59 / C46 当前状态同步（2026-12-17）**：装备外观归档为 **248/248 NIF 可解析、0 unsupported**，`135/189/294/305/307` 五个含控制器块的 NIF 保持静态几何、纹理与骨骼挂点；装备近景 **8/8**，R-046 恢复装备探针 **10/10**，E59 已刷新 `gayax-character-init.json`、`gayax-appearance-assets.json` 与 manifest 身份。仍保留 `NiPathController` / `NiUVController` / `NiAlphaController` 运行时求值、`weapon_ammo`、未知/条件 key 槽、逐装备轴向/尺度、`TObjects` join 与基础预设最终合并边界。E59 全量 Node 为 **495 tests / 494 pass / 1 fail**（`duration_ms=158476.7236`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E57 的 **453/452/1** 与 M9 附件探针 **10/10** 仅作历史。详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
 
 ## 结论
 
@@ -145,7 +145,7 @@ Hair01, Head, Ears, Robebody, Longskirt, Gloves01, Boots, Mantle
 
 本轮同时把可用的真实建角数据落到服务端与客户端：
 
-- `imports/gayax-character-init.json`（1,292,677 字节，SHA-256 `702f6909a28dea2b3b3d0f4a3e435ac45364a3551a9a9128394b407e45254fcb`）归档 `CharBaseStatus` 八行、64 组种族×职业 HP/MP/SP、默认物品/装备/技能/法术书/0 基快捷栏、阵营关系与 5 个 `CreateLocID`。
+- `imports/gayax-character-init.json`（1,292,677 字节，SHA-256 `16ef3c6f3bb8a9087df4a6f78f88af7a828b6160d28b195e108eb3d08bab35f6`）归档 `CharBaseStatus` 八行、64 组种族×职业 HP/MP/SP、默认物品/装备/技能/法术书/0 基快捷栏、阵营关系与 5 个 `CreateLocID`。E58/E57 的 `702f6909...` 仅作历史。
 - `CharBaseStatus` 按 `Race` 取值，保留原始 `Realm`；资源公式使用向零整数截断，MP 在最终结果只截断一次。
 - 建角接口返回种族、职业、性别、30 点自由属性分配、初始资源预览、6 类来源的默认装备与背包；创建角色在单事务内写入角色、初始化快照与背包，失败整笔回滚。
 - 旧占位角色不伪造新字段，`GET /api/characters/:id/initialization` 返回 `initialization: null`。

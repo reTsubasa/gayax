@@ -13,6 +13,13 @@ export const SCATTER_LAYOUT_SCHEMA = 1;
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const TOB_RECORD_BYTES = 32;
 export const GOB_RECORD_BYTES = 28;
+
+export function resolveTobTransformScale(transformB) {
+  const value = Number(transformB);
+  if (!Number.isFinite(value) || value === 0) return 1;
+  return Math.abs(value);
+}
+
 const CONFIRMED_TOB_LAYOUT_TYPES = new Set([
   0,
   1,
@@ -54,9 +61,26 @@ export const TOB_TYPE_DISPATCH = Object.freeze({
     scene: 'scatter',
     kind: 'scatter-special',
   }),
-  6: Object.freeze({ label: 'noconvert', supported: false }),
+  6: Object.freeze({
+    label: 'noconvert',
+    supported: false,
+    classification: 'noconvert-portal-or-fire-model',
+    clientLookupFunction: 'FUN_00584670',
+    renderable: false,
+    meshGap: false,
+    diagnosticOnly: true,
+  }),
   7: Object.freeze({ label: 'unresolved-type-7', supported: false }),
-  10: Object.freeze({ label: 'unresolved-type-10', supported: false }),
+  10: Object.freeze({
+    label: 'color-effect-entity',
+    supported: false,
+    classification: 'client-color-effect-entity',
+    clientHandler: 'FUN_0057d7b0',
+    renderable: false,
+    modelBound: false,
+    meshGap: false,
+    diagnosticOnly: true,
+  }),
   100: Object.freeze({
     label: 'group0',
     supported: true,
@@ -252,6 +276,54 @@ function buildModelTableCaches(importsRoot) {
   return caches;
 }
 
+function buildNoconvertTable(importsRoot) {
+  const tablePath = path.join(
+    importsRoot,
+    'gayax-tobjects',
+    'text',
+    'noconvert',
+    'noconvert.txt',
+  );
+  const buffer = fs.readFileSync(tablePath);
+  const records = parseReferenceTable(buffer.toString('utf8'));
+  const byId = new Map();
+  const normalizedRecords = [];
+  for (const record of records) {
+    const fileName = basenameOf(record.entryName);
+    const normalizedEntryName = fileName.toLowerCase();
+    const slug = slugify(fileName);
+    const normalizedModelKind = /fire/i.test(fileName)
+      ? 'fire'
+      : /portal/i.test(fileName)
+        ? 'portal'
+        : 'noconvert-model';
+    const enriched = {
+      ...record,
+      tableKey: 'noconvert',
+      packageKey: 'noconvert',
+      texturePackageKey: 'noconvertPng',
+      fileName,
+      normalizedEntryName,
+      assetId: `noconvert-${slug}`,
+      modelKind: normalizedModelKind,
+      animationFlag: /\bani\b/i.test(record.qualifier ?? '') ? 'ani' : null,
+    };
+    if (byId.has(record.id)) {
+      throw new Error(`noconvert.txt 存在重复 ID ${record.id}`);
+    }
+    byId.set(record.id, enriched);
+    normalizedRecords.push(enriched);
+  }
+  return {
+    sourcePath: tablePath,
+    bytes: buffer.length,
+    sha256: sha256(buffer),
+    recordCount: records.length,
+    byId,
+    records: normalizedRecords,
+  };
+}
+
 function resolveModelReference(modelCaches, type, modelId) {
   const cache = modelCaches[type];
   const record = cache?.byId.get(modelId);
@@ -284,6 +356,44 @@ export function parseTobBuffer(buffer) {
   for (let offset = 0; offset < buffer.length; offset += TOB_RECORD_BYTES) {
     const type = buffer.readUInt32LE(offset);
     const dispatch = TOB_TYPE_DISPATCH[type] ?? null;
+    if (type === 10) {
+      const colorGroups = [0, 1, 2].map((groupIndex) => {
+        const start = offset + 4 + groupIndex * 3;
+        const encodedBytes = [
+          buffer.readUInt8(start),
+          buffer.readUInt8(start + 1),
+          buffer.readUInt8(start + 2),
+        ];
+        return {
+          encodedBytes,
+          scaledValues: encodedBytes.map((value) => round(value * 0.01, 2)),
+        };
+      });
+      records.push({
+        recordIndex: offset / TOB_RECORD_BYTES,
+        type,
+        typeLabel: dispatch?.label ?? 'color-effect-entity',
+        classification: 'client-color-effect-entity',
+        clientHandler: 'FUN_0057d7b0',
+        layoutStatus: 'decoded-fun-0057d7b0',
+        colorGroups,
+        clientEntityFloats: {
+          field0x50: round(buffer.readFloatLE(offset + 16), 6),
+          field0x54: round(buffer.readFloatLE(offset + 20), 6),
+          field0x58: round(buffer.readFloatLE(offset + 24), 6),
+          field0x11c: round(buffer.readFloatLE(offset + 28), 6),
+        },
+        paddingBytes: [
+          buffer.readUInt8(offset + 13),
+          buffer.readUInt8(offset + 14),
+          buffer.readUInt8(offset + 15),
+        ],
+        rawHex: buffer
+          .subarray(offset, offset + TOB_RECORD_BYTES)
+          .toString('hex'),
+      });
+      continue;
+    }
     const id = buffer.readUInt16LE(offset + 4);
     const flags = buffer.readUInt16LE(offset + 6);
     if (!CONFIRMED_TOB_LAYOUT_TYPES.has(type)) {
@@ -783,6 +893,30 @@ function sortedNumericRecord(record) {
   );
 }
 
+function decodedTobRotation(flags) {
+  const normalizedFlags = Number(flags) & 0xffff;
+  const flagsLowByte = normalizedFlags & 0xff;
+  const flagsHighBitSet = (normalizedFlags & 0x8000) !== 0;
+  return {
+    flagsLowByte,
+    flagsHighBitSet,
+    rotationBranchStatus: 'decoded',
+    rotationBranch: {
+      status: 'decoded',
+      flagsLowByte,
+      flagsHighBitSet,
+      appliedYawSource: 'transformA',
+      branchSemantics: 'decoded-low-byte-bit15',
+      axis: normalizedFlags === 0
+        ? null
+        : flagsHighBitSet
+          ? 'client-y'
+          : 'client-x',
+      quarterTurns: flagsLowByte % 4,
+    },
+  };
+}
+
 function buildScatterRecord({
   record,
   model,
@@ -792,11 +926,13 @@ function buildScatterRecord({
   localCoordinate,
 }) {
   const flags = record.flags;
+  const effectiveScale = resolveTobTransformScale(record.raw.transformB);
   const footprintSource = record.raw.boundExtent;
   const footprintMagnitude = Math.abs(footprintSource);
   let status = 'IN_MODERN_BOUNDS';
   if (!model) status = 'UNRESOLVED_MODEL_REFERENCE';
   else if (!inBounds) status = 'OUT_OF_MODERN_BOUNDS';
+  const rotation = decodedTobRotation(flags);
   return {
     instanceId: `${modernZoneId}:s:z${record.sourceZoneId}:${record.recordIndex}`,
     kind: record.type === 3 ? 'scatter-object' : 'scatter-special',
@@ -808,19 +944,10 @@ function buildScatterRecord({
     typeLabel: record.typeLabel,
     id: record.id,
     flags,
-    flagsLowByte: flags & 0xff,
-    flagsHighBitSet: (flags & 0x8000) !== 0,
+    ...rotation,
     flagsStatus: flags === 0
       ? 'zero'
-      : 'nonzero-preserved-rotation-branch-unresolved',
-    rotationBranchStatus: 'unresolved',
-    rotationBranch: {
-      status: 'unresolved',
-      flagsLowByte: flags & 0xff,
-      flagsHighBitSet: (flags & 0x8000) !== 0,
-      appliedYawSource: 'transformA-inferred',
-      branchSemantics: 'unresolved',
-    },
+      : 'nonzero-rotation-decoded-other-bits-unverified',
     status,
     inModernBounds: inBounds,
     assetId: model?.assetId ?? null,
@@ -834,7 +961,7 @@ function buildScatterRecord({
     },
     derivedTransform: {
       yawRadians: round(record.raw.transformA),
-      scale: round(record.raw.transformB),
+      scale: round(effectiveScale),
       footprintRadiusClient: round(footprintMagnitude),
       footprintRadiusWorld: round(
         footprintMagnitude / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
@@ -843,7 +970,7 @@ function buildScatterRecord({
       boundExtentStatus: footprintSource < 0
         ? 'negative-unresolved-absolute-radius-for-culling'
         : 'positive-radius',
-      interpretation: 'tob-transformA-yaw-transformB-scale-boundExtent-radius-inferred',
+      interpretation: 'tob-transformA-yaw-transformB-absolute-scale-boundExtent-radius-decoded',
     },
     placementStatus: {
       collisionApplied: false,
@@ -986,7 +1113,8 @@ function buildScatterLayout({
         (record) => record.kind === 'scatter-special',
       ).length,
       nonzeroFlagRecordCount,
-      rotationBranchUnresolvedRecordCount: rawScatterRecordCount,
+      rotationBranchDecodedRecordCount: rawScatterRecordCount,
+      rotationBranchUnresolvedRecordCount: 0,
       unresolvedRecordCount: zoneUnresolved.length,
       outOfBoundsRecordCount: zoneOutOfBounds.length,
       records: zoneRecords,
@@ -1028,7 +1156,7 @@ function buildScatterLayout({
       originalLayoutRecovered: true,
       collisionApplied: false,
       elevationAuthoritative: false,
-      rotationAuthoritative: false,
+      rotationAuthoritative: true,
       terrainAnchoringRecommended: true,
     },
     summary: {
@@ -1079,7 +1207,8 @@ function buildScatterLayout({
           distribution: sortedNumericRecord(flagsByType[4].distribution),
         },
       },
-      rotationBranchUnresolvedRecordCount: sourceRecordCount,
+      rotationBranchDecodedRecordCount: sourceRecordCount,
+      rotationBranchUnresolvedRecordCount: 0,
       referencedUniqueModelCount: referencedModelAssetIds.size,
       referencedType3ModelCount: referencedModelsByType.get(3).size,
       referencedType4ModelCount: referencedModelsByType.get(4).size,
@@ -1092,10 +1221,10 @@ function buildScatterLayout({
     boundaries: {
       typeCoverage:
         'TOB type 3 objects and type 4 specials only; type 6 and type 10 are not mapped into rendered layouts.',
-      type6Status: 'unresolved-not-rendered',
-      type10Status: 'raw-bytes-preserved-not-rendered',
+      type6Status: 'classified-noconvert-diagnostic-not-rendered',
+      type10Status: 'classified-color-effect-entity-not-rendered',
       rotationBranch:
-        'flags are preserved verbatim; low-byte and bit15 rotation branch semantics remain unresolved and transformA yaw is inferred.',
+        'FUN_00582ed0 has been decoded: flags=0 uses yaw only; nonzero flags apply yaw times a low-byte quarter-turn rotation around the client-X axis when bit15 is clear and the client-Y axis when bit15 is set. Other flag bits remain unverified and raw flags are preserved verbatim.',
       collision:
         'collisionApplied=false; these records do not participate in world movement blocking.',
       elevation:
@@ -1103,6 +1232,68 @@ function buildScatterLayout({
       modelFailures:
         'Referenced model NIFs that fail decoding are omitted from generated mesh assets and listed in failures.meshFailures rather than replaced with placeholders.',
     },
+  };
+}
+
+function buildType6NoconvertRecord({
+  record,
+  modernZoneIds,
+  modernSource,
+  noconvertTable,
+}) {
+  const modelRecord = noconvertTable.byId.get(record.id) ?? null;
+  const model = modelRecord
+    ? {
+      id: modelRecord.id,
+      tableKey: modelRecord.tableKey,
+      packageKey: modelRecord.packageKey,
+      texturePackageKey: modelRecord.texturePackageKey,
+      assetId: modelRecord.assetId,
+      fileName: modelRecord.fileName,
+      normalizedEntryName: modelRecord.normalizedEntryName,
+      entryName: modelRecord.entryName,
+      animationFlag: modelRecord.animationFlag,
+      modelKind: modelRecord.modelKind,
+      lookupPath: `tobjects/noconvert/${modelRecord.normalizedEntryName}`,
+    }
+    : null;
+  const modelKind = model?.modelKind ?? 'unresolved';
+  const effectiveScale = resolveTobTransformScale(record.raw.transformB);
+  const footprintMagnitude = Math.abs(record.raw.boundExtent);
+  return {
+    instanceId:
+      `${modernZoneIds[0] ?? 'unmapped'}:noconvert:`
+      + `z${record.sourceZoneId}:${record.recordIndex}`,
+    sourceZoneId: record.sourceZoneId,
+    modernZoneIds,
+    modernSource,
+    sourceFile: record.sourceFile,
+    recordIndex: record.recordIndex,
+    type: record.type,
+    typeLabel: record.typeLabel,
+    id: record.id,
+    flags: record.flags,
+    ...decodedTobRotation(record.flags),
+    modelKind,
+    classification: model
+      ? `noconvert-${modelKind}`
+      : 'unresolved-noconvert-model',
+    status: model
+      ? 'CLASSIFIED_NOCONVERT_NOT_EMITTED_AS_VISIBLE_GATE'
+      : 'UNRESOLVED_NOCONVERT_MODEL',
+    renderable: false,
+    visibleGateEmitted: false,
+    raw: { ...record.raw },
+    coordinate: { ...record.coordinate },
+    derivedTransform: {
+      yawRadians: round(record.raw.transformA),
+      scale: round(effectiveScale),
+      footprintRadiusClient: round(footprintMagnitude),
+      footprintRadiusWorld: round(
+        footprintMagnitude / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      ),
+    },
+    model,
   };
 }
 
@@ -1120,6 +1311,7 @@ export function buildEnvironmentLayout({
   }
 
   const modelCaches = buildModelTableCaches(importsRoot);
+  const noconvertTable = buildNoconvertTable(importsRoot);
   const gobCatalogs = buildGobCatalogs(importsRoot, modelCaches);
   const tobDirectory = path.join(
     importsRoot,
@@ -1133,6 +1325,18 @@ export function buildEnvironmentLayout({
   const modernSourceZoneIds = new Set(
     Object.values(MODERN_ZONE_COMPOSITIONS).flat(),
   );
+  const modernZoneIdsBySourceZone = new Map();
+  for (const [modernZoneId, sourceZoneIds] of Object.entries(
+    MODERN_ZONE_COMPOSITIONS,
+  )) {
+    for (const sourceZoneId of sourceZoneIds) {
+      modernZoneIdsBySourceZone.set(sourceZoneId, [Number(modernZoneId)]);
+    }
+  }
+  const type6BySourceZone = {};
+  const type6ByKind = { portal: 0, fire: 0 };
+  const type6ByModelName = {};
+  const type6Records = [];
   const type10BySourceZone = {};
   const type10Records = [];
   let totalRawRecords = 0;
@@ -1154,6 +1358,28 @@ export function buildEnvironmentLayout({
     ));
     parsedBySourceZone.set(zoneId, normalized);
     totalRawRecords += normalized.length;
+    const modernZoneIds = modernZoneIdsBySourceZone.get(zoneId) ?? [];
+    const modernSource = modernSourceZoneIds.has(zoneId);
+    const type6InZone = normalized.filter(
+      (record) => record.type === 6,
+    );
+    if (type6InZone.length > 0) {
+      type6BySourceZone[String(zoneId)] = type6InZone.length;
+      for (const record of type6InZone) {
+        const enriched = buildType6NoconvertRecord({
+          record,
+          modernZoneIds,
+          modernSource,
+          noconvertTable,
+        });
+        type6Records.push(enriched);
+        type6ByKind[enriched.modelKind] =
+          (type6ByKind[enriched.modelKind] ?? 0) + 1;
+        const modelName = enriched.model?.fileName ?? 'unresolved';
+        type6ByModelName[modelName] =
+          (type6ByModelName[modelName] ?? 0) + 1;
+      }
+    }
     const type10InZone = normalized.filter(
       (record) => record.type === 10,
     );
@@ -1162,7 +1388,8 @@ export function buildEnvironmentLayout({
       for (const record of type10InZone) {
         type10Records.push({
           ...record,
-          modernSource: modernSourceZoneIds.has(zoneId),
+          modernSource,
+          modernZoneIds,
         });
       }
     }
@@ -1317,9 +1544,10 @@ export function buildEnvironmentLayout({
           typeLabel: record.typeLabel,
           id: record.id,
           flags: record.flags,
+          ...decodedTobRotation(record.flags),
           flagsStatus: record.flags === 0
             ? 'zero'
-            : 'nonzero-preserved-transform-unverified',
+            : 'nonzero-rotation-decoded-other-bits-unverified',
           status: inBounds ? 'IN_MODERN_BOUNDS' : 'OUT_OF_MODERN_BOUNDS',
           inModernBounds: inBounds,
           assetId,
@@ -1333,12 +1561,12 @@ export function buildEnvironmentLayout({
           },
           derivedTransform: {
             yawRadians: round(record.raw.transformA),
-            scale: round(record.raw.transformB),
+            scale: round(resolveTobTransformScale(record.raw.transformB)),
             footprintRadiusClient: round(record.raw.boundExtent),
             footprintRadiusWorld: round(
               record.raw.boundExtent / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
             ),
-            interpretation: 'tob-transformA-yaw-transformB-scale-boundExtent-radius-inferred',
+            interpretation: 'tob-transformA-yaw-transformB-absolute-scale-boundExtent-radius-decoded',
           },
           model,
           group: group
@@ -1405,10 +1633,83 @@ export function buildEnvironmentLayout({
     referencedModels,
   });
 
-  const unresolvedType10 = {
+  const type6Noconvert = {
     schema: 1,
-    status: 'unresolved-type-layout',
+    status: 'classified-fun-00584670-diagnostic-only',
+    classification: 'noconvert-portal-or-fire-model',
     renderable: false,
+    visibleGateGenerated: false,
+    preserveExistingInvisibleTriggerZones: true,
+    recordCount: type6Records.length,
+    modernSourceRecordCount: type6Records.filter(
+      (record) => record.modernSource,
+    ).length,
+    nonModernSourceRecordCount: type6Records.filter(
+      (record) => !record.modernSource,
+    ).length,
+    bySourceZone: Object.fromEntries(
+      Object.entries(type6BySourceZone).sort(
+        ([left], [right]) => Number(left) - Number(right),
+      ),
+    ),
+    byKind: type6ByKind,
+    byModelName: Object.fromEntries(
+      Object.entries(type6ByModelName).sort(
+        ([left], [right]) => left.localeCompare(right),
+      ),
+    ),
+    modelTable: {
+      key: 'noconvert',
+      path: relativePath(noconvertTable.sourcePath),
+      bytes: noconvertTable.bytes,
+      sha256: noconvertTable.sha256,
+      recordCount: noconvertTable.recordCount,
+    },
+    records: type6Records,
+    clientDispatch: {
+      binary: 'gayax.bin',
+      binarySha256:
+        '5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a',
+      functions: [
+        'FUN_0056f0f0',
+        'FUN_0056f530',
+        'FUN_00583420',
+        'FUN_005834d0',
+        'FUN_00584670',
+      ],
+      behavior:
+        '非 type10 的 type6 记录经 FUN_00583420 → FUN_005834d0 → FUN_00584670 按 id 解析 tobjects/noconvert/<name>，来源为 noconvert.txt 的 portal/fire 模型。',
+    },
+    boundaries: {
+      modelBound: true,
+      meshGap: false,
+      diagnosticOnly: true,
+      visibleGateGenerated: false,
+      policy:
+        '仅归档 type6 与 noconvert.txt 的实证映射；不新增可见传送门，不改动既有服务端 invisible trigger zones，避免与 36 个不可见触发区重复。',
+    },
+  };
+
+  const type10PaddingNonZeroRecordCount = type10Records.filter(
+    (record) => record.paddingBytes.some((value) => value !== 0),
+  ).length;
+  const type10EncodedBytes = type10Records.flatMap(
+    (record) => record.colorGroups.flatMap((group) => group.encodedBytes),
+  );
+  const type10MaxEncodedColorByte = Math.max(0, ...type10EncodedBytes);
+  const type10Over100RecordCount = type10Records.filter(
+    (record) => record.colorGroups.some(
+      (group) => group.encodedBytes.some((value) => value > 100),
+    ),
+  ).length;
+
+  const type10ColorEffects = {
+    schema: 1,
+    status: 'classified-fun-0057d7b0',
+    classification: 'visual-color-effect-entity',
+    renderable: false,
+    modelBound: false,
+    meshGap: false,
     recordCount: type10Records.length,
     modernSourceRecordCount: type10Records.filter(
       (record) => record.modernSource,
@@ -1422,12 +1723,60 @@ export function buildEnvironmentLayout({
       ),
     ),
     records: type10Records,
+    fieldSchema: {
+      recordBytes: TOB_RECORD_BYTES,
+      colorGroups: [
+        {
+          index: 0,
+          sourceByteOffsets: [4, 5, 6],
+          scaling: 'byte * 0.01, no clamp',
+          targetFloatOffsets: [0xf0, 0xf4, 0xf8],
+        },
+        {
+          index: 1,
+          sourceByteOffsets: [7, 8, 9],
+          scaling: 'byte * 0.01, no clamp',
+          targetFloatOffsets: [0xfc, 0x100, 0x104],
+        },
+        {
+          index: 2,
+          sourceByteOffsets: [10, 11, 12],
+          scaling: 'byte * 0.01, no clamp',
+          targetFloatOffsets: [0x108, 0x10c, 0x110],
+        },
+      ],
+      paddingBytes: {
+        sourceByteOffsets: [13, 14, 15],
+        observedNonZeroRecordCount: type10PaddingNonZeroRecordCount,
+      },
+      clientEntityFloats: [
+        { sourceFloatOffset: 16, targetOffset: 0x50 },
+        { sourceFloatOffset: 20, targetOffset: 0x54 },
+        { sourceFloatOffset: 24, targetOffset: 0x58 },
+        { sourceFloatOffset: 28, targetOffset: 0x11c },
+      ],
+      observedMaxEncodedColorByte: type10MaxEncodedColorByte,
+      observedOver100EncodedColorRecordCount: type10Over100RecordCount,
+    },
+    clientDispatch: {
+      binary: 'gayax.bin',
+      binarySha256:
+        '5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a',
+      functions: ['FUN_0056f0f0', 'FUN_0056f530', 'FUN_0057d7b0'],
+      behavior:
+        'FUN_0056f0f0 与 FUN_0056f530 在 type == 10 时跳过 FUN_00583420 模型表解析，直接调用 FUN_0057d7b0；后者写入三组颜色标量与四个客户端实体浮点字段并递增 +0xe0 四次。',
+    },
     boundaries: {
-      numericLayoutParsed: false,
-      coordinateSemantics: null,
+      numericLayoutParsed: true,
+      modelBinding: 'none',
       renderable: false,
+      meshGap: false,
+      colorSemantics:
+        '三组 uint8×3 已按 _0057d7b0 乘 0.01 解码，允许超过 100 的原值且不截断；具体颜色/视觉通道命名仍不作为已确认语义。',
+      floatSemantics:
+        '前三个 f32 写入客户端实体 +0x50/+0x54/+0x58，第四个写入 +0x11c；本归档保留原值，不把其世界轴或高度含义写成已确认。',
       policy:
-        'Only recordIndex/type/id/flags and complete 32-byte rawHex are preserved; no placement or model binding is derived.',
+        'type10 归类为客户端颜色/效果实体而非网格缺口；保留完整 32 字节 rawHex，当前不生成网格、模型绑定或可见几何。',
     },
   };
 
@@ -1481,6 +1830,13 @@ export function buildEnvironmentLayout({
       },
       tobFiles: tobInputs,
       modelTables: modelCachesOutput,
+      noconvertTable: {
+        key: 'noconvert',
+        path: relativePath(noconvertTable.sourcePath),
+        bytes: noconvertTable.bytes,
+        sha256: noconvertTable.sha256,
+        recordCount: noconvertTable.recordCount,
+      },
       groupTables: gobCatalogs.groupTableInputs,
       gobFiles: gobCatalogs.files.map((record) => ({
         groupTableKey: record.groupTableKey,
@@ -1540,14 +1896,16 @@ export function buildEnvironmentLayout({
         scatter.summary.outOfBoundsRecordCount,
       scatterUnresolvedReferences:
         scatter.summary.unresolvedReferenceCount,
-      type10UnresolvedRecords: unresolvedType10.recordCount,
+      type6NoconvertRecords: type6Noconvert.recordCount,
+      type10ColorEffectRecords: type10ColorEffects.recordCount,
       referencedUniqueGroups: referencedGroups.size,
     },
     rawLayoutsBySourceZone,
     layoutsByZone,
     outOfBoundsRecords,
     scatter,
-    unresolvedType10,
+    type6Noconvert,
+    type10ColorEffects,
     models: [...referencedModels.values()].sort(
       (left, right) => left.assetId.localeCompare(right.assetId),
     ),

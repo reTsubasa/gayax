@@ -63,7 +63,8 @@ function emptyArchive(status = 'unavailable') {
       scatterMappedRecords: 0,
       scatterOutOfBoundsRecords: 0,
       scatterUnresolvedReferences: 0,
-      type10UnresolvedRecords: 0,
+      type6NoconvertRecords: 0,
+      type10ColorEffectRecords: 0,
       assets: 0,
       modelAssets: 0,
       scatterAssets: 0,
@@ -99,15 +100,38 @@ function emptyArchive(status = 'unavailable') {
       referencedModelAssetIds: [],
       boundaries: {},
     },
-    unresolvedType10: {
+    type6Noconvert: {
       schema: 1,
       status: 'unavailable',
+      classification: 'noconvert-portal-or-fire-model',
       renderable: false,
+      visibleGateGenerated: false,
+      preserveExistingInvisibleTriggerZones: true,
+      recordCount: 0,
+      modernSourceRecordCount: 0,
+      nonModernSourceRecordCount: 0,
+      bySourceZone: {},
+      byKind: { portal: 0, fire: 0 },
+      byModelName: {},
+      modelTable: {},
+      records: [],
+      clientDispatch: {},
+      boundaries: {},
+    },
+    type10ColorEffects: {
+      schema: 1,
+      status: 'unavailable',
+      classification: 'visual-color-effect-entity',
+      renderable: false,
+      modelBound: false,
+      meshGap: false,
       recordCount: 0,
       modernSourceRecordCount: 0,
       nonModernSourceRecordCount: 0,
       bySourceZone: {},
       records: [],
+      fieldSchema: {},
+      clientDispatch: {},
       boundaries: {},
     },
     models: [],
@@ -296,22 +320,71 @@ export function environmentAssetSummary() {
       },
       boundaries: archive.scatter?.boundaries ?? {},
     },
-    unresolvedType10: {
-      schema: archive.unresolvedType10?.schema ?? 1,
-      status: archive.unresolvedType10?.status ?? 'unavailable',
-      renderable: archive.unresolvedType10?.renderable ?? false,
-      recordCount: archive.unresolvedType10?.recordCount ?? 0,
+    type6Noconvert: {
+      schema: archive.type6Noconvert?.schema ?? 1,
+      status: archive.type6Noconvert?.status ?? 'unavailable',
+      classification:
+        archive.type6Noconvert?.classification
+        ?? 'noconvert-portal-or-fire-model',
+      renderable: archive.type6Noconvert?.renderable ?? false,
+      visibleGateGenerated:
+        archive.type6Noconvert?.visibleGateGenerated ?? false,
+      preserveExistingInvisibleTriggerZones:
+        archive.type6Noconvert?.preserveExistingInvisibleTriggerZones ?? true,
+      recordCount: archive.type6Noconvert?.recordCount ?? 0,
       modernSourceRecordCount:
-        archive.unresolvedType10?.modernSourceRecordCount ?? 0,
+        archive.type6Noconvert?.modernSourceRecordCount ?? 0,
       nonModernSourceRecordCount:
-        archive.unresolvedType10?.nonModernSourceRecordCount ?? 0,
+        archive.type6Noconvert?.nonModernSourceRecordCount ?? 0,
       bySourceZone: {
-        ...(archive.unresolvedType10?.bySourceZone ?? {}),
+        ...(archive.type6Noconvert?.bySourceZone ?? {}),
       },
-      records: (archive.unresolvedType10?.records ?? []).map(
+      byKind: {
+        portal: archive.type6Noconvert?.byKind?.portal ?? 0,
+        fire: archive.type6Noconvert?.byKind?.fire ?? 0,
+        ...(archive.type6Noconvert?.byKind ?? {}),
+      },
+      byModelName: {
+        ...(archive.type6Noconvert?.byModelName ?? {}),
+      },
+      modelTable: {
+        ...(archive.type6Noconvert?.modelTable ?? {}),
+      },
+      records: (archive.type6Noconvert?.records ?? []).map(
         (record) => ({ ...record }),
       ),
-      boundaries: archive.unresolvedType10?.boundaries ?? {},
+      clientDispatch: {
+        ...(archive.type6Noconvert?.clientDispatch ?? {}),
+      },
+      boundaries: archive.type6Noconvert?.boundaries ?? {},
+    },
+    type10ColorEffects: {
+      schema: archive.type10ColorEffects?.schema ?? 1,
+      status: archive.type10ColorEffects?.status ?? 'unavailable',
+      classification:
+        archive.type10ColorEffects?.classification
+        ?? 'visual-color-effect-entity',
+      renderable: archive.type10ColorEffects?.renderable ?? false,
+      modelBound: archive.type10ColorEffects?.modelBound ?? false,
+      meshGap: archive.type10ColorEffects?.meshGap ?? false,
+      recordCount: archive.type10ColorEffects?.recordCount ?? 0,
+      modernSourceRecordCount:
+        archive.type10ColorEffects?.modernSourceRecordCount ?? 0,
+      nonModernSourceRecordCount:
+        archive.type10ColorEffects?.nonModernSourceRecordCount ?? 0,
+      bySourceZone: {
+        ...(archive.type10ColorEffects?.bySourceZone ?? {}),
+      },
+      records: (archive.type10ColorEffects?.records ?? []).map(
+        (record) => ({ ...record }),
+      ),
+      fieldSchema: {
+        ...(archive.type10ColorEffects?.fieldSchema ?? {}),
+      },
+      clientDispatch: {
+        ...(archive.type10ColorEffects?.clientDispatch ?? {}),
+      },
+      boundaries: archive.type10ColorEffects?.boundaries ?? {},
     },
     models: (archive.models ?? []).map(modelSummary),
     vegetation: {
@@ -383,6 +456,30 @@ export function getEnvironmentZoneLayout(zoneId) {
   return getEnvironmentAssetArchive().layoutsByZone?.[normalized] ?? null;
 }
 
+function decodedSceneRotation(flags) {
+  const normalizedFlags = (Number(flags) || 0) & 0xffff;
+  const flagsLowByte = normalizedFlags & 0xff;
+  const flagsHighBitSet = (normalizedFlags & 0x8000) !== 0;
+  return {
+    flagsLowByte,
+    flagsHighBitSet,
+    rotationBranchStatus: 'decoded',
+    rotationBranch: {
+      status: 'decoded',
+      flagsLowByte,
+      flagsHighBitSet,
+      appliedYawSource: 'transformA',
+      branchSemantics: 'decoded-low-byte-bit15',
+      axis: normalizedFlags === 0
+        ? null
+        : flagsHighBitSet
+          ? 'client-y'
+          : 'client-x',
+      quarterTurns: flagsLowByte % 4,
+    },
+  };
+}
+
 export function getEnvironmentSceneLayout(zoneId) {
   const normalized = String(zoneId ?? '').trim().toLowerCase();
   if (!ZONE_ID_SET.has(normalized)) return null;
@@ -393,6 +490,8 @@ export function getEnvironmentSceneLayout(zoneId) {
   const records = (layout.records ?? []).map((record) => {
     const coordinate = record.coordinate ?? {};
     const transform = record.derivedTransform ?? {};
+    const flags = record.flags ?? 0;
+    const rotation = decodedSceneRotation(flags);
     return {
       instanceId: record.instanceId,
       kind: record.kind,
@@ -402,9 +501,18 @@ export function getEnvironmentSceneLayout(zoneId) {
       recordIndex: record.recordIndex,
       type: record.type,
       id: record.id,
-      flags: record.flags ?? 0,
+      flags,
+      flagsLowByte: record.flagsLowByte ?? rotation.flagsLowByte,
+      flagsHighBitSet: record.flagsHighBitSet ?? rotation.flagsHighBitSet,
       flagsStatus: record.flagsStatus
-        ?? (record.flags ? 'nonzero-preserved-transform-unverified' : 'zero'),
+        ?? (flags === 0
+          ? 'zero'
+          : 'nonzero-rotation-decoded-other-bits-unverified'),
+      rotationBranchStatus: record.rotationBranchStatus
+        ?? rotation.rotationBranchStatus,
+      rotationBranch: record.rotationBranch
+        ? { ...record.rotationBranch }
+        : rotation.rotationBranch,
       status: record.status,
       referenceStatus: record.referenceStatus,
       x: coordinate.modernLocalX,
@@ -579,6 +687,8 @@ export function getScatterZoneLayout(zoneId) {
 function scatterSceneRecord(record) {
   const coordinate = record.coordinate ?? {};
   const transform = record.derivedTransform ?? {};
+  const flags = record.flags ?? 0;
+  const rotation = decodedSceneRotation(flags);
   return {
     instanceId: record.instanceId,
     kind: record.kind,
@@ -589,24 +699,18 @@ function scatterSceneRecord(record) {
     type: record.type,
     typeLabel: record.typeLabel,
     id: record.id,
-    flags: record.flags ?? 0,
-    flagsLowByte: record.flagsLowByte ?? ((record.flags ?? 0) & 0xff),
-    flagsHighBitSet:
-      record.flagsHighBitSet ?? (((record.flags ?? 0) & 0x8000) !== 0),
+    flags,
+    flagsLowByte: record.flagsLowByte ?? rotation.flagsLowByte,
+    flagsHighBitSet: record.flagsHighBitSet ?? rotation.flagsHighBitSet,
     flagsStatus: record.flagsStatus
-      ?? ((record.flags ?? 0) === 0
+      ?? (flags === 0
         ? 'zero'
-        : 'nonzero-preserved-rotation-branch-unresolved'),
-    rotationBranchStatus: 'unresolved',
+        : 'nonzero-rotation-decoded-other-bits-unverified'),
+    rotationBranchStatus: record.rotationBranchStatus
+      ?? rotation.rotationBranchStatus,
     rotationBranch: record.rotationBranch
       ? { ...record.rotationBranch }
-      : {
-          status: 'unresolved',
-          flagsLowByte: (record.flags ?? 0) & 0xff,
-          flagsHighBitSet: ((record.flags ?? 0) & 0x8000) !== 0,
-          appliedYawSource: 'transformA-inferred',
-          branchSemantics: 'unresolved',
-        },
+      : rotation.rotationBranch,
     status: record.status,
     inModernBounds: record.inModernBounds ?? true,
     referenceStatus: record.referenceStatus ?? 'resolved',
@@ -669,7 +773,7 @@ export function getScatterSceneLayout(zoneId) {
       originalLayoutRecovered: true,
       collisionApplied: false,
       elevationAuthoritative: false,
-      rotationAuthoritative: false,
+      rotationAuthoritative: true,
     },
     coordinateSystem:
       archive.scatter?.coordinateSystem ?? archive.coordinateSystem ?? {},
@@ -689,8 +793,9 @@ export function getScatterSceneLayout(zoneId) {
       outOfBoundsRecordCount: outOfBoundsRecords.length,
       unresolvedRecordCount: unresolvedRecords.length,
       nonzeroFlagRecordCount: layout.nonzeroFlagRecordCount ?? 0,
-      rotationBranchUnresolvedCount:
+      rotationBranchDecodedCount:
         records.length + unresolvedRecords.length + outOfBoundsRecords.length,
+      rotationBranchUnresolvedCount: 0,
       failedMeshAssetCount: failedAssetIds.size,
       failedMeshInstanceCount,
       drawableInstanceCount: records.length - failedMeshInstanceCount,

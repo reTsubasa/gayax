@@ -1,10 +1,14 @@
 # 原版魔法特效资源归档、R-045 基线、R-046 多帧接入与 E57 技能证据
 
-> 日期：2026-12-16（E57 更新：2026-12-17）
-> 证据：E57 / R-049（续接 E56；R-045 第一阶段续接 E55）
-> 范围：只读解码 `magic.grs`、`magic_png.grs`、`magic_dds.grs` 与 `sounds.grs`；归档魔法 NIF/PNG/DDS、`art.dat` 与 `spellsound.txt`，并保持原版 PNG 候选帧多帧反馈。未修改原客户端、旧服务端或 VMDK。
+> 日期：2026-12-16（E57/E58 更新：2026-12-17）
+> 证据：E58 / R-050（续接 E57 / R-049；R-045 第一阶段续接 E55）
+> 范围：只读解码 `magic.grs`、`magic_png.grs`、`magic_dds.grs` 与 `sounds.grs`；归档魔法 NIF/PNG/DDS、`art.dat`、`Art.{frm,MYD}` 与 `spellsound.txt`，并保持 Art 阶段 PNG/WAV 与原版 PNG 回退帧反馈。未修改原客户端、旧服务端或 VMDK。
 
-> **E57 / R-049 当前状态（2026-12-17）**：新增 `npm run import:spell-evidence`，从 `art.dat` 归档 **3,899 槽 / 3,889 声明 / 3,888 非占位记录 / 10 尾部空槽**，ArtID 范围 **11..70034**；归档 JSON 2,466,036 B / SHA-256 `c8ab39fb6fc76307875e379cbc3039139b0b5f519bc3e6ace804c03883bd9e93`，manifest 14,465 B / `3429dfeac753ae991852067ef5bbdf4e3fe113af86536d9b870252ffe7c6447c`，`art.dat` 源 SHA-256 `76209c55725cf465e5ffd7dd699c678c656d4c236a2eb7cd6b71e0bb068e015a`。`spellsound.txt` 解码为 **2,248 B / 109 条有效映射**（401–496 96 条、600–605 6 条、610–616 7 条；606–609 为空占位；源 SHA-256 `c75bfea0a077d2c2677a6ca6fbce800c1a71e9e49c6fb3d4a58fe50605a987b3`）；旧“95 条”口径作废。仅 `effectSourceIdToWav = spellsound.txt-only` 有表级证据；`skillIdToArtId / skillIdToMagicId / artIdToMagicId / skillIdToFieldToMagicResource / skillIdToEffectSourceId / playbackTiming` 均为 `not-evidenced`。`test/spell-evidence.test.js` **6/6**，8 个相关测试文件组合 **65/65**；全量 Node **453 tests / 452 pass / 1 fail**，唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`。详见 [R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md](R049-TERRAIN-SPELL-EVIDENCE-RECOVERY.md)。
+> **E59 / R-051 现行状态（2026-12-17）**：技能施法继续优先走原版 Art 表与 `artPlan`：`Art.{frm,MYD}` 全量归档 3,889 行（3,888 有效、ArtID 0 占位）、33 个 SkillID、54 个 WAV（6,999,334 B），152/153 个 visual ID 闭合为四位 stem 的原版 PNG 帧；六职业默认 Art 为 `2011/5521/2511/4111/1011/31`、共享 `3001`。当前归档为 `gayax-combat-art.json` 32,323,450 B / `18839c73de481b0f89980206344fe7f6a326581f139a5b01d92d8225a957f19c` 与 manifest 9,928 B / `46cce0301e909e5d9c6c697b83c7722c5ef3c3b1c02cb85945d9a5f0e7626525`。火控制 `skillId=20 / Art 31` 在 E59 复跑中播放 `0065_00.png / 0026_00.png / 0027_00.png` 与 `fire_cast1.wav / fire_hit2.wav`，按命中时刻延迟 `2500 ms` 跳字。Art 阶段排期仍为 `web-replica-ordered-fallback`，服务端即时结算、客户端仅延迟表现，3D NIF/粒子与精确事件帧尚未恢复。详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
+
+> **E58 / R-050 历史状态（2026-12-17）**：E58 已将原版魔法 PNG 候选回退与 Art 阶段 PNG/WAV/延迟跳字接入浏览器；其初次复跑身份、像素计数和 `SkillID → magic ID` 的 B-inferred 回退口径以 [R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md](R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md) 及历史记录为准。
+
+> **E59 / C46 当前状态（2026-12-17）**：E57 的 `npm run import:spell-evidence` 与 art.dat / spellsound.txt 最小证据继续保留：`art.dat` 为 **3,899 槽 / 3,889 声明 / 3,888 非占位记录 / 10 尾部空槽**，`spellsound.txt` 为 **2,248 B / 109 条有效映射**，`spell-evidence` **6/6**。E59 新增 `npm run import:combat-art`，合并 `Art.{frm,MYD}`、`art.dat`、`spellsound.txt`、`sounds.grs` 与魔法资源清单，归档 **3,889 条物理记录（3,888 有效、ArtID 0 占位）、33 个 SkillID、152/153 个 visual 与 54 个有效 WAV（6,999,334 B）**；归档 JSON 32,323,450 B / `18839c73de481b0f89980206344fe7f6a326581f139a5b01d92d8225a957f19c`，manifest 9,928 B / `46cce0301e909e5d9c6c697b83c7722c5ef3c3b1c02cb85945d9a5f0e7626525`。六职业默认 Art 为 `1→2011 / 2→5521 / 3→2511 / 4→4111 / 5→1011 / 6→31`、共享 `41→3001`；显式 Art 校验与 `combat.event.artPlan` 驱动阶段 PNG/WAV 与 `hitAtMs` 延迟跳字已通过 Chromium smoke（普攻 `-16`、Art 31 `-20`、visual `65/26/27`、`2,500 ms` 延迟、错误 0）。剩余边界为 visual 108、sound `23/55/617/618/619/620`、阶段 ordered fallback、服务端即时结算与精确事件帧。全量 Node **495 tests / 494 pass / 1 fail**（`duration_ms=158476.7236`），唯一失败仍是既有外部 VMDK `1887 B ≠ 1909 B`；E57 的 `453/452/1` 与 8 文件组合 **65/65** 仅作历史。详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
 
 > **E56 / R-046 历史状态（2026-12-16）**：本文保留 R-045 第一阶段与 E55 历史记录；E56 运行时已从“仅显示首帧”推进为 **`B-inferred` 候选帧闭包多帧回放**。16 个 VFX 槽按 `120 ms` Web 临时帧时长推进 `frames[]`（例如 `0176_00 → 0176_01`、`0074_00 → 0074_01`），槽复用与 `clear()` 会同时清理帧计时器；延迟 `230 ms` 的命中爆点只在延迟结束并展示首帧后才推进第二帧。原版 PNG 已放大显示，错误 0；E56 `magic-assets` + `combat-feedback` 定向 **13/13**。精确 `SkillID → magic ID`、真实帧间隔、3D 粒子、morph、内嵌 `NiPixelData`、DDS、事件帧/命中时刻与音效仍未闭合。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 
@@ -143,41 +147,48 @@
 - 浏览器以 `fetch + createImageBitmap` 解码 `0003_00.png`（64×128）、`0176_00/01.png`（32×32）、`0074_00/01.png`（128×128）、`0093_00.png`（128×128），全部 HTTP 200。
 - 火控制 VFX 在 DOM 中激活 `projectile → 0176_00.png` 与 `burst → 0074_00.png`，随后分别推进到 `0176_01.png` 与 `0074_01.png`；延迟爆点在隐藏等待期保持首帧。伪元素计算背景图分别为对应 API URL；结束后活动槽、帧索引、`data-magic-asset` 与 `--fx-magic-image` 全部清零。
 - 浏览器控制台、页面异常、请求失败、HTTP ≥400 与服务端错误均为 0。
-- 最新报告：`output/playwright/magic-assets-browser-report.json`（8,717 B / `41d246cc7d099a205f4fc44e2025f4648ca05845d62f706b4116b457d6239ec4`）；脚本以延迟 `600 ms` 的爆点明确断言等待期保持 `0074_00`、出现后进入 `0074_01`。
-- 最新截图：`output/playwright/magic-assets-browser-smoke.png`（444,146 B / `1d423d2aac4e79a36bc6b6d87b1c6f99964bb5ecb327b5074082d3f9ffb6ada5`）。
+- E59 报告：`output/playwright/magic-assets-browser-report.json`（11,853 B / `543e2aba29bbd9bd7b7d7144b216b516b4b05421fc87be8e9c7aca6fcf8b2dd1`）；脚本以延迟 `600 ms` 的爆点明确断言等待期保持 `0074_00`、出现后进入 `0074_01`。
+- E59 截图：`output/playwright/magic-assets-browser-smoke.png`（429,137 B / `01b300b86c13b274e70f073cbab15bbec7282cb86908c1e67548a95b879be88c`）。
+- E56 历史报告 `8,717 B / 41d246cc...` 与截图 `444,146 B / 1d423d2a...` 仅作历史。
 - 更早 R-045 报告 `4,947 B / 342c44cd...1f991e` 与截图 `408,980 B / 9d68d320...de488d` 仅作历史记录。
 
 ### 7.2 真实游戏战斗联动
 
-`scripts/combat-feedback-smoke.mjs` 通过真实账号、WebSocket、普通攻击与技能 20 广播验证：
+E58 起 `scripts/combat-feedback-smoke.mjs` 通过真实账号、WebSocket、普通攻击与技能 20 广播验证：
 
 - 普攻斩击 VFX 的 `visualSource` 为 `client-grs-magic-png-resources`，伤害 `-16` 仍由固定跳字槽显示。
-- 火控制投射物与爆点 VFX 的 `visualSource` 均为 `client-grs-magic-png-resources`，伤害 `-20`、`skillId=20` 与 `from/to` 投影继续通过。
+- 火控制技能（`skillId=20`）使用 Art 31 阶段计划：`start / visual 65 / 0065_00.png`、`charge / visual 26 / 0026_00.png`、`hit / visual 27 / 0027_00.png`，伤害 `-20` 与“火控制”徽标在 `2500 ms` 延迟后展示；WAV `fire_cast1.wav` 与 `fire_hit2.wav` 均加载成功。
+- 减弱动效模式保持三阶段 PNG 与受击数字可见、动画全部 `none`；结束后跳字与 VFX 活动槽位为 0；浏览器控制台、页面、请求、HTTP ≥400 与服务端错误均为 0。
+- E59 复跑报告：`output/playwright/combat-feedback-browser-report.json`（26,198 B / SHA-256 `1e2e6f1e573bbf84e1ec5ae454ecf7588d9f51e4a874e28ed5434ca83a581cff`）；`combat-feedback-skill-burst.png`（481,339 B / `83e58e55daef98a66a6096d5ceab4cc0c121d859f187892bc852b0733bbd04b2`）；`combat-feedback-skill.png`（477,539 B / `02777df3b633bbcd1db3eadd92ead28a738410064d616f8963c0775d1b145d0a`）；`combat-feedback-basic.png`（476,703 B / `131fd0f08d595a6e71a2d302c9514b9934487d6eafe701f2b820aa0dd86c5c85`）；`combat-feedback-reduced-motion.png`（486,424 B / `9a98c292bec8e8aee8ad41b61daa57fa15b7ead30d58e350a40878f7d87dc991`）；basic `2,020/1,345`、cast `2,303/1,549`、hit `4,704/1,712`、reduced `10,607/7,779`，`recoveredSlots=0`、错误 0。
+
+E56 历史口径（原 `0176/0074` 魔法候选链路，仅作回退基线）：
+
+- 当时火控制投射物与爆点 VFX 的 `visualSource` 均为 `client-grs-magic-png-resources`，伤害 `-20`、`skillId=20` 与 `from/to` 投影通过。
 - 动画结束后活动槽位为 0；浏览器控制台、页面、请求、HTTP ≥400 与服务端错误均为 0。
-- 本轮最新复跑报告：`output/playwright/combat-feedback-browser-report.json`（2,054 B / `84ac5e8654f6d7458626514d10cc6014b63f159f804bcad7fe2075fc34fd5bec`），自动接近 98.003 单位。
+- 当时复跑报告为 `output/playwright/combat-feedback-browser-report.json`（2,054 B / `84ac5e8654f6d7458626514d10cc6014b63f159f804bcad7fe2075fc34fd5bec`），自动接近 98.003 单位。
 - 截图：`combat-feedback-basic.png`（1,461,624 B / `03bad80518c0b851ace0b27541248bf41df6ac07b5cfaf047cf24632227ffe59`）、`combat-feedback-skill.png`（1,469,017 B / `4dcaad2d7f3d2439529eadba263be2d91d163cbb13d52d835a4c05b275b9edd8`）。
 
 ### 7.3 Node 回归
 
 ```powershell
 cd gayax-web
-node --test --test-reporter=spec test/magic-assets.test.js test/combat-feedback.test.js test/portal-assets.test.js test/keyframe-format.test.js test/grs.test.js
+node --test --test-reporter=spec test/combat-art.test.js test/magic-assets.test.js test/combat-feedback.test.js test/portal-assets.test.js test/keyframe-format.test.js test/grs.test.js
 node scripts/magic-assets-smoke.mjs
 node scripts/combat-feedback-smoke.mjs
 ```
 
-组合回归 **23/23** 通过（含 GRS、KF、门户按需扩展、魔法归档/确定性/白名单/HTTP/可选反馈注入）；E56 审查修复延迟爆点首帧后，`test/magic-assets.test.js` + `test/combat-feedback.test.js` 最新定向 **13/13** 通过。
+Art 专项 `test/combat-art.test.js` **7/7**；Art/建角/反馈 7 文件组合 **52/52**；R050 相关 10 文件组合 **105/105**；GRS、KF、门户按需扩展、魔法归档/确定性/白名单/HTTP/可选反馈注入与 Art 归档/选择/API 均通过。E56 审查修复延迟爆点首帧后，`test/magic-assets.test.js` + `test/combat-feedback.test.js` 当时定向 **13/13** 通过。
 
-E57 技能证据定向：`node --test --test-reporter=spec test/spell-evidence.test.js` **6/6**，覆盖布局、哈希、篡改敏感性、异常输入、源归档与确定性重跑；含地形、装备、外观、运行时与入口等 8 个相关测试文件组合 **65/65**。E57 最终全量 Node 为 **453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=241668.7713`），唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`；并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`）。E56 的 **441/440/1** 仅作历史。
+E57 技能证据定向：`node --test --test-reporter=spec test/spell-evidence.test.js` **6/6**，E57 当轮 8 文件组合 **65/65** 与全量 **453/452/1** 均保留为历史。E59 全量为 **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**（`--test-concurrency=2`，`duration_ms=158476.7236`），唯一失败仍是既有外部 VMDK `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`；E56 的 **441/440/1** 仅作历史。
 
 ## 8. 明确边界与后续
 
-本阶段可称为“原版魔法资源已归档，原版 PNG 候选帧已接入 Web 战斗反馈”，**不能**称为原版技能特效链已 1:1 恢复：
+本阶段可称为“原版魔法与 Art 资源已归档，Art 阶段 PNG/WAV 与魔法候选帧回退已接入 Web 战斗反馈”，**不能**称为原版技能特效链已 1:1 恢复：
 
-- 尚未从 `Skill`、施法动作、脚本、`art.dat` 或二进制证据得到 `SkillID → ArtID / magic ID / effectSourceId` 精确映射表；当前主题选择仅为 `B-inferred`，E57 技能证据映射字段均明确为 `not-evidenced`。
-- 已播放候选 PNG 帧闭包（如 `0176_00 → 0176_01`、`0074_00 → 0074_01`），并在延迟爆点出现首帧后才推进；但这不等同于 `NiFlipController` 精确时序，帧时长 `120 ms` 仍是 Web 临时值。
-- 尚未实现 3D 粒子、billboard、路径/重力、morph 顶点完整求值、材质颜色/Alpha/UV 控制器的逐帧求值。
-- 尚未解码 643 个内嵌 `NiPixelData`，未在浏览器运行 DDS；`0204–0213` 当前无可直接显示 PNG。
+- 自 E58 起，默认 ArtID 映射、显式 Art 校验、Art 表与 `art.dat` 对齐及 152/153 个 visual ID → 四位 PNG stem 已闭合；基础普攻与无 Art 计划回退仍使用 `B-inferred` 的 `SkillID → magic ID` 主题选择。
+- Art `start/charge/hit` 延迟仍为 `web-replica-ordered-fallback`；`visualstart/visualend` 原值不解释为 PNG 帧号，slot 1..4 业务语义、精确事件帧与 bullet/recast tick 未恢复。服务端仍即时结算伤害，客户端仅延迟表现。
+- visual 108（Art 3151..3160）与 sound 23/55/617/618/619/620 仍未闭合；3D NIF、粒子、billboard、路径/重力、morph 顶点完整求值、材质颜色/Alpha/UV 控制器逐帧求值仍未实现。
+- 尚未解码 643 个内嵌 `NiPixelData`，未在浏览器运行 DDS；`0204–0213` 当前无可直接显示 PNG；魔法候选帧的 `NiFlipController` 精确时序与 `120 ms` 帧时长仍为 Web 临时口径。
 - 尚未恢复事件帧、命中时刻、投射物真实轨迹、音效触发链与技能级差异；`art.dat` 已归档 3,888 条非占位记录，`spellsound.txt` 已确认 109 条 `effectSourceId → WAV` 表级映射，但 Art 字段业务语义、WAV 文件闭包与技能调用链仍未闭合；`magic.grs` 的完整资源/控制器证据与战斗事件时序仍需互证。
 - 固定跳字槽的伤害数字本身仍是 Web 临时表现；本轮只把 VFX 的视觉底图换成原版 PNG 候选，不改变服务端伤害公式与跳字规格。
 

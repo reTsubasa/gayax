@@ -305,8 +305,34 @@ function validateState(state, zone, expected, diagnostics) {
   assert.equal(state.worldName, zone.countryName);
   assert.ok(state.environment.real > 0, `${zone.worldId} 应实际绘制环境建筑`);
   assert.ok(
-    state.environment.real >= Math.max(1, Math.floor(expected.nearInstanceCount * 0.5)),
-    `${zone.worldId} 实际建筑数过少：${state.environment.real}/${expected.nearInstanceCount}`,
+    state.environment.frustumTested > 0,
+    `${zone.worldId} 应执行环境视锥裁剪`,
+  );
+  assert.equal(
+    state.environment.real
+      + state.environment.cappedByBudget
+      + state.environment.culledByFrustum,
+    state.environment.frustumTested,
+    `${zone.worldId} 视锥内候选、预算裁剪与实绘数量不守恒`,
+  );
+  assert.equal(
+    state.environment.culled,
+    state.environment.culledByDistance + state.environment.culledByFrustum,
+    `${zone.worldId} 剔除统计不守恒`,
+  );
+  assert.equal(
+    state.environment.real
+      + state.environment.culled
+      + state.environment.skipped,
+    state.environment.total,
+    `${zone.worldId} 环境实例总数不守恒`,
+  );
+  const nearAssetIds = new Set(expected.assetIds);
+  assert.ok(
+    Object.keys(state.environment.byAsset ?? {}).some((assetId) => (
+      nearAssetIds.has(assetId)
+    )),
+    `${zone.worldId} 出生相机内应有近场真实建筑`,
   );
   assert.equal(state.environment.loading, 0);
   assert.deepEqual(state.environment.errors, {});

@@ -19,6 +19,7 @@ import {
   decodeGrsResource,
   readGrsFile,
 } from './grs.js';
+import { textureIdFromSourceFile } from '../src/nif-format.js';
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -197,12 +198,47 @@ function textureSummary(texture) {
   return {
     fileName: texture.fileName,
     sourceFileName: texture.sourceFileName,
+    sourceNifFileName: texture.sourceNifFileName,
+    aliasApplied: texture.aliasApplied,
+    aliasStatus: texture.aliasStatus,
     url: texture.url,
     width: texture.width,
     height: texture.height,
     bytes: texture.bytes,
     sha256: texture.sha256,
   };
+}
+
+export function claimEnvironmentTextureOutputAlias(
+  registry,
+  outputFileName,
+  sourceIdentity,
+) {
+  if (!(registry instanceof Map)) {
+    throw new TypeError('环境贴图别名登记表必须是 Map');
+  }
+  const normalizedOutput = String(outputFileName ?? '').trim().toLowerCase();
+  if (
+    !/^[a-z0-9][a-z0-9_.-]*\.png$/.test(normalizedOutput)
+    || normalizedOutput.includes('..')
+  ) {
+    throw new RangeError(`环境贴图输出文件名无效：${outputFileName}`);
+  }
+  const normalizedIdentity = String(sourceIdentity ?? '').trim().toLowerCase();
+  if (!normalizedIdentity) {
+    throw new TypeError('环境贴图来源标识不能为空');
+  }
+  const existing = registry.get(normalizedOutput);
+  if (existing && existing !== normalizedIdentity) {
+    const error = new Error(
+      `环境贴图安全别名冲突：${normalizedOutput} 同时来自 `
+        + `${existing} 与 ${normalizedIdentity}`,
+    );
+    error.code = 'ENVIRONMENT_TEXTURE_ALIAS_COLLISION';
+    throw error;
+  }
+  registry.set(normalizedOutput, normalizedIdentity);
+  return normalizedOutput;
 }
 
 export function importEnvironment({
@@ -247,6 +283,7 @@ export function importEnvironment({
   };
 
   const textureCache = new Map();
+  const textureOutputAliases = new Map();
   const decodedTextureSourceCache = new Map();
   const pendingTextureBuffers = new Map();
   const decodeTextureSource = (packageKey, normalized) => {
@@ -270,15 +307,19 @@ export function importEnvironment({
     decodedTextureSourceCache.set(cacheKey, source);
     return source;
   };
-  const materializeTexture = (preferredPackageKey, fileName) => {
-    const normalized = String(fileName ?? '').trim().toLowerCase();
+  const materializeTexture = (preferredPackageKey, fileName, options = {}) => {
+    const identity = textureIdFromSourceFile(fileName);
+    const normalized = identity.sourcePngFileName;
+    const requestedOutput = String(
+      options.outputFileName ?? identity.pngFileName,
+    ).trim().toLowerCase();
     if (
-      !/^[a-z0-9][a-z0-9_.-]*\.png$/.test(normalized)
-      || normalized.includes('..')
+      !/^[a-z0-9][a-z0-9_.-]*\.png$/.test(requestedOutput)
+      || requestedOutput.includes('..')
     ) {
-      throw new RangeError(`环境贴图文件名无效：${fileName}`);
+      throw new RangeError(`环境贴图输出文件名无效：${options.outputFileName ?? fileName}`);
     }
-    const cacheKey = `${preferredPackageKey}:${normalized}`;
+    const cacheKey = `${preferredPackageKey}:${normalized}:${requestedOutput}`;
     if (textureCache.has(cacheKey)) {
       return textureCache.get(cacheKey);
     }
@@ -304,16 +345,30 @@ export function importEnvironment({
       sources.length === 1
       || allBytesEqual
       || selected.packageKey === collisionOwner.packageKey
-        ? normalized
-        : `${selected.packageKey.toLowerCase()}__${normalized}`;
+        ? requestedOutput
+        : `${selected.packageKey.toLowerCase()}__${requestedOutput}`;
+    claimEnvironmentTextureOutputAlias(
+      textureOutputAliases,
+      outputFileName,
+      normalized,
+    );
     const header = parsePngHeader(selected.decoded);
     const relativeOutput =
       `imports/gayax-environment-assets/textures/${outputFileName}`;
+    const aliasStatus = outputFileName === normalized
+      ? 'identity'
+      : outputFileName === requestedOutput
+        ? 'sanitized-alias'
+        : 'package-collision-alias';
     const descriptor = {
       kind: 'environment',
       id: outputFileName.replace(/\.png$/i, ''),
       fileName: outputFileName,
       sourceFileName: normalized,
+      sourceNifFileName:
+        options.sourceNifFileName ?? identity.normalizedFileName,
+      aliasApplied: aliasStatus !== 'identity',
+      aliasStatus,
       url: `${ENVIRONMENT_TEXTURE_URL_BASE}/${outputFileName}`,
       width: header.width,
       height: header.height,
@@ -415,8 +470,15 @@ export function importEnvironment({
         },
         buffer: source.decoded,
         includeUntexturedMaterials: true,
-        resolveTexture: (fileName) => (
-          materializeTexture(model.texturePackageKey, fileName)
+        resolveTexture: (fileName, context) => (
+          materializeTexture(
+            model.texturePackageKey,
+            context?.sourcePngFileName ?? fileName,
+            {
+              outputFileName: fileName,
+              sourceNifFileName: context?.requestedTexture,
+            },
+          )
         ),
       });
       writeMeshAsset({
@@ -518,7 +580,14 @@ export function importEnvironment({
         resolveTexture: (fileName, context) => {
           const preferred = context?.component?.texturePackageKey
             ?? 'buildingPng';
-          return materializeTexture(preferred, fileName);
+          return materializeTexture(
+            preferred,
+            context?.sourcePngFileName ?? fileName,
+            {
+              outputFileName: fileName,
+              sourceNifFileName: context?.requestedTexture,
+            },
+          );
         },
       });
       writeMeshAsset({
@@ -711,17 +780,17 @@ export function importEnvironment({
     category: ENVIRONMENT_MESH_CATEGORY,
     evidence: {
       layoutSource:
-        '按 imports/gayax-client/map/tob 的 39 份固定 32B TOB、导入案卷 group0–3 的 48 份固定 28B GOB 组合，恢复现代六区的建筑/组合、type 3/4 独立散布物与经典植被布局；type 10 仅保留完整原始字节。',
+        '按 imports/gayax-client/map/tob 的 39 份固定 32B TOB、导入案卷 group0–3 的 48 份固定 28B GOB 组合，恢复现代六区的建筑/组合、type 3/4 独立散布物与经典植被布局；type6 按 noconvert.txt 分类为 portal/fire 诊断，type10 按 FUN_0057d7b0 解码为颜色/效果实体。',
       composition:
         '旧拆分区按 100–104→199、200–204→299、300–304→399、410→410、400–409→499、500–503→599 合并；旧区 bounds 仅用于来源核对，绝对客户端坐标统一按 20:1 转服务端世界。',
       meshSource:
         '直接解码 building.grs / objects.grs / specials.grs / trees.grs / grass.grs 中被建筑、GOB、type 3/4 散布物或植被引用的真实 NIF，并按 GOB 兄弟组件变换合成组合网格。',
       textureSource:
-        '读取 NIF 贴图槽引用的真实 PNG，并按组件所属包优先解析；缺失时在建筑、物件、特殊、树与草 PNG 包中回退。',
+        '读取 NIF 贴图槽引用的真实 PNG，并按组件所属包优先解析；缺失时在建筑、物件、特殊、树与草 PNG 包中回退。含括号的源名生成确定性安全输出别名，并在网格与贴图清单保留 sourceFileName、sourceNifFileName 与 aliasStatus。',
       modelBoundary:
-        '归档覆盖 TOB type 2 建筑、type 100–103 GOB 组合、type 3/4 独立散布物与 UseRealTree=false 的经典 type 0/1/7 植被；type 6、type 10 与 SpeedTree/SPT 未生成放置资产，type 10 原始记录单独隔离且 renderable=false。',
+        '归档覆盖 TOB type 2 建筑、type 100–103 GOB 组合、type 3/4 独立散布物与 UseRealTree=false 的经典 type 0/1/7 植被；type6 与 type10 均不生成网格：type6 仅归档 noconvert portal/fire 映射，type10 归类为客户端颜色/效果实体且 renderable=false，SpeedTree/SPT 仍未生成放置资产。',
       transformBoundary:
-        'GOB 每条 28B 记录均为 group 容器下的兄弟组件，独立应用自身位移/旋转/缩放，外层 TOB 实例施加整体位置与朝向；FUN_00582ed0 已闭合旋转分支：flags=0 时仅用偏航矩阵 [[cos, sin], [-sin, cos]]，非零时角度=(flags&0xff)*π/2，bit15 清零采用 FUN_005bae90 的 X 轴旋转，bit15 置位采用 FUN_005baed0 的 Y 轴旋转，并由 FUN_005bb1f0 按 M_yaw×M_axis 合成；其余 flags 位与碰撞、阴影、动画语义仍未验证。户外 NIF 经保 Y-up 的反射映射 (x,y,z)->(x,z,+y)，同步变换法线并反绕序补偿。TOB 散布物记录仍原样保留 flags 并标记 rotationBranchStatus=unresolved，不声称其旋转分支已闭合。',
+        'GOB 每条 28B 记录均为 group 容器下的兄弟组件，独立应用自身位移/旋转/缩放，外层 TOB 实例施加整体位置与朝向；FUN_00582ed0 已闭合 TOB 建筑、GOB 组件与 type3/4 散布实例的旋转分支：flags=0 时仅用偏航矩阵 [[cos, sin], [-sin, cos]]，非零时角度=(flags&0xff)*π/2，bit15 清零采用 FUN_005bae90 的 X 轴旋转，bit15 置位采用 FUN_005baed0 的 Y 轴旋转，并由 FUN_005bb1f0 按 M_yaw×M_axis 合成；TOB 实例有效缩放按 transformB===0 ? 1 : ABS(transformB) 计算，原始 flags 与 transformB 均保留。其余 flags 位与碰撞、阴影、动画语义仍未验证。户外 NIF 经保 Y-up 的反射映射 (x,y,z)->(x,z,+y)，同步变换法线并反绕序补偿。',
       elevationBoundary:
         'TOB elevation 原始值及 /20 换算值均归档；缺失原版落位证据时不作为权威高度，渲染应优先贴合真实地形。',
       normalizationPolicy:
@@ -731,7 +800,11 @@ export function importEnvironment({
       failedNifPolicy:
         '解析失败或无可见可渲染三角形的 NIF 不伪造模型；失败与组合内失败组件均落在 failures 中。',
       scatterBoundary:
-        '散布物独立归档于 scatter.layoutsByZone，仅消费 type 3 objects 与 type 4 specials；越界、模型越表与 type 10 未决记录不进入可渲染场景列表。collisionApplied=false 且 elevationAuthoritative=false。',
+        '散布物独立归档于 scatter.layoutsByZone，仅消费 type 3 objects 与 type 4 specials；越界与模型越表记录不进入可渲染场景列表。flags=0 与非零分支的 yaw×低位字节/bit15 轴旋转均按 FUN_00582ed0 闭合，rotationAuthoritative=true；collisionApplied=false 且 elevationAuthoritative=false。',
+      type6Boundary:
+        'type6 共 10 条，全部经 FUN_00583420 → FUN_005834d0 → FUN_00584670 解析到 noconvert.txt 中的 portal 模型；只输出诊断元数据，不生成可见门，也不改接既有不可见触发区。',
+      type10Boundary:
+        'type10 共 636 条；FUN_0056f0f0/FUN_0056f530 对该类型跳过模型表查找并直接调用 FUN_0057d7b0。三组 uint8×3 按 0.01 缩放，四个 f32 原值保留；归档为颜色/效果实体而非缺失网格。',
     },
     placementStatus: {
       source: 'client-tob-gob-tobjects-original-layout',
@@ -740,6 +813,7 @@ export function importEnvironment({
       collisionApplied: false,
       terrainAnchoringRecommended: true,
       elevationAuthoritative: false,
+      rotationAuthoritative: true,
     },
     coordinateSystem: {
       ...layout.coordinateSystem,
@@ -756,6 +830,7 @@ export function importEnvironment({
     inputs: {
       content: layout.inputs.content,
       modelTables: layout.inputs.modelTables,
+      noconvertTable: layout.inputs.noconvertTable,
       groupTables: layout.inputs.groupTables,
       vegetation: vegetationLayout.inputs,
       tobFiles: layout.inputs.tobFiles,
@@ -764,7 +839,8 @@ export function importEnvironment({
     layoutsByZone: layout.layoutsByZone,
     outOfBoundsRecords: layout.outOfBoundsRecords,
     scatter: layout.scatter,
-    unresolvedType10: layout.unresolvedType10,
+    type6Noconvert: layout.type6Noconvert,
+    type10ColorEffects: layout.type10ColorEffects,
     models: layout.models,
     groups: layout.groups,
     vegetation: {
@@ -794,15 +870,15 @@ export function importEnvironment({
       scatterMeshFailures: scatterFailureAssets,
     },
     limitations: [
-      '原始 TOB/GOB 坐标、变换字段与 flags 均保留；type 3/4 已进入独立 scatter 布局，type 6 与 type 10 不进入渲染布局；type 10 的 636 条记录仅保留头字段与 32 字节 rawHex。',
+      '原始 TOB/GOB 坐标、变换字段与 flags 均保留；type 3/4 已进入独立 scatter 布局；type6 归档为 noconvert portal/fire 诊断；type10 归档为客户端颜色/效果实体，二者均不进入网格渲染布局。',
       '植被仅实现默认 UseRealTree=false 的经典树/草路径；type7 经反汇编证实的 ftol 查表转换，SPT/SpeedTree 路径与 268 个 DDS 贴图映射仍未实现。',
       'Zone 199 的 4 条 type0 id=41..44 越出 trees.txt，保留为 unresolved，不擅自映射到未列表的 tree_ch01.NIF。',
       '9 条建筑/组合记录位于现代区边界之外，保留在 outOfBoundsRecords 中但不进入 layoutsByZone 渲染列表。',
       `散布物另有 ${layout.scatter.outOfBoundsRecords.length} 条 type3 越界记录与 ${layout.scatter.unresolvedReferences.length} 条 type4 模型越表记录（id=${layout.scatter.summary.unresolvedModelIds.join(',')}），均不进入 scatter.layoutsByZone。`,
       `散布物引用的 ${layout.scatter.summary.referencedUniqueModelCount} 个模型中 ${scatterFailureAssets.length} 个 NIF 失败，影响 ${scatterFailedInstances} 条界内实例；失败模型不以占位模型替代，仍保留在布局中供诊断。`,
-      '建筑/组合路径中 ge_partizan02.NIF 因 NiDirectionalLight 引用未受当前解析器支持而失败；ge_fire02.NIF 的唯一可见三角形位于普通场景分支且带 NiMaterialProperty，现已按真实材质色恢复。',
+      '环境 NIF 解析已按原始布局补全 NiDirectionalLight、NiShadeProperty、NiPalette、NiGeomMorpherController 与 NiMorphData，并保持声明块数和块边界严格校验；ge_fire02.NIF 的可见三角形按真实 NiMaterialProperty 材质色恢复。',
       'NIF 中 42,000+ 个无贴图子网格属于带 0x0001 NiAVObject 标记或 collision/collsion/_col 分支的碰撞/占位代理，不作为可见建筑几何渲染；其计数与原因单独归档。',
-      '原始场景无碰撞体归档；GOB flags 的低位字节与 bit15 旋转矩阵已按原版函数接入，其余标志位及 TOB 散布物 flags 的旋转分支语义仍未解析；本资产集合不启用碰撞或权威高度，渲染仍需由世界层执行地形锚定与可见性裁剪。',
+      '原始场景无碰撞体归档；GOB 与 TOB 散布物 flags 的低位字节与 bit15 旋转矩阵已按原版函数接入，其余标志位的碰撞/阴影/动画语义仍未解析；本资产集合不启用碰撞或权威高度，渲染仍需由世界层执行地形锚定与可见性裁剪。',
     ],
     rawLayoutsBySourceZone: layout.rawLayoutsBySourceZone,
   };
@@ -837,20 +913,47 @@ export function importEnvironment({
       referencedModelAssetIds: layout.scatter.referencedModelAssetIds,
       boundaries: layout.scatter.boundaries,
     },
-    unresolvedType10: {
-      schema: layout.unresolvedType10.schema,
-      status: layout.unresolvedType10.status,
-      renderable: layout.unresolvedType10.renderable,
-      recordCount: layout.unresolvedType10.recordCount,
+    type6Noconvert: {
+      schema: layout.type6Noconvert.schema,
+      status: layout.type6Noconvert.status,
+      classification: layout.type6Noconvert.classification,
+      renderable: layout.type6Noconvert.renderable,
+      visibleGateGenerated: layout.type6Noconvert.visibleGateGenerated,
+      preserveExistingInvisibleTriggerZones:
+        layout.type6Noconvert.preserveExistingInvisibleTriggerZones,
+      recordCount: layout.type6Noconvert.recordCount,
       modernSourceRecordCount:
-        layout.unresolvedType10.modernSourceRecordCount,
+        layout.type6Noconvert.modernSourceRecordCount,
       nonModernSourceRecordCount:
-        layout.unresolvedType10.nonModernSourceRecordCount,
-      bySourceZone: layout.unresolvedType10.bySourceZone,
+        layout.type6Noconvert.nonModernSourceRecordCount,
+      bySourceZone: layout.type6Noconvert.bySourceZone,
+      byKind: layout.type6Noconvert.byKind,
+      byModelName: layout.type6Noconvert.byModelName,
+      modelTable: layout.type6Noconvert.modelTable,
+      clientDispatch: layout.type6Noconvert.clientDispatch,
+      boundaries: layout.type6Noconvert.boundaries,
+    },
+    type10ColorEffects: {
+      schema: layout.type10ColorEffects.schema,
+      status: layout.type10ColorEffects.status,
+      classification: layout.type10ColorEffects.classification,
+      renderable: layout.type10ColorEffects.renderable,
+      modelBound: layout.type10ColorEffects.modelBound,
+      meshGap: layout.type10ColorEffects.meshGap,
+      recordCount: layout.type10ColorEffects.recordCount,
+      modernSourceRecordCount:
+        layout.type10ColorEffects.modernSourceRecordCount,
+      nonModernSourceRecordCount:
+        layout.type10ColorEffects.nonModernSourceRecordCount,
+      bySourceZone: layout.type10ColorEffects.bySourceZone,
+      fieldSchema: layout.type10ColorEffects.fieldSchema,
+      clientDispatch: layout.type10ColorEffects.clientDispatch,
+      boundaries: layout.type10ColorEffects.boundaries,
     },
     sourceInputs: {
       content: layout.inputs.content,
       modelTables: layout.inputs.modelTables,
+      noconvertTable: layout.inputs.noconvertTable,
       groupTables: layout.inputs.groupTables,
       vegetation: vegetationLayout.inputs,
       tobFileCount: layout.inputs.tobFiles.length,
@@ -868,7 +971,6 @@ export function importEnvironment({
       meshFailures: meshFailures.length,
       scatterFailedModelAssets: scatterFailureAssets.length,
       scatterFailedInstances,
-      type10UnresolvedRecords: layout.unresolvedType10.recordCount,
     },
   };
   const manifestBuffer = jsonBuffer(manifest);
@@ -906,8 +1008,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     `建筑越界 ${summary.modernBuildingRecordsOutOfBounds} 条；散布可映射 `
       + `${summary.scatterMappedRecords} 条（越界 ${summary.scatterOutOfBoundsRecords} / `
       + `未决 ${summary.scatterUnresolvedReferences}，可绘制 ${summary.scatterDrawableInstances}）、`
-      + `失败模型 ${summary.failedMeshAssets} 个；type10 原始保护 `
-      + `${summary.type10UnresolvedRecords} 条；`
+      + `失败模型 ${summary.failedMeshAssets} 个；type10 颜色/效果实体 `
+      + `${summary.type10ColorEffectRecords} 条；type6 noconvert 诊断 `
+      + `${summary.type6NoconvertRecords} 条；`
       + `归档 ${output}（${result.archiveBytes.length} 字节，${result.archiveSha256}）。`,
   );
 }

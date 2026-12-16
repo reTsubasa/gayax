@@ -281,7 +281,10 @@ test('建角默认字段、出生点、技能、法术书与零基快捷栏保�
     { slot: 2, spellIds: [2011] },
   ]);
   assert.equal(archive.characterDefaults.spellbook.byClass['2'].slots[1].spellIds[0], 5521);
-  assert.equal(archive.characterDefaults.spellbook.byClass['6'].slots[1].spellIds[0], 2511);
+  assert.equal(archive.characterDefaults.spellbook.byClass['3'].slots[1].spellIds[0], 2511);
+  assert.equal(archive.characterDefaults.spellbook.byClass['4'].slots[1].spellIds[0], 4111);
+  assert.equal(archive.characterDefaults.spellbook.byClass['5'].slots[1].spellIds[0], 1011);
+  assert.equal(archive.characterDefaults.spellbook.byClass['6'].slots[1].spellIds[0], 31);
   assert.deepEqual(archive.characterDefaults.spellbook.byClass['7'].slots, []);
   assert.deepEqual(archive.characterDefaults.spellbook.byClass['8'].slots, []);
 
@@ -291,7 +294,7 @@ test('建角默认字段、出生点、技能、法术书与零基快捷栏保�
     2011, 0, 0, 0, 0, 65001, 65002, 65006, 65005, 3001,
   ]);
   assert.deepEqual(archive.characterDefaults.shortcut.byClass['6'], [
-    2511, 0, 0, 0, 0, 65001, 65002, 65006, 65005, 3001,
+    31, 0, 0, 0, 0, 65001, 65002, 65006, 65005, 3001,
   ]);
   assert.deepEqual(archive.characterDefaults.shortcut.byClass['7'], [
     0, 0, 0, 0, 0, 65001, 65002, 65006, 65005, 3001,
