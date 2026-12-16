@@ -220,9 +220,36 @@ function buildVfxEntry(type, {
   };
 }
 
+function attachMagicVisuals(vfx, resolver, context) {
+  if (typeof resolver !== 'function') return;
+  for (const entry of vfx) {
+    const descriptor = {
+      effectType: entry.type,
+      style: context.style ?? entry.type,
+      tone: context.tone ?? entry.tone,
+      impactTone: entry.tone,
+      skillId: context.skillId,
+      skillName: context.skillName,
+    };
+    let visual = null;
+    try {
+      visual = resolver(descriptor);
+    } catch {
+      visual = null;
+    }
+    if (!visual || typeof visual !== 'object' || typeof visual.then === 'function') {
+      continue;
+    }
+    entry.magicAsset = visual;
+  }
+}
+
 export function buildCombatFeedback(payload, options = {}) {
   if (!isRecord(payload)) return null;
   const safeOptions = isRecord(options) ? options : {};
+  const magicVisualResolver = typeof safeOptions.magicVisualResolver === 'function'
+    ? safeOptions.magicVisualResolver
+    : null;
   const attackerId = normalizeActorId(payload.attackerId);
   const targetId = normalizeActorId(payload.targetId);
   const selfId = normalizeActorId(safeOptions.selfId);
@@ -366,6 +393,12 @@ export function buildCombatFeedback(payload, options = {}) {
       durationMs: critical ? 420 : 360,
     }));
   }
+  attachMagicVisuals(vfx, magicVisualResolver, {
+    style: skillVfx?.style ?? null,
+    tone: skillVfx?.tone ?? (isDodge ? 'dodge' : isHeal ? 'heal' : 'physical'),
+    skillId,
+    skillName,
+  });
 
   const degraded = (
     attackerId === null
@@ -436,7 +469,54 @@ const VFX_CSS_VARIABLES = Object.freeze([
   '--fx-angle',
   '--fx-delay',
   '--fx-duration',
+  '--fx-magic-image',
 ]);
+
+function safeMagicFrame(entry) {
+  const rawUrl = typeof entry === 'string'
+    ? entry.trim()
+    : typeof entry?.url === 'string'
+      ? entry.url.trim()
+      : '';
+  const match = /^\/api\/magic-assets\/textures\/([a-z0-9]+_\d{2}\.png)$/.exec(rawUrl);
+  if (!match) return null;
+  return {
+    url: rawUrl,
+    fileName: match[1],
+  };
+}
+
+function safeMagicAsset(asset) {
+  if (!asset || typeof asset !== 'object') return null;
+  const rawFrames = Array.isArray(asset.frames) && asset.frames.length > 0
+    ? asset.frames
+    : [
+      asset.url
+      ?? asset.primaryFrameUrl,
+    ];
+  const seen = new Set();
+  const frames = [];
+  for (const entry of rawFrames) {
+    const frame = safeMagicFrame(entry);
+    if (!frame || seen.has(frame.url)) continue;
+    seen.add(frame.url);
+    frames.push(frame);
+  }
+  if (frames.length === 0) return null;
+  const requestedDuration = Number(asset.frameDurationMs);
+  const frameDurationMs = Number.isFinite(requestedDuration)
+    ? Math.min(500, Math.max(60, Math.round(requestedDuration)))
+    : 120;
+  return {
+    url: frames[0].url,
+    fileName: frames[0].fileName,
+    frames,
+    frameDurationMs,
+    source: typeof asset.provenance?.source === 'string'
+      ? asset.provenance.source
+      : 'client-grs-magic-png-resources',
+  };
+}
 
 export function createCombatFeedbackRuntime({
   layer = null,
@@ -465,6 +545,8 @@ export function createCombatFeedbackRuntime({
       active: false,
       token: 0,
       timer: null,
+      frameTimer: null,
+      frameIndex: 0,
       phaseCount: 0,
       valueElement: kind === 'float'
         ? element.querySelector?.('.combat-float-value') ?? null
@@ -521,9 +603,17 @@ export function createCombatFeedbackRuntime({
     slot.timer = null;
   }
 
+  function releaseFrameTimer(slot) {
+    if (slot.frameTimer === null) return;
+    clearTimer(slot.frameTimer);
+    slot.frameTimer = null;
+  }
+
   function resetSlot(slot, { resetPhase = false } = {}) {
     releaseTimer(slot);
+    releaseFrameTimer(slot);
     slot.token += 1;
+    slot.frameIndex = 0;
     slot.active = false;
     const { element } = slot;
     element.dataset.active = 'false';
@@ -534,6 +624,8 @@ export function createCombatFeedbackRuntime({
     delete element.dataset.tone;
     delete element.dataset.vfx;
     delete element.dataset.visualSource;
+    delete element.dataset.magicAsset;
+    delete element.dataset.magicFrameIndex;
     if (slot.kind === 'float') {
       if (slot.valueElement) slot.valueElement.textContent = '';
       if (slot.badgeElement) slot.badgeElement.textContent = '';
@@ -550,6 +642,7 @@ export function createCombatFeedbackRuntime({
 
   function activateSlot(slot, totalDurationMs) {
     releaseTimer(slot);
+    releaseFrameTimer(slot);
     slot.token += 1;
     const token = slot.token;
     const phase = slot.phaseCount % 2 === 0 ? 'a' : 'b';
@@ -562,6 +655,32 @@ export function createCombatFeedbackRuntime({
       slot.timer = null;
       resetSlot(slot);
     }, Math.max(16, Math.round(totalDurationMs)));
+    return token;
+  }
+
+  function applyMagicFrame(slot, magicAsset, frameIndex) {
+    const frame = magicAsset.frames[frameIndex];
+    slot.frameIndex = frameIndex;
+    slot.element.dataset.magicAsset = frame.fileName;
+    slot.element.dataset.magicFrameIndex = String(frameIndex);
+    setCssVariable(slot.element, '--fx-magic-image', `url("${frame.url}")`);
+  }
+
+  function startMagicFrameSequence(slot, magicAsset, token, delayMs) {
+    releaseFrameTimer(slot);
+    applyMagicFrame(slot, magicAsset, 0);
+    if (magicAsset.frames.length < 2) return;
+
+    let frameIndex = 0;
+    const scheduleNext = () => {
+      if (slot.token !== token || !slot.active) return;
+      frameIndex = (frameIndex + 1) % magicAsset.frames.length;
+      applyMagicFrame(slot, magicAsset, frameIndex);
+      slot.frameTimer = setTimer(scheduleNext, magicAsset.frameDurationMs);
+    };
+    const initialDelay = Math.max(0, Number(delayMs) || 0)
+      + magicAsset.frameDurationMs;
+    slot.frameTimer = setTimer(scheduleNext, initialDelay);
   }
 
   function populateFloatSlot(slot, spec, float, projected) {
@@ -622,8 +741,12 @@ export function createCombatFeedbackRuntime({
     if (spec.skillId !== null && spec.skillId !== undefined) {
       element.dataset.skillId = String(spec.skillId);
     }
-    element.dataset.visualSource =
-      spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
+    delete element.dataset.magicAsset;
+    delete element.dataset.magicFrameIndex;
+    const magicAsset = safeMagicAsset(effect.magicAsset);
+    element.dataset.visualSource = magicAsset
+      ? magicAsset.source
+      : spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
     for (const variable of VFX_CSS_VARIABLES) {
       removeCssVariable(element, variable);
     }
@@ -650,7 +773,10 @@ export function createCombatFeedbackRuntime({
     }
     setCssVariable(element, '--fx-delay', `${delayMs}ms`);
     setCssVariable(element, '--fx-duration', `${durationMs}ms`);
-    activateSlot(slot, delayMs + durationMs + 80);
+    const token = activateSlot(slot, delayMs + durationMs + 80);
+    if (magicAsset) {
+      startMagicFrameSequence(slot, magicAsset, token, delayMs);
+    }
   }
 
   function play(spec) {

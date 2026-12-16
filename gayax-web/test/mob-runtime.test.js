@@ -17,6 +17,7 @@ import {
   publicMobEntity,
 } from '../src/mob-runtime.js';
 import {
+  deriveNpcAppearance,
   NPC_APPEARANCE_BINDING_CERTAINTY,
   NPC_APPEARANCE_RULES_SOURCE,
   NPC_EQUIPMENT_EVIDENCE_SOURCE,
@@ -475,6 +476,40 @@ test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () =>
         assert.equal(runtime.stats.linkMobGroups, 40);
         assert.equal(runtime.stats.linkMobMembers, 160);
         assert.equal(runtime.stats.materializedWithNpcRoles, 42);
+        const combatHumanoids = runtime.entities.filter((entity) => (
+          entity.appearance?.equipmentPolicy
+        ));
+        const nonWeaponReadyActors = combatHumanoids.filter((entity) => (
+          entity.appearance.attachments.some((entry) => entry.webRenderReady)
+        ));
+        const readyNonWeaponAttachments = combatHumanoids.flatMap(
+          (entity) => entity.appearance.attachments.filter(
+            (entry) => entry.webRenderReady,
+          ),
+        );
+        assert.equal(nonWeaponReadyActors.length, 1635);
+        assert.equal(readyNonWeaponAttachments.length, 3270);
+        assert.deepEqual(
+          readyNonWeaponAttachments.reduce((counts, entry) => {
+            counts[entry.targetBoneName] =
+              (counts[entry.targetBoneName] ?? 0) + 1;
+            return counts;
+          }, {}),
+          {
+            Dummy_shoulder_l: 1635,
+            Dummy_shoulder_r: 1635,
+          },
+        );
+        assert.equal(
+          combatHumanoids.reduce(
+            (count, entity) => count
+              + entity.appearance.attachments.filter(
+                (entry) => entry.webRenderReady !== true,
+              ).length,
+            0,
+          ),
+          0,
+        );
         const anchor = runtime.entities[0];
         const nearby = runtime.queryNear(anchor.x, anchor.y, 800);
         assert.ok(nearby.length > 0);
@@ -908,6 +943,120 @@ test('战斗人形怪按保证掉落穿戴原版装备并挂载手持武器', ()
   assert.equal(appearance.diagnostics.equippedCount, 5);
   assert.equal(appearance.diagnostics.visibleWeaponAttachmentCount, 1);
   assert.equal(appearance.guaranteedDrops.some((drop) => drop.itemId === 20741), false);
+});
+
+test('战斗人形怪派生真实非武器装备附件并保留不可解析诊断边界', () => {
+  const sourceMob = {
+    ...mockMob(30174),
+    ...getMob(30174),
+  };
+  const runtime = runtimeFor(spawnGroup(69, {
+    mobs: [spawnLink(691, 30174)],
+  }), {
+    resolveMob: () => sourceMob,
+  });
+  const appearance = publicMobEntity(runtime.entities[0]).appearance;
+
+  assert.equal(appearance.attachments.length, 2);
+  assert.deepEqual(
+    appearance.attachments.map((entry) => ({
+      itemId: entry.itemId,
+      itemName: entry.itemName,
+      sourceSlotName: entry.sourceSlotName,
+      targetBoneName: entry.targetBoneName,
+      selectorModel: entry.selectorModel,
+      selectorTexture: entry.selectorTexture,
+      meshUrl: entry.meshUrl,
+      textureUrl: entry.textureUrl,
+      webRenderReady: entry.webRenderReady,
+      notRenderedReason: entry.notRenderedReason,
+    })),
+    [
+      {
+        itemId: 40068,
+        itemName: '日出战神布护肩',
+        sourceSlotName: 'armor_shoulder',
+        targetBoneName: 'Dummy_shoulder_l',
+        selectorModel: 176,
+        selectorTexture: 96,
+        meshUrl: '/api/appearance-assets/meshes/0176.json?texture=0096',
+        textureUrl: '/api/appearance-assets/textures/0096.png',
+        webRenderReady: true,
+        notRenderedReason: null,
+      },
+      {
+        itemId: 40068,
+        itemName: '日出战神布护肩',
+        sourceSlotName: 'armor_shoulder',
+        targetBoneName: 'Dummy_shoulder_r',
+        selectorModel: 176,
+        selectorTexture: 96,
+        meshUrl: '/api/appearance-assets/meshes/0176.json?texture=0096',
+        textureUrl: '/api/appearance-assets/textures/0096.png',
+        webRenderReady: true,
+        notRenderedReason: null,
+      },
+    ],
+  );
+  assert.equal(appearance.diagnostics.attachmentCount, 2);
+  assert.equal(appearance.diagnostics.visibleNonWeaponAttachmentCount, 2);
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 0);
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentTargetBoneCounts,
+    {
+      Dummy_shoulder_l: 1,
+      Dummy_shoulder_r: 1,
+    },
+  );
+
+  const unsupportedShoulder = {
+    id: 99003,
+    name: '不可解析护肩',
+    category: 'armor',
+    equipmentSlotMask: 1n << 17n,
+    look: {
+      model: 135,
+      texture: 10,
+      effect: 0,
+      sound: 0,
+      transition: 0,
+      objectColor: 0,
+      feature: 0,
+    },
+  };
+  const boundary = deriveNpcAppearance({
+    ...mockMob(990031),
+    name: '边界测试守卫',
+    model: 7,
+    drops: [{
+      slot: 1,
+      itemId: 99003,
+      probability: 100,
+    }],
+  }, {
+    hasNpcRoles: false,
+    lookupItem: (itemId) => (
+      Number(itemId) === 99003 ? unsupportedShoulder : null
+    ),
+  }).appearance;
+
+  assert.equal(boundary.attachments.length, 2);
+  for (const attachment of boundary.attachments) {
+    assert.equal(attachment.selectorModel, 135);
+    assert.equal(attachment.webRenderReady, false);
+    assert.equal(attachment.notRenderedReason, 'UNSUPPORTED_EQUIPMENT_NIF');
+  }
+  assert.equal(boundary.diagnostics.attachmentCount, 2);
+  assert.equal(boundary.diagnostics.visibleNonWeaponAttachmentCount, 0);
+  assert.equal(boundary.diagnostics.unrenderedNonWeaponAttachmentCount, 2);
+  assert.deepEqual(
+    boundary.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
+    { UNSUPPORTED_EQUIPMENT_NIF: 2 },
+  );
+  assert.deepEqual(
+    boundary.diagnostics.nonWeaponAttachmentTargetBoneCounts,
+    {},
+  );
 });
 
 test('服务职能 NPC 的 100% drops 视为货架库存，不自动全副武装', () => {

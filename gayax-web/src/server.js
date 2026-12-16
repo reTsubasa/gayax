@@ -29,6 +29,10 @@ import {
   getAppearanceAssetTexture,
 } from './appearance-assets.js';
 import {
+  getMagicAssetTexture,
+  magicAssetSummary,
+} from './magic-assets.js';
+import {
   getVillagePropMeshPackage,
   getVillagePropTexture,
   villagePropAssetSummary,
@@ -882,6 +886,36 @@ export function createApplication(overrides = {}) {
         'Cache-Control': 'public, max-age=300',
       });
       res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD')
+      && route === '/api/magic-assets/manifest'
+    ) {
+      const body = JSON.stringify(magicAssetSummary());
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const magicTextureMatch =
+      /^\/api\/magic-assets\/textures\/([a-z0-9]+_\d{2}\.png)$/i.exec(route);
+    if (magicTextureMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = getMagicAssetTexture(magicTextureMatch[1]);
+      if (!asset) {
+        throw new AppError(
+          404,
+          'MAGIC_TEXTURE_NOT_FOUND',
+          '魔法特效贴图不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
       return;
     }
 

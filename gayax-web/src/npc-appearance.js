@@ -6,6 +6,7 @@ import {
   resolveAppearance,
 } from './appearance.js';
 import {
+  compactAttachments,
   compactColors,
   compactEquippedSlots,
   compactWeaponAttachments,
@@ -144,6 +145,16 @@ function pushReason(reasons, code) {
   if (!reasons.includes(code)) {
     reasons.push(code);
   }
+}
+
+function countByValue(entries, pickValue) {
+  const counts = {};
+  for (const entry of entries ?? []) {
+    const value = pickValue(entry);
+    if (typeof value !== 'string' || !value) continue;
+    counts[value] = (counts[value] ?? 0) + 1;
+  }
+  return counts;
 }
 
 function resolveModelScale(height, fallbackReasons) {
@@ -321,6 +332,11 @@ function buildGuaranteedEquipmentSnapshot(mob, lookupItem) {
     built.equippedSlots,
     lookupItem,
   );
+  const attachments = compactAttachments(
+    resolved.attachments,
+    built.equippedSlots,
+    lookupItem,
+  );
   return {
     guaranteedDrops: drops.map((drop) => ({
       dropSlot: Number.isSafeInteger(Number(drop?.slot)) ? Number(drop.slot) : null,
@@ -330,6 +346,7 @@ function buildGuaranteedEquipmentSnapshot(mob, lookupItem) {
     built,
     resolved,
     weaponAttachments,
+    attachments,
     equippedItems,
     skippedDrops,
   };
@@ -465,6 +482,15 @@ export function deriveNpcAppearance(
   const equipmentApplied = Boolean(
     equipmentSnapshot && equipmentSnapshot.equippedItems.length > 0,
   );
+  const equipmentAttachments = equipmentApplied
+    ? equipmentSnapshot.attachments
+    : [];
+  const readyNonWeaponAttachments = equipmentAttachments.filter((entry) => (
+    entry.visible !== false && entry.webRenderReady === true
+  ));
+  const unrenderedNonWeaponAttachments = equipmentAttachments.filter((entry) => (
+    entry.webRenderReady !== true
+  ));
   const composed = composeVisibleGroups(
     equipmentApplied ? equipmentSnapshot.resolved : null,
     { baseVisualSlotGroups },
@@ -522,6 +548,7 @@ export function deriveNpcAppearance(
         activeWeapon: equipmentSnapshot.resolved.activeWeapon,
         equippedSlots: compactEquippedSlots(equipmentSnapshot.built.equippedSlots),
         weaponAttachments: equipmentSnapshot.weaponAttachments,
+        attachments: equipmentAttachments,
         equipmentPolicy: NPC_EQUIPMENT_POLICY,
         equipmentEvidenceSource: NPC_EQUIPMENT_EVIDENCE_SOURCE,
         guaranteedDrops: equipmentSnapshot.guaranteedDrops,
@@ -564,6 +591,22 @@ export function deriveNpcAppearance(
             equipmentSnapshot.weaponAttachments.filter(
               (entry) => entry.webRenderReady,
             ).length,
+          attachmentCount: equipmentAttachments.length,
+          visibleNonWeaponAttachmentCount: readyNonWeaponAttachments.length,
+          unrenderedNonWeaponAttachmentCount:
+            unrenderedNonWeaponAttachments.length,
+          nonWeaponAttachmentUnrenderedReasonCounts: countByValue(
+            unrenderedNonWeaponAttachments,
+            (entry) => entry.notRenderedReason,
+          ),
+          nonWeaponAttachmentUnrenderedDetailCounts: countByValue(
+            unrenderedNonWeaponAttachments,
+            (entry) => entry.notRenderedDetail,
+          ),
+          nonWeaponAttachmentTargetBoneCounts: countByValue(
+            readyNonWeaponAttachments,
+            (entry) => entry.targetBoneName,
+          ),
         },
       }
       : {}),

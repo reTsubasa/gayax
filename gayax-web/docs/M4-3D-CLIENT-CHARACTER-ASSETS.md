@@ -95,7 +95,7 @@ Hair01, Head, Ears, Robebody, Longskirt, Gloves01, Boots, Mantle
 - `p0010` 源模型没有 `Ears`，默认仅显示 7 组。
 - `p0019` 额外包含 `Beard01..03`，默认隐藏，共隐藏 18 组。
 
-装备存在时，`deriveCharacterAppearance()` 生成完整 32 槽 lookcode、`visibleGroups` 与 `weaponAttachments[]`：装备 primitive 覆盖同槽并替换互斥组（`Body/Robebody`、`Legs/Longskirt/Shortskirt`、`Gloves01/02/03`、`Boots/Boots2/Boots3`）；`visibleGroupDetails[]` 同时携带真实 `selectorTexture`，`public/world-renderer.js` 只为 lookcode 覆盖项替换装备 PNG，基础组继续使用原角色贴图。登录、重连、装备/卸下与连接刷新都会重新派生并广播。`weapon_L/R`、`weapon_2hand`、`weapon_range` 的真实 `item.grs` NIF 已通过 GPU 静态网格与角色姿态骨骼矩阵挂到 `Dummy_weapon_l/r`、`Dummy_shield`（`web-replica-temporary` / `B-inferred`）；`weapon_ammo`、不可解析模型 `135/189/294/305/307` 与非武器 key 槽（`ITEM_KEY_ATTACHMENT_NOT_RENDERED`）仍未渲染。
+装备存在时，`deriveCharacterAppearance()` 生成完整 32 槽 lookcode、`visibleGroups`、`weaponAttachments[]` 与 `attachments[]`：装备 primitive 覆盖同槽并替换互斥组；`visibleGroupDetails[]` 携带真实 `selectorTexture`，`world-renderer.js` 为 lookcode 覆盖项替换装备 PNG，基础组继续使用原角色贴图。登录、重连、装备/卸下与连接刷新都会重新派生并广播。`weapon_L/R`、`weapon_2hand`、`weapon_range` 挂到 `Dummy_weapon_l/r`、`Dummy_shield`；E56 的 key `5/6/7/9/10/16/17` 挂到 8 个非武器 `Dummy_*` 挂点并通过探针 10/10。`weapon_ammo`、不可解析模型 `135/189/294/305/307` 与未知/条件 key 槽仍保留诊断。
 
 八种族玩家模型映射：
 

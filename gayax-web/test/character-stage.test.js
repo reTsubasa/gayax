@@ -57,6 +57,7 @@ function createAppearance(overrides = {}) {
         textureUrl: '/api/appearance-assets/textures/0105.png',
       },
     ],
+    attachments: [],
     colors: {
       hairBeard: {
         entries: [
@@ -73,6 +74,74 @@ function createAppearance(overrides = {}) {
     },
     ...overrides,
   };
+}
+
+function createNonWeaponAttachments() {
+  return [
+    {
+      kind: 'non-weapon-nif',
+      sourceSlot: 17,
+      sourceSlotIndex: 17,
+      sourceSlotName: 'armor_shoulder',
+      keySlot: 17,
+      itemId: 20756,
+      itemName: '誓约护肩',
+      selectorModel: 224,
+      selectorTexture: 134,
+      targetBoneName: 'Dummy_shoulder_l',
+      visible: true,
+      webRenderReady: true,
+      notRenderedReason: null,
+      notRenderedDetail: null,
+      meshUrl: '/api/appearance-assets/meshes/0224.json?texture=0134',
+      textureUrl: '/api/appearance-assets/textures/0134.png',
+      rulesSource: 'gayax-client-FUN_00428c10+dummy-map',
+      bindingCertainty: 'A-confirmed',
+      conditional: false,
+    },
+    {
+      kind: 'non-weapon-nif',
+      sourceSlot: 17,
+      sourceSlotIndex: 17,
+      sourceSlotName: 'armor_shoulder',
+      keySlot: 17,
+      itemId: 20756,
+      itemName: '誓约护肩',
+      selectorModel: 224,
+      selectorTexture: 134,
+      targetBoneName: 'Dummy_shoulder_r',
+      visible: true,
+      webRenderReady: true,
+      notRenderedReason: null,
+      notRenderedDetail: null,
+      meshUrl: '/api/appearance-assets/meshes/0224.json?texture=0134',
+      textureUrl: '/api/appearance-assets/textures/0134.png',
+      rulesSource: 'gayax-client-FUN_00428c10+dummy-map',
+      bindingCertainty: 'A-confirmed',
+      conditional: false,
+    },
+    {
+      kind: 'non-weapon-nif',
+      sourceSlot: 16,
+      sourceSlotIndex: 16,
+      sourceSlotName: 'armor_head',
+      keySlot: 16,
+      itemId: 99003,
+      itemName: '不可解析头盔',
+      selectorModel: 135,
+      selectorTexture: 10,
+      targetBoneName: 'Dummy_helm',
+      visible: true,
+      webRenderReady: false,
+      notRenderedReason: 'UNSUPPORTED_EQUIPMENT_NIF',
+      notRenderedDetail: null,
+      meshUrl: '/api/appearance-assets/meshes/0135.json?texture=0010',
+      textureUrl: '/api/appearance-assets/textures/0010.png',
+      rulesSource: 'gayax-client-FUN_00428c10+dummy-map',
+      bindingCertainty: 'A-confirmed',
+      conditional: true,
+    },
+  ];
 }
 
 function createWorld(overrides = {}) {
@@ -200,6 +269,8 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
   let pendingRenders = 0;
   let rendererOptions = null;
   let faceStatusOverride = null;
+  let equipmentStatusOverride = null;
+  let assetsReady = false;
   let camera = {
     yaw: 0,
     pitch: 0.19948,
@@ -226,6 +297,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
 
   function refreshAssets(ready) {
     if (!activeActor) {
+      assetsReady = false;
       assetState = { models: [], textures: [], equipmentMeshes: [] };
       stats = {
         total: 0,
@@ -245,12 +317,40 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
     const modelId = resolveActorModel(activeActor, 'self').id;
     const status = ready ? 'ready' : 'loading';
     const faceStatus = faceStatusOverride ?? status;
+    const equipmentStatus = equipmentStatusOverride ?? status;
+    const equipmentError = equipmentStatus === 'error'
+      ? {
+          code: 'EQUIPMENT_MESH_ERROR',
+          message: '装备网格读取失败',
+        }
+      : null;
     const faceError = faceStatus === 'error'
       ? {
           code: 'CHARACTER_FACE_TEXTURE_NOT_FOUND',
           message: '脸部纹理 0368.png 读取失败 (404)',
         }
       : null;
+    const visibleEquipment = [
+      ...summary.visibleWeaponAttachments.map((entry) => ({
+        ...entry,
+        attachmentKind: 'weapon',
+      })),
+      ...summary.visibleAttachments.map((entry) => ({
+        ...entry,
+        attachmentKind: 'nonWeapon',
+      })),
+    ];
+    const equipmentRecords = new Map();
+    for (const entry of visibleEquipment) {
+      const entryModelId = String(entry.selectorModel).padStart(4, '0');
+      const entryTextureId = String(entry.selectorTexture).padStart(4, '0');
+      equipmentRecords.set(`${entryModelId}:${entryTextureId}`, {
+        modelId: entryModelId,
+        textureId: entryTextureId,
+        status: equipmentStatus,
+        error: equipmentError,
+      });
+    }
     assetState = {
       models: modelId
         ? [{ id: modelId, status, error: null }]
@@ -270,14 +370,50 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
             }]
           : [],
       ),
-      equipmentMeshes: summary.visibleWeaponAttachments.map((entry) => ({
-        modelId: String(entry.selectorModel).padStart(4, '0'),
-        textureId: String(entry.selectorTexture).padStart(4, '0'),
-        status,
-        error: null,
-      })),
+      equipmentMeshes: [...equipmentRecords.values()],
     };
-    const attachmentCount = summary.visibleWeaponAttachmentCount;
+    const weaponAttachmentCount = summary.visibleWeaponAttachmentCount;
+    const nonWeaponAttachmentCount = summary.visibleAttachmentCount;
+    const attachmentCount = weaponAttachmentCount + nonWeaponAttachmentCount;
+    const equipmentReady = equipmentStatus === 'ready';
+    const equipmentLoading = equipmentStatus === 'loading'
+      || equipmentStatus === 'pending';
+    const equipmentFailed = equipmentStatus === 'error';
+    const attachmentStats = {
+      attachmentActors: equipmentReady && attachmentCount > 0 ? 1 : 0,
+      attachmentMeshes: equipmentReady ? attachmentCount : 0,
+      attachmentLoading: equipmentLoading ? attachmentCount : 0,
+      attachmentErrors: equipmentFailed
+        ? { [equipmentError.code]: attachmentCount }
+        : {},
+      attachmentBones: equipmentReady
+        ? visibleEquipment.reduce((counts, entry) => {
+          const boneName = entry.targetBoneName;
+          if (boneName) counts[boneName] = (counts[boneName] ?? 0) + 1;
+          return counts;
+        }, {})
+        : {},
+      weaponAttachmentActors:
+        equipmentReady && weaponAttachmentCount > 0 ? 1 : 0,
+      nonWeaponAttachmentActors:
+        equipmentReady && nonWeaponAttachmentCount > 0 ? 1 : 0,
+      weaponAttachmentMeshes:
+        equipmentReady ? weaponAttachmentCount : 0,
+      nonWeaponAttachmentMeshes:
+        equipmentReady ? nonWeaponAttachmentCount : 0,
+      attachmentLoadingByKind: equipmentLoading
+        ? {
+            weapon: weaponAttachmentCount,
+            nonWeapon: nonWeaponAttachmentCount,
+          }
+        : {},
+      attachmentErrorsByKind: equipmentFailed
+        ? {
+            weapon: weaponAttachmentCount,
+            nonWeapon: nonWeaponAttachmentCount,
+          }
+        : {},
+    };
     stats = ready
       ? {
           total: 1,
@@ -288,11 +424,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
           actions: { idle: 1 },
           animationFallbacks: {},
           animationErrors: {},
-          attachmentActors: attachmentCount > 0 ? 1 : 0,
-          attachmentMeshes: attachmentCount,
-          attachmentLoading: 0,
-          attachmentErrors: {},
-          attachmentBones: {},
+          ...attachmentStats,
           faceActors: summary.faceTexture ? 1 : 0,
           faceTextures: faceStatus === 'ready' ? 1 : 0,
           faceLoading: faceStatus === 'loading' || faceStatus === 'pending' ? 1 : 0,
@@ -312,11 +444,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
           actions: {},
           animationFallbacks: {},
           animationErrors: {},
-          attachmentActors: attachmentCount > 0 ? 1 : 0,
-          attachmentMeshes: 0,
-          attachmentLoading: attachmentCount,
-          attachmentErrors: {},
-          attachmentBones: {},
+          ...attachmentStats,
           faceActors: summary.faceTexture ? 1 : 0,
           faceTextures: faceStatus === 'ready' ? 1 : 0,
           faceLoading: faceStatus === 'loading' || faceStatus === 'pending' ? 1 : 0,
@@ -327,6 +455,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
           dynamicColorGroups: 0,
           selfHiddenForCamera: 0,
         };
+    assetsReady = ready;
   }
 
   const renderer = {
@@ -338,6 +467,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
         activeActor = actors.self;
         pendingAssets = false;
         pendingRenders = 0;
+        assetsReady = true;
         refreshAssets(true);
         return Promise.resolve({
           terrainAvailable: true,
@@ -354,6 +484,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
               activeActor = actors.self;
               pendingAssets = false;
               pendingRenders = 0;
+              assetsReady = true;
               refreshAssets(true);
               resolve({
                 terrainAvailable: true,
@@ -377,6 +508,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
       activeActor = actors.self;
       pendingAssets = true;
       pendingRenders = 2;
+      assetsReady = false;
       refreshAssets(false);
     },
     render() {
@@ -385,6 +517,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
         pendingRenders -= 1;
         if (pendingRenders <= 0) {
           pendingAssets = false;
+          assetsReady = true;
           refreshAssets(true);
         } else {
           refreshAssets(false);
@@ -437,7 +570,11 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
     },
     setFaceStatus(status) {
       faceStatusOverride = status;
-      refreshAssets(true);
+      refreshAssets(assetsReady);
+    },
+    setEquipmentStatus(status) {
+      equipmentStatusOverride = status;
+      refreshAssets(assetsReady);
     },
     resolveEnter(index) {
       queuedEnters[index]?.resolve();
@@ -579,6 +716,8 @@ test('stage actor and appearance helpers keep real model, texture and weapon dat
     summary.visibleWeaponAttachments[0].targetBoneName,
     'Dummy_weapon_r',
   );
+  assert.deepEqual(summary.attachments, []);
+  assert.equal(summary.visibleAttachmentCount, 0);
 
   const initialKey = stageVisualKey(actor);
   assert.match(initialKey, /^gx-[0-9a-f]{8}$/);
@@ -598,6 +737,49 @@ test('stage actor and appearance helpers keep real model, texture and weapon dat
     world: createWorld(),
   });
   assert.notEqual(stageVisualKey(changedFaceActor), initialKey);
+
+  const attachments = createNonWeaponAttachments();
+  const attachedAppearance = createAppearance({ attachments });
+  const attachedActor = buildStageActor({
+    character: createCharacter(),
+    appearance: attachedAppearance,
+    world: createWorld(),
+  });
+  const attachedSummary = stageAppearanceSummary(attachedActor);
+  assert.equal(attachedSummary.attachments.length, 3);
+  assert.equal(attachedSummary.visibleAttachmentCount, 2);
+  assert.deepEqual(
+    attachedSummary.visibleAttachments.map((entry) => [
+      entry.sourceSlotIndex,
+      entry.keySlot,
+      entry.selectorModel,
+      entry.selectorTexture,
+      entry.targetBoneName,
+    ]),
+    [
+      [17, 17, 224, 134, 'Dummy_shoulder_l'],
+      [17, 17, 224, 134, 'Dummy_shoulder_r'],
+    ],
+  );
+  const diagnosticAttachment = attachedSummary.attachments.find(
+    (entry) => entry.keySlot === 16,
+  );
+  assert.equal(diagnosticAttachment.webRenderReady, false);
+  assert.equal(
+    diagnosticAttachment.notRenderedReason,
+    'UNSUPPORTED_EQUIPMENT_NIF',
+  );
+  assert.deepEqual(attachedSummary.textureIds, [4, 8, 105, 134]);
+  const attachedKey = stageVisualKey(attachedActor);
+  assert.notEqual(attachedKey, initialKey);
+  const changedAttachmentActor = buildStageActor({
+    character: createCharacter(),
+    appearance: createAppearance({
+      attachments: attachments.slice(1),
+    }),
+    world: createWorld(),
+  });
+  assert.notEqual(stageVisualKey(changedAttachmentActor), attachedKey);
 });
 
 test('character stage shows real assets, authenticates fetches and cleans up', async () => {
@@ -663,6 +845,7 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
   assert.equal(shown.faceTexture.textureId, 368);
   assert.equal(shown.weaponAttachments[0].status, 'ready');
   assert.equal(shown.weaponAttachments[0].targetBoneName, 'Dummy_weapon_r');
+  assert.deepEqual(shown.attachments, []);
 
   assert.equal(canvas.dataset.stageStatus, 'ready');
   assert.equal(canvas.dataset.stageReady, 'true');
@@ -681,6 +864,8 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
   assert.equal(canvas.dataset.stageTextureIds, '4,8,105');
   assert.equal(canvas.dataset.stageTextureStates, 'ready:2');
   assert.equal(canvas.dataset.stageAttachmentStates, 'ready:1');
+  assert.equal(canvas.dataset.stageWeaponAttachmentStates, 'ready:1');
+  assert.equal(canvas.dataset.stageNonWeaponAttachmentStates, '');
   assert.equal(canvas.style.touchAction, 'none');
   assert.equal(canvas.style.cursor, 'grab');
   assert.ok(states.some((entry) => entry.status === 'loading'));
@@ -779,6 +964,108 @@ test('character stage waits for the real face texture and degrades explicitly on
   );
   assert.equal(failedCanvas.dataset.stageDegraded, 'true');
   assert.equal(failedCanvas.dataset.stageFaceTexture, '/api/character-assets/faces/0368.png');
+  failedStage.dispose();
+});
+
+test('character stage waits for non-weapon appearance attachments and reports state', async () => {
+  const canvas = createFakeCanvas();
+  const scheduler = createFrameScheduler();
+  const harness = createFakeRendererHarness();
+  harness.setEquipmentStatus('loading');
+  let waits = 0;
+  let observedLoading = false;
+  const stage = createCharacterStage({
+    canvas,
+    token: 'attachment-token',
+    fetchImpl: async () => ({ ok: true, status: 200 }),
+    rendererFactory: harness.factory,
+    requestFrame: scheduler.request,
+    cancelFrame: scheduler.cancel,
+    wait: async () => {
+      waits += 1;
+      if (waits === 1) {
+        observedLoading = (
+          stage.getState().status === 'loading'
+          && stage.getState().ready === false
+          && canvas.dataset.stageReady === 'false'
+        );
+      }
+      harness.setEquipmentStatus('ready');
+    },
+    assetPollMs: 1,
+  });
+  const appearance = createAppearance({
+    attachments: createNonWeaponAttachments(),
+  });
+  const shown = await stage.show({
+    world: createWorld(),
+    character: createCharacter(),
+    appearance,
+  });
+
+  assert.equal(observedLoading, true);
+  assert.ok(waits >= 1);
+  assert.equal(shown.status, 'ready');
+  assert.equal(shown.ready, true);
+  assert.equal(shown.degraded, false);
+  assert.equal(shown.appearanceSummary.attachments.length, 3);
+  assert.equal(shown.appearanceSummary.visibleAttachmentCount, 2);
+  assert.deepEqual(
+    shown.attachments.map((entry) => [
+      entry.targetBoneName,
+      entry.status,
+      entry.notRenderedReason,
+    ]),
+    [
+      ['Dummy_shoulder_l', 'ready', null],
+      ['Dummy_shoulder_r', 'ready', null],
+    ],
+  );
+  assert.equal(shown.renderStats.attachmentMeshes, 3);
+  assert.equal(shown.renderStats.weaponAttachmentMeshes, 1);
+  assert.equal(shown.renderStats.nonWeaponAttachmentMeshes, 2);
+  assert.equal(canvas.dataset.stageAttachmentStates, 'ready:3');
+  assert.equal(canvas.dataset.stageWeaponAttachmentStates, 'ready:1');
+  assert.equal(canvas.dataset.stageNonWeaponAttachmentStates, 'ready:2');
+  assert.equal(canvas.dataset.stageTextureIds, '4,8,105,134');
+  stage.dispose();
+
+  const failedCanvas = createFakeCanvas();
+  const failedHarness = createFakeRendererHarness();
+  failedHarness.setEquipmentStatus('error');
+  const failedStage = createCharacterStage({
+    canvas: failedCanvas,
+    token: 'attachment-error-token',
+    fetchImpl: async () => ({ ok: true, status: 200 }),
+    rendererFactory: failedHarness.factory,
+    requestFrame: scheduler.request,
+    cancelFrame: scheduler.cancel,
+    wait: async () => {},
+  });
+  const failedAppearance = createAppearance({
+    weaponAttachments: [],
+    attachments: createNonWeaponAttachments(),
+  });
+  const degraded = await failedStage.show({
+    world: createWorld(),
+    character: createCharacter(),
+    appearance: failedAppearance,
+  });
+  assert.equal(degraded.status, 'ready');
+  assert.equal(degraded.degraded, true);
+  assert.deepEqual(
+    degraded.attachments.map((entry) => [
+      entry.status,
+      entry.error?.code ?? null,
+    ]),
+    [
+      ['error', 'EQUIPMENT_MESH_ERROR'],
+      ['error', 'EQUIPMENT_MESH_ERROR'],
+    ],
+  );
+  assert.equal(failedCanvas.dataset.stageDegraded, 'true');
+  assert.equal(failedCanvas.dataset.stageAttachmentStates, 'error:2');
+  assert.equal(failedCanvas.dataset.stageNonWeaponAttachmentStates, 'error:2');
   failedStage.dispose();
 });
 

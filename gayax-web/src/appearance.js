@@ -1,4 +1,14 @@
 export const APPEARANCE_RULES_SOURCE = 'gayax-client+zoned-e40';
+export const KEY_ATTACHMENT_RULES_SOURCE =
+  'gayax-client-FUN_00428c10+dummy-map';
+export const KEY_ATTACHMENT_BONE_SOURCE =
+  'gayax.bin 0x4271f6-0x427362 Dummy_* binding table';
+export const KEY_ATTACHMENT_TARGET_NODE_MODE = 'character-skeleton-dummy';
+export const KEY_ATTACHMENT_MOUNT_SOURCE = 'gayax-character-skeleton-dummy';
+export const ITEM_KEY_ATTACHMENT_NOT_RENDERED =
+  'ITEM_KEY_ATTACHMENT_NOT_RENDERED';
+export const ITEM_KEY_ATTACHMENT_BRANCH_NOT_SELECTED =
+  'ITEM_KEY_ATTACHMENT_BRANCH_NOT_SELECTED';
 
 export const LOOKCODE_WORD_SLOTS = 32;
 export const CLIENT_LOOKCODE_SLOTS = 22;
@@ -20,6 +30,7 @@ export const LOOK_NO_GEOMETRY_KINDS = Object.freeze({
 
 export const ATTACHMENT_UNRESOLVED_DETAILS = Object.freeze({
   CONDITIONAL_BRANCH: 'ATTACHMENT_BRANCH_CONDITION_UNRESOLVED',
+  HOOD_PRIMITIVE_OVERRIDES_HELM: 'ATTACHMENT_HOOD_PRIMITIVE_OVERRIDES_HELM',
   KEY_SLOT_MAPPING_UNCONFIRMED: 'ATTACHMENT_KEY_SLOT_MAPPING_UNCONFIRMED',
   KEY_RULE_UNMAPPED: 'ATTACHMENT_KEY_RULE_UNMAPPED',
   TARGET_BONE_UNRESOLVED: 'ATTACHMENT_TARGET_BONE_UNRESOLVED',
@@ -216,17 +227,17 @@ export const APPEARANCE_WEB_INTEGRATION = Object.freeze({
     }),
     Object.freeze({
       key: 'weapon-shield-skeleton-attachments',
-      label: '武器与盾牌 NIF 骨架挂接',
+      label: '武器、盾牌与已确认 key 槽 NIF 骨架挂接',
       detail:
-        'weapon_L/R、weapon_2hand 与 weapon_range 的 model>=100 item.grs 网格，按 web-replica-temporary 的 Dummy_weapon_l/r 与 Dummy_shield 映射随角色姿态渲染；缺失挂点或不可解析 NIF 不伪造。',
+        'weapon_L/R、weapon_2hand 与 weapon_range 按 FUN_00428c10 挂到 Dummy_weapon_l/r、Dummy_shield（weapon_range 固定 Dummy_weapon_l）；key 5/6/7/9/10/17 直接挂 Dummy_ear_l/r、Dummy_necklace、Dummy_wrist_l/r 与双 Dummy_shoulder_l/r，key 16 在未激活 primitive Hood 时挂 Dummy_helm。缺失挂点或不可解析 NIF 不伪造。',
     }),
   ]),
   unresolved: Object.freeze([
     Object.freeze({
       code: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
-      label: '非武器 key 槽条件附件尚未挂接',
+      label: '未映射的非武器 key 槽附件尚未挂接',
       detail:
-        '非武器槽的 key 0/1/2/16 分支仍缺少条件输入与目标节点证据，因此继续保留诊断，不把物品 NIF 误绑到服装 primitive。',
+        '无映射的 key 槽（例如 armor_chest 等）继续保留诊断且不渲染；已确认的 key 5/6/7/9/10/16/17 改由角色骨架 Dummy_* 挂点渲染，不再误绑服装视觉槽。',
     }),
     Object.freeze({
       code: 'DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED',
@@ -248,99 +259,261 @@ export const APPEARANCE_WEB_INTEGRATION = Object.freeze({
     }),
     Object.freeze({
       code: 'NPC_APPEARANCE_NOT_CONNECTED',
-      label: 'NPC 装备外观尚未接入',
-      detail: 'NPC 仍使用模板模型与基础默认外观，没有按职责/装备覆盖可见组或贴图。',
+      label: '服务类与特殊 NPC 完整换装尚未闭合',
+      detail:
+        '战斗人形怪已按保证穿戴掉落派生可见组、贴图与附件；服务职能 NPC 与特殊模型仍保留基础默认外观，没有闭合全部 NPC 职责/装备换装。',
     }),
     Object.freeze({
       code: 'CONDITIONAL_LOOKCODE_SLOTS_UNRESOLVED',
-      label: '条件 key 槽与 b0/bit8/effect/sound 语义未闭合',
+      label: 'key 0/1/2 运行时输入与 bit8/effect/sound 语义未闭合',
       detail:
-        'key 0/1/2/16 的种族/性别/feature 分支，以及 b0、transition bit8、effect、sound 的运行时语义保留 unresolved。',
+        'key 0/1/2 的 FUN_00428c10 控制流与目标 Dummy 已确认，key 16 已按 primitive Hood 分支；param4/param5 的真实运行时状态语义与 transition bit8、effect、sound 仍保留 unresolved，Web 继续采用明确标注的临时手持策略。',
     }),
   ]),
 });
 
+function itemKeyAttachmentRule({
+  keySlot,
+  targetBoneMounts,
+  conditional = false,
+  conditionCertainty = 'resolved',
+  condition,
+  conditionInputsResolved = true,
+  branchEvaluator = 'always',
+  runtimeInputSemanticsCertainty = 'resolved',
+  branches = [],
+}) {
+  const frozenMounts = targetBoneMounts.map((mount) => Object.freeze({ ...mount }));
+  return Object.freeze({
+    keySlot,
+    targetVisualSlots: Object.freeze([]),
+    targetBoneNames: Object.freeze(
+      frozenMounts.map((mount) => mount.boneName),
+    ),
+    targetDummyIndices: Object.freeze(
+      frozenMounts.map((mount) => mount.dummyIndex),
+    ),
+    targetBoneMounts: Object.freeze(frozenMounts),
+    targetNodeMode: KEY_ATTACHMENT_TARGET_NODE_MODE,
+    targetBoneSource: KEY_ATTACHMENT_BONE_SOURCE,
+    rulesSource: KEY_ATTACHMENT_RULES_SOURCE,
+    bindingCertainty: 'A-confirmed',
+    conditional,
+    conditionCertainty,
+    condition,
+    conditionInputsResolved,
+    branchEvaluator,
+    runtimeInputSemanticsCertainty,
+    branches: Object.freeze(branches.map((branch) => Object.freeze({
+      branchId: branch.branchId,
+      condition: branch.condition,
+      targetBoneName: branch.targetBoneName ?? null,
+      targetDummyIndex: branch.targetDummyIndex ?? null,
+    }))),
+  });
+}
+
+const CLIENT_WEAPON_L_BRANCHES = Object.freeze([
+  Object.freeze({
+    branchId: 'shield-body-motion',
+    condition: 'param4 === 0 && feature === 2',
+    targetBoneName: 'Dummy_shield',
+    targetDummyIndex: 5,
+  }),
+  Object.freeze({
+    branchId: 'weapon-l-body-motion',
+    condition:
+      '(param5 !== 0 || feature === 1) && (param4 & 0xffff) === 0x8000',
+    targetBoneName: 'Dummy_weapon_l',
+    targetDummyIndex: 3,
+  }),
+  Object.freeze({
+    branchId: 'waist-r-stowed',
+    condition: 'feature === 0',
+    targetBoneName: 'Dummy_waist_r',
+    targetDummyIndex: 7,
+  }),
+  Object.freeze({
+    branchId: 'skip',
+    condition: 'otherwise',
+    targetBoneName: null,
+    targetDummyIndex: null,
+  }),
+]);
+
+const CLIENT_WEAPON_R_BRANCHES = Object.freeze([
+  Object.freeze({
+    branchId: 'waist-l-stowed',
+    condition: 'param5 === 0 && feature !== 1',
+    targetBoneName: 'Dummy_waist_l',
+    targetDummyIndex: 6,
+  }),
+  Object.freeze({
+    branchId: 'weapon-r-body-motion',
+    condition: 'param4 === 0 || (param4 & 0xffff) === 0x8000',
+    targetBoneName: 'Dummy_weapon_r',
+    targetDummyIndex: 4,
+  }),
+  Object.freeze({
+    branchId: 'skip',
+    condition: 'feature === 1',
+    targetBoneName: null,
+    targetDummyIndex: null,
+  }),
+  Object.freeze({
+    branchId: 'waist-l-fallback',
+    condition: 'otherwise',
+    targetBoneName: 'Dummy_waist_l',
+    targetDummyIndex: 6,
+  }),
+]);
+
+const CLIENT_WEAPON_2H_BRANCHES = Object.freeze([
+  Object.freeze({
+    branchId: 'back-r-stowed',
+    condition: 'param5 === 0 && feature !== 1',
+    targetBoneName: 'Dummy_back_r',
+    targetDummyIndex: 9,
+  }),
+  Object.freeze({
+    branchId: 'weapon-r-body-motion',
+    condition:
+      '(param4 & 0xffff) === 0x0001 || (param4 & 0xffff) === 0x8001',
+    targetBoneName: 'Dummy_weapon_r',
+    targetDummyIndex: 4,
+  }),
+  Object.freeze({
+    branchId: 'skip',
+    condition: 'feature === 1',
+    targetBoneName: null,
+    targetDummyIndex: null,
+  }),
+  Object.freeze({
+    branchId: 'back-r-fallback',
+    condition: 'otherwise',
+    targetBoneName: 'Dummy_back_r',
+    targetDummyIndex: 9,
+  }),
+]);
+
+const CLIENT_RANGE_WEAPON_BRANCHES = Object.freeze([
+  Object.freeze({
+    branchId: 'weapon-l-always',
+    condition: 'always',
+    targetBoneName: 'Dummy_weapon_l',
+    targetDummyIndex: 3,
+  }),
+]);
+
 export const ITEM_KEY_ATTACHMENT_RULES = Object.freeze({
-  0: Object.freeze({
+  0: itemKeyAttachmentRule({
     keySlot: 0,
-    targetVisualSlots: Object.freeze([3, 5, 7]),
+    targetBoneMounts: [
+      { dummyIndex: 5, boneName: 'Dummy_shield' },
+      { dummyIndex: 3, boneName: 'Dummy_weapon_l' },
+      { dummyIndex: 7, boneName: 'Dummy_waist_r' },
+    ],
     conditional: true,
-    conditionCertainty: 'unresolved',
+    conditionCertainty: 'structure-confirmed',
+    conditionInputsResolved: false,
+    branchEvaluator: 'client-param4-param5-feature-control-flow',
+    runtimeInputSemanticsCertainty: 'unresolved',
     condition:
-      'race/gender/feature branch selects among Ears, Body, and Hands; exact inputs are not fully recovered',
+      'FUN_00428c10 key 0: shield when param4===0 && feature===2; weapon_l on the 0x8000 body-motion branch; waist_r when feature===0; otherwise skip',
+    branches: CLIENT_WEAPON_L_BRANCHES,
   }),
-  1: Object.freeze({
+  1: itemKeyAttachmentRule({
     keySlot: 1,
-    targetVisualSlots: Object.freeze([4, 6]),
+    targetBoneMounts: [
+      { dummyIndex: 6, boneName: 'Dummy_waist_l' },
+      { dummyIndex: 4, boneName: 'Dummy_weapon_r' },
+    ],
     conditional: true,
-    conditionCertainty: 'unresolved',
+    conditionCertainty: 'structure-confirmed',
+    conditionInputsResolved: false,
+    branchEvaluator: 'client-param4-param5-feature-control-flow',
+    runtimeInputSemanticsCertainty: 'unresolved',
     condition:
-      'race/gender/feature branch selects between Beard and Legs; exact inputs are not fully recovered',
+      'FUN_00428c10 key 1: waist_l when param5===0 && feature!==1; weapon_r on param4===0 or 0x8000; skip when feature===1; otherwise waist_l',
+    branches: CLIENT_WEAPON_R_BRANCHES,
   }),
-  2: Object.freeze({
+  2: itemKeyAttachmentRule({
     keySlot: 2,
-    targetVisualSlots: Object.freeze([4, 9]),
+    targetBoneMounts: [
+      { dummyIndex: 9, boneName: 'Dummy_back_r' },
+      { dummyIndex: 4, boneName: 'Dummy_weapon_r' },
+    ],
     conditional: true,
-    conditionCertainty: 'unresolved',
+    conditionCertainty: 'structure-confirmed',
+    conditionInputsResolved: false,
+    branchEvaluator: 'client-param4-param5-feature-control-flow',
+    runtimeInputSemanticsCertainty: 'unresolved',
     condition:
-      'race/gender/feature branch selects between Beard and Robebody; exact inputs are not fully recovered',
+      'FUN_00428c10 key 2: back_r when param5===0 && feature!==1; weapon_r on param4===0x0001 or 0x8001; skip when feature===1; otherwise back_r',
+    branches: CLIENT_WEAPON_2H_BRANCHES,
   }),
-  3: Object.freeze({
+  3: itemKeyAttachmentRule({
     keySlot: 3,
-    targetVisualSlots: Object.freeze([3]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Ears',
+    targetBoneMounts: [
+      { dummyIndex: 3, boneName: 'Dummy_weapon_l' },
+    ],
+    condition: 'always attaches to Dummy_weapon_l (dummy index 3)',
+    branches: CLIENT_RANGE_WEAPON_BRANCHES,
   }),
-  5: Object.freeze({
+  5: itemKeyAttachmentRule({
     keySlot: 5,
-    targetVisualSlots: Object.freeze([12]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Gloves01',
+    targetBoneMounts: [
+      { dummyIndex: 12, boneName: 'Dummy_ear_l' },
+    ],
+    condition: 'always attaches to Dummy_ear_l (dummy index 12)',
   }),
-  6: Object.freeze({
+  6: itemKeyAttachmentRule({
     keySlot: 6,
-    targetVisualSlots: Object.freeze([13]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Gloves02',
+    targetBoneMounts: [
+      { dummyIndex: 13, boneName: 'Dummy_ear_r' },
+    ],
+    condition: 'always attaches to Dummy_ear_r (dummy index 13)',
   }),
-  7: Object.freeze({
+  7: itemKeyAttachmentRule({
     keySlot: 7,
-    targetVisualSlots: Object.freeze([11]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Shortskirt',
+    targetBoneMounts: [
+      { dummyIndex: 11, boneName: 'Dummy_necklace' },
+    ],
+    condition: 'always attaches to Dummy_necklace (dummy index 11)',
   }),
-  9: Object.freeze({
+  9: itemKeyAttachmentRule({
     keySlot: 9,
-    targetVisualSlots: Object.freeze([14]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Gloves03',
+    targetBoneMounts: [
+      { dummyIndex: 14, boneName: 'Dummy_wrist_l' },
+    ],
+    condition: 'always attaches to Dummy_wrist_l (dummy index 14)',
   }),
-  10: Object.freeze({
+  10: itemKeyAttachmentRule({
     keySlot: 10,
-    targetVisualSlots: Object.freeze([15]),
-    conditional: false,
-    conditionCertainty: 'resolved',
-    condition: 'always attaches to Boots',
+    targetBoneMounts: [
+      { dummyIndex: 15, boneName: 'Dummy_wrist_r' },
+    ],
+    condition: 'always attaches to Dummy_wrist_r (dummy index 15)',
   }),
-  16: Object.freeze({
+  16: itemKeyAttachmentRule({
     keySlot: 16,
-    targetVisualSlots: Object.freeze([0]),
+    targetBoneMounts: [
+      { dummyIndex: 0, boneName: 'Dummy_helm' },
+    ],
     conditional: true,
-    conditionCertainty: 'unresolved',
-    condition:
-      'attaches to Root only when no primitive Hood lookcode has already armed the hood feature flag',
-  }),
-  17: Object.freeze({
-    keySlot: 17,
-    targetVisualSlots: Object.freeze([1, 2]),
-    conditional: false,
     conditionCertainty: 'resolved',
-    condition: 'always attaches to Hair and Head',
+    branchEvaluator: 'primitive-hood-absent',
+    condition:
+      'attaches to Dummy_helm (dummy index 0) only when no primitive Hood visual slot 20 is armed; otherwise skips attachment',
+  }),
+  17: itemKeyAttachmentRule({
+    keySlot: 17,
+    targetBoneMounts: [
+      { dummyIndex: 1, boneName: 'Dummy_shoulder_l' },
+      { dummyIndex: 2, boneName: 'Dummy_shoulder_r' },
+    ],
+    condition:
+      'always attaches to Dummy_shoulder_l (dummy index 1) and Dummy_shoulder_r (dummy index 2)',
   }),
 });
 
@@ -350,29 +523,41 @@ export const WEAPON_ATTACHMENT_SLOT_RULES = Object.freeze({
     slotName: 'weapon_L',
     boneName: 'Dummy_weapon_l',
     shieldBoneName: 'Dummy_shield',
-    rulesSource: 'web-replica-temporary',
+    rulesSource: 'web-replica-temporary+FUN_00428c10-branch-structure',
     bindingCertainty: 'B-inferred',
+    clientPlacementBranches: ITEM_KEY_ATTACHMENT_RULES[0].branches,
+    clientBranchCondition: ITEM_KEY_ATTACHMENT_RULES[0].condition,
+    runtimeInputSemanticsCertainty: 'unresolved',
   }),
   1: Object.freeze({
     slotIndex: 1,
     slotName: 'weapon_R',
     boneName: 'Dummy_weapon_r',
-    rulesSource: 'web-replica-temporary',
+    rulesSource: 'web-replica-temporary+FUN_00428c10-branch-structure',
     bindingCertainty: 'B-inferred',
+    clientPlacementBranches: ITEM_KEY_ATTACHMENT_RULES[1].branches,
+    clientBranchCondition: ITEM_KEY_ATTACHMENT_RULES[1].condition,
+    runtimeInputSemanticsCertainty: 'unresolved',
   }),
   2: Object.freeze({
     slotIndex: 2,
     slotName: 'weapon_2hand',
     boneName: 'Dummy_weapon_r',
-    rulesSource: 'web-replica-temporary',
+    rulesSource: 'web-replica-temporary+FUN_00428c10-branch-structure',
     bindingCertainty: 'B-inferred',
+    clientPlacementBranches: ITEM_KEY_ATTACHMENT_RULES[2].branches,
+    clientBranchCondition: ITEM_KEY_ATTACHMENT_RULES[2].condition,
+    runtimeInputSemanticsCertainty: 'unresolved',
   }),
   3: Object.freeze({
     slotIndex: 3,
     slotName: 'weapon_range',
-    boneName: 'Dummy_weapon_r',
-    rulesSource: 'web-replica-temporary',
-    bindingCertainty: 'B-inferred',
+    boneName: 'Dummy_weapon_l',
+    rulesSource: KEY_ATTACHMENT_RULES_SOURCE,
+    bindingCertainty: 'A-confirmed',
+    clientPlacementBranches: ITEM_KEY_ATTACHMENT_RULES[3].branches,
+    clientBranchCondition: ITEM_KEY_ATTACHMENT_RULES[3].condition,
+    runtimeInputSemanticsCertainty: 'resolved',
   }),
   4: Object.freeze({
     slotIndex: 4,
@@ -380,8 +565,196 @@ export const WEAPON_ATTACHMENT_SLOT_RULES = Object.freeze({
     boneName: null,
     rulesSource: 'web-replica-temporary',
     bindingCertainty: 'unresolved',
+    clientPlacementBranches: Object.freeze([]),
+    clientBranchCondition: null,
+    runtimeInputSemanticsCertainty: 'unresolved',
   }),
 });
+
+function clientWeaponBranchResult({
+  keySlot,
+  feature,
+  param4,
+  param4Word,
+  param5,
+  param5Byte,
+  branchId,
+  condition,
+  targetBoneName,
+  targetDummyIndex,
+  runtimeInputSemanticsCertainty = 'unresolved',
+}) {
+  return {
+    keySlot,
+    feature,
+    param4,
+    param4Word,
+    param5,
+    param5Byte,
+    branchId,
+    condition,
+    targetBoneName,
+    targetBoneNames: targetBoneName ? [targetBoneName] : [],
+    targetDummyIndex,
+    matched: Boolean(targetBoneName),
+    targetNodeMode: KEY_ATTACHMENT_TARGET_NODE_MODE,
+    rulesSource: KEY_ATTACHMENT_RULES_SOURCE,
+    bindingCertainty: 'A-confirmed',
+    runtimeInputSemanticsCertainty,
+  };
+}
+
+export function resolveClientWeaponAttachmentBranch({
+  keySlot,
+  lookcode = 0,
+  feature,
+  param4 = 0,
+  param5 = 0,
+} = {}) {
+  if (!Number.isInteger(keySlot) || keySlot < 0 || keySlot > 3) {
+    return null;
+  }
+  const resolvedFeature = Number.isInteger(feature)
+    ? feature & 0x3
+    : Number.isInteger(lookcode)
+      ? lookcode & 0x3
+      : 0;
+  const resolvedParam4 = Number.isInteger(param4) ? param4 : 0;
+  const param4Word = resolvedParam4 & 0xffff;
+  const resolvedParam5 = Number.isInteger(param5) ? param5 : 0;
+  const param5Byte = resolvedParam5 & 0xff;
+  const param5Nonzero = param5Byte !== 0;
+  const base = {
+    keySlot,
+    feature: resolvedFeature,
+    param4: resolvedParam4,
+    param4Word,
+    param5: resolvedParam5,
+    param5Byte,
+  };
+
+  if (keySlot === 0) {
+    if (param4Word === 0 && resolvedFeature === 2) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'shield-body-motion',
+        condition: 'param4 === 0 && feature === 2',
+        targetBoneName: 'Dummy_shield',
+        targetDummyIndex: 5,
+      });
+    }
+    if ((param5Nonzero || resolvedFeature === 1) && param4Word === 0x8000) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'weapon-l-body-motion',
+        condition:
+          '(param5 !== 0 || feature === 1) && (param4 & 0xffff) === 0x8000',
+        targetBoneName: 'Dummy_weapon_l',
+        targetDummyIndex: 3,
+      });
+    }
+    if (resolvedFeature === 0) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'waist-r-stowed',
+        condition: 'feature === 0',
+        targetBoneName: 'Dummy_waist_r',
+        targetDummyIndex: 7,
+      });
+    }
+    return clientWeaponBranchResult({
+      ...base,
+      branchId: 'skip',
+      condition: 'otherwise',
+      targetBoneName: null,
+      targetDummyIndex: null,
+    });
+  }
+
+  if (keySlot === 1) {
+    if (!param5Nonzero && resolvedFeature !== 1) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'waist-l-stowed',
+        condition: 'param5 === 0 && feature !== 1',
+        targetBoneName: 'Dummy_waist_l',
+        targetDummyIndex: 6,
+      });
+    }
+    if (param4Word === 0 || param4Word === 0x8000) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'weapon-r-body-motion',
+        condition: 'param4 === 0 || (param4 & 0xffff) === 0x8000',
+        targetBoneName: 'Dummy_weapon_r',
+        targetDummyIndex: 4,
+      });
+    }
+    if (resolvedFeature === 1) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'skip',
+        condition: 'feature === 1',
+        targetBoneName: null,
+        targetDummyIndex: null,
+      });
+    }
+    return clientWeaponBranchResult({
+      ...base,
+      branchId: 'waist-l-fallback',
+      condition: 'otherwise',
+      targetBoneName: 'Dummy_waist_l',
+      targetDummyIndex: 6,
+    });
+  }
+
+  if (keySlot === 2) {
+    if (!param5Nonzero && resolvedFeature !== 1) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'back-r-stowed',
+        condition: 'param5 === 0 && feature !== 1',
+        targetBoneName: 'Dummy_back_r',
+        targetDummyIndex: 9,
+      });
+    }
+    if (param4Word === 1 || param4Word === 0x8001) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'weapon-r-body-motion',
+        condition:
+          '(param4 & 0xffff) === 0x0001 || (param4 & 0xffff) === 0x8001',
+        targetBoneName: 'Dummy_weapon_r',
+        targetDummyIndex: 4,
+      });
+    }
+    if (resolvedFeature === 1) {
+      return clientWeaponBranchResult({
+        ...base,
+        branchId: 'skip',
+        condition: 'feature === 1',
+        targetBoneName: null,
+        targetDummyIndex: null,
+      });
+    }
+    return clientWeaponBranchResult({
+      ...base,
+      branchId: 'back-r-fallback',
+      condition: 'otherwise',
+      targetBoneName: 'Dummy_back_r',
+      targetDummyIndex: 9,
+    });
+  }
+
+  return clientWeaponBranchResult({
+    ...base,
+    branchId: 'weapon-l-always',
+    condition: 'always',
+    targetBoneName: 'Dummy_weapon_l',
+    targetDummyIndex: 3,
+    runtimeInputSemanticsCertainty: 'resolved',
+  });
+}
 
 export const UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS = Object.freeze([
   135,
@@ -615,7 +988,7 @@ const GLOBAL_UNRESOLVED_RULES = Object.freeze([
     scope: 'global',
     field: 'item-key-attachments',
     message:
-      'key 槽 0/1/2/16 的 NIF 挂接分支依赖尚未完全恢复的 race/gender/feature 条件。',
+      'key 0/1/2 的 FUN_00428c10 分支控制流与 Dummy 目标已确认，但 param4/param5 的运行时状态语义仍未闭合；key 16 已按 primitive Hood 是否激活执行分支。',
   }),
   Object.freeze({
     code: 'COLOR_ZERO_DEFAULT_BEHAVIOR',
@@ -1309,6 +1682,36 @@ function cloneValue(value) {
   return { ...value };
 }
 
+function cloneClientPlacementBranches(branches) {
+  return (branches ?? []).map((branch) => ({
+    branchId: branch?.branchId ?? null,
+    condition: branch?.condition ?? null,
+    targetBoneName: branch?.targetBoneName ?? null,
+    targetDummyIndex: branch?.targetDummyIndex ?? null,
+  }));
+}
+
+function keyRuleSnapshot(rule) {
+  if (!rule) return null;
+  return {
+    keySlot: rule.keySlot,
+    targetVisualSlots: [...rule.targetVisualSlots],
+    targetBoneNames: [...rule.targetBoneNames],
+    targetDummyIndices: [...rule.targetDummyIndices],
+    targetNodeMode: rule.targetNodeMode,
+    targetBoneSource: rule.targetBoneSource,
+    rulesSource: rule.rulesSource,
+    bindingCertainty: rule.bindingCertainty,
+    conditional: rule.conditional,
+    conditionCertainty: rule.conditionCertainty,
+    condition: rule.condition,
+    conditionInputsResolved: rule.conditionInputsResolved,
+    branchEvaluator: rule.branchEvaluator,
+    runtimeInputSemanticsCertainty: rule.runtimeInputSemanticsCertainty,
+    branches: cloneClientPlacementBranches(rule.branches),
+  };
+}
+
 function resolveVisualSlotColor(visualSlotIndex, colorIndex) {
   const definition = VISUAL_SLOT_DEFINITIONS[visualSlotIndex];
   if (!definition) {
@@ -1390,6 +1793,19 @@ export function resolveAppearance({
   }
   const selectedActiveGroup = activeWeaponGroup(activeWeapon);
   const activeWeaponSlotIndices = new Set(selectedActiveGroup.slotIndices);
+  const primitiveHoodSlotIndices = [];
+  for (let slotIndex = 0; slotIndex < CLIENT_LOOKCODE_SLOTS; slotIndex += 1) {
+    const word = words[slotIndex];
+    if (word === 0) continue;
+    const decoded = decodeLookcode(word);
+    if (
+      decoded.model < 100
+      && PRIMITIVE_PRESETS[decoded.model]?.includes(20)
+    ) {
+      primitiveHoodSlotIndices.push(slotIndex);
+    }
+  }
+  const primitiveHoodArmed = primitiveHoodSlotIndices.length > 0;
 
   const unresolved = GLOBAL_UNRESOLVED_RULES.map((entry) => ({ ...entry }));
   const unresolvedKeys = new Set(unresolved.map((entry) => entry.code));
@@ -1405,13 +1821,15 @@ export function resolveAppearance({
   const primitiveStateByVisualSlot = new Map();
   const attachments = [];
   const conditionalSlots = [];
+  const resolvedConditionalSlots = [];
+  const skippedConditionalSlots = [];
+  const keyAttachmentBranchSkips = [];
   const inactiveWeaponSelectorSlots = [];
   const unknownPrimitiveModels = [];
   const unknownAttachmentKeys = [];
   const colorLookupFailures = [];
   const reservedNonzeroSlotIndices = [];
   const visibleGroups = [];
-  const visibleItemAttachments = [];
   const colors = {
     hairBeard: { table: 'hairBeard33', entries: [] },
     body: { table: 'body65', entries: [] },
@@ -1601,6 +2019,8 @@ export function resolveAppearance({
       }
       if (isWeaponSlot) {
         const weaponRule = WEAPON_ATTACHMENT_SLOT_RULES[slotIndex] ?? null;
+        const itemKeyRule = ITEM_KEY_ATTACHMENT_RULES[slotIndex] ?? null;
+        const targetBoneName = weaponRule?.boneName ?? null;
         const selector = {
           selectorKind: 'item-nif',
           selectorModel: decoded.model,
@@ -1609,7 +2029,18 @@ export function resolveAppearance({
           webMeshPathRule:
             '/api/appearance-assets/meshes/%04d.json?texture=%04d',
           attachmentChannel: 'weapon',
-          targetBoneName: weaponRule?.boneName ?? null,
+          targetBoneName,
+          targetBoneNames: targetBoneName ? [targetBoneName] : [],
+          clientRuleTargetBoneNames: itemKeyRule
+            ? [...itemKeyRule.targetBoneNames]
+            : [],
+          targetBoneSource: targetBoneName
+            ? itemKeyRule?.targetBoneSource ?? null
+            : null,
+          targetNodeMode: targetBoneName
+            ? KEY_ATTACHMENT_TARGET_NODE_MODE
+            : 'unresolved',
+          mountSource: targetBoneName ? KEY_ATTACHMENT_MOUNT_SOURCE : null,
           targetVisualSlots: [],
           activeWeaponEligible: eligible,
           finalResourcePath: null,
@@ -1618,6 +2049,13 @@ export function resolveAppearance({
             : 'resolved-web',
           rulesSource: weaponRule?.rulesSource ?? 'web-replica-temporary',
           bindingCertainty: weaponRule?.bindingCertainty ?? 'unresolved',
+          clientPlacementFeature: word & 0x3,
+          clientPlacementBranches: cloneClientPlacementBranches(
+            weaponRule?.clientPlacementBranches,
+          ),
+          clientBranchCondition: weaponRule?.clientBranchCondition ?? null,
+          runtimeInputSemanticsCertainty:
+            weaponRule?.runtimeInputSemanticsCertainty ?? 'unresolved',
         };
         slotResult.itemSelector = selector;
         const attachment = {
@@ -1628,13 +2066,13 @@ export function resolveAppearance({
           sourceSlotIndex: slotIndex,
           sourceSlotName: equipmentSlot,
           sourceWord: word,
-          visible: eligible && Boolean(weaponRule?.boneName),
-          renderReady: eligible && Boolean(weaponRule?.boneName),
+          visible: eligible && Boolean(targetBoneName),
+          renderReady: eligible && Boolean(targetBoneName),
           color: null,
           objectColor: decoded.objectColor,
         };
         weaponAttachments.push(attachment);
-        if (!weaponRule?.boneName && eligible) {
+        if (!targetBoneName && eligible) {
           unknownAttachmentKeys.push(slotIndex);
           addUnresolved({
             code: 'WEAPON_ATTACHMENT_BONE_UNRESOLVED',
@@ -1650,49 +2088,80 @@ export function resolveAppearance({
       }
 
       const rule = ITEM_KEY_ATTACHMENT_RULES[slotIndex] ?? null;
+      const branchSelected = rule
+        ? rule.branchEvaluator === 'primitive-hood-absent'
+          ? !primitiveHoodArmed
+          : true
+        : false;
+      const branchConditionResult = !rule
+        ? 'unmapped'
+        : rule.branchEvaluator === 'primitive-hood-absent'
+          ? primitiveHoodArmed
+            ? 'hood-primitive-active'
+            : 'no-primitive-hood'
+          : 'always';
       const notRenderedDetail = !rule
         ? ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED
-        : rule.conditional
-          ? ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH
-          : ATTACHMENT_UNRESOLVED_DETAILS.KEY_SLOT_MAPPING_UNCONFIRMED;
+        : !branchSelected
+          ? ATTACHMENT_UNRESOLVED_DETAILS.HOOD_PRIMITIVE_OVERRIDES_HELM
+          : null;
+      const selectedTargetBoneNames = rule && branchSelected
+        ? [...rule.targetBoneNames]
+        : [];
+      const unsupportedHeavyNifModel =
+        UNSUPPORTED_EQUIPMENT_NIF_MODEL_IDS.includes(decoded.model);
+      const resourceRenderable = (
+        decoded.model >= 100
+        && decoded.model <= 9999
+        && decoded.texture >= 1
+        && decoded.texture <= 255
+        && !unsupportedHeavyNifModel
+      );
       const selector = {
         selectorKind: 'item-nif',
         selectorModel: decoded.model,
         selectorTexture: decoded.texture,
         selectorPathRule: 'data/item/%04d.nif',
+        webMeshPathRule:
+          '/api/appearance-assets/meshes/%04d.json?texture=%04d',
         attachmentChannel: 'key-rule',
         attachmentKey: slotIndex,
         keySlot: slotIndex,
-        keyRule: rule
-          ? {
-            keySlot: rule.keySlot,
-            targetVisualSlots: [...rule.targetVisualSlots],
-            conditional: rule.conditional,
-            conditionCertainty: rule.conditionCertainty,
-            condition: rule.condition,
-          }
-          : null,
+        keyRule: keyRuleSnapshot(rule),
         keyRuleMapped: Boolean(rule),
-        targetVisualSlots: rule ? [...rule.targetVisualSlots] : [],
-        targetVisualSlotNames: rule
-          ? rule.targetVisualSlots.map(
-            (targetSlot) => VISUAL_SLOT_DEFINITIONS[targetSlot]?.name ?? null,
-          )
-          : [],
-        targetBoneName: null,
-        targetBoneSource: null,
-        targetNodeMode: 'unresolved',
+        targetVisualSlots: [],
+        targetVisualSlotNames: [],
+        targetBoneName: selectedTargetBoneNames.length === 1
+          ? selectedTargetBoneNames[0]
+          : null,
+        targetBoneNames: selectedTargetBoneNames,
+        ruleTargetBoneNames: rule ? [...rule.targetBoneNames] : [],
+        ruleTargetDummyIndices: rule ? [...rule.targetDummyIndices] : [],
+        targetBoneSource: rule?.targetBoneSource ?? null,
+        targetNodeMode: rule?.targetNodeMode ?? 'unresolved',
+        mountSource: selectedTargetBoneNames.length > 0
+          ? KEY_ATTACHMENT_MOUNT_SOURCE
+          : null,
         conditional: rule?.conditional ?? false,
         conditionCertainty: rule?.conditionCertainty ?? 'unresolved',
         condition: rule?.condition ?? 'no key attachment branch recovered',
+        conditionInputsResolved: rule?.conditionInputsResolved ?? false,
+        runtimeInputSemanticsCertainty:
+          rule?.runtimeInputSemanticsCertainty ?? 'unresolved',
+        branchSelected,
+        branchConditionResult,
         activeWeaponEligible: eligible,
-        keySlotMappingCertainty: 'unresolved',
-        bindingCertainty: 'unresolved',
-        rulesSource: APPEARANCE_RULES_SOURCE,
+        keySlotMappingCertainty: rule ? 'resolved' : 'unresolved',
+        bindingCertainty: rule?.bindingCertainty ?? 'unresolved',
+        rulesSource: rule?.rulesSource ?? APPEARANCE_RULES_SOURCE,
         finalResourcePath: null,
-        resourceJoinCertainty: 'unresolved',
+        resourceJoinCertainty: rule && branchSelected
+          ? 'resolved-web'
+          : 'unresolved',
         webRenderReady: false,
-        notRenderedReason: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+        notRenderedReason: rule && branchSelected
+          ? null
+          : 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
         notRenderedDetail,
       };
       slotResult.itemSelector = selector;
@@ -1719,75 +2188,125 @@ export function resolveAppearance({
           sourceSlotIndex: slotIndex,
           sourceSlotName: equipmentSlot,
           sourceWord: word,
+          targetBoneName: null,
+          targetBoneNames: [],
+          ruleTargetBoneNames: [],
+          targetBoneSource: null,
+          targetNodeMode: 'unresolved',
+          mountSource: null,
+          branchSelected: false,
+          branchConditionResult,
           visible: false,
           renderReady: false,
+          webRenderReady: false,
+          notRenderedReason: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+          notRenderedDetail: ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED,
           color: null,
         });
       } else {
-        for (const targetVisualSlot of rule.targetVisualSlots) {
-          const targetDefinition = VISUAL_SLOT_DEFINITIONS[targetVisualSlot];
-          const targetColor = resolveVisualSlotColor(
-            targetVisualSlot,
-            decoded.objectColor,
-          );
-          if (!targetColor.resolved) {
-            recordColorFailure({
-              sourceSlotIndex: slotIndex,
-              targetVisualSlot,
-              color: targetColor,
-              decoded,
+        if (rule.conditional) {
+          conditionalSlots.push(slotIndex);
+        }
+        if (!branchSelected) {
+          if (eligible) {
+            if (rule.conditional) skippedConditionalSlots.push(slotIndex);
+            keyAttachmentBranchSkips.push({
+              slot: slotIndex,
+              keySlot: slotIndex,
+              sourceSlotName: equipmentSlot,
+              selectorModel: decoded.model,
+              selectorTexture: decoded.texture,
+              branchEvaluator: rule.branchEvaluator,
+              branchConditionResult,
+              branchSelected: false,
+              condition: rule.condition,
+              notRenderedReason: ITEM_KEY_ATTACHMENT_BRANCH_NOT_SELECTED,
+              notRenderedDetail:
+                ATTACHMENT_UNRESOLVED_DETAILS.HOOD_PRIMITIVE_OVERRIDES_HELM,
             });
           }
-          const attachment = {
+          attachments.push({
             ...selector,
-            group: targetDefinition.name,
-            groupKey: targetDefinition.key,
-            slotIndex: targetVisualSlot,
-            slotKey: targetDefinition.key,
-            slotName: targetDefinition.name,
-            targetVisualSlot,
-            visualSlot: targetVisualSlot,
+            group: null,
+            groupKey: null,
+            slotIndex: null,
+            slotKey: null,
+            slotName: null,
+            targetVisualSlot: null,
+            visualSlot: null,
             sourceSlot: slotIndex,
             sourceSlotIndex: slotIndex,
             sourceSlotName: equipmentSlot,
             sourceWord: word,
             kind: 'item-nif',
+            targetBoneName: null,
+            targetBoneNames: [],
+            ruleTargetBoneNames: [...rule.targetBoneNames],
+            targetBoneSource: rule.targetBoneSource,
+            targetNodeMode: rule.targetNodeMode,
+            mountSource: null,
+            branchSelected: false,
+            branchConditionResult,
             visible: eligible,
-            renderReady: eligible && !rule.conditional,
-            color: targetColor,
+            renderReady: false,
+            webRenderReady: false,
+            resourceJoinCertainty: 'unresolved',
+            notRenderedReason: ITEM_KEY_ATTACHMENT_BRANCH_NOT_SELECTED,
+            notRenderedDetail:
+              ATTACHMENT_UNRESOLVED_DETAILS.HOOD_PRIMITIVE_OVERRIDES_HELM,
+            color: null,
+          });
+          slots.push(slotResult);
+          continue;
+        }
+        if (eligible && rule.conditional) {
+          resolvedConditionalSlots.push(slotIndex);
+        }
+        for (const targetBoneName of rule.targetBoneNames) {
+          const attachmentNotRenderedReason = !eligible
+            ? ITEM_KEY_ATTACHMENT_NOT_RENDERED
+            : !resourceRenderable
+              ? unsupportedHeavyNifModel
+                ? 'UNSUPPORTED_EQUIPMENT_NIF'
+                : ITEM_KEY_ATTACHMENT_NOT_RENDERED
+              : null;
+          const attachmentNotRenderedDetail = !eligible
+            ? ATTACHMENT_UNRESOLVED_DETAILS.INACTIVE
+            : !resourceRenderable && !unsupportedHeavyNifModel
+              ? ATTACHMENT_UNRESOLVED_DETAILS.RESOURCE_INVALID
+              : null;
+          const attachment = {
+            ...selector,
+            group: null,
+            groupKey: null,
+            slotIndex: null,
+            slotKey: null,
+            slotName: null,
+            targetVisualSlot: null,
+            visualSlot: null,
+            sourceSlot: slotIndex,
+            sourceSlotIndex: slotIndex,
+            sourceSlotName: equipmentSlot,
+            sourceWord: word,
+            kind: 'item-nif',
+            targetBoneName,
+            targetBoneNames: [targetBoneName],
+            ruleTargetBoneNames: [...rule.targetBoneNames],
+            ruleTargetDummyIndices: [...rule.targetDummyIndices],
+            targetBoneSource: rule.targetBoneSource,
+            targetNodeMode: rule.targetNodeMode,
+            mountSource: KEY_ATTACHMENT_MOUNT_SOURCE,
+            branchSelected: true,
+            branchConditionResult,
+            visible: eligible,
+            renderReady: eligible,
+            webRenderReady: eligible && resourceRenderable,
+            resourceJoinCertainty: eligible ? 'resolved-web' : 'unresolved',
+            notRenderedReason: attachmentNotRenderedReason,
+            notRenderedDetail: attachmentNotRenderedDetail,
+            color: null,
           };
           attachments.push(attachment);
-          if (!eligible) {
-            continue;
-          }
-          visibleItemAttachments.push(attachment);
-          if (rule.conditional) {
-            conditionalSlots.push(slotIndex);
-            addUnresolved({
-              code: 'ATTACHMENT_BRANCH_CONDITION',
-              scope: 'slot',
-              slot: slotIndex,
-              targetVisualSlot,
-              message: `key 槽 ${slotIndex} 挂接到视觉槽 ${targetVisualSlot} 的条件分支尚未恢复`,
-              selectorModel: decoded.model,
-              sourceWord: word,
-              targetVisualSlotName: targetDefinition.name,
-            });
-          } else {
-            addUnresolved({
-              code: 'ATTACHMENT_KEY_SLOT_MAPPING_UNRESOLVED',
-              scope: 'slot',
-              slot: slotIndex,
-              targetVisualSlot,
-              message:
-                `lookcode key ${slotIndex} 的 B-推断视觉槽 ${targetVisualSlot} `
-                + `与装备槽 ${equipmentSlot} 的 Web 节点/骨骼映射尚未闭合`,
-              selectorModel: decoded.model,
-              sourceWord: word,
-              targetVisualSlotName: targetDefinition.name,
-              keyRuleConditionCertainty: rule.conditionCertainty,
-            });
-          }
         }
       }
     }
@@ -1805,7 +2324,6 @@ export function resolveAppearance({
   for (const state of primitiveStateByVisualSlot.values()) {
     visibleGroups.push(state.entry);
   }
-  visibleGroups.push(...visibleItemAttachments);
   visibleGroups.sort((left, right) => (
     left.slotIndex - right.slotIndex
     || left.sourceSlot - right.sourceSlot
@@ -1823,6 +2341,12 @@ export function resolveAppearance({
     .filter((slot) => !slot.empty)
     .map((slot) => slot.slotIndex);
   const uniqueConditionalSlots = [...new Set(conditionalSlots)];
+  const uniqueResolvedConditionalSlots = [
+    ...new Set(resolvedConditionalSlots),
+  ];
+  const uniqueSkippedConditionalSlots = [
+    ...new Set(skippedConditionalSlots),
+  ];
   const primitivePresetMap = Object.fromEntries(
     [...primitiveStateByVisualSlot.entries()]
       .sort(([left], [right]) => left - right)
@@ -1861,7 +2385,15 @@ export function resolveAppearance({
       activeWeaponSource,
       activeWeaponCandidates,
       inactiveWeaponSelectorSlots,
+      primitiveHoodArmed,
+      primitiveHoodSlotIndices: [...primitiveHoodSlotIndices],
       conditionalAttachmentSlots: uniqueConditionalSlots,
+      resolvedConditionalAttachmentSlots: uniqueResolvedConditionalSlots,
+      skippedConditionalAttachmentSlots: uniqueSkippedConditionalSlots,
+      keyAttachmentBranchSkips: keyAttachmentBranchSkips.map((entry) => ({
+        ...entry,
+      })),
+      keyAttachmentRulesSource: KEY_ATTACHMENT_RULES_SOURCE,
       unknownPrimitiveModels,
       unknownAttachmentKeys,
       weaponAttachmentCount: weaponAttachments.length,

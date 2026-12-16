@@ -30,15 +30,105 @@ export const NIF_OBSERVED_BLOCK_TYPES = Object.freeze([
   'NiZBufferProperty',
 ]);
 
+export const NIF_MAGIC_BLOCK_TYPES = Object.freeze([
+  'NiAlphaController',
+  'NiAlphaProperty',
+  'NiAutoNormalParticles',
+  'NiAutoNormalParticlesData',
+  'NiBillboardNode',
+  'NiFlipController',
+  'NiFloatData',
+  'NiGeomMorpherController',
+  'NiGravity',
+  'NiKeyframeController',
+  'NiKeyframeData',
+  'NiMaterialColorController',
+  'NiMaterialProperty',
+  'NiMorphData',
+  'NiNode',
+  'NiPalette',
+  'NiParticleGrowFade',
+  'NiParticleMeshes',
+  'NiParticleMeshesData',
+  'NiParticleMeshModifier',
+  'NiParticleRotation',
+  'NiParticleSystemController',
+  'NiPathController',
+  'NiPixelData',
+  'NiPointLight',
+  'NiPosData',
+  'NiRotatingParticles',
+  'NiRotatingParticlesData',
+  'NiSkinData',
+  'NiSkinInstance',
+  'NiSourceTexture',
+  'NiStencilProperty',
+  'NiStringExtraData',
+  'NiTextureEffect',
+  'NiTexturingProperty',
+  'NiTriShape',
+  'NiTriShapeData',
+  'NiUVController',
+  'NiUVData',
+  'NiVertexColorProperty',
+  'NiVisController',
+  'NiVisData',
+  'NiZBufferProperty',
+]);
+
+export const NIF_MAGIC_EXTRA_BLOCK_TYPES = Object.freeze([
+  'NiAlphaController',
+  'NiAutoNormalParticles',
+  'NiAutoNormalParticlesData',
+  'NiFloatData',
+  'NiGeomMorpherController',
+  'NiGravity',
+  'NiMaterialColorController',
+  'NiMorphData',
+  'NiPalette',
+  'NiParticleMeshes',
+  'NiParticleMeshesData',
+  'NiParticleMeshModifier',
+  'NiParticleRotation',
+  'NiPathController',
+  'NiPointLight',
+  'NiPosData',
+  'NiTextureEffect',
+  'NiUVController',
+  'NiUVData',
+  'NiVisController',
+  'NiVisData',
+]);
+
+export const NIF_MAGIC_PARSED_BLOCK_TYPES = Object.freeze([
+  'NiAlphaController',
+  'NiFlipController',
+  'NiFloatData',
+  'NiGeomMorpherController',
+  'NiKeyframeController',
+  'NiMaterialColorController',
+  'NiMorphData',
+  'NiPathController',
+  'NiPosData',
+  'NiUVController',
+  'NiUVData',
+  'NiVisController',
+  'NiVisData',
+]);
+
 const OBSERVED_BLOCK_TYPE_SET = new Set(NIF_OBSERVED_BLOCK_TYPES);
 const NODE_TYPES = new Set(['NiNode', 'NiLODNode', 'NiBillboardNode']);
 const AV_OBJECT_TYPES = new Set([
+  'NiAutoNormalParticles',
   'NiNode',
   'NiLODNode',
   'NiBillboardNode',
+  'NiParticleMeshes',
+  'NiPointLight',
   'NiTriShape',
   'NiTriStrips',
   'NiRotatingParticles',
+  'NiTextureEffect',
 ]);
 const SHAPE_TYPES = new Set(['NiTriShape', 'NiTriStrips']);
 const GEOMETRY_TYPES = new Set(['NiTriShapeData', 'NiTriStripsData']);
@@ -834,6 +924,266 @@ function parseUvController(reader) {
   };
 }
 
+function parseTimeControllerHeader(reader) {
+  const nextControllerRef = reader.i32('nextControllerRef');
+  const flags = reader.u16('flags');
+  const frequency = reader.f32('frequency');
+  const phase = reader.f32('phase');
+  const startTime = reader.f32('startTime');
+  const endTime = reader.f32('endTime');
+  const targetRef = reader.i32('targetRef');
+  if (
+    !Number.isFinite(frequency)
+    || !Number.isFinite(phase)
+    || !Number.isFinite(startTime)
+    || !Number.isFinite(endTime)
+  ) {
+    throw new NifError(
+      `块 #${reader.blockIndex} ${reader.blockType} 含非有限控制时间`,
+    );
+  }
+  return {
+    nextControllerRef,
+    flags,
+    frequency,
+    phase,
+    startTime,
+    endTime,
+    targetRef,
+  };
+}
+
+function parseDataController(reader) {
+  const header = parseTimeControllerHeader(reader);
+  const dataRef = reader.i32('dataRef');
+  return { ...header, dataRef };
+}
+
+function parseGeomMorpherController(reader) {
+  const header = parseTimeControllerHeader(reader);
+  const dataRef = reader.i32('dataRef');
+  const alwaysUpdate = reader.bool('alwaysUpdate');
+  return { ...header, dataRef, alwaysUpdate };
+}
+
+function parseFlipController(reader) {
+  const header = parseTimeControllerHeader(reader);
+  const textureSlot = reader.u32('textureSlot');
+  const unknownInt = reader.u32('unknownInt');
+  const delta = reader.f32('delta');
+  const sourceCount = reader.u32('sourceCount');
+  if (sourceCount > 4096) {
+    throw new NifError(
+      `块 #${reader.blockIndex} FlipController 纹理帧数量异常：${sourceCount}`,
+    );
+  }
+  const textureRefs = reader.refs(sourceCount, 'textureRefs');
+  if (!Number.isFinite(delta) || delta <= 0) {
+    throw new NifError(
+      `块 #${reader.blockIndex} FlipController delta 无效：${delta}`,
+    );
+  }
+  return {
+    ...header,
+    textureSlot,
+    unknownInt,
+    delta,
+    sourceCount,
+    textureRefs,
+  };
+}
+
+function parsePathController(reader) {
+  const header = parseTimeControllerHeader(reader);
+  const bankDirection = reader.i32('bankDirection');
+  const maxBankAngle = reader.f32('maxBankAngle');
+  const smoothing = reader.f32('smoothing');
+  const followAxis = reader.i16('followAxis');
+  const pathDataRef = reader.i32('pathDataRef');
+  const percentDataRef = reader.i32('percentDataRef');
+  if (!Number.isFinite(maxBankAngle) || !Number.isFinite(smoothing)) {
+    throw new NifError(
+      `块 #${reader.blockIndex} PathController 含非有限浮点数`,
+    );
+  }
+  return {
+    ...header,
+    bankDirection,
+    maxBankAngle,
+    smoothing,
+    followAxis,
+    pathDataRef,
+    percentDataRef,
+  };
+}
+
+function parseFloatData(reader) {
+  const keyCount = reader.u32('keyCount');
+  if (keyCount > 1_000_000) {
+    throw new NifError(`块 #${reader.blockIndex} 浮点关键帧数量异常：${keyCount}`);
+  }
+  const interpolation = reader.u32('interpolation');
+  if (keyCount === 0) {
+    return {
+      keyCount: 0,
+      interpolation,
+      interpolationKind: 'empty',
+      keys: [],
+    };
+  }
+  if (![0, 1, 2, 3, 5].includes(interpolation)) {
+    throw new NifError(
+      `块 #${reader.blockIndex} 浮点关键帧插值类型无效：${interpolation}`,
+    );
+  }
+  const keys = [];
+  for (let index = 0; index < keyCount; index += 1) {
+    const key = {
+      time: reader.f32(`keys[${index}].time`),
+      value: reader.f32(`keys[${index}].value`),
+    };
+    if (interpolation === 2) {
+      key.forward = reader.f32(`keys[${index}].forward`);
+      key.backward = reader.f32(`keys[${index}].backward`);
+    } else if (interpolation === 3) {
+      key.tensionBiasContinuity = [
+        reader.f32(`keys[${index}].tension`),
+        reader.f32(`keys[${index}].bias`),
+        reader.f32(`keys[${index}].continuity`),
+      ];
+    }
+    keys.push(key);
+  }
+  return {
+    keyCount,
+    interpolation,
+    interpolationKind: interpolation === 2 ? 'quadratic' : `type-${interpolation}`,
+    keys,
+  };
+}
+
+function parsePosData(reader) {
+  const keyCount = reader.u32('keyCount');
+  if (keyCount > 1_000_000) {
+    throw new NifError(`块 #${reader.blockIndex} 位置关键帧数量异常：${keyCount}`);
+  }
+  const interpolation = reader.u32('interpolation');
+  if (keyCount === 0) {
+    return {
+      keyCount: 0,
+      interpolation,
+      interpolationKind: 'empty',
+      keys: [],
+    };
+  }
+  if (![0, 1, 2, 3, 5].includes(interpolation)) {
+    throw new NifError(
+      `块 #${reader.blockIndex} 位置关键帧插值类型无效：${interpolation}`,
+    );
+  }
+  const keys = [];
+  for (let index = 0; index < keyCount; index += 1) {
+    const key = {
+      time: reader.f32(`keys[${index}].time`),
+      value: reader.vec3(`keys[${index}].value`),
+    };
+    if (interpolation === 2) {
+      key.forward = reader.vec3(`keys[${index}].forward`);
+      key.backward = reader.vec3(`keys[${index}].backward`);
+    } else if (interpolation === 3) {
+      key.tensionBiasContinuity = [
+        reader.f32(`keys[${index}].tension`),
+        reader.f32(`keys[${index}].bias`),
+        reader.f32(`keys[${index}].continuity`),
+      ];
+    }
+    keys.push(key);
+  }
+  return {
+    keyCount,
+    interpolation,
+    interpolationKind: interpolation === 2 ? 'quadratic' : `type-${interpolation}`,
+    keys,
+  };
+}
+
+function parseVisData(reader) {
+  const keyCount = reader.u32('keyCount');
+  if (keyCount > 4096) {
+    throw new NifError(`块 #${reader.blockIndex} 可见性关键帧数量异常：${keyCount}`);
+  }
+  const keys = Array.from({ length: keyCount }, (_, index) => ({
+    time: reader.f32(`keys[${index}].time`),
+    visible: reader.bool(`keys[${index}].visible`),
+  }));
+  return { keyCount, keys };
+}
+
+function parseMorphData(reader) {
+  const morphCount = reader.u32('morphCount');
+  const vertexCount = reader.u32('vertexCount');
+  const relativeTargets = reader.bool('relativeTargets');
+  if (morphCount > 4096 || vertexCount > 100_000) {
+    throw new NifError(
+      `块 #${reader.blockIndex} 变形数据规模异常：${morphCount}/${vertexCount}`,
+    );
+  }
+  const morphs = [];
+  for (let morphIndex = 0; morphIndex < morphCount; morphIndex += 1) {
+    const keyCount = reader.u32(`morphs[${morphIndex}].keyCount`);
+    const interpolation = reader.u32(`morphs[${morphIndex}].interpolation`);
+    if (keyCount > 4096) {
+      throw new NifError(
+        `块 #${reader.blockIndex} 变形关键帧数量异常：${keyCount}`,
+      );
+    }
+    if (keyCount > 0 && ![0, 1, 2, 3, 5].includes(interpolation)) {
+      throw new NifError(
+        `块 #${reader.blockIndex} 变形插值类型无效：${interpolation}`,
+      );
+    }
+    const keys = [];
+    for (let keyIndex = 0; keyIndex < keyCount; keyIndex += 1) {
+      const key = {
+        time: reader.f32(`morphs[${morphIndex}].keys[${keyIndex}].time`),
+        value: reader.f32(`morphs[${morphIndex}].keys[${keyIndex}].value`),
+      };
+      if (interpolation === 2) {
+        key.forward = reader.f32(
+          `morphs[${morphIndex}].keys[${keyIndex}].forward`,
+        );
+        key.backward = reader.f32(
+          `morphs[${morphIndex}].keys[${keyIndex}].backward`,
+        );
+      } else if (interpolation === 3) {
+        key.tensionBiasContinuity = [
+          reader.f32(`morphs[${morphIndex}].keys[${keyIndex}].tension`),
+          reader.f32(`morphs[${morphIndex}].keys[${keyIndex}].bias`),
+          reader.f32(`morphs[${morphIndex}].keys[${keyIndex}].continuity`),
+        ];
+      }
+      keys.push(key);
+    }
+    const vertices = Array.from({ length: vertexCount }, (_, vertexIndex) => (
+      reader.vec3(`morphs[${morphIndex}].vertices[${vertexIndex}]`)
+    ));
+    morphs.push({
+      keyCount,
+      interpolation,
+      keys,
+      vertexCount,
+      vertices,
+    });
+  }
+  return {
+    morphCount,
+    vertexCount,
+    relativeTargets,
+    totalKeyCount: morphs.reduce((sum, morph) => sum + morph.keyCount, 0),
+    morphs,
+  };
+}
+
 function parseUvData(reader) {
   const keyGroups = [];
   let totalKeyCount = 0;
@@ -992,8 +1342,19 @@ const BLOCK_PARSERS = new Map([
 ]);
 
 const EXTRA_BLOCK_PARSERS = new Map([
+  ['NiAlphaController', parseDataController],
+  ['NiFlipController', parseFlipController],
+  ['NiFloatData', parseFloatData],
+  ['NiGeomMorpherController', parseGeomMorpherController],
+  ['NiKeyframeController', parseDataController],
+  ['NiMaterialColorController', parseDataController],
+  ['NiMorphData', parseMorphData],
+  ['NiPathController', parsePathController],
+  ['NiPosData', parsePosData],
   ['NiUVController', parseUvController],
   ['NiUVData', parseUvData],
+  ['NiVisController', parseDataController],
+  ['NiVisData', parseVisData],
 ]);
 
 function parseHeader(buffer) {
@@ -1222,6 +1583,80 @@ function validateReferences(blocks) {
           block.dataRef,
           `块 #${block.index} dataRef`,
           new Set(['NiUVData']),
+        );
+      }
+    } else if (
+      [
+        'NiAlphaController',
+        'NiVisController',
+        'NiMaterialColorController',
+        'NiKeyframeController',
+        'NiGeomMorpherController',
+      ].includes(block.type)
+      && block.parsed
+    ) {
+      if (block.targetRef !== NIF_NULL_REF) {
+        assertBlockRef(
+          blocks,
+          block.targetRef,
+          `块 #${block.index} targetRef`,
+        );
+      }
+      if (block.dataRef !== NIF_NULL_REF) {
+        const expectedDataTypes = {
+          NiAlphaController: new Set(['NiFloatData']),
+          NiGeomMorpherController: new Set(['NiMorphData']),
+          NiKeyframeController: new Set(['NiKeyframeData']),
+          NiMaterialColorController: new Set(['NiPosData']),
+          NiVisController: new Set(['NiVisData']),
+        };
+        assertBlockRef(
+          blocks,
+          block.dataRef,
+          `块 #${block.index} dataRef`,
+          expectedDataTypes[block.type],
+        );
+      }
+    } else if (block.type === 'NiFlipController' && block.parsed) {
+      if (block.targetRef !== NIF_NULL_REF) {
+        assertBlockRef(
+          blocks,
+          block.targetRef,
+          `块 #${block.index} targetRef`,
+        );
+      }
+      for (let index = 0; index < block.textureRefs.length; index += 1) {
+        const ref = block.textureRefs[index];
+        if (ref === NIF_NULL_REF) continue;
+        assertBlockRef(
+          blocks,
+          ref,
+          `块 #${block.index} textureRefs[${index}]`,
+          new Set(['NiSourceTexture']),
+        );
+      }
+    } else if (block.type === 'NiPathController' && block.parsed) {
+      if (block.targetRef !== NIF_NULL_REF) {
+        assertBlockRef(
+          blocks,
+          block.targetRef,
+          `块 #${block.index} targetRef`,
+        );
+      }
+      if (block.pathDataRef !== NIF_NULL_REF) {
+        assertBlockRef(
+          blocks,
+          block.pathDataRef,
+          `块 #${block.index} pathDataRef`,
+          new Set(['NiPosData']),
+        );
+      }
+      if (block.percentDataRef !== NIF_NULL_REF) {
+        assertBlockRef(
+          blocks,
+          block.percentDataRef,
+          `块 #${block.index} percentDataRef`,
+          new Set(['NiFloatData']),
         );
       }
     } else if (block.type === 'NiTexturingProperty') {

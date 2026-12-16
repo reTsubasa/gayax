@@ -958,7 +958,7 @@ function renderReference() {
       '经验与成长',
       `${summary.progression.levelTableRows.hp} 级 HP/MP/SP · ${summary.progression.levelTableRows.expGuideline} 级经验指引`,
       `${Object.keys(summary.progression.growthTableRows).length} 张成长表 · 3 张 SQL 经验定义表 · ${summary.progression.audit.characterSchema.tableCount} 张 CharDev DDL`,
-      '真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验、每级 1 技能点与满资源恢复为临时规则，战功/技能经验及原版精确升级函数仍待恢复。',
+      '真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验与满资源恢复为临时规则，升级不新增技能点，战功/技能经验及原版精确升级函数仍待恢复。',
     ],
   ];
   for (const [title, primary, secondary, note] of cards) {
@@ -1924,7 +1924,7 @@ function renderReferenceProgression(panel) {
   panel.append(createReferenceElement(
     'p',
     'reference-note',
-    '经验指引完整保留 1–200 级：1–100 有值，101–200 为 null；战功、技能经验与技能点表分别保留 200 / 1000 / 30 行。真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验、每级 1 技能点与满资源恢复属于 web-replica-temporary，战功/技能经验及原版精确升级函数仍未恢复。',
+    '经验指引完整保留 1–200 级：1–100 有值，101–200 为 null；战功、技能经验与技能点表分别保留 200 / 1000 / 30 行。真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验与满资源恢复属于 web-replica-temporary，升级不新增技能点，战功/技能经验及原版精确升级函数仍未恢复。',
   ));
 }
 

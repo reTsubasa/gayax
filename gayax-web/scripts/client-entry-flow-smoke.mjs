@@ -206,7 +206,7 @@ async function measureBrowserMovement(page, initialCoords) {
     window.focus();
   });
   const attempts = [];
-  for (const key of ['w', 'd', 's', 'a']) {
+  for (const key of ['w']) {
     await page.keyboard.down(key);
     let capture;
     try {
@@ -280,14 +280,28 @@ async function measureBrowserMovement(page, initialCoords) {
     let movingFrameCount = 0;
     let eligibleFrameCount = 0;
     let rawMaxFrameGapMs = 0;
+    const rawFrameGapMs = [];
     let skippedFrameCount = 0;
     const positiveSpeeds = [];
     for (let index = 1; index < samples.length; index += 1) {
       const dt = samples[index].at - samples[index - 1].at;
       if (Number.isFinite(dt) && dt > 0) {
+        rawFrameGapMs.push(dt);
         rawMaxFrameGapMs = Math.max(rawMaxFrameGapMs, dt);
       }
     }
+    rawFrameGapMs.sort((left, right) => left - right);
+    const rawFrameGapP95Ms = rawFrameGapMs.length > 0
+      ? rawFrameGapMs[Math.ceil(rawFrameGapMs.length * 0.95) - 1]
+      : 0;
+    const loopTotalTimes = samples
+      .map((sample) => sample.loopTimings?.totalMs)
+      .filter(Number.isFinite)
+      .sort((left, right) => left - right);
+    const loopTotalP95Ms = loopTotalTimes.length > 0
+      ? loopTotalTimes[Math.ceil(loopTotalTimes.length * 0.95) - 1]
+      : 0;
+    const loopTotalMaxMs = loopTotalTimes.at(-1) ?? 0;
     for (let index = 1; index < samples.length; index += 1) {
       const previous = samples[index - 1];
       const current = samples[index];
@@ -353,7 +367,10 @@ async function measureBrowserMovement(page, initialCoords) {
       movingFrameRatio: Number(
         (movingFrameCount / Math.max(1, eligibleFrameCount)).toFixed(3),
       ),
+      rawFrameGapP95Ms: Number(rawFrameGapP95Ms.toFixed(1)),
       rawMaxFrameGapMs: Number(rawMaxFrameGapMs.toFixed(1)),
+      loopTotalP95Ms: Number(loopTotalP95Ms.toFixed(2)),
+      loopTotalMaxMs: Number(loopTotalMaxMs.toFixed(2)),
       lastFrameTimings,
       lastLoopTimings,
       authoritativeSpeeds,
@@ -369,7 +386,10 @@ async function measureBrowserMovement(page, initialCoords) {
       && metrics.movingFrameRatio >= 0.8
       && metrics.medianMovingFrameSpeed >= 70
       && metrics.medianMovingFrameSpeed <= 135
-      && metrics.rawMaxFrameGapMs <= 250
+      && metrics.waitedForMotionMs <= 180
+      && metrics.rawFrameGapP95Ms <= 60
+      && metrics.rawMaxFrameGapMs <= 120
+      && metrics.loopTotalP95Ms <= 20
       && metrics.skippedFrameCount === 0
       && authoritativeSpeeds.length === 1
       && authoritativeSpeeds[0] === 100
@@ -729,6 +749,22 @@ try {
   assert.ok(
     movement.rawMaxFrameGapMs <= 250,
     `移动采样出现异常帧间隔：${movement.rawMaxFrameGapMs}ms`,
+  );
+  assert.ok(
+    movement.attempts.length === 1 && movement.key === 'w',
+    '首次 W 按键必须直接通过，不能靠后续方向键重试掩盖卡顿',
+  );
+  assert.ok(
+    movement.waitedForMotionMs <= 180,
+    `首次输入延迟过高：${movement.waitedForMotionMs}ms`,
+  );
+  assert.ok(
+    movement.rawFrameGapP95Ms <= 60 && movement.rawMaxFrameGapMs <= 120,
+    `移动帧间隔抖动：${movement.rawFrameGapP95Ms}/${movement.rawMaxFrameGapMs}ms`,
+  );
+  assert.ok(
+    movement.loopTotalP95Ms <= 20,
+    `游戏循环耗时过高：${movement.loopTotalP95Ms}ms`,
   );
   assert.deepEqual(movement.authoritativeSpeeds, [100]);
   report.steps.moved = movement;

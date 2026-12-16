@@ -5,17 +5,40 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ACTOR_PALETTE_FAR_INTERVAL_MS,
+  ACTOR_PALETTE_MEDIUM_INTERVAL_MS,
+  ACTOR_PALETTE_NEAR_INTERVAL_MS,
+  actorPaletteUpdateIntervalMs,
+  actorPaletteUpdateSlot,
+  buildSkeletalPoseInto,
+  buildWorldFrustumPlanes,
   CHARACTER_MODEL_OVERLAY_ALPHA_STATE,
+  createActorRenderDataCache,
+  createSceneSpatialIndex,
   ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE,
   ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS,
   ENVIRONMENT_PRELOAD_RESCAN_MS,
   entryHasBlendedPass,
   environmentPreloadScanKey,
   isSceneBoundsInFrustum,
+  isWorldSphereInFrustum,
+  isWorldSphereInFrustumPlanes,
+  querySceneSpatialIndex,
   resolveActorEquipmentAttachments,
   resolveActorWeaponAttachments,
+  SCENE_SPATIAL_BUCKET_SIZE,
   sceneBoundsWorldSphere,
+  selectEnvironmentPreloadEntriesFromIndex,
 } from '../public/world-renderer.js';
+import {
+  buildSkeletalPose,
+  prepareSkeletalAnimation,
+} from '../public/skeletal-animation.js';
+import {
+  mat4LookAt,
+  mat4Multiply,
+  mat4Perspective,
+} from '../public/camera-math.js';
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -74,6 +97,397 @@ test('静态场景包围球保留非均匀矩阵缩放并用于视锥裁剪', ()
   assert.deepEqual(
     sceneBoundsWorldSphere(null, translatedAway),
     { center: [10, 0, 0], radius: 0 },
+  );
+});
+
+function trackedSceneRecord(data, onRead) {
+  const accessor = (key) => ({
+    configurable: true,
+    enumerable: true,
+    get() {
+      onRead();
+      return data[key];
+    },
+  });
+  return Object.defineProperties({}, {
+    assetId: accessor('assetId'),
+    x: accessor('x'),
+    y: accessor('y'),
+    footprintRadiusWorld: accessor('footprintRadiusWorld'),
+  });
+}
+
+function legacySelectPreloadEntries(entries, {
+  focus,
+  distance,
+  limit,
+}) {
+  const focusX = Number(focus.x ?? focus[0]);
+  const focusY = Number(focus.y ?? focus[2] ?? focus[1]);
+  const maximumDistance = Math.max(0, Number(distance) || 0);
+  const maximumEntries = Math.max(0, Math.floor(Number(limit) || 0));
+  const assetPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const unique = new Map();
+  for (const entry of entries) {
+    const assetId = String(entry.assetId ?? '').trim().toLowerCase();
+    if (!assetPattern.test(assetId)) continue;
+    const x = Number(entry.x);
+    const y = Number(entry.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const radius = Math.max(0, Number(entry.footprintRadiusWorld) || 0);
+    const effectiveDistance = Math.max(
+      0,
+      Math.hypot(x - focusX, y - focusY) - radius,
+    );
+    if (effectiveDistance > maximumDistance) continue;
+    const existing = unique.get(assetId);
+    if (!existing) {
+      unique.set(assetId, {
+        assetId,
+        distance: effectiveDistance,
+        instanceCount: 1,
+      });
+      continue;
+    }
+    existing.instanceCount += 1;
+    existing.distance = Math.min(existing.distance, effectiveDistance);
+  }
+  return Array.from(unique.values())
+    .sort((left, right) => (
+      left.distance - right.distance
+      || left.assetId.localeCompare(right.assetId)
+    ))
+    .slice(0, maximumEntries);
+}
+
+test('静态场景空间索引只访问近邻桶且与全量距离/预载语义一致', () => {
+  assert.ok(SCENE_SPATIAL_BUCKET_SIZE >= 128);
+  let seed = 0x9e3779b9;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const snapshots = [];
+  const records = [];
+  let propertyReads = 0;
+  for (let index = 0; index < 4475; index += 1) {
+    const invalidPosition = index % 997 === 0;
+    const data = {
+      assetId: index % 211 === 0
+        ? 'invalid/id'
+        : `scene-asset-${index % 43}`,
+      x: invalidPosition ? undefined : (random() - 0.1) * 5500,
+      y: random() * 5000,
+      footprintRadiusWorld: index % 17 === 0
+        ? 96
+        : (index % 13) * 2,
+    };
+    snapshots.push(data);
+    records.push(trackedSceneRecord(data, () => {
+      propertyReads += 1;
+    }));
+  }
+  const index = createSceneSpatialIndex(records);
+  assert.ok(propertyReads >= 4475 * 4, '建索引时应一次性读取记录元数据');
+  assert.equal(index.totalCount, 4475);
+  assert.equal(index.invalidCount, 5);
+  assert.equal(index.entryCount, 4470);
+  assert.ok(index.bucketCount > 1);
+  propertyReads = 0;
+
+  const validEntries = snapshots
+    .map((entry, order) => ({ ...entry, order }))
+    .filter((entry) => (
+      Number.isFinite(Number(entry.x))
+      && Number.isFinite(Number(entry.y))
+    ));
+  const focuses = [
+    { x: 2200, y: 2300 },
+    { x: -200, y: 4800 },
+    { x: 5200, y: -200 },
+  ];
+  for (const focus of focuses) {
+    const queryStats = {};
+    const nearby = querySceneSpatialIndex(index, {
+      x: focus.x,
+      y: focus.y,
+      distance: 650,
+      stats: queryStats,
+    });
+    const bruteForceOrders = [];
+    validEntries.forEach((entry) => {
+      const radius = Math.max(0, Number(entry.footprintRadiusWorld) || 0);
+      const distance = Math.hypot(
+        Number(entry.x) - focus.x,
+        Number(entry.y) - focus.y,
+      ) - radius;
+      if (distance <= 650) bruteForceOrders.push(entry.order);
+    });
+    const indexedOrders = nearby
+      .filter((entry) => (
+        Math.hypot(entry.x - focus.x, entry.y - focus.y) - entry.radius <= 650
+      ))
+      .map((entry) => entry.order)
+      .sort((left, right) => left - right);
+    assert.deepEqual(indexedOrders, bruteForceOrders);
+    assert.ok(
+      queryStats.entriesVisited < index.entryCount / 2,
+      `近邻查询不应回退为全量扫描：visited=${queryStats.entriesVisited}`,
+    );
+    assert.ok(queryStats.bucketsVisited < index.bucketCount);
+    assert.ok(queryStats.bucketsVisited > 0);
+
+    const expected = legacySelectPreloadEntries(validEntries, {
+      focus,
+      distance: 500,
+      limit: 1000,
+    });
+    const preloadStats = {};
+    const actual = selectEnvironmentPreloadEntriesFromIndex(index, {
+      focus,
+      distance: 500,
+      limit: 1000,
+      queryStats: preloadStats,
+    });
+    assert.deepEqual(actual, expected);
+    assert.ok(preloadStats.entriesVisited < index.entryCount / 2);
+  }
+  assert.equal(
+    propertyReads,
+    0,
+    '查询与预载阶段不得重新访问原始场景记录',
+  );
+});
+
+test('空间桶预载保持失败资产排除、足迹边界与负坐标语义', () => {
+  const records = [
+    {
+      assetId: 'object-near',
+      x: 0,
+      y: 0,
+      footprintRadiusWorld: 10,
+    },
+    {
+      assetId: 'object-failed',
+      x: 5,
+      y: 0,
+      footprintRadiusWorld: 10,
+    },
+    {
+      assetId: 'object-failed',
+      x: undefined,
+      y: 0,
+      footprintRadiusWorld: 10,
+    },
+    {
+      assetId: 'object-edge',
+      x: 600,
+      y: 0,
+      footprintRadiusWorld: 100,
+    },
+    {
+      assetId: 'object-outside',
+      x: 601,
+      y: 0,
+      footprintRadiusWorld: 100,
+    },
+    {
+      assetId: 'object-negative',
+      x: -270,
+      y: -10,
+      footprintRadiusWorld: 20,
+    },
+    {
+      assetId: 'invalid/id',
+      x: 20,
+      y: 20,
+      footprintRadiusWorld: 0,
+    },
+  ];
+  const failedAssetIds = new Set(['object-failed']);
+  const index = createSceneSpatialIndex(records, {
+    bucketSize: 128,
+    excludeAssetIds: failedAssetIds,
+  });
+  assert.equal(index.invalidCount, 1);
+  assert.equal(index.excludedCount, 1);
+  assert.equal(index.entryCount, 5);
+  assert.equal(index.excludeSource, failedAssetIds);
+
+  const options = {
+    focus: { x: 0, y: 0 },
+    distance: 500,
+    limit: 100,
+  };
+  const expected = legacySelectPreloadEntries(
+    records.filter((record) => (
+      Number.isFinite(Number(record.x))
+      && Number.isFinite(Number(record.y))
+      && !failedAssetIds.has(record.assetId)
+    )),
+    options,
+  );
+  assert.deepEqual(
+    expected.map(({ assetId }) => assetId),
+    ['object-near', 'object-negative', 'object-edge'],
+  );
+  assert.deepEqual(
+    selectEnvironmentPreloadEntriesFromIndex(index, options),
+    expected,
+  );
+  const nearby = querySceneSpatialIndex(index, {
+    x: 0,
+    y: 0,
+    distance: 650,
+  });
+  assert.equal(
+    nearby.some((entry) => entry.assetId === 'object-failed'),
+    false,
+  );
+});
+
+test('预计算视锥平面与逐球判定等价并复用目标缓冲', () => {
+  const projection = mat4Perspective(Math.PI / 3, 16 / 9, 1, 500);
+  const view = mat4LookAt([0, 120, 500], [0, 0, 0], [0, 1, 0]);
+  const viewProjection = mat4Multiply(projection, view);
+  const referenceSphereInFrustum = (center, radius) => {
+    const m = viewProjection;
+    const referencePlanes = [
+      [m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]],
+      [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
+      [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]],
+      [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
+      [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]],
+      [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]],
+    ];
+    for (const [a, b, c, d] of referencePlanes) {
+      const length = Math.hypot(a, b, c);
+      if (length <= 1e-8) continue;
+      if (
+        (a * center[0] + b * center[1] + c * center[2] + d) / length
+        < -radius
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const target = new Float64Array(24);
+  const planes = buildWorldFrustumPlanes(viewProjection, target);
+  assert.equal(planes, target);
+  let visibleCount = 0;
+  let hiddenCount = 0;
+  for (const x of [-1000, -300, 0, 300, 1000]) {
+    for (const y of [-500, 0, 300, 900]) {
+      for (const z of [-600, 0, 300, 1200]) {
+        for (const radius of [0, 25, 160]) {
+          const expected = isWorldSphereInFrustum(
+            viewProjection,
+            [x, y, z],
+            radius,
+          );
+          const actual = isWorldSphereInFrustumPlanes(
+            planes,
+            x,
+            y,
+            z,
+            radius,
+          );
+          assert.equal(
+            actual,
+            referenceSphereInFrustum([x, y, z], radius),
+            `参考视锥判定不一致: (${x}, ${y}, ${z}) r=${radius}`,
+          );
+          assert.equal(
+            actual,
+            expected,
+            `视锥判定不一致: (${x}, ${y}, ${z}) r=${radius}`,
+          );
+          if (actual) {
+            visibleCount += 1;
+          } else {
+            hiddenCount += 1;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(visibleCount > 0);
+  assert.ok(hiddenCount > 0);
+  assert.equal(buildWorldFrustumPlanes([1, 2, 3]), null);
+  assert.equal(
+    buildWorldFrustumPlanes(new Array(16).fill(Number.NaN)),
+    null,
+  );
+  assert.equal(isWorldSphereInFrustumPlanes(null, 0, 0, 0, 1), true);
+});
+
+test('静态场景热路径接入空间索引、缓存矩阵球体与复用视锥平面', () => {
+  const source = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const indexedCollectSource = source.match(
+    /function collectSceneModelEntriesFromIndex\([\s\S]*?\n  \}\n\n  function drawSceneModelOpaque/,
+  )?.[0] ?? '';
+  assert.ok(indexedCollectSource, '应能定位索引化收集函数');
+  assert.match(indexedCollectSource, /querySceneSpatialIndex\(/);
+  assert.match(indexedCollectSource, /cachedSceneModelRenderData\(/);
+  assert.match(indexedCollectSource, /isWorldSphereInFrustumPlanes\(/);
+  assert.doesNotMatch(indexedCollectSource, /buildEnvironmentModelMatrix\(/);
+  assert.doesNotMatch(indexedCollectSource, /sceneBoundsWorldSphere\(/);
+  assert.doesNotMatch(indexedCollectSource, /new Float32Array\(/);
+  assert.doesNotMatch(indexedCollectSource, /!isWorldSphereInFrustum\(/);
+
+  const cachedRenderSource = source.match(
+    /function cachedSceneModelRenderData\([\s\S]*?\n  \}\n\n  function finishSceneModelCollection/,
+  )?.[0] ?? '';
+  assert.ok(cachedRenderSource, '应能定位静态矩阵与包围球缓存');
+  assert.match(cachedRenderSource, /cached\.modelRecord === modelRecord/);
+  assert.match(cachedRenderSource, /cached\.modelBounds === bounds/);
+  assert.match(cachedRenderSource, /cached\.elevation === elevation/);
+  assert.match(cachedRenderSource, /buildEnvironmentModelMatrix\(record, \{/);
+  assert.match(cachedRenderSource, /sceneBoundsWorldSphere\(bounds, matrix\)/);
+  assert.match(cachedRenderSource, /entry\.renderCache = next;/);
+
+  for (const functionName of [
+    'preloadEnvironmentAssets',
+    'preloadVegetationAssets',
+  ]) {
+    const preloadSource = source.match(
+      new RegExp(`function ${functionName}\\([\\s\\S]*?\\n  \\}\\n`),
+    )?.[0] ?? '';
+    assert.ok(preloadSource, `应能定位 ${functionName}`);
+    assert.match(preloadSource, /runtimeSceneSpatialIndex\(/);
+    assert.match(preloadSource, /selectEnvironmentPreloadEntriesFromIndex\(/);
+    assert.doesNotMatch(preloadSource, /selectEnvironmentPreloadEntries\(/);
+  }
+  const scatterPreloadSource = source.match(
+    /function preloadScatterAssets\([\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(scatterPreloadSource);
+  assert.match(scatterPreloadSource, /runtimeSceneSpatialIndex\(/);
+  assert.match(scatterPreloadSource, /selectEnvironmentPreloadEntriesFromIndex\(/);
+  for (const drawFunction of [
+    'drawEnvironment',
+    'drawVegetation',
+    'drawScatter',
+  ]) {
+    const drawSource = source.match(
+      new RegExp(`function ${drawFunction}\\(cameraEye, viewProjection\\)[\\s\\S]*?\\n  \\}\\n`),
+    )?.[0] ?? '';
+    assert.ok(drawSource, `应能定位 ${drawFunction}`);
+    assert.match(drawSource, /runtimeSceneSpatialIndex\(/);
+    assert.match(drawSource, /spatialIndex,/);
+    assert.match(drawSource, /maxDrawDistance:/);
+  }
+  assert.match(
+    source,
+    /preparedFrustumPlanes = new Float64Array\(24\)/,
+  );
+  assert.match(
+    source,
+    /buildWorldFrustumPlanes\(viewProjection, preparedFrustumPlanes\)/,
   );
 });
 
@@ -469,4 +883,426 @@ test('渲染热循环移除逐帧尺寸读取并接入裁剪、节流与叠层�
     rendererScript,
     /blendedPassStats\.overlayActors[\s\S]*?blendedPassStats\.overlayLayers/,
   );
+});
+
+test('角色外观与装备签名缓存命中同内容快照并在原地变更时精准失效', () => {
+  const makeAppearance = () => ({
+    faceIndex: 1,
+    visibleGroups: ['Head', 'Hair01', 'Body'],
+    visibleGroupDetails: [
+      { group: 'Head', visualSlot: 0, selectorTexture: 1 },
+      { group: 'Hair01', visualSlot: 1, selectorTexture: 2 },
+      { group: 'Body', visualSlot: 2, selectorTexture: 3 },
+    ],
+    colors: {
+      hairBeard: [{
+        resolved: true,
+        index: 3,
+        clearDefaultCertainty: 'resolved',
+        rgb: [100, 120, 140],
+        targetVisualSlot: 1,
+        hex: '#64788c',
+      }],
+      body: [],
+      face: [],
+    },
+    weaponAttachments: [{
+      slotIndex: 1,
+      sourceSlotName: 'weapon_R',
+      itemId: 1206,
+      itemName: '旅行者短剑',
+      targetBoneName: 'Dummy_weapon_r',
+      selectorModel: 116,
+      selectorTexture: 105,
+      visible: true,
+      webRenderReady: true,
+      meshUrl: '/api/appearance-assets/meshes/0116.json?texture=0105',
+    }],
+    attachments: [{
+      slotIndex: 19,
+      slotName: 'Mantle',
+      itemId: 1214,
+      targetBoneName: 'Dummy_shoulder',
+      selectorModel: 249,
+      selectorTexture: 36,
+      webRenderReady: true,
+    }],
+  });
+  const cache = createActorRenderDataCache();
+  const actor = {
+    id: 7,
+    raceId: 1,
+    genderId: 1,
+    appearance: makeAppearance(),
+  };
+  const renderData = {
+    selectionMode: 'all',
+    defaultVisibleGroups: ['Body', 'Head'],
+  };
+  const firstAppearance = cache.resolveAppearance(actor, 'self');
+  const firstEquipment = cache.resolveActorEquipmentAttachments(actor);
+  const firstColors = cache.resolveDynamicColors(
+    actor,
+    'self',
+    firstAppearance.state,
+  );
+  const firstGroups = cache.resolveVisibleGroups(
+    actor,
+    renderData,
+    'self',
+    firstAppearance.state,
+  );
+  assert.equal(firstAppearance.textures.get('Head').appearanceId, 1);
+  assert.equal(firstEquipment.attachments.length, 2);
+  assert.equal(firstEquipment.attachments[0].modelId, 116);
+  assert.equal(firstColors.get('Hair01').colorIndex, 3);
+  assert.deepEqual([...firstGroups].sort(), ['Body', 'Hair01', 'Head']);
+
+  actor.appearance = JSON.parse(JSON.stringify(actor.appearance));
+  const secondAppearance = cache.resolveAppearance(actor, 'player');
+  const secondEquipment = cache.resolveActorEquipmentAttachments(actor);
+  const secondColors = cache.resolveDynamicColors(
+    actor,
+    'player',
+    secondAppearance.state,
+  );
+  const secondGroups = cache.resolveVisibleGroups(
+    actor,
+    renderData,
+    'player',
+    secondAppearance.state,
+  );
+  assert.strictEqual(secondAppearance.textures, firstAppearance.textures);
+  assert.strictEqual(
+    secondAppearance.faceTexture,
+    firstAppearance.faceTexture,
+  );
+  assert.strictEqual(secondEquipment.attachments, firstEquipment.attachments);
+  assert.strictEqual(secondColors, firstColors);
+  assert.strictEqual(secondGroups, firstGroups);
+  let stats = cache.getStats();
+  assert.equal(stats.appearanceResolutions, 1);
+  assert.equal(stats.appearanceCacheHits, 1);
+  assert.equal(stats.equipmentResolutions, 1);
+  assert.equal(stats.equipmentCacheHits, 1);
+  assert.equal(stats.visibleGroupResolutions, 1);
+  assert.equal(stats.visibleGroupCacheHits, 1);
+
+  actor.faceIndex = 2;
+  const faceChanged = cache.resolveAppearance(actor, 'self');
+  assert.notStrictEqual(faceChanged.faceTexture, secondAppearance.faceTexture);
+  assert.equal(faceChanged.faceTexture.faceIndex, 2);
+
+  actor.appearance.visibleGroupDetails[0].selectorTexture = 9;
+  const detailChanged = cache.resolveAppearance(actor, 'self');
+  assert.equal(detailChanged.textures.get('Head').appearanceId, 9);
+  assert.notStrictEqual(detailChanged.textures, faceChanged.textures);
+
+  actor.appearance.visibleGroups.push('Mantle');
+  const groupChanged = cache.resolveVisibleGroups(actor, renderData, 'self');
+  assert.ok(groupChanged.has('Mantle'));
+  assert.notStrictEqual(groupChanged, secondGroups);
+
+  actor.appearance.colors.hairBeard[0].rgb = [10, 20, 30];
+  const colorsChanged = cache.resolveDynamicColors(actor, 'self');
+  assert.equal(colorsChanged.get('Hair01').rgb[0], 10 / 255);
+  assert.equal(colorsChanged.get('Hair01').colorIndex, 3);
+
+  actor.appearance.weaponAttachments[0].selectorModel = 117;
+  actor.appearance.weaponAttachments[0].selectorTexture = 106;
+  actor.appearance.weaponAttachments[0].meshUrl =
+    '/api/appearance-assets/meshes/0117.json?texture=0106';
+  const equipmentChanged = cache.resolveActorEquipmentAttachments(actor);
+  assert.equal(equipmentChanged.attachments[0].modelId, 117);
+  assert.equal(
+    equipmentChanged.attachments[0].meshUrl,
+    '/api/appearance-assets/meshes/0117.json?texture=0106',
+  );
+  assert.notStrictEqual(
+    equipmentChanged.attachments,
+    secondEquipment.attachments,
+  );
+
+  actor.appearance.weaponAttachments[0].visible = false;
+  const weaponHidden = cache.resolveActorEquipmentAttachments(actor);
+  assert.deepEqual(
+    weaponHidden.attachments.map(({ attachmentKind }) => attachmentKind),
+    ['nonWeapon'],
+  );
+
+  const defaultActor = {
+    id: 8,
+    raceId: 2,
+    genderId: 1,
+    appearance: null,
+  };
+  const defaultRenderData = {
+    selectionMode: 'all',
+    defaultVisibleGroups: ['Body', 'Head'],
+  };
+  const defaultBefore = cache.resolveVisibleGroups(
+    defaultActor,
+    defaultRenderData,
+  );
+  defaultRenderData.defaultVisibleGroups.push('Mantle');
+  const defaultAfter = cache.resolveVisibleGroups(
+    defaultActor,
+    defaultRenderData,
+  );
+  assert.notStrictEqual(defaultAfter, defaultBefore);
+  assert.ok(defaultAfter.has('Mantle'));
+  stats = cache.getStats();
+  assert.ok(stats.appearanceResolutions >= 5);
+  assert.ok(stats.equipmentResolutions >= 3);
+  assert.ok(stats.visibleGroupResolutions >= 4);
+});
+
+test('可复用骨骼姿态缓冲与旧实现逐项一致且多模型多缓冲互不串写', () => {
+  const playerAnimation = JSON.parse(fs.readFileSync(
+    path.join(
+      projectRoot,
+      'imports',
+      'gayax-character-assets',
+      'animations',
+      'p0001.json',
+    ),
+    'utf8',
+  ));
+  const mobAnimation = JSON.parse(fs.readFileSync(
+    path.join(
+      projectRoot,
+      'imports',
+      'gayax-character-assets',
+      'animations',
+      'm1001.json',
+    ),
+    'utf8',
+  ));
+  const playerPrepared = prepareSkeletalAnimation(
+    playerAnimation,
+    'p0001-hq',
+    { lodIndex: 0 },
+  );
+  const mobPrepared = prepareSkeletalAnimation(
+    mobAnimation,
+    'm1001',
+    { lodIndex: 0 },
+  );
+  const playerTarget = {
+    worldMatrices: new Float32Array(playerPrepared.nodes.length * 16),
+    localMatrix: new Float32Array(16),
+    pose: {},
+  };
+  const mobTarget = {
+    worldMatrices: new Float32Array(mobPrepared.nodes.length * 16),
+    localMatrix: new Float32Array(16),
+    pose: {},
+  };
+  const playerWorld = playerTarget.worldMatrices;
+  const mobWorld = mobTarget.worldMatrices;
+  const playerLocal = playerTarget.localMatrix;
+  const mobLocal = mobTarget.localMatrix;
+
+  const assertMatchesReference = (prepared, actionName, timeSeconds, target) => {
+    const expected = buildSkeletalPose(
+      prepared,
+      actionName,
+      timeSeconds,
+      { fallbackAction: null },
+    );
+    const actual = buildSkeletalPoseInto(
+      prepared,
+      actionName,
+      timeSeconds,
+      target,
+      { fallbackAction: null },
+    );
+    assert.strictEqual(actual, target.pose);
+    assert.strictEqual(actual.worldMatrices, target.worldMatrices);
+    for (const key of [
+      'requestedActionName',
+      'actionName',
+      'fallbackAction',
+      'fallbackReason',
+      'loop',
+      'duration',
+      'requestedTime',
+      'sampledTime',
+      'phase',
+    ]) {
+      assert.deepEqual(actual[key], expected[key], `${key} 不一致`);
+    }
+    assert.deepEqual(actual.diagnostics, expected.diagnostics);
+    assert.deepEqual(actual.worldMatrices, expected.worldMatrices);
+  };
+
+  assertMatchesReference(playerPrepared, null, 0, playerTarget);
+  assertMatchesReference(mobPrepared, 'idle', 0.33, mobTarget);
+  assertMatchesReference(playerPrepared, 'idle', 0.33, playerTarget);
+  assertMatchesReference(mobPrepared, 'attack', 0.2, mobTarget);
+  assertMatchesReference(playerPrepared, 'move', 0.75, playerTarget);
+  assertMatchesReference(playerPrepared, 'attack', 1.75, playerTarget);
+  assertMatchesReference(playerPrepared, 'missing', 0.5, playerTarget);
+  assertMatchesReference(mobPrepared, 'death', 2.5, mobTarget);
+  assert.strictEqual(playerTarget.worldMatrices, playerWorld);
+  assert.strictEqual(mobTarget.worldMatrices, mobWorld);
+  assert.strictEqual(playerTarget.localMatrix, playerLocal);
+  assert.strictEqual(mobTarget.localMatrix, mobLocal);
+});
+
+test('调色板更新按距离降频并按相位错峰而不改变动画首帧刷新语义', () => {
+  assert.equal(ACTOR_PALETTE_NEAR_INTERVAL_MS, 33);
+  assert.equal(ACTOR_PALETTE_MEDIUM_INTERVAL_MS, 66);
+  assert.equal(ACTOR_PALETTE_FAR_INTERVAL_MS, 100);
+  assert.equal(actorPaletteUpdateIntervalMs(40), 33);
+  assert.equal(actorPaletteUpdateIntervalMs(75), 33);
+  assert.equal(actorPaletteUpdateIntervalMs(75.1), 66);
+  assert.equal(actorPaletteUpdateIntervalMs(250), 66);
+  assert.equal(actorPaletteUpdateIntervalMs(250.1), 100);
+  assert.equal(actorPaletteUpdateIntervalMs(400), 100);
+  assert.equal(actorPaletteUpdateIntervalMs(Number.NaN), 33);
+  assert.equal(
+    actorPaletteUpdateIntervalMs(1000, { clientUnitScale: 1 }),
+    33,
+  );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(3000, { clientUnitScale: 1 }),
+    66,
+  );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(6000, { clientUnitScale: 1 }),
+    100,
+  );
+
+  assert.equal(actorPaletteUpdateSlot(0, 100, 0.1), 0);
+  assert.equal(actorPaletteUpdateSlot(48, 100, 0.1), 0);
+  assert.equal(actorPaletteUpdateSlot(48, 100, 0.6), 1);
+  assert.equal(actorPaletteUpdateSlot(96, 100, 0.1), 1);
+  assert.equal(actorPaletteUpdateSlot(96, 100, 0.6), 1);
+  assert.equal(
+    actorPaletteUpdateSlot(-1, 100, 1.2),
+    actorPaletteUpdateSlot(0, 100, 0.2),
+  );
+  assert.equal(
+    actorPaletteUpdateSlot(Number.NaN, 0, Number.NaN),
+    0,
+  );
+  const updateFrames = (phase) => {
+    let previous = actorPaletteUpdateSlot(0, 100, phase);
+    const frames = [];
+    for (let timestamp = 16; timestamp <= 400; timestamp += 16) {
+      const slot = actorPaletteUpdateSlot(timestamp, 100, phase);
+      if (slot !== previous) {
+        frames.push(timestamp);
+        previous = slot;
+      }
+    }
+    return frames;
+  };
+  const firstActorUpdates = updateFrames(0.1);
+  const secondActorUpdates = updateFrames(0.6);
+  assert.ok(firstActorUpdates.length >= 3);
+  assert.ok(secondActorUpdates.length >= 3);
+  assert.notDeepEqual(firstActorUpdates, secondActorUpdates);
+  for (const frames of [firstActorUpdates, secondActorUpdates]) {
+    for (let index = 1; index < frames.length; index += 1) {
+      const gap = frames[index] - frames[index - 1];
+      assert.ok(gap >= 64 && gap <= 128, `错峰周期边界异常: ${gap}ms`);
+    }
+  }
+});
+
+test('角色热路径正式接入集合复用、请求缓存与复用姿态/错峰调色板', () => {
+  const source = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const reuseCollectionSource = source.match(
+    /function reuseActorCollection\([\s\S]*?\n\}\n/,
+  )?.[0] ?? '';
+  assert.ok(reuseCollectionSource);
+  assert.match(
+    reuseCollectionSource,
+    /Array\.isArray\(collection\)[\s\S]*?incoming !== actor[\s\S]*?map: current,\s*changed: false/,
+  );
+
+  const setActorsSource = source.match(
+    /function setActors\(actorsInput = \{\}\)[\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(setActorsSource);
+  assert.match(
+    setActorsSource,
+    /reuseActorCollection\(actorsInput\.players, players\)/,
+  );
+  assert.match(
+    setActorsSource,
+    /reuseActorCollection\(actorsInput\.mobs, mobs\)/,
+  );
+  assert.doesNotMatch(setActorsSource, /players = normalizeActorCollection/);
+
+  const appearanceRequestSource = source.match(
+    /function requestActorAppearanceTextures\([\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(appearanceRequestSource);
+  assert.match(
+    appearanceRequestSource,
+    /actorRenderCache\.resolveAppearance\(/,
+  );
+  assert.match(appearanceRequestSource, /state\.appearanceRequest/);
+  assert.match(
+    appearanceRequestSource,
+    /appearanceLoads\.push\(requestCharacterTextureImage\(texture\)\)/,
+  );
+
+  const equipmentRequestSource = source.match(
+    /function requestActorEquipmentAttachments\([\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(equipmentRequestSource);
+  assert.match(
+    equipmentRequestSource,
+    /actorRenderCache\.resolveActorEquipmentAttachments\(/,
+  );
+  assert.match(equipmentRequestSource, /state\.equipmentRequest/);
+  assert.match(equipmentRequestSource, /pendingResult/);
+
+  const renderableSource = source.match(
+    /function renderableActors\(\)[\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(renderableSource);
+  assert.match(renderableSource, /renderableActorListCache/);
+  assert.match(renderableSource, /updateActorWorldPosition\(/);
+  const renderableHotPath = renderableSource.slice(
+    renderableSource.indexOf('const entries = cache.entries;'),
+  );
+  assert.ok(renderableHotPath.length > 0);
+  assert.doesNotMatch(renderableHotPath, /\bactorWorldPosition\(/);
+
+  const paletteUpdateSource = source.match(
+    /function updateActorPaletteTexture\([\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(paletteUpdateSource);
+  assert.match(paletteUpdateSource, /actorPaletteUpdateIntervalMs\(/);
+  assert.match(paletteUpdateSource, /actorPaletteUpdateSlot\(/);
+  assert.match(paletteUpdateSource, /buildSkeletalPoseInto\(/);
+  assert.match(paletteUpdateSource, /lastPoseStartedAt/);
+  assert.match(paletteUpdateSource, /lastPaletteIntervalMs/);
+  assert.match(paletteUpdateSource, /cache\.paletteScratch/);
+
+  const drawActorsSource = source.match(
+    /function drawActors\([\s\S]*?\n  \}\n\n  function ensureFrameMatrices/,
+  )?.[0] ?? '';
+  assert.ok(drawActorsSource);
+  assert.match(drawActorsSource, /actorRenderCache\.resolveAppearance\(/);
+  assert.match(drawActorsSource, /resolveActorEquipmentAttachments\(/);
+  assert.match(drawActorsSource, /primary: item\.kind === 'self'/);
+
+  const preloadSource = source.match(
+    /function preloadCharacterAssets\([\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(preloadSource);
+  assert.match(
+    preloadSource,
+    /requestActorEquipmentAttachments\([\s\S]*?true/,
+  );
+  assert.match(preloadSource, /existing\?\.status === 'ready'/);
 });

@@ -183,6 +183,6 @@ node output/playwright/workbench-m8-smoke.mjs
 - 绑定姿态模型包仍作为稳定静态输入；蒙皮与核心 KF 由独立动画束在运行时应用，不把模型 JSON 误称为已完成蒙皮的网格。
 - TBC/二次切线未逐位复刻原客户端插值器；当前为关键姿态间线性/球面近似。
 - 每顶点最多 4 权重，135 个顶点发生截断；`m1100` 仍为空模型。
-- 完整换装仍未完成：E40/M9/E44 已接入装备驱动的真实 primitive 轮廓、装备 PNG、32 槽 lookcode 同步、登录/装备/重连更新，以及 `weapon_L/R`、`weapon_2hand`、`weapon_range` 的真实 NIF 骨架挂接；非零颜色索引已按 `gpu-multiply-approximation` 进入片元着色器，基础组暂由 `web-replica-temporary` 策略提供；`lookcode.txt` 73 条/19 块已候选合成归档但 `runtimeApplied: false`。`TObjects` 已全量归档，三村 25 个临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11，但 `ObjectSpawn` join、原版场景布局与装备 `look_model/look_texture → TObjects` join 未闭合；`weapon_ammo`、不可解析模型、非武器 key 槽、逐武器原版姿态校准、原版精确颜色混合与索引 0 清除语义、`0x83` payload 与 NPC 装备外观覆盖亦尚未闭合。详见 [M9-EQUIPMENT-APPEARANCE.md](M9-EQUIPMENT-APPEARANCE.md) 与 [EQUIPMENT-APPEARANCE-PROTOCOL.md](analysis/EQUIPMENT-APPEARANCE-PROTOCOL.md)。
+- 完整换装仍未完成：E40/M9/E44/E56 已接入真实 primitive 轮廓、装备 PNG、32 槽 lookcode、`weapon_L/R`/`weapon_2hand`/`weapon_range` 与 key `5/6/7/9/10/16/17` 的 8 个非武器 `Dummy_*` 挂接；附件探针 **10/10**、GPU 附件 `2 → 10 → 2 → 10`。非零颜色索引仍按 `gpu-multiply-approximation` 近似，`lookcode.txt` 基础预设 `runtimeApplied: false`。`weapon_ammo`、不可解析模型、未知/条件 key 分支、逐装备原版轴向/尺度、精确颜色混合与索引 0、`TObjects` join 与完整 NPC 装备配置仍未闭合。详见 [M9-EQUIPMENT-APPEARANCE.md](M9-EQUIPMENT-APPEARANCE.md) 与 [EQUIPMENT-APPEARANCE-PROTOCOL.md](analysis/EQUIPMENT-APPEARANCE-PROTOCOL.md)。
 - `walk` 已导入并可由骨骼运行时采样，但浏览器移动控制当前统一请求 `move`；专项验证待机、移动、普通攻击、施法、受击、死亡六个运行时状态。
 - 怪物死亡后 2,200 ms 尸体滞留是 Web 表现补全；原版尸体/掉落事件链仍未恢复。

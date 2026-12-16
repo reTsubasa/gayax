@@ -239,6 +239,81 @@ try {
     return assets?.render?.real >= 2 && assets.render.loading === 0;
   }, null, { timeout: 30_000 });
 
+  const approachStartY = Number(target.y) + 180;
+  connection.entity.x = Number(target.x);
+  connection.entity.y = approachStartY;
+  connection.entity.dirX = 0;
+  connection.entity.dirY = 0;
+  connection.dirX = 0;
+  connection.dirY = 0;
+  connection.character.x = Number(target.x);
+  connection.character.y = approachStartY;
+  app.hub.broadcastSnapshot(connection.runtime);
+  const farTargetVisible = await waitForTargetPlate();
+  assert.equal(farTargetVisible, true, '远距目标名牌未投影到视野');
+  await page.locator(
+    `#nameplateLayer .nameplate[data-actor-id="${target.id}"]`,
+  ).click();
+  await page.locator('#targetPanel').waitFor({ state: 'visible' });
+  const startPosition = {
+    x: Number(connection.entity.x),
+    y: Number(connection.entity.y),
+  };
+  const hpBeforeUiAttack = Number(target.hp);
+  await page.locator('#targetAttack').click();
+  await page.waitForFunction((targetId) => {
+    const movement = document.querySelector('#gameCanvas')?.__gayaxMovementState;
+    const landed = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+      ),
+    ).some((element) => element.dataset.actorId === targetId);
+    return Boolean(movement?.autoApproach === targetId || landed);
+  }, target.id, { timeout: 2500 });
+  const approachSnapshot = await page.evaluate(() => {
+    const movement = document.querySelector('#gameCanvas')?.__gayaxMovementState;
+    return movement
+      ? {
+        autoApproach: movement.autoApproach,
+        predictedX: movement.predictedX,
+        predictedY: movement.predictedY,
+        authoritativeX: movement.authoritativeX,
+        authoritativeY: movement.authoritativeY,
+      }
+      : null;
+  });
+  await page.waitForFunction((targetId) => Array.from(
+    document.querySelectorAll(
+      '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+    ),
+  ).some((element) => element.dataset.actorId === targetId), target.id, {
+    timeout: 6000,
+  });
+  const movedDistance = Math.hypot(
+    Number(connection.entity.x) - startPosition.x,
+    Number(connection.entity.y) - startPosition.y,
+  );
+  const uiAttack = {
+    startPosition,
+    endPosition: {
+      x: Number(connection.entity.x),
+      y: Number(connection.entity.y),
+    },
+    movedDistance,
+    hpBefore: hpBeforeUiAttack,
+    hpAfter: Number(target.hp),
+    approachSnapshot,
+  };
+  await page.screenshot({
+    path: path.join(outputDir, 'combat-feedback-auto-approach.png'),
+  });
+  assert.ok(movedDistance > 60, '真实 UI 点击攻击后角色没有自动接近');
+  assert.ok(uiAttack.hpAfter < uiAttack.hpBefore, '自动接近后没有造成真实伤害');
+  assert.equal(approachSnapshot?.autoApproach ?? null, target.id);
+  await page.waitForFunction(() => (
+    document.querySelectorAll('#combatFxLayer [data-active="true"]').length === 0
+  ), null, { timeout: 4000 });
+
   connection.entity.lastAttackAt = 0;
   app.hub.handleBasicAttack(connection, { targetId: target.id });
   try {
@@ -398,12 +473,14 @@ try {
       level: target.level,
       hpAfterBasic: target.hp,
     },
+    uiAttack,
     basic: basicResult,
     skill: skillResult,
     recoveredSlots,
     diagnostics,
     serverErrors,
     artifacts: [
+      'combat-feedback-auto-approach.png',
       'combat-feedback-basic.png',
       'combat-feedback-skill.png',
     ],

@@ -209,7 +209,7 @@ export function composeVisibleGroups(
   };
 }
 
-function compactAttachments(attachments, equippedSlots, lookupItem) {
+export function compactAttachments(attachments, equippedSlots, lookupItem) {
   const slotByIndex = new Map(
     (equippedSlots ?? []).map((entry) => [entry.slotIndex, entry]),
   );
@@ -236,11 +236,17 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
     const conditional = Boolean(
       entry.conditional ?? entry.keyRule?.conditional,
     );
+    const rawTargetBoneName = (
+      typeof entry.targetBoneName === 'string' && entry.targetBoneName
+        ? entry.targetBoneName
+        : ''
+    );
     const key = [
       sourceSlotIndex ?? '',
       selectorModel,
       selectorTexture,
       conditional ? 'conditional' : 'direct',
+      rawTargetBoneName,
     ].join(':');
     let group = grouped.get(key);
     if (!group) {
@@ -256,10 +262,24 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
         selectorTexture,
         conditional,
         targetVisualSlots: new Set(),
+        targetBoneNames: new Set(),
+        ruleTargetBoneNames: new Set(),
+        ruleTargetDummyIndices: new Set(),
       };
       grouped.set(key, group);
     }
     group.entries.push(entry);
+    if (rawTargetBoneName) group.targetBoneNames.add(rawTargetBoneName);
+    for (const boneName of entry.ruleTargetBoneNames ?? []) {
+      if (typeof boneName === 'string' && boneName) {
+        group.ruleTargetBoneNames.add(boneName);
+      }
+    }
+    for (const dummyIndex of entry.ruleTargetDummyIndices ?? []) {
+      if (Number.isInteger(dummyIndex)) {
+        group.ruleTargetDummyIndices.add(dummyIndex);
+      }
+    }
     const directTarget = Number.isInteger(entry.targetVisualSlot)
       ? [entry.targetVisualSlot]
       : [];
@@ -291,15 +311,42 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       (slot) => VISUAL_SLOT_DEFINITIONS[slot]?.name ?? null,
     );
     const rawKeyRule = entries.find((entry) => entry.keyRule)?.keyRule ?? null;
+    for (const boneName of rawKeyRule?.targetBoneNames ?? []) {
+      if (typeof boneName === 'string' && boneName) {
+        group.ruleTargetBoneNames.add(boneName);
+      }
+    }
+    for (const dummyIndex of rawKeyRule?.targetDummyIndices ?? []) {
+      if (Number.isInteger(dummyIndex)) {
+        group.ruleTargetDummyIndices.add(dummyIndex);
+      }
+    }
+    const ruleTargetBoneNames = [...group.ruleTargetBoneNames];
+    const ruleTargetDummyIndices = [...group.ruleTargetDummyIndices]
+      .sort((left, right) => left - right);
     const keyRule = rawKeyRule
       ? {
         keySlot: rawKeyRule.keySlot ?? null,
         targetVisualSlots: Array.isArray(rawKeyRule.targetVisualSlots)
           ? [...rawKeyRule.targetVisualSlots]
           : [],
+        targetBoneNames: Array.isArray(rawKeyRule.targetBoneNames)
+          ? [...rawKeyRule.targetBoneNames]
+          : [...ruleTargetBoneNames],
+        targetDummyIndices: Array.isArray(rawKeyRule.targetDummyIndices)
+          ? [...rawKeyRule.targetDummyIndices]
+          : [...ruleTargetDummyIndices],
+        targetNodeMode: rawKeyRule.targetNodeMode ?? null,
+        targetBoneSource: rawKeyRule.targetBoneSource ?? null,
+        rulesSource: rawKeyRule.rulesSource ?? null,
+        bindingCertainty: rawKeyRule.bindingCertainty ?? null,
         conditional: Boolean(rawKeyRule.conditional),
         conditionCertainty: rawKeyRule.conditionCertainty ?? 'unresolved',
         condition: rawKeyRule.condition ?? null,
+        conditionInputsResolved: Boolean(rawKeyRule.conditionInputsResolved),
+        branchEvaluator: rawKeyRule.branchEvaluator ?? null,
+        runtimeInputSemanticsCertainty:
+          rawKeyRule.runtimeInputSemanticsCertainty ?? null,
       }
       : null;
     const keyRuleMapped = entries.every((entry) => (
@@ -316,14 +363,17 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
     const keySlotMappingCertainty = entries.every(
       (entry) => entry.keySlotMappingCertainty === 'resolved',
     ) ? 'resolved' : 'unresolved';
-    const boneNames = new Set(entries.map((entry) => (
-      typeof entry.targetBoneName === 'string' && entry.targetBoneName
-        ? entry.targetBoneName
-        : null
-    )));
-    const targetBoneName = boneNames.size === 1
-      ? [...boneNames][0]
+    const targetBoneNames = [...group.targetBoneNames];
+    const targetBoneName = targetBoneNames.length === 1
+      ? targetBoneNames[0]
       : null;
+    const branchSelected = entries.every(
+      (entry) => entry.branchSelected !== false,
+    );
+    const branchConditionResult = entries.find((entry) => (
+      typeof entry.branchConditionResult === 'string'
+      && entry.branchConditionResult
+    ))?.branchConditionResult ?? null;
     const bindingCertainties = new Set(entries.map((entry) => (
       typeof entry.bindingCertainty === 'string' && entry.bindingCertainty
         ? entry.bindingCertainty
@@ -358,7 +408,7 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
     const targetBoneSource = entries.find(
       (entry) => typeof entry.targetBoneSource === 'string'
         && entry.targetBoneSource,
-    )?.targetBoneSource ?? null;
+    )?.targetBoneSource ?? keyRule?.targetBoneSource ?? null;
     const targetNodeModes = new Set(entries.map((entry) => (
       typeof entry.targetNodeMode === 'string' && entry.targetNodeMode
         ? entry.targetNodeMode
@@ -368,7 +418,9 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       ? [...targetNodeModes][0]
       : 'unresolved';
     const mountSource = targetBoneName
-      ? representative.mountSource ?? 'gayax-character-skeleton-dummy'
+      ? entries.find((entry) => (
+        typeof entry.mountSource === 'string' && entry.mountSource
+      ))?.mountSource ?? 'gayax-character-skeleton-dummy'
       : null;
     const {
       validModel,
@@ -408,10 +460,12 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
     const webRenderReady = Boolean(
       visible
       && protocolRenderReady
-      && !group.conditional
       && keyRuleMapped
       && keySlotMappingCertainty === 'resolved'
+      && branchSelected
       && targetBoneName
+      && targetBoneNames.length === 1
+      && targetNodeMode === 'character-skeleton-dummy'
       && validModel
       && validTexture
       && !isUnsupported
@@ -429,6 +483,11 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       } else if (!keyRuleMapped) {
         notRenderedReason = ITEM_KEY_ATTACHMENT_NOT_RENDERED;
         notRenderedDetail = ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED;
+      } else if (!branchSelected) {
+        notRenderedReason = rawExplicitReason
+          ?? 'ITEM_KEY_ATTACHMENT_BRANCH_NOT_SELECTED';
+        notRenderedDetail = rawNotRenderedDetail
+          ?? ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH;
       } else if (!visible) {
         notRenderedReason = (
           rawExplicitReason ?? ATTACHMENT_UNRESOLVED_DETAILS.INACTIVE
@@ -439,14 +498,15 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       } else if (!validModel || !validTexture) {
         notRenderedReason = ITEM_KEY_ATTACHMENT_NOT_RENDERED;
         notRenderedDetail = ATTACHMENT_UNRESOLVED_DETAILS.RESOURCE_INVALID;
-      } else if (group.conditional) {
-        notRenderedReason = ITEM_KEY_ATTACHMENT_NOT_RENDERED;
-        notRenderedDetail = ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH;
       } else if (keySlotMappingCertainty !== 'resolved') {
         notRenderedReason = ITEM_KEY_ATTACHMENT_NOT_RENDERED;
         notRenderedDetail =
           ATTACHMENT_UNRESOLVED_DETAILS.KEY_SLOT_MAPPING_UNCONFIRMED;
-      } else if (!targetBoneName) {
+      } else if (
+        !targetBoneName
+        || targetBoneNames.length !== 1
+        || targetNodeMode !== 'character-skeleton-dummy'
+      ) {
         notRenderedReason = ITEM_KEY_ATTACHMENT_NOT_RENDERED;
         notRenderedDetail = ATTACHMENT_UNRESOLVED_DETAILS.TARGET_BONE_UNRESOLVED;
       } else {
@@ -465,6 +525,7 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       itemId: equipped?.itemId ?? null,
       itemName: equipped?.itemName ?? item?.name ?? null,
       itemCategory: item?.category ?? null,
+      attachmentChannel: representative.attachmentChannel ?? 'key-rule',
       sourceSlot: group.sourceSlotIndex,
       sourceSlotIndex: group.sourceSlotIndex,
       sourceSlotName: group.sourceSlotName,
@@ -477,6 +538,8 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       ruleTargetVisualSlots: keyRule
         ? [...keyRule.targetVisualSlots]
         : [],
+      ruleTargetBoneNames,
+      ruleTargetDummyIndices,
       keyRuleMapped,
       selectorKind,
       selectorModel: group.selectorModel,
@@ -489,12 +552,15 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       targetVisualSlots,
       targetVisualSlotNames,
       targetBoneName,
+      targetBoneNames,
       targetBoneSource,
       mountSource,
       targetNodeMode,
       conditional: group.conditional,
       conditionCertainty,
       condition,
+      branchSelected,
+      branchConditionResult,
       visible,
       protocolRenderReady,
       keySlotMappingCertainty,
@@ -512,6 +578,15 @@ function compactAttachments(attachments, equippedSlots, lookupItem) {
       notRenderedDetail,
     };
   });
+}
+
+function cloneClientPlacementBranches(branches) {
+  return (branches ?? []).map((branch) => ({
+    branchId: branch?.branchId ?? null,
+    condition: branch?.condition ?? null,
+    targetBoneName: branch?.targetBoneName ?? null,
+    targetDummyIndex: branch?.targetDummyIndex ?? null,
+  }));
 }
 
 export function compactWeaponAttachments(
@@ -541,6 +616,13 @@ export function compactWeaponAttachments(
     const targetBoneName = isShield
       ? 'Dummy_shield'
       : entry.targetBoneName ?? null;
+    const targetBoneNames = targetBoneName ? [targetBoneName] : [];
+    const clientRuleTargetBoneNames = Array.isArray(entry.clientRuleTargetBoneNames)
+      ? [...entry.clientRuleTargetBoneNames]
+      : [];
+    const clientPlacementBranches = cloneClientPlacementBranches(
+      entry.clientPlacementBranches,
+    );
     const selectorModel = Number(entry.selectorModel) || 0;
     const selectorTexture = Number(entry.selectorTexture) || 0;
     const isUnsupported = unsupported.has(selectorModel);
@@ -577,12 +659,27 @@ export function compactWeaponAttachments(
       sourceWord: entry.sourceWord ?? equipped?.word ?? null,
       targetVisualSlots: [],
       targetBoneName,
+      targetBoneNames,
+      ruleTargetBoneNames: clientRuleTargetBoneNames,
       targetBoneSource: isShield
         ? 'item.weaponType=shield -> Dummy_shield'
-        : 'weapon-slot-rule',
-      mountSource: 'gayax-character-skeleton-dummy',
-      rulesSource: 'web-replica-temporary',
-      bindingCertainty: 'B-inferred',
+        : entry.targetBoneSource ?? 'weapon-slot-rule',
+      mountSource: targetBoneName
+        ? entry.mountSource ?? 'gayax-character-skeleton-dummy'
+        : null,
+      targetNodeMode: entry.targetNodeMode
+        ?? (targetBoneName ? 'character-skeleton-dummy' : 'unresolved'),
+      rulesSource: entry.rulesSource ?? 'web-replica-temporary',
+      bindingCertainty: entry.bindingCertainty ?? 'B-inferred',
+      clientPlacementFeature: Number.isInteger(entry.clientPlacementFeature)
+        ? entry.clientPlacementFeature
+        : Number.isInteger(entry.sourceWord)
+          ? entry.sourceWord & 0x3
+          : null,
+      clientPlacementBranches,
+      clientBranchCondition: entry.clientBranchCondition ?? null,
+      runtimeInputSemanticsCertainty:
+        entry.runtimeInputSemanticsCertainty ?? 'unresolved',
       meshUrl: selectorModel >= 100 && selectorTexture > 0
         ? `/api/appearance-assets/meshes/${modelId}.json?texture=${textureId}`
         : null,
@@ -699,6 +796,9 @@ export function deriveCharacterAppearance({
     const unrenderedNonWeaponAttachments = attachments.filter(
       (entry) => entry.webRenderReady !== true,
     );
+    const skippedNonWeaponAttachments = unrenderedNonWeaponAttachments.filter(
+      (entry) => entry.keyRuleMapped && entry.branchSelected === false,
+    );
     const unresolved = compactUnresolved([
       ...resolved.unresolved,
       ...basePreset.unresolved,
@@ -721,7 +821,7 @@ export function deriveCharacterAppearance({
           code: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
           scope: 'web-renderer',
           message:
-            '非武器 key 槽的物品 NIF 选择器仍缺少已证实的条件分支、key→视觉槽/骨架映射，当前不渲染并以诊断保留。',
+            '非武器 key 槽的物品 NIF 选择器缺少已证实的骨架挂点规则，当前不渲染并以诊断保留。',
         }]
         : []),
       ...unsupportedWeaponAttachments.map((entry) => ({
@@ -823,6 +923,23 @@ export function deriveCharacterAppearance({
         conditionalNonWeaponAttachmentCount: attachments.filter(
           (entry) => entry.conditional,
         ).length,
+        skippedNonWeaponAttachmentCount: skippedNonWeaponAttachments.length,
+        nonWeaponAttachmentBranchSkipCounts: countByValue(
+          skippedNonWeaponAttachments,
+          (entry) => entry.notRenderedDetail,
+        ),
+        nonWeaponAttachmentTargetBoneCounts: countByValue(
+          attachments.filter((entry) => entry.webRenderReady === true),
+          (entry) => entry.targetBoneName,
+        ),
+        primitiveHoodArmed: resolved.diagnostics.primitiveHoodArmed,
+        primitiveHoodSlotIndices: [
+          ...resolved.diagnostics.primitiveHoodSlotIndices,
+        ],
+        keyAttachmentBranchSkips:
+          resolved.diagnostics.keyAttachmentBranchSkips.map((entry) => ({
+            ...entry,
+          })),
         noGeometryCount: noGeometryLooks.length,
         noGeometryCauseCounts: countByValue(
           noGeometryLooks,

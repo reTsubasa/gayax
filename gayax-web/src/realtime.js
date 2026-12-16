@@ -69,6 +69,18 @@ function round(value) {
   return Math.round(value * 100) / 100;
 }
 
+const MOB_SNAPSHOT_ALWAYS_FIELDS = new Set([
+  'x',
+  'y',
+  'z',
+  'hp',
+  'maxHp',
+  'dirX',
+  'dirY',
+  'aiState',
+  'aggroTargetId',
+]);
+
 function createSeededRandom(seedValue) {
   let state = (Math.trunc(Number(seedValue) || 0) ^ 0x9e3779b9) >>> 0;
   if (state === 0) state = 0x6d2b79f5;
@@ -151,6 +163,8 @@ function publicEntity(entity) {
     moveSpeed: round(entity.moveSpeed ?? 100),
     dirX: round(entity.dirX),
     dirY: round(entity.dirY),
+    moveBlockedX: Boolean(entity.moveBlockedX),
+    moveBlockedY: Boolean(entity.moveBlockedY),
     dead: Boolean(entity.dead),
     respawnAt: entity.respawnAt ?? null,
   };
@@ -299,6 +313,32 @@ export class GameHub {
       .map(publicMobEntity);
   }
 
+  mobSnapshotDelta(runtime, connection) {
+    const mobs = this.visibleMobs(runtime, connection.entity);
+    const previous = connection.mobSnapshotCache instanceof Map
+      ? connection.mobSnapshotCache
+      : null;
+    const next = new Map();
+    const payload = {
+      mobs: mobs.map((mob) => {
+        next.set(mob.id, mob);
+        const old = previous?.get(mob.id);
+        if (!old) return mob;
+        const delta = { id: mob.id };
+        for (const key of MOB_SNAPSHOT_ALWAYS_FIELDS) {
+          if (Object.hasOwn(mob, key)) delta[key] = mob[key];
+        }
+        for (const [key, value] of Object.entries(mob)) {
+          if (key === 'id' || MOB_SNAPSHOT_ALWAYS_FIELDS.has(key)) continue;
+          if (!Object.is(value, old[key])) delta[key] = value;
+        }
+        return delta;
+      }),
+    };
+    connection.mobSnapshotCache = next;
+    return payload.mobs;
+  }
+
   combatStatsFor(character, inventory = []) {
     try {
       return getCharacterCombatStats({ character, inventory });
@@ -394,6 +434,10 @@ export class GameHub {
 
   sessionPayload(connection, runtime) {
     const entity = connection.entity;
+    const mobs = this.visibleMobs(runtime, entity);
+    connection.mobSnapshotCache = new Map(
+      mobs.map((mob) => [mob.id, mob]),
+    );
     return {
       selfId: entity.id,
       self: publicEntity(entity),
@@ -409,12 +453,13 @@ export class GameHub {
       movementRules: {
         source: PLAYER_MOVE_SPEED_SOURCE,
         moveSpeed: this.moveSpeedForEntity(entity),
+        characterRadius: this.config.characterRadius,
       },
       tick: runtime.tick,
       tickRate: this.config.tickRate,
       snapshotRate: this.config.snapshotRate,
       players: Array.from(runtime.entities.values(), publicEntity),
-      mobs: this.visibleMobs(runtime, entity),
+      mobs,
     };
   }
 
@@ -2283,6 +2328,8 @@ export class GameHub {
       for (const entity of runtime.entities.values()) {
         entity.moveSpeed = this.moveSpeedForEntity(entity);
         if (entity.dead || (entity.dirX === 0 && entity.dirY === 0)) {
+          entity.moveBlockedX = false;
+          entity.moveBlockedY = false;
           continue;
         }
         const previousX = entity.x;
@@ -2296,6 +2343,8 @@ export class GameHub {
           entity.dirY * distance,
           this.config.characterRadius,
         );
+        entity.moveBlockedX = entity.dirX !== 0 && next.x === previousX;
+        entity.moveBlockedY = entity.dirY !== 0 && next.y === previousY;
         entity.x = next.x;
         entity.y = next.y;
         if (next.x !== previousX || next.y !== previousY) {
@@ -2371,7 +2420,7 @@ export class GameHub {
         tickRate: this.config.tickRate,
         snapshotRate: this.config.snapshotRate,
         players,
-        mobs: this.visibleMobs(runtime, connection.entity),
+        mobs: this.mobSnapshotDelta(runtime, connection),
       });
     }
   }

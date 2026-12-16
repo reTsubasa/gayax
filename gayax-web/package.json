@@ -14,6 +14,7 @@
     "import:character-animations": "node scripts/import-gayax-character-animations.js",
     "import:character-init": "node scripts/import-gayax-character-init.js",
     "import:appearance-assets": "node scripts/import-gayax-appearance-assets.js",
+    "import:magic-assets": "node scripts/import-gayax-magic.js",
     "import:portal-assets": "node scripts/import-gayax-portal-assets.js",
     "import:etc-zones": "node scripts/import-gayax-etc-zones.js",
     "import:lookcode-presets": "node scripts/import-gayax-lookcode-presets.js",

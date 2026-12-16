@@ -134,3 +134,63 @@ test('GameHub 每秒位移采用当前生命档位对应速度', () => {
   assert.equal(Math.round(runForOneSecond(60).x), 584);
   assert.equal(Math.round(runForOneSecond(20).x), 550);
 });
+
+test('GameHub 碰撞轴在玩家快照中显式标记并沿另一轴滑动', () => {
+  let monotonicTime = 0;
+  const hub = new GameHub(
+    {},
+    {
+      worlds: new Map(),
+      now: () => 1_800_000_000_000 + monotonicTime,
+      monotonicNow: () => monotonicTime,
+      config: {
+        ...config,
+        tickRate: 20,
+        snapshotRate: 2,
+        moveSpeed: 100,
+        characterRadius: 18,
+        mobAiEnabled: false,
+      },
+    },
+  );
+  const world = {
+    id: 'movement-blocked-test',
+    width: 2000,
+    height: 2000,
+    obstacles: [{ x: 520, y: 400, w: 100, h: 200 }],
+    terrain: null,
+  };
+  const entity = {
+    id: 2,
+    x: 500,
+    y: 500,
+    hp: 200,
+    maxHp: 200,
+    dirX: 1,
+    dirY: 1,
+    dead: false,
+  };
+  const runtime = {
+    world,
+    tick: 0,
+    entities: new Map([[entity.id, entity]]),
+    mobRuntime: null,
+    lastMobRepopCheckAt: monotonicTime,
+  };
+  hub.runtimes.set(world.id, runtime);
+  for (let tick = 0; tick < 10; tick += 1) {
+    monotonicTime += 50;
+    hub.tick();
+  }
+  assert.equal(entity.x, 500);
+  assert.ok(entity.y > 520);
+  assert.equal(entity.moveBlockedX, true);
+  assert.equal(entity.moveBlockedY, false);
+
+  entity.dirX = 0;
+  entity.dirY = 0;
+  monotonicTime += 50;
+  hub.tick();
+  assert.equal(entity.moveBlockedX, false);
+  assert.equal(entity.moveBlockedY, false);
+});

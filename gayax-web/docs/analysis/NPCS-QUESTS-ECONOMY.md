@@ -24,7 +24,7 @@ tags:
 >
 > `TObjects` 已全量只读归档：28 个 GRS、5,029 条，`TOBJECTS_JOIN_UNRESOLVED`；据此导出 14 个共享陈设资产与三村 25 个临时实例，已真实绘入 WebGL 并通过本轮新拓扑 `village-props` **11/11**、`tri-village` **7/7**；`ObjectSpawn` join 与原版布局仍未恢复，装备 `TObjects` join 未闭合。技能 65 条均有 `skillRuntime`，23 主动、13 被动、3 系谱、1 未确认 `62` 与 2 系统专用 `79/80`，可学习 40；23 个主动仍为 `web-replica-temporary`，不可施放技能稳定返回 `SKILL_EFFECT_UNRESOLVED`。
 >
-> 基础预设最终应用、NPC 外观、`weapon_ammo`、不支持模型 `135/189/294/305/307` 与非武器 key 槽（`ITEM_KEY_ATTACHMENT_NOT_RENDERED`）仍未闭合；原版 replace/multiply/diffuse 精确混合、索引 0 清除语义与材质参数组合仍标 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`，不得写成原版精确染色已恢复。关键缺失边界未变：`Merchant` 行数据、`Item + 0x3c` 折扣映射、`NewQuest/NewQuestStep` 数据与完整原版任务链仍未恢复。
+> 基础预设最终应用、完整 NPC 装备配置、`weapon_ammo`、不支持模型 `135/189/294/305/307` 与未知/条件 key 槽仍未闭合；E56 已接入 key `5/6/7/9/10/16/17` 的 8 个非武器 Dummy 挂点进统一 GPU 姿态管线，保证穿戴掉落的人形怪可派生附件。原版精确颜色混合、索引 0 清除语义与材质参数组合仍标 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`。关键缺失边界未变：`Merchant` 行数据、`Item + 0x3c` 折扣映射、`NewQuest/NewQuestStep` 数据与完整原版任务链仍未恢复。
 
 ## 1. 范围、方法与结论摘要
 

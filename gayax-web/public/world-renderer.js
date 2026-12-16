@@ -36,7 +36,12 @@ import {
   computePalettePlanInto,
   convertNifRowMatrixToWebglMatrix,
   createPrimitivePalettePlan,
+  multiplyMatrix4RowOffsets,
   prepareSkeletalAnimation,
+  quaternionToRotationMatrix,
+  sampleRotationTrack,
+  sampleScaleTrack,
+  sampleTranslationTrack,
 } from './skeletal-animation.js';
 import {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -98,6 +103,7 @@ export const ENVIRONMENT_PRELOAD_LIMIT = 18;
 export const ENVIRONMENT_PRELOAD_RESCAN_MS = 250;
 export const ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS = 1000;
 export const ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE = 16;
+export const SCENE_SPATIAL_BUCKET_SIZE = 256;
 export const ENVIRONMENT_DRAW_DISTANCE = 650;
 export const ENVIRONMENT_MAX_INSTANCES = 1600;
 export const VEGETATION_PRELOAD_DISTANCE = 500;
@@ -117,6 +123,8 @@ const CLIENT_DETAIL_EMPTY_DECAL_LAYERS = new Int32Array(
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
 ).fill(-1);
 const SCENE_RECORD_META_CACHE = new WeakMap();
+const EMPTY_SCENE_FAILED_ASSET_IDS = new Set();
+const EMPTY_SCENE_RECORDS = Object.freeze([]);
 export const ENVIRONMENT_ASSET_ID_PATTERN =
   /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const ENVIRONMENT_TEXTURE_URL_PATTERN =
@@ -140,6 +148,11 @@ export const CHARACTER_ASSET_DRAW_DISTANCE =
 export const CHARACTER_ASSET_PRELOAD_LIMIT = 24;
 export const CHARACTER_ASSET_ON_DEMAND_LIMIT = 4;
 export const CHARACTER_ASSET_RETRY_MS = 15_000;
+export const ACTOR_PALETTE_NEAR_INTERVAL_MS = 33;
+export const ACTOR_PALETTE_MEDIUM_INTERVAL_MS = 66;
+export const ACTOR_PALETTE_FAR_INTERVAL_MS = 100;
+export const ACTOR_PALETTE_NEAR_DISTANCE_CLIENT_UNITS = 1500;
+export const ACTOR_PALETTE_MEDIUM_DISTANCE_CLIENT_UNITS = 5000;
 export const INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS = 220;
 export const INTERIOR_SCENE_SELF_HIDE_DISTANCE = 11;
 export const PLAYER_RACE_MODEL_IDS = Object.freeze({
@@ -152,6 +165,65 @@ export const PLAYER_RACE_MODEL_IDS = Object.freeze({
   7: Object.freeze({ 1: 'p0019', 2: 'p0019' }),
   8: Object.freeze({ 1: 'p0023', 2: 'p0023' }),
 });
+
+export function actorPaletteUpdateIntervalMs(
+  distance,
+  {
+    clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
+    nearDistanceClientUnits = ACTOR_PALETTE_NEAR_DISTANCE_CLIENT_UNITS,
+    mediumDistanceClientUnits = ACTOR_PALETTE_MEDIUM_DISTANCE_CLIENT_UNITS,
+    nearIntervalMs = ACTOR_PALETTE_NEAR_INTERVAL_MS,
+    mediumIntervalMs = ACTOR_PALETTE_MEDIUM_INTERVAL_MS,
+    farIntervalMs = ACTOR_PALETTE_FAR_INTERVAL_MS,
+  } = {},
+) {
+  const numericDistance = Number(distance);
+  if (!Number.isFinite(numericDistance) || numericDistance < 0) {
+    return nearIntervalMs;
+  }
+  const scale = Number.isFinite(Number(clientUnitScale))
+    && Number(clientUnitScale) > 0
+    ? Number(clientUnitScale)
+    : WORLD_CLIENT_UNIT_SCALE;
+  const nearDistance = Math.max(0, Number(nearDistanceClientUnits) || 0) * scale;
+  const mediumDistance = Math.max(
+    nearDistance,
+    Math.max(0, Number(mediumDistanceClientUnits) || 0) * scale,
+  );
+  if (numericDistance <= nearDistance) return nearIntervalMs;
+  if (numericDistance <= mediumDistance) return mediumIntervalMs;
+  return farIntervalMs;
+}
+
+export function actorPaletteUpdateSlot(
+  timestamp,
+  intervalMs,
+  phaseFraction = 0,
+) {
+  const numericInterval = Number(intervalMs);
+  const safeInterval = Number.isFinite(numericInterval) && numericInterval > 0
+    ? numericInterval
+    : ACTOR_PALETTE_NEAR_INTERVAL_MS;
+  const numericTimestamp = Number(timestamp);
+  const safeTimestamp = Number.isFinite(numericTimestamp) ? numericTimestamp : 0;
+  const numericPhase = Number(phaseFraction);
+  const safePhase = Number.isFinite(numericPhase)
+    ? ((numericPhase % 1) + 1) % 1
+    : 0;
+  return Math.floor(
+    (safeTimestamp + safePhase * safeInterval) / safeInterval,
+  );
+}
+
+function actorAnimationPhaseFraction(key) {
+  const source = String(key ?? '');
+  let hash = 2166136261;
+  for (let index = 0; index < source.length; index += 1) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) / 4294967296;
+}
 
 function sceneRecordMeta(record) {
   if (!record || typeof record !== 'object') {
@@ -167,6 +239,177 @@ function sceneRecordMeta(record) {
   };
   SCENE_RECORD_META_CACHE.set(record, meta);
   return meta;
+}
+
+function normalizedSceneAssetId(assetId) {
+  return String(assetId ?? '').trim().toLowerCase();
+}
+
+export function createSceneSpatialIndex(
+  records,
+  {
+    bucketSize = SCENE_SPATIAL_BUCKET_SIZE,
+    excludeAssetIds = null,
+  } = {},
+) {
+  const source = Array.isArray(records) ? records : [];
+  const requestedBucketSize = Number(bucketSize);
+  const safeBucketSize = Number.isFinite(requestedBucketSize)
+    && requestedBucketSize > 0
+    ? requestedBucketSize
+    : SCENE_SPATIAL_BUCKET_SIZE;
+  const excluded = new Set(
+    Array.from(excludeAssetIds ?? [], normalizedSceneAssetId)
+      .filter(Boolean),
+  );
+  const bucketsByX = new Map();
+  let invalidCount = 0;
+  let excludedCount = 0;
+  let entryCount = 0;
+  let maxRadius = 0;
+  let bucketCount = 0;
+  let minBucketX = Number.POSITIVE_INFINITY;
+  let maxBucketX = Number.NEGATIVE_INFINITY;
+  let minBucketY = Number.POSITIVE_INFINITY;
+  let maxBucketY = Number.NEGATIVE_INFINITY;
+  for (let order = 0; order < source.length; order += 1) {
+    const record = source[order];
+    const meta = sceneRecordMeta(record);
+    if (!meta || !Number.isFinite(meta.x) || !Number.isFinite(meta.y)) {
+      invalidCount += 1;
+      continue;
+    }
+    if (excluded.has(meta.assetId)) {
+      excludedCount += 1;
+      continue;
+    }
+    const bucketX = Math.floor(meta.x / safeBucketSize);
+    const bucketY = Math.floor(meta.y / safeBucketSize);
+    let column = bucketsByX.get(bucketX);
+    if (!column) {
+      column = new Map();
+      bucketsByX.set(bucketX, column);
+    }
+    let bucket = column.get(bucketY);
+    if (!bucket) {
+      bucket = [];
+      column.set(bucketY, bucket);
+      bucketCount += 1;
+    }
+    bucket.push({
+      record,
+      assetId: meta.assetId,
+      x: meta.x,
+      y: meta.y,
+      radius: meta.radius,
+      order,
+      renderCache: null,
+    });
+    entryCount += 1;
+    maxRadius = Math.max(maxRadius, meta.radius);
+    minBucketX = Math.min(minBucketX, bucketX);
+    maxBucketX = Math.max(maxBucketX, bucketX);
+    minBucketY = Math.min(minBucketY, bucketY);
+    maxBucketY = Math.max(maxBucketY, bucketY);
+  }
+  if (entryCount === 0) {
+    minBucketX = 0;
+    maxBucketX = 0;
+    minBucketY = 0;
+    maxBucketY = 0;
+  }
+  return {
+    sourceRecords: source,
+    bucketSize: safeBucketSize,
+    totalCount: source.length,
+    invalidCount,
+    excludedCount,
+    entryCount,
+    maxRadius,
+    bucketCount,
+    minBucketX,
+    maxBucketX,
+    minBucketY,
+    maxBucketY,
+    bucketsByX,
+    excludeSource: excludeAssetIds instanceof Set ? excludeAssetIds : null,
+    excludeAssetIds: excluded,
+  };
+}
+
+export function querySceneSpatialIndex(
+  index,
+  {
+    x,
+    y,
+    distance,
+    out = [],
+    stats = null,
+  } = {},
+) {
+  const centerX = Number(x);
+  const centerY = Number(y);
+  if (
+    !index
+    || !(index.bucketsByX instanceof Map)
+    || index.entryCount <= 0
+    || !Number.isFinite(centerX)
+    || !Number.isFinite(centerY)
+  ) {
+    return out;
+  }
+  const queryDistance = Math.max(0, Number(distance) || 0);
+  const reach = queryDistance + Math.max(0, Number(index.maxRadius) || 0);
+  const bucketSize = index.bucketSize;
+  const minBucketX = Math.max(
+    index.minBucketX,
+    Math.floor((centerX - reach) / bucketSize),
+  );
+  const maxBucketX = Math.min(
+    index.maxBucketX,
+    Math.floor((centerX + reach) / bucketSize),
+  );
+  const minBucketY = Math.max(
+    index.minBucketY,
+    Math.floor((centerY - reach) / bucketSize),
+  );
+  const maxBucketY = Math.min(
+    index.maxBucketY,
+    Math.floor((centerY + reach) / bucketSize),
+  );
+  if (
+    minBucketX > maxBucketX
+    || minBucketY > maxBucketY
+  ) {
+    return out;
+  }
+  const bucketYCount = maxBucketY - minBucketY + 1;
+  let cellLookups = 0;
+  let bucketsVisited = 0;
+  let entriesVisited = 0;
+  for (let bucketX = minBucketX; bucketX <= maxBucketX; bucketX += 1) {
+    const column = index.bucketsByX.get(bucketX);
+    if (!column) {
+      cellLookups += bucketYCount;
+      continue;
+    }
+    for (let bucketY = minBucketY; bucketY <= maxBucketY; bucketY += 1) {
+      cellLookups += 1;
+      const bucket = column.get(bucketY);
+      if (!bucket) continue;
+      bucketsVisited += 1;
+      for (let entryIndex = 0; entryIndex < bucket.length; entryIndex += 1) {
+        out.push(bucket[entryIndex]);
+        entriesVisited += 1;
+      }
+    }
+  }
+  if (stats && typeof stats === 'object') {
+    stats.cellLookups = (Number(stats.cellLookups) || 0) + cellLookups;
+    stats.bucketsVisited = (Number(stats.bucketsVisited) || 0) + bucketsVisited;
+    stats.entriesVisited = (Number(stats.entriesVisited) || 0) + entriesVisited;
+  }
+  return out;
 }
 export const PLAYER_DEFAULT_VISIBLE_GROUPS = Object.freeze([
   'Hair01',
@@ -282,6 +525,10 @@ function emptyEnvironmentRenderStats() {
     expectedFailedInstances: 0,
     onDemandRequested: 0,
     blended: 0,
+    spatialIndexed: false,
+    indexedRecordCount: 0,
+    queriedInstanceCount: 0,
+    queryBucketCount: 0,
     alphaTestInstances: 0,
     alphaBlendInstances: 0,
     materialColorInstances: 0,
@@ -303,6 +550,10 @@ function emptyScenePreloadDiagnostics() {
     scanCount: 0,
     skippedScans: 0,
     skippedActiveScans: 0,
+    spatialIndexed: false,
+    indexedRecordCount: 0,
+    queriedInstanceCount: 0,
+    queryBucketCount: 0,
     lastScanAt: 0,
     nextScanAt: 0,
   };
@@ -1802,15 +2053,16 @@ export function resolveEnvironmentRenderState(record, modelRecord, elevation = n
   return { mode: 'skip', assetId, reason: 'model-not-ready' };
 }
 
-export function selectEnvironmentPreloadEntries(
-  records,
+export function selectEnvironmentPreloadEntriesFromIndex(
+  index,
   {
     focus = null,
     distance = ENVIRONMENT_PRELOAD_DISTANCE,
     limit = ENVIRONMENT_PRELOAD_LIMIT,
+    queryStats = null,
   } = {},
 ) {
-  if (!Array.isArray(records) || records.length === 0) return [];
+  if (!index || index.entryCount <= 0) return [];
   const focusX = finiteNumber(Number(focus?.x ?? focus?.[0]), 0);
   const focusY = finiteNumber(
     Number(focus?.y ?? focus?.[2] ?? focus?.[1]),
@@ -1820,13 +2072,15 @@ export function selectEnvironmentPreloadEntries(
   const maximumEntries = Math.max(0, Math.floor(Number(limit) || 0));
   if (maximumEntries === 0) return [];
   const unique = new Map();
-  for (const record of records) {
-    const assetId = String(record?.assetId ?? '').trim().toLowerCase();
+  const nearbyEntries = querySceneSpatialIndex(index, {
+    x: focusX,
+    y: focusY,
+    distance: maximumDistance,
+    stats: queryStats,
+  });
+  for (const entry of nearbyEntries) {
+    const { assetId, x, y, radius } = entry;
     if (!ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)) continue;
-    const x = Number(record?.x);
-    const y = Number(record?.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    const radius = Math.max(0, Number(record?.footprintRadiusWorld) || 0);
     const effectiveDistance = Math.max(
       0,
       Math.hypot(x - focusX, y - focusY) - radius,
@@ -1850,6 +2104,14 @@ export function selectEnvironmentPreloadEntries(
       || left.assetId.localeCompare(right.assetId)
     ))
     .slice(0, maximumEntries);
+}
+
+export function selectEnvironmentPreloadEntries(records, options = {}) {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  return selectEnvironmentPreloadEntriesFromIndex(
+    createSceneSpatialIndex(records),
+    options,
+  );
 }
 
 export function requestMissingEnvironmentModels(
@@ -1903,6 +2165,12 @@ export function actorWorldPosition(actor) {
     x: finiteNumber(Number(actor?.rx), finiteNumber(Number(actor?.x), 0)),
     y: finiteNumber(Number(actor?.ry), finiteNumber(Number(actor?.y), 0)),
   };
+}
+
+function updateActorWorldPosition(target, actor) {
+  target.x = finiteNumber(Number(actor?.rx), finiteNumber(Number(actor?.x), 0));
+  target.y = finiteNumber(Number(actor?.ry), finiteNumber(Number(actor?.y), 0));
+  return target;
 }
 
 export function resolveActorColor(actor, kind) {
@@ -2054,6 +2322,75 @@ export function characterAssetPreloadDistance(
   );
 }
 
+export function buildWorldFrustumPlanes(viewProjection, target = null) {
+  if (
+    !viewProjection
+    || viewProjection.length !== 16
+  ) {
+    return null;
+  }
+  for (let index = 0; index < 16; index += 1) {
+    if (!Number.isFinite(viewProjection[index])) return null;
+  }
+  const planes = target && target.length >= 24
+    ? target
+    : new Float64Array(24);
+  const m = viewProjection;
+  for (let plane = 0; plane < 6; plane += 1) {
+    const axis = plane >> 1;
+    const sign = (plane & 1) === 0 ? 1 : -1;
+    const a = m[3] + sign * m[axis];
+    const b = m[7] + sign * m[4 + axis];
+    const c = m[11] + sign * m[8 + axis];
+    const d = m[15] + sign * m[12 + axis];
+    const offset = plane * 4;
+    const length = Math.hypot(a, b, c);
+    if (length <= 1e-8) {
+      planes[offset] = 0;
+      planes[offset + 1] = 0;
+      planes[offset + 2] = 0;
+      planes[offset + 3] = 0;
+      continue;
+    }
+    planes[offset] = a / length;
+    planes[offset + 1] = b / length;
+    planes[offset + 2] = c / length;
+    planes[offset + 3] = d / length;
+  }
+  return planes;
+}
+
+export function isWorldSphereInFrustumPlanes(
+  planes,
+  centerX,
+  centerY,
+  centerZ,
+  radius = 0,
+) {
+  if (
+    !planes
+    || planes.length < 24
+    || !Number.isFinite(centerX)
+    || !Number.isFinite(centerY)
+    || !Number.isFinite(centerZ)
+    || !Number.isFinite(radius)
+    || radius < 0
+  ) {
+    return true;
+  }
+  for (let offset = 0; offset < 24; offset += 4) {
+    const a = planes[offset];
+    const b = planes[offset + 1];
+    const c = planes[offset + 2];
+    const d = planes[offset + 3];
+    if (a === 0 && b === 0 && c === 0 && d === 0) continue;
+    if (a * centerX + b * centerY + c * centerZ + d < -radius) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function isWorldSphereInFrustum(viewProjection, center, radius = 0) {
   if (
     !viewProjection
@@ -2066,24 +2403,15 @@ export function isWorldSphereInFrustum(viewProjection, center, radius = 0) {
   ) {
     return true;
   }
-  const [x, y, z] = center;
-  const m = viewProjection;
-  const planes = [
-    [m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]],
-    [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
-    [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]],
-    [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
-    [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]],
-    [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]],
-  ];
-  for (const [a, b, c, d] of planes) {
-    const length = Math.hypot(a, b, c);
-    if (length <= 1e-8) continue;
-    if ((a * x + b * y + c * z + d) / length < -radius) {
-      return false;
-    }
-  }
-  return true;
+  const planes = buildWorldFrustumPlanes(viewProjection);
+  if (!planes) return true;
+  return isWorldSphereInFrustumPlanes(
+    planes,
+    center[0],
+    center[1],
+    center[2],
+    radius,
+  );
 }
 
 export function sceneBoundsWorldSphere(bounds, matrix) {
@@ -2482,6 +2810,570 @@ export function resolveActorDynamicColors(actor) {
     }
   }
   return result;
+}
+
+function actorRenderKindKey(kind) {
+  return kind === 'mob'
+    ? 'mob'
+    : kind === 'player' || kind === 'self'
+      ? 'player'
+      : String(kind);
+}
+
+function normalizedFaceCandidate(value) {
+  return typeof value === 'number' || typeof value === 'string'
+    ? value
+    : null;
+}
+
+function normalizedVisibleGroupName(entry) {
+  const value = typeof entry === 'string'
+    ? entry
+    : entry?.group ?? entry?.name ?? null;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function captureVisibleGroupsSource(actor) {
+  const appearance = actor?.appearance;
+  const source = Array.isArray(appearance?.visibleGroups)
+    ? appearance.visibleGroups
+    : Array.isArray(appearance?.visibleGroupNames)
+      ? appearance.visibleGroupNames
+      : null;
+  return source
+    ? source.map(normalizedVisibleGroupName)
+    : null;
+}
+
+function visibleGroupsSourceMatches(stored, actor) {
+  const appearance = actor?.appearance;
+  let source = null;
+  if (Array.isArray(appearance?.visibleGroups)) {
+    source = appearance.visibleGroups;
+  } else if (Array.isArray(appearance?.visibleGroupNames)) {
+    source = appearance.visibleGroupNames;
+  }
+  if (stored === null || source === null) {
+    return stored === null && source === null;
+  }
+  if (stored.length !== source.length) return false;
+  for (let index = 0; index < source.length; index += 1) {
+    if (!Object.is(stored[index], normalizedVisibleGroupName(source[index]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function visibleGroupsSourceKind(actor) {
+  const appearance = actor?.appearance;
+  if (Array.isArray(appearance?.visibleGroups)) return 1;
+  if (Array.isArray(appearance?.visibleGroupNames)) return 2;
+  return 0;
+}
+
+function colorBucketEntries(colors, bucket) {
+  if (!colors || typeof colors !== 'object') return null;
+  const source = colors[bucket];
+  const entries = Array.isArray(source) ? source : source?.entries;
+  return Array.isArray(entries) ? entries : null;
+}
+
+function capturedRgb(value) {
+  if (
+    !Array.isArray(value)
+    || value.length !== 3
+  ) {
+    return null;
+  }
+  const red = Number(value[0]);
+  const green = Number(value[1]);
+  const blue = Number(value[2]);
+  if (
+    !Number.isFinite(red)
+    || !Number.isFinite(green)
+    || !Number.isFinite(blue)
+  ) {
+    return null;
+  }
+  return [red, green, blue];
+}
+
+function capturedRgbMatches(stored, value) {
+  if (stored === null) return capturedRgb(value) === null;
+  if (!Array.isArray(value) || value.length !== 3) return false;
+  return Object.is(stored[0], Number(value[0]))
+    && Object.is(stored[1], Number(value[1]))
+    && Object.is(stored[2], Number(value[2]));
+}
+
+function captureColorEntry(entry) {
+  return {
+    resolved: entry?.resolved === true,
+    index: entry?.index,
+    clearDefaultUnresolved: entry?.clearDefaultCertainty === 'unresolved',
+    rgb: capturedRgb(entry?.rgb),
+    targetVisualSlot: entry?.targetVisualSlot,
+    targetSlotName: typeof entry?.targetSlotName === 'string'
+      ? entry.targetSlotName
+      : null,
+    hex: entry?.hex ?? null,
+  };
+}
+
+function colorEntryMatches(stored, entry) {
+  return stored.resolved === (entry?.resolved === true)
+    && Object.is(stored.index, entry?.index)
+    && stored.clearDefaultUnresolved
+      === (entry?.clearDefaultCertainty === 'unresolved')
+    && capturedRgbMatches(stored.rgb, entry?.rgb)
+    && Object.is(stored.targetVisualSlot, entry?.targetVisualSlot)
+    && Object.is(
+      stored.targetSlotName,
+      typeof entry?.targetSlotName === 'string'
+        ? entry.targetSlotName
+        : null,
+    )
+    && Object.is(stored.hex, entry?.hex ?? null);
+}
+
+function captureColorBuckets(colors) {
+  if (!colors || typeof colors !== 'object') return null;
+  const result = {};
+  for (const bucket of ['hairBeard', 'body', 'face']) {
+    const entries = colorBucketEntries(colors, bucket);
+    result[bucket] = entries
+      ? entries.map(captureColorEntry)
+      : null;
+  }
+  return result;
+}
+
+function colorBucketsMatch(stored, colors) {
+  if (stored === null) {
+    return !colors || typeof colors !== 'object';
+  }
+  if (!colors || typeof colors !== 'object') return false;
+  for (const bucket of ['hairBeard', 'body', 'face']) {
+    const storedEntries = stored[bucket];
+    const entries = colorBucketEntries(colors, bucket);
+    if (storedEntries === null || entries === null) {
+      if (storedEntries !== null || entries !== null) return false;
+      continue;
+    }
+    if (storedEntries.length !== entries.length) return false;
+    for (let index = 0; index < entries.length; index += 1) {
+      if (!colorEntryMatches(storedEntries[index], entries[index])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function captureActorAppearanceSource(actor, kind) {
+  const appearance = actor?.appearance;
+  const details = Array.isArray(appearance?.visibleGroupDetails)
+    ? appearance.visibleGroupDetails
+    : [];
+  return {
+    kind: actorRenderKindKey(kind),
+    model: actor?.model,
+    raceId: actor?.raceId,
+    genderId: actor?.genderId,
+    gender: actor?.gender,
+    creationSource: actor?.creationSource,
+    faceCandidates: [
+      actor?.faceIndex,
+      actor?.faceStyle,
+      normalizedFaceCandidate(actor?.face),
+      appearance?.faceIndex,
+      appearance?.faceStyle,
+      normalizedFaceCandidate(appearance?.face),
+    ],
+    details: details.map((detail) => ({
+      group: typeof detail?.group === 'string' ? detail.group : null,
+      selectorTexture: Number(detail?.selectorTexture),
+      visualSlot: Number(detail?.visualSlot),
+    })),
+    visibleSourceKind: visibleGroupsSourceKind(actor),
+    visibleGroups: captureVisibleGroupsSource(actor),
+    colors: captureColorBuckets(appearance?.colors),
+  };
+}
+
+function actorAppearanceSourceMatches(source, actor, kind) {
+  if (!source || source.kind !== actorRenderKindKey(kind)) return false;
+  if (
+    !Object.is(source.model, actor?.model)
+    || !Object.is(source.raceId, actor?.raceId)
+    || !Object.is(source.genderId, actor?.genderId)
+    || !Object.is(source.gender, actor?.gender)
+    || !Object.is(source.creationSource, actor?.creationSource)
+  ) {
+    return false;
+  }
+  const appearance = actor?.appearance;
+  const faceCandidates = source.faceCandidates;
+  if (
+    !Object.is(faceCandidates[0], actor?.faceIndex)
+    || !Object.is(faceCandidates[1], actor?.faceStyle)
+    || !Object.is(faceCandidates[2], normalizedFaceCandidate(actor?.face))
+    || !Object.is(faceCandidates[3], appearance?.faceIndex)
+    || !Object.is(faceCandidates[4], appearance?.faceStyle)
+    || !Object.is(
+      faceCandidates[5],
+      normalizedFaceCandidate(appearance?.face),
+    )
+  ) {
+    return false;
+  }
+  const details = Array.isArray(appearance?.visibleGroupDetails)
+    ? appearance.visibleGroupDetails
+    : [];
+  if (source.details.length !== details.length) return false;
+  for (let index = 0; index < details.length; index += 1) {
+    const detail = details[index];
+    const stored = source.details[index];
+    if (
+      !Object.is(
+        stored.group,
+        typeof detail?.group === 'string' ? detail.group : null,
+      )
+      || !Object.is(stored.selectorTexture, Number(detail?.selectorTexture))
+      || !Object.is(stored.visualSlot, Number(detail?.visualSlot))
+    ) {
+      return false;
+    }
+  }
+  const visibleSourceKind = visibleGroupsSourceKind(actor);
+  if (source.visibleSourceKind !== visibleSourceKind) return false;
+  if (!visibleGroupsSourceMatches(source.visibleGroups, actor)) return false;
+  return colorBucketsMatch(source.colors, appearance?.colors);
+}
+
+function equipmentEntryVisibilityAccepted(entry, attachmentKind) {
+  return attachmentKind === 'weapon'
+    ? Boolean(entry?.visible)
+    : entry?.visible !== false;
+}
+
+function equipmentEntryStoredMeshUrl(entry, basePath) {
+  return basePath === APPEARANCE_MESH_BASE_PATH
+    && typeof entry?.meshUrl === 'string'
+    && entry.meshUrl.startsWith('/api/appearance-assets/meshes/')
+    ? entry.meshUrl
+    : null;
+}
+
+function captureEquipmentEntry(entry, attachmentKind, basePath) {
+  return {
+    visibilityAccepted: equipmentEntryVisibilityAccepted(entry, attachmentKind),
+    renderReady: entry?.webRenderReady === true,
+    boneName: typeof entry?.targetBoneName === 'string'
+      && entry.targetBoneName
+      ? entry.targetBoneName
+      : null,
+    modelId: Number(entry?.selectorModel ?? entry?.modelId),
+    textureId: Number(entry?.selectorTexture ?? entry?.textureId),
+    slotIndex: entry?.slotIndex ?? entry?.targetVisualSlot ?? null,
+    sourceSlotName: entry?.sourceSlotName ?? entry?.slotName ?? null,
+    itemId: entry?.itemId ?? null,
+    itemName: entry?.itemName ?? null,
+    storedMeshUrl: equipmentEntryStoredMeshUrl(entry, basePath),
+    rulesSource: entry?.rulesSource ?? WEAPON_ATTACHMENT_RULES_SOURCE,
+    bindingCertainty: entry?.bindingCertainty ?? 'B-inferred',
+  };
+}
+
+function equipmentEntryMatches(stored, entry, attachmentKind, basePath) {
+  return stored.visibilityAccepted
+      === equipmentEntryVisibilityAccepted(entry, attachmentKind)
+    && stored.renderReady === (entry?.webRenderReady === true)
+    && Object.is(
+      stored.boneName,
+      typeof entry?.targetBoneName === 'string' && entry.targetBoneName
+        ? entry.targetBoneName
+        : null,
+    )
+    && Object.is(stored.modelId, Number(entry?.selectorModel ?? entry?.modelId))
+    && Object.is(stored.textureId, Number(entry?.selectorTexture ?? entry?.textureId))
+    && Object.is(
+      stored.slotIndex,
+      entry?.slotIndex ?? entry?.targetVisualSlot ?? null,
+    )
+    && Object.is(
+      stored.sourceSlotName,
+      entry?.sourceSlotName ?? entry?.slotName ?? null,
+    )
+    && Object.is(stored.itemId, entry?.itemId ?? null)
+    && Object.is(stored.itemName, entry?.itemName ?? null)
+    && Object.is(stored.storedMeshUrl, equipmentEntryStoredMeshUrl(entry, basePath))
+    && Object.is(
+      stored.rulesSource,
+      entry?.rulesSource ?? WEAPON_ATTACHMENT_RULES_SOURCE,
+    )
+    && Object.is(
+      stored.bindingCertainty,
+      entry?.bindingCertainty ?? 'B-inferred',
+    );
+}
+
+function captureEquipmentList(list, attachmentKind, basePath) {
+  return Array.isArray(list)
+    ? list.map((entry) => captureEquipmentEntry(
+      entry,
+      attachmentKind,
+      basePath,
+    ))
+    : [];
+}
+
+function equipmentListMatches(stored, list, attachmentKind, basePath) {
+  const current = Array.isArray(list) ? list : [];
+  if (!stored || stored.length !== current.length) return false;
+  for (let index = 0; index < current.length; index += 1) {
+    if (!equipmentEntryMatches(
+      stored[index],
+      current[index],
+      attachmentKind,
+      basePath,
+    )) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function captureActorEquipmentSource(actor, basePath) {
+  const appearance = actor?.appearance;
+  return {
+    weapon: captureEquipmentList(
+      appearance?.weaponAttachments,
+      'weapon',
+      basePath,
+    ),
+    nonWeapon: captureEquipmentList(
+      appearance?.attachments,
+      'nonWeapon',
+      basePath,
+    ),
+  };
+}
+
+function actorEquipmentSourceMatches(source, actor, basePath) {
+  if (!source) return false;
+  const appearance = actor?.appearance;
+  return equipmentListMatches(
+    source.weapon,
+    appearance?.weaponAttachments,
+    'weapon',
+    basePath,
+  ) && equipmentListMatches(
+    source.nonWeapon,
+    appearance?.attachments,
+    'nonWeapon',
+    basePath,
+  );
+}
+
+function captureDefaultVisibleGroups(renderData) {
+  return Array.isArray(renderData?.defaultVisibleGroups)
+    ? [...renderData.defaultVisibleGroups]
+    : null;
+}
+
+function defaultVisibleGroupsMatch(stored, renderData) {
+  const current = renderData?.defaultVisibleGroups;
+  if (stored === null) return !Array.isArray(current);
+  if (!Array.isArray(current) || stored.length !== current.length) {
+    return false;
+  }
+  for (let index = 0; index < current.length; index += 1) {
+    if (!Object.is(stored[index], current[index])) return false;
+  }
+  return true;
+}
+
+export function createActorRenderDataCache({
+  appearanceTextureBasePath = APPEARANCE_TEXTURE_BASE_PATH,
+  appearanceMeshBasePath = APPEARANCE_MESH_BASE_PATH,
+  faceTextureBasePath = CHARACTER_FACE_TEXTURE_BASE_PATH,
+} = {}) {
+  let states = new WeakMap();
+  const stats = {
+    appearanceCacheHits: 0,
+    appearanceResolutions: 0,
+    equipmentCacheHits: 0,
+    equipmentResolutions: 0,
+    visibleGroupCacheHits: 0,
+    visibleGroupResolutions: 0,
+  };
+
+  function createState() {
+    return {
+      appearance: {
+        source: null,
+        version: 0,
+        textures: new Map(),
+        faceTexture: null,
+        dynamicColors: new Map(),
+        visible: null,
+      },
+      equipment: {
+        source: null,
+        version: 0,
+        attachments: [],
+      },
+      appearanceRequest: null,
+      faceRequest: null,
+      equipmentRequest: null,
+    };
+  }
+
+  function stateFor(actor) {
+    if (
+      !actor
+      || (typeof actor !== 'object' && typeof actor !== 'function')
+    ) {
+      return createState();
+    }
+    let state = states.get(actor);
+    if (!state) {
+      state = createState();
+      states.set(actor, state);
+    }
+    return state;
+  }
+
+  function ensureAppearance(actor, kind = 'player') {
+    const state = stateFor(actor);
+    if (
+      actor
+      && actorAppearanceSourceMatches(state.appearance.source, actor, kind)
+    ) {
+      stats.appearanceCacheHits += 1;
+      return state;
+    }
+    state.appearance.source = captureActorAppearanceSource(actor, kind);
+    state.appearance.version += 1;
+    state.appearance.textures = resolveActorAppearanceTextures(
+      actor,
+      appearanceTextureBasePath,
+    );
+    state.appearance.faceTexture = resolveActorFaceTexture(
+      actor,
+      actorRenderKindKey(kind),
+      faceTextureBasePath,
+    );
+    state.appearance.dynamicColors = resolveActorDynamicColors(actor);
+    state.appearance.visible = null;
+    state.appearanceRequest = null;
+    state.faceRequest = null;
+    stats.appearanceResolutions += 1;
+    return state;
+  }
+
+  function resolveAppearance(actor, kind = 'player') {
+    const state = ensureAppearance(actor, kind);
+    return {
+      state,
+      version: state.appearance.version,
+      kind: actorRenderKindKey(kind),
+      textures: state.appearance.textures,
+      faceTexture: state.appearance.faceTexture,
+    };
+  }
+
+  function resolveActorEquipmentAttachments(actor) {
+    const state = stateFor(actor);
+    if (
+      actor
+      && actorEquipmentSourceMatches(
+        state.equipment.source,
+        actor,
+        appearanceMeshBasePath,
+      )
+    ) {
+      stats.equipmentCacheHits += 1;
+      return {
+        state,
+        version: state.equipment.version,
+        attachments: state.equipment.attachments,
+      };
+    }
+    state.equipment.source = captureActorEquipmentSource(
+      actor,
+      appearanceMeshBasePath,
+    );
+    state.equipment.version += 1;
+    state.equipment.attachments = collectActorEquipmentAttachments(
+      actor,
+      appearanceMeshBasePath,
+    );
+    state.equipmentRequest = null;
+    stats.equipmentResolutions += 1;
+    return {
+      state,
+      version: state.equipment.version,
+      attachments: state.equipment.attachments,
+    };
+  }
+
+  function resolveVisibleGroups(
+    actor,
+    renderData,
+    kind = 'player',
+    appearanceState = null,
+  ) {
+    if (renderData?.selectionMode !== 'all') return null;
+    const state = appearanceState ?? ensureAppearance(actor, kind);
+    const hasExplicitGroups =
+      state.appearance.source.visibleSourceKind !== 0;
+    const cached = state.appearance.visible;
+    if (
+      cached
+      && cached.version === state.appearance.version
+      && (
+        hasExplicitGroups
+        || defaultVisibleGroupsMatch(cached.defaultGroups, renderData)
+      )
+    ) {
+      stats.visibleGroupCacheHits += 1;
+      return cached.groups;
+    }
+    const groups = resolveActorVisibleGroups(actor, renderData);
+    state.appearance.visible = {
+      version: state.appearance.version,
+      defaultGroups: hasExplicitGroups
+        ? null
+        : captureDefaultVisibleGroups(renderData),
+      groups,
+    };
+    stats.visibleGroupResolutions += 1;
+    return groups;
+  }
+
+  function resolveDynamicColors(
+    actor,
+    kind = 'player',
+    appearanceState = null,
+  ) {
+    const state = appearanceState ?? ensureAppearance(actor, kind);
+    return state.appearance.dynamicColors;
+  }
+
+  return {
+    resolveAppearance,
+    resolveActorEquipmentAttachments,
+    resolveVisibleGroups,
+    resolveDynamicColors,
+    getStats: () => ({ ...stats }),
+    clear() {
+      states = new WeakMap();
+      for (const key of Object.keys(stats)) stats[key] = 0;
+    },
+  };
 }
 
 export function resolveActorFacing(actor, fallbackYaw = 0) {
@@ -3591,6 +4483,7 @@ export function fillActorPaletteData(
   pose,
   subPrimitives,
   width,
+  scratch = null,
 ) {
   if (!pose || !(pose.worldMatrices instanceof Float32Array)) {
     throw new TypeError('骨骼姿态缺少 worldMatrices');
@@ -3599,7 +4492,9 @@ export function fillActorPaletteData(
     throw new TypeError('骨骼调色板目标缓冲区或宽度无效');
   }
   let populatedRows = 0;
-  const scratch = new Float32Array(16);
+  const paletteScratch = scratch instanceof Float32Array && scratch.length >= 16
+    ? scratch
+    : new Float32Array(16);
   for (const sub of subPrimitives ?? []) {
     if (!sub.skinned || !Number.isInteger(sub.paletteRow)) continue;
     let cachedPlan = actorPalettePlanCache.get(sub);
@@ -3625,12 +4520,241 @@ export function fillActorPaletteData(
       pose.worldMatrices,
       data,
       rowOffset,
-      scratch,
+      paletteScratch,
       true,
     );
     populatedRows += 1;
   }
   return populatedRows;
+}
+
+const skeletalPoseTrackCache = new WeakMap();
+
+function directSkeletalPoseLod(prepared) {
+  return (
+    prepared?.nodes
+    && prepared?.bones
+    && prepared?.nodeNameToIndex instanceof Map
+    && Array.isArray(prepared?.topologicalOrder)
+    && Array.isArray(prepared?.restLocals)
+    && prepared?.restWorld instanceof Float32Array
+  )
+    ? prepared
+    : null;
+}
+
+function resolvedPoseTracks(prepared, lod, action) {
+  let actionCache = skeletalPoseTrackCache.get(prepared);
+  if (!actionCache) {
+    actionCache = new WeakMap();
+    skeletalPoseTrackCache.set(prepared, actionCache);
+  }
+  const cached = actionCache.get(action);
+  if (cached) return cached;
+  const trackByNodeIndex = new Map();
+  let unmatchedTracks = 0;
+  let duplicateTargetTracks = 0;
+  for (const track of action.tracks ?? []) {
+    const nodeIndex = lod.nodeNameToIndex.get(track.target);
+    if (nodeIndex === undefined) {
+      unmatchedTracks += 1;
+      if (lod.duplicateNodeNames?.includes(track.target)) {
+        duplicateTargetTracks += 1;
+      }
+      continue;
+    }
+    trackByNodeIndex.set(nodeIndex, track);
+  }
+  const resolved = {
+    trackByNodeIndex,
+    matchedTracks: trackByNodeIndex.size,
+    unmatchedTracks,
+    duplicateTargetTracks,
+  };
+  actionCache.set(action, resolved);
+  return resolved;
+}
+
+function assertFinitePoseNumber(value, label) {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${label} 不是有限数值`);
+  }
+  return value;
+}
+
+function composePoseLocalMatrixInto(
+  target,
+  translation,
+  rotation,
+  scale,
+) {
+  const rotationScale = assertFinitePoseNumber(scale, 'local scale');
+  const rotationValues = rotation.length === 9
+    ? rotation
+    : quaternionToRotationMatrix(rotation);
+  target[0] = rotationValues[0] * rotationScale;
+  target[1] = rotationValues[1] * rotationScale;
+  target[2] = rotationValues[2] * rotationScale;
+  target[3] = translation[0];
+  target[4] = rotationValues[3] * rotationScale;
+  target[5] = rotationValues[4] * rotationScale;
+  target[6] = rotationValues[5] * rotationScale;
+  target[7] = translation[1];
+  target[8] = rotationValues[6] * rotationScale;
+  target[9] = rotationValues[7] * rotationScale;
+  target[10] = rotationValues[8] * rotationScale;
+  target[11] = translation[2];
+  target[12] = 0;
+  target[13] = 0;
+  target[14] = 0;
+  target[15] = 1;
+}
+
+export function buildSkeletalPoseInto(
+  prepared,
+  actionName,
+  timeSeconds,
+  target = null,
+  options = {},
+) {
+  const lod = directSkeletalPoseLod(prepared);
+  if (!lod) {
+    const pose = buildSkeletalPose(
+      prepared,
+      actionName,
+      timeSeconds,
+      options,
+    );
+    if (target?.worldMatrices instanceof Float32Array) {
+      target.worldMatrices.set(pose.worldMatrices);
+      pose.worldMatrices = target.worldMatrices;
+    }
+    return pose;
+  }
+  const actions = prepared.actions ?? prepared.compiled?.actions ?? null;
+  if (!actions) {
+    throw new TypeError('准备对象缺少 actions；请使用 prepareSkeletalAnimation 返回值');
+  }
+  const requestedActionName = actionName ?? null;
+  let resolved = requestedActionName;
+  let action = resolved ? actions[resolved] ?? null : null;
+  let fallbackAction = null;
+  if (!action && options.fallbackAction !== null) {
+    const fallbackName = options.fallbackAction ?? 'idle';
+    if (fallbackName && actions[fallbackName]) {
+      resolved = fallbackName;
+      action = actions[fallbackName];
+      fallbackAction = fallbackName;
+    }
+  }
+  const expectedWorldLength = lod.nodes.length * 16;
+  const worldMatrices = (
+    target?.worldMatrices instanceof Float32Array
+    && target.worldMatrices.length === expectedWorldLength
+  )
+    ? target.worldMatrices
+    : new Float32Array(expectedWorldLength);
+  const pose = target?.pose && typeof target.pose === 'object'
+    ? target.pose
+    : {};
+  const diagnostics = (
+    pose.diagnostics && typeof pose.diagnostics === 'object'
+  )
+    ? pose.diagnostics
+    : {};
+  const requestedTime = assertFinitePoseNumber(timeSeconds, 'timeSeconds');
+  pose.requestedActionName = requestedActionName;
+  pose.requestedTime = requestedTime;
+  pose.worldMatrices = worldMatrices;
+  pose.diagnostics = diagnostics;
+  diagnostics.interpolationApproximation = true;
+
+  if (!action) {
+    worldMatrices.set(lod.restWorld);
+    pose.actionName = null;
+    pose.fallbackAction = null;
+    pose.fallbackReason = requestedActionName
+      ? 'ACTION_NOT_FOUND'
+      : 'BIND_POSE';
+    pose.loop = false;
+    pose.duration = 0;
+    pose.sampledTime = 0;
+    pose.phase = 0;
+    diagnostics.matchedTracks = 0;
+    diagnostics.unmatchedTracks = 0;
+    diagnostics.duplicateTargetTracks = 0;
+    return pose;
+  }
+
+  const loop = options.loop === undefined ? action.loop : Boolean(options.loop);
+  const duration = action.duration;
+  let sampledTime = 0;
+  let phase = 0;
+  if (duration > 0) {
+    if (loop) {
+      sampledTime = ((requestedTime % duration) + duration) % duration;
+      phase = sampledTime / duration;
+    } else {
+      sampledTime = Math.max(0, Math.min(duration, requestedTime));
+      phase = sampledTime / duration;
+    }
+  }
+  const trackResolution = resolvedPoseTracks(prepared, lod, action);
+  const localScratch = (
+    target?.localMatrix instanceof Float32Array
+    && target.localMatrix.length >= 16
+  )
+    ? target.localMatrix
+    : new Float32Array(16);
+  for (const nodeIndex of lod.topologicalOrder) {
+    const node = lod.nodes[nodeIndex];
+    const track = trackResolution.trackByNodeIndex.get(nodeIndex);
+    let localMatrix = lod.restLocals[nodeIndex];
+    if (track) {
+      const rotation = track.rotation
+        ? sampleRotationTrack(track.rotation, sampledTime)
+        : null;
+      const translation = track.translation
+        ? sampleTranslationTrack(track.translation, sampledTime)
+        : null;
+      const scale = track.scale
+        ? sampleScaleTrack(track.scale, sampledTime)
+        : null;
+      composePoseLocalMatrixInto(
+        localScratch,
+        translation ?? node.translation,
+        rotation ?? node.rotation,
+        scale ?? node.scale,
+      );
+      localMatrix = localScratch;
+    }
+    if (node.parent < 0) {
+      worldMatrices.set(localMatrix, nodeIndex * 16);
+    } else {
+      multiplyMatrix4RowOffsets(
+        worldMatrices,
+        node.parent * 16,
+        localMatrix,
+        0,
+        worldMatrices,
+        nodeIndex * 16,
+      );
+    }
+  }
+  for (let index = 0; index < worldMatrices.length; index += 1) {
+    assertFinitePoseNumber(worldMatrices[index], `worldMatrices[${index}]`);
+  }
+  pose.actionName = resolved;
+  pose.fallbackAction = fallbackAction;
+  pose.fallbackReason = fallbackAction ? 'ACTION_NOT_FOUND' : null;
+  pose.loop = loop;
+  pose.duration = duration;
+  pose.sampledTime = sampledTime;
+  pose.phase = phase;
+  diagnostics.matchedTracks = trackResolution.matchedTracks;
+  diagnostics.unmatchedTracks = trackResolution.unmatchedTracks;
+  diagnostics.duplicateTargetTracks = trackResolution.duplicateTargetTracks;
+  return pose;
 }
 
 function createCharacterModelGpu(gl, renderData, preparedAnimation = null) {
@@ -3992,6 +5116,69 @@ function normalizeActorCollection(collection) {
   return new Map();
 }
 
+function sameActorMap(left, right) {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  const rightIterator = right.entries();
+  for (const [id, actor] of left) {
+    const next = rightIterator.next();
+    if (
+      next.done
+      || !Object.is(next.value[0], id)
+      || !Object.is(next.value[1], actor)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function reuseActorCollection(collection, current) {
+  if (collection instanceof Map) {
+    const same = sameActorMap(collection, current);
+    return {
+      map: same ? current : collection,
+      changed: !same,
+    };
+  }
+  if (Array.isArray(collection)) {
+    let same = collection.length === current.size;
+    if (same) {
+      let index = 0;
+      for (const [id, actor] of current) {
+        const incoming = collection[index];
+        index += 1;
+        if (
+          !incoming
+          || !Object.is(incoming.id, id)
+          || incoming !== actor
+        ) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) {
+      return { map: current, changed: false };
+    }
+    const map = new Map();
+    for (const actor of collection) {
+      if (actor && actor.id !== undefined) {
+        map.set(actor.id, actor);
+      }
+    }
+    return {
+      map,
+      changed: !sameActorMap(map, current),
+    };
+  }
+  const map = normalizeActorCollection(collection);
+  return {
+    map,
+    changed: !sameActorMap(map, current),
+  };
+}
+
 export function createWorldRenderer({
   canvas,
   clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
@@ -4061,6 +5248,9 @@ export function createWorldRenderer({
   let usageCounter = 0;
   let lastFrameTimestamp = null;
   let lastViewProjection = null;
+  let preparedFrustumProjection = null;
+  let preparedFrustumValid = false;
+  const preparedFrustumPlanes = new Float64Array(24);
   let lastCameraEye = [0, 0, 0];
   let cameraInitialized = false;
   let cameraTarget = [0, 0, 0];
@@ -4076,8 +5266,23 @@ export function createWorldRenderer({
   let explicitSelf = null;
   let players = new Map();
   let mobs = new Map();
+  let actorCollectionVersion = 0;
+  const renderableActorListCache = {
+    revision: -1,
+    selfId: null,
+    explicitSelf: null,
+    playersSize: -1,
+    mobsSize: -1,
+    entries: [],
+    limitedEntries: [],
+  };
   let activePalette = DEFAULT_SKY;
   let patchRetryTimer = null;
+  const sceneSpatialIndexSlots = {
+    environment: { records: null, excludeSource: null, index: null },
+    vegetation: { records: null, excludeSource: null, index: null },
+    scatter: { records: null, excludeSource: null, index: null },
+  };
   const elevationCache = new Map();
   const portalElevationCache = new Map();
   const propElevationCache = new Map();
@@ -4096,6 +5301,11 @@ export function createWorldRenderer({
   const characterTextureImageCache = new Map();
   const characterTextureGpuCache = new Map();
   const actorAnimationCache = new Map();
+  const actorRenderCache = createActorRenderDataCache({
+    appearanceTextureBasePath,
+    appearanceMeshBasePath,
+    faceTextureBasePath: characterFaceBasePath,
+  });
   let lastCharacterRenderStats = {
     total: 0,
     real: 0,
@@ -5267,28 +6477,87 @@ export function createWorldRenderer({
     };
   }
 
-  function requestActorFaceTexture(actor, kind = 'player') {
-    const faceTexture = resolveActorFaceTexture(actor, kind, characterFaceBasePath);
-    if (!faceTexture) return null;
-    const url = resolveTextureRequestUrl(faceTexture);
-    requestCharacterTextureImage(faceTexture);
-    const record = characterTextureImageCache.get(
-      textureAssetCacheKey(faceTexture, url),
-    ) ?? null;
-    return { faceTexture, record };
+  function textureRetryRecheckAt(record, now) {
+    if (record?.status === 'loading') {
+      return now + Math.min(1000, CHARACTER_ASSET_RETRY_MS);
+    }
+    if (record?.status === 'error') {
+      return (Number(record.failedAt) || now) + CHARACTER_ASSET_RETRY_MS;
+    }
+    return Number.POSITIVE_INFINITY;
   }
 
-  function requestActorAppearanceTextures(actor, kind = 'player') {
-    const textures = resolveActorAppearanceTextures(
-      actor,
-      appearanceTextureBasePath,
-    );
-    const appearanceLoads = [];
+  function requestActorFaceTexture(
+    actor,
+    kind = 'player',
+    appearanceResolution = null,
+  ) {
+    const resolution = appearanceResolution
+      ?? actorRenderCache.resolveAppearance(actor, kind);
+    const state = resolution.state;
     const now = Date.now();
+    const cached = state.faceRequest;
+    if (
+      cached
+      && cached.version === resolution.version
+      && cached.kind === resolution.kind
+      && now < cached.recheckAt
+    ) {
+      return cached.result;
+    }
+    const faceTexture = resolution.faceTexture;
+    let result = null;
+    let recheckAt = Number.POSITIVE_INFINITY;
+    if (faceTexture) {
+      const url = resolveTextureRequestUrl(faceTexture);
+      const key = textureAssetCacheKey(faceTexture, url);
+      let record = characterTextureImageCache.get(key) ?? null;
+      const needsRequest = !record
+        || (
+          record.status === 'error'
+          && now - record.failedAt >= CHARACTER_ASSET_RETRY_MS
+        );
+      if (needsRequest) {
+        requestCharacterTextureImage(faceTexture);
+        record = characterTextureImageCache.get(key) ?? record;
+      }
+      recheckAt = textureRetryRecheckAt(record, now);
+      result = { faceTexture, record };
+    }
+    state.faceRequest = {
+      version: resolution.version,
+      kind: resolution.kind,
+      recheckAt,
+      result,
+    };
+    return result;
+  }
+
+  function requestActorAppearanceTextures(
+    actor,
+    kind = 'player',
+    appearanceResolution = null,
+  ) {
+    const resolution = appearanceResolution
+      ?? actorRenderCache.resolveAppearance(actor, kind);
+    const state = resolution.state;
+    const now = Date.now();
+    const cached = state.appearanceRequest;
+    if (
+      cached
+      && cached.version === resolution.version
+      && cached.kind === resolution.kind
+      && now < cached.recheckAt
+    ) {
+      return cached.result;
+    }
+    const textures = resolution.textures;
+    const appearanceLoads = [];
+    let recheckAt = Number.POSITIVE_INFINITY;
     for (const texture of textures.values()) {
       const url = resolveTextureRequestUrl(texture);
       const key = textureAssetCacheKey(texture, url);
-      const record = characterTextureImageCache.get(key) ?? null;
+      let record = characterTextureImageCache.get(key) ?? null;
       const needsRequest = !record
         || (
           record.status === 'error'
@@ -5296,27 +6565,60 @@ export function createWorldRenderer({
         );
       if (needsRequest) {
         appearanceLoads.push(requestCharacterTextureImage(texture));
+        record = characterTextureImageCache.get(key) ?? record;
       } else if (record.status === 'loading' && record.promise) {
         appearanceLoads.push(record.promise);
       }
+      recheckAt = Math.min(recheckAt, textureRetryRecheckAt(record, now));
     }
-    const faceRequest = requestActorFaceTexture(actor, kind);
-    return {
+    const faceRequest = requestActorFaceTexture(actor, kind, resolution);
+    recheckAt = Math.min(
+      recheckAt,
+      textureRetryRecheckAt(faceRequest?.record ?? null, now),
+    );
+    const result = {
       textures,
       appearanceLoads,
       faceTexture: faceRequest?.faceTexture ?? null,
       record: faceRequest?.record ?? null,
     };
+    state.appearanceRequest = {
+      version: resolution.version,
+      kind: resolution.kind,
+      recheckAt,
+      result,
+    };
+    return result;
   }
 
-  function requestActorEquipmentAttachments(actor) {
-    return resolveActorEquipmentAttachments(
-      actor,
-      appearanceMeshBasePath,
-    ).map((attachment) => {
+  function requestActorEquipmentAttachments(actor, pendingOnly = false) {
+    const resolution = actorRenderCache.resolveActorEquipmentAttachments(actor);
+    const state = resolution.state;
+    const now = Date.now();
+    const cached = state.equipmentRequest;
+    if (
+      cached
+      && cached.version === resolution.version
+      && now < cached.recheckAt
+    ) {
+      return pendingOnly ? cached.pendingResult : cached.result;
+    }
+    let recheckAt = Number.POSITIVE_INFINITY;
+    const pendingResult = [];
+    const result = resolution.attachments.map((attachment) => {
       const record = requestEquipmentMesh(attachment);
-      return record.promise ?? Promise.resolve(record);
+      recheckAt = Math.min(recheckAt, textureRetryRecheckAt(record, now));
+      const promise = record.promise ?? Promise.resolve(record);
+      if (record.status === 'loading') pendingResult.push(promise);
+      return promise;
     });
+    state.equipmentRequest = {
+      version: resolution.version,
+      recheckAt,
+      result,
+      pendingResult,
+    };
+    return pendingOnly ? pendingResult : result;
   }
 
   function textureGpuKey(batch, textureOverride = null) {
@@ -6249,11 +7551,22 @@ export function createWorldRenderer({
         item.actor,
         item.kind,
       );
-      if (appearanceRequest.record?.promise) {
+      if (
+        appearanceRequest.record?.status === 'loading'
+        && appearanceRequest.record.promise
+      ) {
         faceLoads.push(appearanceRequest.record.promise);
       }
-      faceLoads.push(...appearanceRequest.appearanceLoads);
-      attachmentLoads.push(...requestActorEquipmentAttachments(item.actor));
+      if (appearanceRequest.appearanceLoads.length > 0) {
+        faceLoads.push(...appearanceRequest.appearanceLoads);
+      }
+      const pendingAttachments = requestActorEquipmentAttachments(
+        item.actor,
+        true,
+      );
+      if (pendingAttachments.length > 0) {
+        attachmentLoads.push(...pendingAttachments);
+      }
       const resolved = resolveActorModel(item.actor, item.kind);
       if (!resolved.id) continue;
       const priority = item.kind === 'self' ? 0 : item.kind === 'player' ? 1 : 2;
@@ -6273,7 +7586,15 @@ export function createWorldRenderer({
         || left.id.localeCompare(right.id)
       ))
       .slice(0, Math.max(0, limit));
-    const loads = ordered.map(({ id }) => requestCharacterModel(id));
+    const loads = [];
+    for (const { id } of ordered) {
+      const existing = characterModelCache.get(id);
+      if (existing?.status === 'ready') {
+        uploadCharacterModelGpu(existing);
+      } else {
+        loads.push(requestCharacterModel(id));
+      }
+    }
     if (awaitLoads) {
       return Promise.all([...loads, ...attachmentLoads, ...faceLoads]);
     }
@@ -6300,15 +7621,15 @@ export function createWorldRenderer({
   }
 
   function runtimeEnvironmentRecords() {
-    if (world?.interiorScene) return [];
+    if (world?.interiorScene) return EMPTY_SCENE_RECORDS;
     const records = world?.environmentScene?.records;
-    return Array.isArray(records) ? records : [];
+    return Array.isArray(records) ? records : EMPTY_SCENE_RECORDS;
   }
 
   function runtimeVegetationRecords() {
-    if (world?.interiorScene) return [];
+    if (world?.interiorScene) return EMPTY_SCENE_RECORDS;
     const records = world?.vegetationScene?.records;
-    return Array.isArray(records) ? records : [];
+    return Array.isArray(records) ? records : EMPTY_SCENE_RECORDS;
   }
 
   function runtimeScatterScene() {
@@ -6316,9 +7637,9 @@ export function createWorldRenderer({
   }
 
   function runtimeScatterRecords() {
-    if (world?.interiorScene) return [];
+    if (world?.interiorScene) return EMPTY_SCENE_RECORDS;
     const records = runtimeScatterScene()?.records;
-    return Array.isArray(records) ? records : [];
+    return Array.isArray(records) ? records : EMPTY_SCENE_RECORDS;
   }
 
   let scatterFailedAssetIdSource = null;
@@ -6326,7 +7647,11 @@ export function createWorldRenderer({
 
   function runtimeScatterFailedAssetIds() {
     const ids = runtimeScatterScene()?.failedAssetIds;
-    if (!Array.isArray(ids)) return new Set();
+    if (!Array.isArray(ids)) {
+      scatterFailedAssetIdSource = EMPTY_SCENE_FAILED_ASSET_IDS;
+      scatterFailedAssetIdSet = EMPTY_SCENE_FAILED_ASSET_IDS;
+      return EMPTY_SCENE_FAILED_ASSET_IDS;
+    }
     if (ids === scatterFailedAssetIdSource) return scatterFailedAssetIdSet;
     scatterFailedAssetIdSource = ids;
     scatterFailedAssetIdSet = new Set(
@@ -6335,6 +7660,36 @@ export function createWorldRenderer({
         .filter(Boolean),
     );
     return scatterFailedAssetIdSet;
+  }
+
+  function resetRuntimeSceneSpatialIndexes() {
+    for (const slot of Object.values(sceneSpatialIndexSlots)) {
+      slot.records = null;
+      slot.excludeSource = null;
+      slot.index = null;
+    }
+  }
+
+  function runtimeSceneSpatialIndex(
+    sceneKind,
+    records,
+    excludeAssetIds = null,
+  ) {
+    const slot = sceneSpatialIndexSlots[sceneKind];
+    if (!slot) return null;
+    if (
+      slot.index
+      && slot.records === records
+      && slot.index.totalCount === records.length
+      && slot.excludeSource === excludeAssetIds
+    ) {
+      return slot.index;
+    }
+    const index = createSceneSpatialIndex(records, { excludeAssetIds });
+    slot.records = records;
+    slot.excludeSource = excludeAssetIds;
+    slot.index = index;
+    return index;
   }
 
   function hasRuntimeEnvironmentScene() {
@@ -6405,14 +7760,27 @@ export function createWorldRenderer({
     );
     if (scannedAt === null) return null;
     environmentPreloadDiagnostics.recordCount = environmentRecords.length;
-    const entries = selectEnvironmentPreloadEntries(
+    const spatialIndex = runtimeSceneSpatialIndex(
+      'environment',
       environmentRecords,
+    );
+    const queryStats = {};
+    const entries = selectEnvironmentPreloadEntriesFromIndex(
+      spatialIndex,
       {
         focus: { x: cameraTarget[0], y: cameraTarget[2] },
         distance,
         limit: Number.MAX_SAFE_INTEGER,
+        queryStats,
       },
     );
+    environmentPreloadDiagnostics.spatialIndexed = Boolean(spatialIndex);
+    environmentPreloadDiagnostics.indexedRecordCount =
+      spatialIndex?.entryCount ?? 0;
+    environmentPreloadDiagnostics.queriedInstanceCount =
+      queryStats.entriesVisited ?? 0;
+    environmentPreloadDiagnostics.queryBucketCount =
+      queryStats.bucketsVisited ?? 0;
     const pending = entries.filter(({ assetId }) => {
       const record = environmentModelCache.get(assetId);
       if (!record) return true;
@@ -6504,14 +7872,27 @@ export function createWorldRenderer({
     );
     if (scannedAt === null) return null;
     vegetationPreloadDiagnostics.recordCount = vegetationRecords.length;
-    const entries = selectEnvironmentPreloadEntries(
+    const spatialIndex = runtimeSceneSpatialIndex(
+      'vegetation',
       vegetationRecords,
+    );
+    const queryStats = {};
+    const entries = selectEnvironmentPreloadEntriesFromIndex(
+      spatialIndex,
       {
         focus: { x: cameraTarget[0], y: cameraTarget[2] },
         distance,
         limit: Number.MAX_SAFE_INTEGER,
+        queryStats,
       },
     );
+    vegetationPreloadDiagnostics.spatialIndexed = Boolean(spatialIndex);
+    vegetationPreloadDiagnostics.indexedRecordCount =
+      spatialIndex?.entryCount ?? 0;
+    vegetationPreloadDiagnostics.queriedInstanceCount =
+      queryStats.entriesVisited ?? 0;
+    vegetationPreloadDiagnostics.queryBucketCount =
+      queryStats.bucketsVisited ?? 0;
     const pending = entries.filter(({ assetId }) => {
       const record = environmentModelCache.get(assetId);
       if (!record) return true;
@@ -6609,18 +7990,41 @@ export function createWorldRenderer({
     if (scannedAt === null) return null;
     scatterPreloadDiagnostics.recordCount = scatterRecords.length;
     const failedAssetIds = runtimeScatterFailedAssetIds();
-    const entries = selectEnvironmentPreloadEntries(
-      scatterRecords.filter((record) => (
-        !failedAssetIds.has(
-          String(record?.assetId ?? '').trim().toLowerCase(),
-        )
-      )),
-      {
-        focus: { x: cameraTarget[0], y: cameraTarget[2] },
-        distance,
-        limit: Number.MAX_SAFE_INTEGER,
-      },
+    const spatialIndex = runtimeSceneSpatialIndex(
+      'scatter',
+      scatterRecords,
+      failedAssetIds,
     );
+    const queryStats = {};
+    const entries = spatialIndex
+      ? selectEnvironmentPreloadEntriesFromIndex(
+        spatialIndex,
+        {
+          focus: { x: cameraTarget[0], y: cameraTarget[2] },
+          distance,
+          limit: Number.MAX_SAFE_INTEGER,
+          queryStats,
+        },
+      )
+      : selectEnvironmentPreloadEntries(
+        scatterRecords.filter((record) => (
+          !failedAssetIds.has(
+            String(record?.assetId ?? '').trim().toLowerCase(),
+          )
+        )),
+        {
+          focus: { x: cameraTarget[0], y: cameraTarget[2] },
+          distance,
+          limit: Number.MAX_SAFE_INTEGER,
+        },
+      );
+    scatterPreloadDiagnostics.spatialIndexed = Boolean(spatialIndex);
+    scatterPreloadDiagnostics.indexedRecordCount =
+      spatialIndex?.entryCount ?? 0;
+    scatterPreloadDiagnostics.queriedInstanceCount =
+      queryStats.entriesVisited ?? 0;
+    scatterPreloadDiagnostics.queryBucketCount =
+      queryStats.bucketsVisited ?? 0;
     const pending = entries.filter(({ assetId }) => {
       const record = environmentModelCache.get(assetId);
       if (!record) return true;
@@ -7065,6 +8469,7 @@ export function createWorldRenderer({
       interiorScene: interiorState.render,
       baseMap: clientBaseMapAssetState(),
       clientDetail: clientDetailAssetState(),
+      actorCache: actorRenderCache.getStats(),
       render: { ...lastCharacterRenderStats },
     };
   }
@@ -7518,6 +8923,9 @@ export function createWorldRenderer({
     ready = false;
     clearTerrainEntries();
     world = worldInput;
+    resetRuntimeSceneSpatialIndexes();
+    preparedFrustumProjection = null;
+    preparedFrustumValid = false;
     prepareClientBaseMapState(worldInput);
     prepareClientDetailState(worldInput);
     layout = terrainLayout(world);
@@ -7713,15 +9121,29 @@ export function createWorldRenderer({
       return;
     }
     if ('selfId' in actorsInput) {
-      selfId = actorsInput.selfId ?? null;
+      const nextSelfId = actorsInput.selfId ?? null;
+      if (!Object.is(nextSelfId, selfId)) {
+        selfId = nextSelfId;
+        actorCollectionVersion += 1;
+      }
     }
     if ('self' in actorsInput && actorsInput.self) {
-      explicitSelf = actorsInput.self;
+      if (explicitSelf !== actorsInput.self) {
+        explicitSelf = actorsInput.self;
+        actorCollectionVersion += 1;
+      }
     } else if ('selfId' in actorsInput) {
-      explicitSelf = null;
+      if (explicitSelf !== null) {
+        explicitSelf = null;
+        actorCollectionVersion += 1;
+      }
     }
     if ('players' in actorsInput) {
-      players = normalizeActorCollection(actorsInput.players);
+      const next = reuseActorCollection(actorsInput.players, players);
+      if (next.changed) {
+        players = next.map;
+        actorCollectionVersion += 1;
+      }
       for (const [id, actor] of players.entries()) {
         requestActorAppearanceTextures(
           actor,
@@ -7735,7 +9157,11 @@ export function createWorldRenderer({
       requestActorEquipmentAttachments(explicitSelf);
     }
     if ('mobs' in actorsInput) {
-      mobs = normalizeActorCollection(actorsInput.mobs);
+      const next = reuseActorCollection(actorsInput.mobs, mobs);
+      if (next.changed) {
+        mobs = next.map;
+        actorCollectionVersion += 1;
+      }
       for (const actor of mobs.values()) {
         requestActorFaceTexture(actor, 'mob');
       }
@@ -7827,49 +9253,74 @@ export function createWorldRenderer({
   }
 
   function renderableActors() {
-    const list = [];
-    for (const [id, actor] of players) {
-      const kind = id === selfId ? 'self' : 'player';
-      const location = actorWorldPosition(actor);
-      const distance = Math.hypot(
-        location.x - cameraTarget[0],
-        location.y - cameraTarget[2],
+    const cache = renderableActorListCache;
+    if (
+      cache.revision !== actorCollectionVersion
+      || cache.selfId !== selfId
+      || cache.explicitSelf !== explicitSelf
+      || cache.playersSize !== players.size
+      || cache.mobsSize !== mobs.size
+    ) {
+      const entries = [];
+      for (const [id, actor] of players) {
+        entries.push({
+          id,
+          kind: id === selfId ? 'self' : 'player',
+          actor,
+          location: actorWorldPosition(actor),
+          distance: 0,
+        });
+      }
+      if (explicitSelf && (selfId === null || !players.has(selfId))) {
+        const location = actorWorldPosition(explicitSelf);
+        entries.unshift({
+          id: selfId ?? explicitSelf.id ?? 'self',
+          kind: 'self',
+          actor: explicitSelf,
+          location,
+          distance: 0,
+        });
+      }
+      for (const [id, actor] of mobs) {
+        entries.push({
+          id,
+          kind: 'mob',
+          actor,
+          location: actorWorldPosition(actor),
+          distance: 0,
+        });
+      }
+      cache.entries = entries;
+      cache.limitedEntries = [];
+      cache.revision = actorCollectionVersion;
+      cache.selfId = selfId;
+      cache.explicitSelf = explicitSelf;
+      cache.playersSize = players.size;
+      cache.mobsSize = mobs.size;
+    }
+    const entries = cache.entries;
+    for (const item of entries) {
+      updateActorWorldPosition(item.location, item.actor);
+      item.distance = Math.hypot(
+        item.location.x - cameraTarget[0],
+        item.location.y - cameraTarget[2],
       );
-      list.push({ id, kind, actor, location, distance });
     }
-    if (explicitSelf && (selfId === null || !players.has(selfId))) {
-      const location = actorWorldPosition(explicitSelf);
-      list.unshift({
-        id: selfId ?? explicitSelf.id ?? 'self',
-        kind: 'self',
-        actor: explicitSelf,
-        location,
-        distance: Math.hypot(
-          location.x - cameraTarget[0],
-          location.y - cameraTarget[2],
-        ),
-      });
+    if (entries.length <= MAX_ACTOR_INSTANCES) {
+      return entries;
     }
-    for (const [id, actor] of mobs) {
-      const location = actorWorldPosition(actor);
-      const distance = Math.hypot(
-        location.x - cameraTarget[0],
-        location.y - cameraTarget[2],
-      );
-      list.push({ id, kind: 'mob', actor, location, distance });
+    entries.sort((left, right) => left.distance - right.distance);
+    const limited = cache.limitedEntries;
+    limited.length = MAX_ACTOR_INSTANCES;
+    for (let index = 0; index < MAX_ACTOR_INSTANCES; index += 1) {
+      limited[index] = entries[index];
     }
-    if (list.length <= MAX_ACTOR_INSTANCES) {
-      return list;
-    }
-    list.sort((left, right) => left.distance - right.distance);
-    const limited = list.slice(0, MAX_ACTOR_INSTANCES);
-    const selfIndex = list.findIndex((item) => item.kind === 'self');
+    const selfIndex = entries.findIndex((item) => item.kind === 'self');
     if (
       selfIndex >= MAX_ACTOR_INSTANCES
       && selfIndex >= 0
-      && limited.length > 0
     ) {
-      limited[limited.length - 1] = list[selfIndex];
+      limited[limited.length - 1] = entries[selfIndex];
     }
     return limited;
   }
@@ -8155,7 +9606,168 @@ export function createWorldRenderer({
     return countSceneModelDrawCalls(entries);
   }
 
+  function worldFrustumPlanesFor(viewProjection) {
+    if (!viewProjection) return null;
+    if (preparedFrustumProjection !== viewProjection) {
+      preparedFrustumProjection = viewProjection;
+      preparedFrustumValid = Boolean(
+        buildWorldFrustumPlanes(viewProjection, preparedFrustumPlanes),
+      );
+    }
+    return preparedFrustumValid ? preparedFrustumPlanes : null;
+  }
+
+  function cachedSceneModelRenderData(entry, modelRecord, elevation, assetId) {
+    const bounds = modelRecord.renderData.bounds;
+    const cached = entry.renderCache;
+    if (
+      cached
+      && cached.modelRecord === modelRecord
+      && cached.modelBounds === bounds
+      && cached.elevation === elevation
+    ) {
+      cached.entry.gpu = modelRecord.gpu;
+      return cached;
+    }
+    const record = entry.record;
+    const { placement, matrix } = buildEnvironmentModelMatrix(record, {
+      elevation,
+      bounds,
+      recommendedScale:
+        modelRecord.recommendedScale
+        ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+    });
+    const {
+      center: worldCenter,
+      radius: worldRadius,
+    } = sceneBoundsWorldSphere(bounds, matrix);
+    const transform = { matrix, highlight: 0 };
+    const renderEntry = {
+      gpu: modelRecord.gpu,
+      transform,
+      paletteTexture: null,
+      visibleGroups: null,
+      appearanceTextures: null,
+      appearanceColors: null,
+      staticBatchDraw: true,
+      distanceToEye: 0,
+      record,
+      placement,
+      assetId,
+    };
+    const next = {
+      modelRecord,
+      modelBounds: bounds,
+      elevation,
+      placement,
+      matrix,
+      transform,
+      entry: renderEntry,
+      centerX: worldCenter[0],
+      centerY: worldCenter[1],
+      centerZ: worldCenter[2],
+      worldRadius,
+    };
+    entry.renderCache = next;
+    return next;
+  }
+
+  function finishSceneModelCollection({
+    candidates,
+    missingRequests,
+    stats,
+    maxInstances,
+    maxOnDemandRequests,
+    failedAssetIds,
+  }) {
+    stats.onDemandRequested = requestMissingEnvironmentModels(
+      missingRequests,
+      {
+        hasModel: (assetId) => environmentModelCache.has(assetId),
+        requestModel: requestEnvironmentModel,
+        failedAssetIds,
+        limit: maxOnDemandRequests,
+      },
+    ).length;
+    const limit = Math.max(0, Math.floor(Number(maxInstances) || 0));
+    if (limit > 0 && candidates.length > limit) {
+      candidates.sort((left, right) => (
+        left.distanceToEye - right.distanceToEye
+        || left.assetId.localeCompare(right.assetId)
+        || String(left.record?.instanceId ?? '').localeCompare(
+          String(right.record?.instanceId ?? ''),
+        )
+      ));
+    }
+    stats.candidateCount = candidates.length;
+    const selected = candidates.slice(0, limit);
+    const capped = candidates.length - selected.length;
+    if (capped > 0) {
+      stats.skipped += capped;
+      stats.cappedByBudget += capped;
+      stats.skipReasons['instance-limit'] = capped;
+    }
+    for (const entry of selected) {
+      stats.real += 1;
+      const batches = entry.gpu.batches;
+      if (batches.some((batch) => batch.alphaMask)) {
+        stats.alphaTestInstances += 1;
+      }
+      if (entryHasBlendedPass(entry)) {
+        stats.alphaBlendInstances += 1;
+      }
+      if (batches.some((batch) => batch.materialOnly)) {
+        stats.materialColorInstances += 1;
+      }
+      const kind = String(entry.record?.kind ?? 'environment');
+      stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1;
+      stats.byAsset[entry.assetId] =
+        (stats.byAsset[entry.assetId] ?? 0) + 1;
+    }
+    stats.drawCalls = sceneDrawCallCount(selected);
+    return { entries: selected, stats };
+  }
+
   function collectSceneModelEntries(records, {
+    cameraEye,
+    viewProjection = null,
+    maxInstances,
+    drawDistanceFor,
+    failedAssetIds = null,
+    maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
+    spatialIndex = null,
+    maxDrawDistance = null,
+  }) {
+    const indexExclusionsMatch = failedAssetIds === null
+      ? spatialIndex?.excludeSource === null
+      : failedAssetIds instanceof Set
+        && spatialIndex?.excludeSource === failedAssetIds;
+    if (
+      spatialIndex
+      && spatialIndex.sourceRecords === records
+      && indexExclusionsMatch
+      && Number.isFinite(Number(maxDrawDistance))
+    ) {
+      return collectSceneModelEntriesFromIndex(spatialIndex, {
+        cameraEye,
+        viewProjection,
+        maxInstances,
+        drawDistanceFor,
+        maxOnDemandRequests,
+        maxDrawDistance: Number(maxDrawDistance),
+      });
+    }
+    return collectSceneModelEntriesByScan(records, {
+      cameraEye,
+      viewProjection,
+      maxInstances,
+      drawDistanceFor,
+      failedAssetIds,
+      maxOnDemandRequests,
+    });
+  }
+
+  function collectSceneModelEntriesByScan(records, {
     cameraEye,
     viewProjection = null,
     maxInstances,
@@ -8291,53 +9903,161 @@ export function createWorldRenderer({
         assetId,
       });
     }
-    stats.onDemandRequested = requestMissingEnvironmentModels(
+    return finishSceneModelCollection({
+      candidates,
       missingRequests,
-      {
-        hasModel: (assetId) => environmentModelCache.has(assetId),
-        requestModel: requestEnvironmentModel,
-        failedAssetIds: expectedFailedAssetIds,
-        limit: maxOnDemandRequests,
-      },
-    ).length;
-    const limit = Math.max(0, Math.floor(Number(maxInstances) || 0));
-    if (limit > 0 && candidates.length > limit) {
-      candidates.sort((left, right) => (
-        left.distanceToEye - right.distanceToEye
-        || left.assetId.localeCompare(right.assetId)
-        || String(left.record?.instanceId ?? '').localeCompare(
-          String(right.record?.instanceId ?? ''),
-        )
-      ));
+      stats,
+      maxInstances,
+      maxOnDemandRequests,
+      failedAssetIds: expectedFailedAssetIds,
+    });
+  }
+
+  function collectSceneModelEntriesFromIndex(spatialIndex, {
+    cameraEye,
+    viewProjection = null,
+    maxInstances,
+    drawDistanceFor,
+    maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
+    maxDrawDistance,
+  }) {
+    const stats = emptyEnvironmentRenderStats();
+    stats.total = spatialIndex.totalCount;
+    stats.considered = spatialIndex.totalCount;
+    stats.spatialIndexed = true;
+    stats.indexedRecordCount = spatialIndex.entryCount;
+    stats.skipped = spatialIndex.invalidCount + spatialIndex.excludedCount;
+    if (spatialIndex.invalidCount > 0) {
+      stats.skipReasons['invalid-position'] = spatialIndex.invalidCount;
     }
-    stats.candidateCount = candidates.length;
-    const selected = candidates.slice(0, limit);
-    const capped = candidates.length - selected.length;
-    if (capped > 0) {
-      stats.skipped += capped;
-      stats.cappedByBudget += capped;
-      stats.skipReasons['instance-limit'] = capped;
+    if (spatialIndex.excludedCount > 0) {
+      stats.expectedFailedInstances = spatialIndex.excludedCount;
+      stats.skipReasons['expected-model-failure'] =
+        spatialIndex.excludedCount;
     }
-    for (const entry of selected) {
-      stats.real += 1;
-      const batches = entry.gpu.batches;
-      if (batches.some((batch) => batch.alphaMask)) {
-        stats.alphaTestInstances += 1;
+    const queryStats = {};
+    const nearbyEntries = querySceneSpatialIndex(spatialIndex, {
+      x: cameraEye[0],
+      y: cameraEye[2],
+      distance: maxDrawDistance,
+      stats: queryStats,
+    });
+    stats.queriedInstanceCount = nearbyEntries.length;
+    stats.queryBucketCount = queryStats.bucketsVisited ?? 0;
+    const unqueriedCount = Math.max(
+      0,
+      spatialIndex.entryCount - nearbyEntries.length,
+    );
+    stats.culled += unqueriedCount;
+    stats.culledByDistance += unqueriedCount;
+    const candidates = [];
+    const missingRequests = [];
+    const frustumPlanes = viewProjection
+      ? worldFrustumPlanesFor(viewProjection)
+      : null;
+    for (const entry of nearbyEntries) {
+      const {
+        record,
+        assetId,
+        x,
+        y,
+        radius,
+      } = entry;
+      const drawDistance = Math.max(
+        0,
+        Number(drawDistanceFor(record)) || 0,
+      );
+      const horizontalDistance = Math.hypot(
+        x - cameraEye[0],
+        y - cameraEye[2],
+      );
+      if (horizontalDistance - radius > drawDistance) {
+        stats.culled += 1;
+        stats.culledByDistance += 1;
+        continue;
       }
-      if (entryHasBlendedPass(entry)) {
-        stats.alphaBlendInstances += 1;
+      const elevation = sampleTerrainHeight(x, y);
+      const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+        ? environmentModelCache.get(assetId) ?? null
+        : null;
+      if (
+        !modelRecord
+        && Number.isFinite(elevation)
+        && ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+      ) {
+        missingRequests.push({
+          assetId,
+          distance: Math.max(0, horizontalDistance - radius),
+        });
       }
-      if (batches.some((batch) => batch.materialOnly)) {
-        stats.materialColorInstances += 1;
+      const renderState = resolveEnvironmentRenderState(
+        record,
+        modelRecord,
+        elevation,
+      );
+      if (
+        renderState.mode !== 'model'
+        || modelRecord?.status !== 'ready'
+        || !(modelRecord.gpu?.batches?.length > 0)
+      ) {
+        stats.skipped += 1;
+        if (modelRecord?.status === 'loading') stats.loading += 1;
+        const reason = renderState.reason ?? 'environment-model-not-ready';
+        stats.skipReasons[reason] = (stats.skipReasons[reason] ?? 0) + 1;
+        if (
+          modelRecord?.status === 'error'
+          || renderState.reason === 'invalid-asset-id'
+        ) {
+          stats.errors[reason] = (stats.errors[reason] ?? 0) + 1;
+        }
+        continue;
       }
-      const kind = String(entry.record?.kind ?? 'environment');
-      stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1;
-      stats.byAsset[entry.assetId] =
-        (stats.byAsset[entry.assetId] ?? 0) + 1;
-      delete entry.assetId;
+      uploadCharacterModelGpu(modelRecord);
+      const renderData = cachedSceneModelRenderData(
+        entry,
+        modelRecord,
+        elevation,
+        assetId,
+      );
+      const distanceToEye = Math.hypot(
+        renderData.centerX - cameraEye[0],
+        renderData.centerY - cameraEye[1],
+        renderData.centerZ - cameraEye[2],
+      );
+      if (distanceToEye > drawDistance) {
+        stats.culled += 1;
+        stats.culledByDistance += 1;
+        continue;
+      }
+      if (viewProjection) {
+        stats.frustumTested += 1;
+        if (
+          frustumPlanes
+          && !isWorldSphereInFrustumPlanes(
+            frustumPlanes,
+            renderData.centerX,
+            renderData.centerY,
+            renderData.centerZ,
+            renderData.worldRadius,
+          )
+        ) {
+          stats.culled += 1;
+          stats.culledByFrustum += 1;
+          continue;
+        }
+      }
+      renderData.entry.gpu = modelRecord.gpu;
+      renderData.entry.distanceToEye = distanceToEye;
+      candidates.push(renderData.entry);
     }
-    stats.drawCalls = sceneDrawCallCount(selected);
-    return { entries: selected, stats };
+    return finishSceneModelCollection({
+      candidates,
+      missingRequests,
+      stats,
+      maxInstances,
+      maxOnDemandRequests,
+      failedAssetIds: spatialIndex.excludeAssetIds,
+    });
   }
 
   function drawSceneModelOpaque(entries, cameraEye, viewProjection) {
@@ -8371,12 +10091,15 @@ export function createWorldRenderer({
 
   function drawEnvironment(cameraEye, viewProjection) {
     const records = runtimeEnvironmentRecords();
+    const spatialIndex = runtimeSceneSpatialIndex('environment', records);
     pendingEnvironmentBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
       viewProjection,
       maxInstances: ENVIRONMENT_MAX_INSTANCES,
       drawDistanceFor: () => ENVIRONMENT_DRAW_DISTANCE,
+      maxDrawDistance: ENVIRONMENT_DRAW_DISTANCE,
+      spatialIndex,
     });
     pendingEnvironmentBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -8395,6 +10118,7 @@ export function createWorldRenderer({
 
   function drawVegetation(cameraEye, viewProjection) {
     const records = runtimeVegetationRecords();
+    const spatialIndex = runtimeSceneSpatialIndex('vegetation', records);
     pendingVegetationBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
@@ -8405,6 +10129,11 @@ export function createWorldRenderer({
           ? VEGETATION_GRASS_DRAW_DISTANCE
           : VEGETATION_TREE_DRAW_DISTANCE
       ),
+      maxDrawDistance: Math.max(
+        VEGETATION_TREE_DRAW_DISTANCE,
+        VEGETATION_GRASS_DRAW_DISTANCE,
+      ),
+      spatialIndex,
     });
     pendingVegetationBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -8423,14 +10152,22 @@ export function createWorldRenderer({
 
   function drawScatter(cameraEye, viewProjection) {
     const records = runtimeScatterRecords();
+    const failedAssetIds = runtimeScatterFailedAssetIds();
+    const spatialIndex = runtimeSceneSpatialIndex(
+      'scatter',
+      records,
+      failedAssetIds,
+    );
     pendingScatterBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
       viewProjection,
       maxInstances: SCATTER_MAX_INSTANCES,
       drawDistanceFor: () => SCATTER_DRAW_DISTANCE,
-      failedAssetIds: runtimeScatterFailedAssetIds(),
+      failedAssetIds,
       maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT,
+      maxDrawDistance: SCATTER_DRAW_DISTANCE,
+      spatialIndex,
     });
     pendingScatterBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -8880,6 +10617,13 @@ export function createWorldRenderer({
       height: 0,
       lastPoseAt: Number.NEGATIVE_INFINITY,
       lastPoseAction: null,
+      lastPoseStartedAt: null,
+      lastPoseSlot: null,
+      lastPaletteIntervalMs: 0,
+      lastPosePrepared: null,
+      poseTarget: null,
+      paletteScratch: new Float32Array(16),
+      palettePhaseFraction: actorAnimationPhaseFraction(key),
       state: {
         nonce: null,
         requestedRaw: null,
@@ -8956,6 +10700,7 @@ export function createWorldRenderer({
           requestedAction: requested,
           fallbackAction: resolved && resolved !== requested ? resolved : null,
           oneShot,
+          startedAt: state.explicitStartedAt,
           cache,
         };
       }
@@ -8976,6 +10721,7 @@ export function createWorldRenderer({
       requestedAction: desired,
       fallbackAction: resolved && resolved !== desired ? resolved : null,
       oneShot: false,
+      startedAt: state.locomotionStartedAt,
       cache,
     };
   }
@@ -9009,7 +10755,47 @@ export function createWorldRenderer({
     return texture;
   }
 
-  function updateActorPaletteTexture(gpu, poseState, timestamp) {
+  function ensureActorPoseTarget(cache, prepared) {
+    let target = cache.poseTarget;
+    if (!target) {
+      target = {
+        worldMatrices: null,
+        localMatrix: new Float32Array(16),
+        pose: {},
+      };
+      cache.poseTarget = target;
+    }
+    const expectedLength = prepared?.nodes
+      ? prepared.nodes.length * 16
+      : 0;
+    if (expectedLength > 0) {
+      if (
+        !(target.worldMatrices instanceof Float32Array)
+        || target.worldMatrices.length !== expectedLength
+      ) {
+        target.worldMatrices = new Float32Array(expectedLength);
+      }
+    } else {
+      target.worldMatrices = null;
+    }
+    if (
+      !(target.localMatrix instanceof Float32Array)
+      || target.localMatrix.length < 16
+    ) {
+      target.localMatrix = new Float32Array(16);
+    }
+    if (!target.pose || typeof target.pose !== 'object') {
+      target.pose = {};
+    }
+    return target;
+  }
+
+  function updateActorPaletteTexture(
+    gpu,
+    poseState,
+    timestamp,
+    updateOptions = {},
+  ) {
     const animation = gpu?.animation;
     const prepared = animation?.prepared;
     if (
@@ -9021,17 +10807,41 @@ export function createWorldRenderer({
       return null;
     }
     const cache = poseState.cache;
+    const frameTime = Number.isFinite(timestamp) ? timestamp : 0;
+    const intervalMs = updateOptions.primary
+      ? ACTOR_PALETTE_NEAR_INTERVAL_MS
+      : actorPaletteUpdateIntervalMs(updateOptions.distance, {
+        clientUnitScale: sceneClientUnitScale,
+      });
+    const slot = actorPaletteUpdateSlot(
+      frameTime,
+      intervalMs,
+      cache.palettePhaseFraction,
+    );
     const poseChanged = (
-      cache.lastPoseAction !== poseState.action
-      || timestamp - cache.lastPoseAt >= 33
+      cache.lastPosePrepared !== prepared
+      || cache.lastPoseAction !== poseState.action
+      || cache.lastPoseStartedAt !== poseState.startedAt
+      || cache.lastPaletteIntervalMs !== intervalMs
+      || cache.lastPoseSlot !== slot
+      || cache.lastPoseAt < frameTime - intervalMs * 2
     );
     if (!poseChanged && cache.texture) return cache.texture;
-    const pose = buildSkeletalPose(
-      prepared,
-      poseState.action,
-      poseState.elapsedSeconds,
-      { fallbackAction: null },
-    );
+    const poseTarget = ensureActorPoseTarget(cache, prepared);
+    const pose = poseTarget.worldMatrices
+      ? buildSkeletalPoseInto(
+        prepared,
+        poseState.action,
+        poseState.elapsedSeconds,
+        poseTarget,
+        { fallbackAction: null },
+      )
+      : buildSkeletalPose(
+        prepared,
+        poseState.action,
+        poseState.elapsedSeconds,
+        { fallbackAction: null },
+      );
     const width = Math.max(4, animation.maxBoneCount * 4);
     const height = Math.max(1, animation.paletteRowCount);
     gl.activeTexture(gl.TEXTURE1);
@@ -9046,6 +10856,7 @@ export function createWorldRenderer({
       pose,
       paletteSubPrimitives,
       width,
+      cache.paletteScratch,
     );
     if (populatedRows === 0) {
       throw new Error('模型没有可用的蒙皮调色板');
@@ -9063,8 +10874,12 @@ export function createWorldRenderer({
       data,
     );
     cache.lastPose = pose;
-    cache.lastPoseAt = timestamp;
+    cache.lastPoseAt = frameTime;
     cache.lastPoseAction = poseState.action;
+    cache.lastPoseStartedAt = poseState.startedAt;
+    cache.lastPoseSlot = slot;
+    cache.lastPaletteIntervalMs = intervalMs;
+    cache.lastPosePrepared = prepared;
     return texture;
   }
 
@@ -9504,6 +11319,10 @@ export function createWorldRenderer({
               record.gpu,
               poseState,
               timestamp,
+              {
+                distance: distanceToEye,
+                primary: item.kind === 'self' || highlight > 0.5,
+              },
             );
           } catch (error) {
             const message = error?.message || String(error);
@@ -9515,15 +11334,29 @@ export function createWorldRenderer({
         let poseWorldMatrices = poseState.cache.lastPose?.worldMatrices ?? null;
         if (!poseWorldMatrices && record.animationPrepared) {
           try {
-            const pose = buildSkeletalPose(
+            const poseTarget = ensureActorPoseTarget(
+              poseState.cache,
               record.animationPrepared,
-              poseState.action,
-              poseState.elapsedSeconds,
-              { fallbackAction: null },
             );
+            const pose = poseTarget.worldMatrices
+              ? buildSkeletalPoseInto(
+                record.animationPrepared,
+                poseState.action,
+                poseState.elapsedSeconds,
+                poseTarget,
+                { fallbackAction: null },
+              )
+              : buildSkeletalPose(
+                record.animationPrepared,
+                poseState.action,
+                poseState.elapsedSeconds,
+                { fallbackAction: null },
+              );
             poseState.cache.lastPose = pose;
             poseState.cache.lastPoseAt = timestamp;
             poseState.cache.lastPoseAction = poseState.action;
+            poseState.cache.lastPoseStartedAt = poseState.startedAt;
+            poseState.cache.lastPosePrepared = record.animationPrepared;
             poseWorldMatrices = pose.worldMatrices;
           } catch (error) {
             const message = error?.message || String(error);
@@ -9544,7 +11377,15 @@ export function createWorldRenderer({
             stats.animationFallbacks[fallbackKey] ?? 0
           ) + 1;
         }
-        const appearanceColors = resolveActorDynamicColors(item.actor);
+        const appearanceResolution = actorRenderCache.resolveAppearance(
+          item.actor,
+          item.kind,
+        );
+        const appearanceColors = actorRenderCache.resolveDynamicColors(
+          item.actor,
+          item.kind,
+          appearanceResolution.state,
+        );
         if (appearanceColors.size > 0) {
           stats.dynamicColorActors += 1;
           stats.dynamicColorGroups += appearanceColors.size;
@@ -9552,6 +11393,7 @@ export function createWorldRenderer({
         const appearanceRequest = requestActorAppearanceTextures(
           item.actor,
           item.kind,
+          appearanceResolution,
         );
         const faceTexture = appearanceRequest.faceTexture;
         if (faceTexture) {
@@ -9572,9 +11414,11 @@ export function createWorldRenderer({
           item,
           record,
           gpu: record.gpu,
-          visibleGroups: resolveActorVisibleGroups(
+          visibleGroups: actorRenderCache.resolveVisibleGroups(
             item.actor,
             record.renderData,
+            item.kind,
+            appearanceResolution.state,
           ),
           appearanceTextures,
           appearanceColors,
@@ -9585,10 +11429,9 @@ export function createWorldRenderer({
         });
         let actorHasReadyWeapon = false;
         let actorHasReadyNonWeapon = false;
-        for (const attachment of resolveActorEquipmentAttachments(
-          item.actor,
-          appearanceMeshBasePath,
-        )) {
+        const attachmentResolution = actorRenderCache
+          .resolveActorEquipmentAttachments(item.actor);
+        for (const attachment of attachmentResolution.attachments) {
           const attachmentKind = attachment.attachmentKind === 'nonWeapon'
             ? 'nonWeapon'
             : 'weapon';
@@ -10036,6 +11879,10 @@ export function createWorldRenderer({
       cache.height = 0;
       cache.lastPoseAt = Number.NEGATIVE_INFINITY;
       cache.lastPoseAction = null;
+      cache.lastPoseStartedAt = null;
+      cache.lastPoseSlot = null;
+      cache.lastPaletteIntervalMs = 0;
+      cache.lastPosePrepared = null;
       cache.lastPose = null;
     }
   }
@@ -10158,6 +12005,10 @@ export function createWorldRenderer({
     environmentModelCache.clear();
     interiorSceneModelCache.clear();
     actorAnimationCache.clear();
+    actorRenderCache.clear();
+    renderableActorListCache.revision = -1;
+    renderableActorListCache.entries = [];
+    renderableActorListCache.limitedEntries = [];
     pendingPortalBlendedEntries = [];
     pendingPropBlendedEntries = [];
     pendingEnvironmentBlendedEntries = [];
@@ -10174,6 +12025,9 @@ export function createWorldRenderer({
     scatterPreloadCursor = 0;
     scatterPreloadDiagnostics = emptyScenePreloadDiagnostics();
     propElevationCache.clear();
+    resetRuntimeSceneSpatialIndexes();
+    preparedFrustumProjection = null;
+    preparedFrustumValid = false;
     deleteGlResources(gl, resources);
     resources = null;
     world = null;

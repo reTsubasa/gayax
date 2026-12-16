@@ -1,9 +1,11 @@
-# 实时卡顿、战斗反馈与装备外观渲染修复（E55）
+# 实时卡顿、战斗反馈与装备外观渲染修复（E55 历史基线）
 
 > 日期：2026-12-16  
 > 证据：E55（续接 E54）  
 > 链路：C42  
 > 范围：只读使用既有原客户端/服务端归档与浏览器报告；本轮修改 Web 渲染、战斗反馈、外观诊断、测试与浏览器验收脚本，未修改原客户端、旧服务端、原始资源包或 VMDK。
+
+> **E56 / R-046 当前状态（2026-12-16）**：本文保留 E55 性能与 overlay 修复基线；E56 已把战斗 VFX 从“仅 CSS 临时表现”推进为原版 `magic_png.grs` 的 `B-inferred` 候选帧闭包多帧回放（`0176_00 → 0176_01`、`0074_00 → 0074_01`），并修复延迟爆点在隐藏期跳过首帧的问题。非武器 key `5/6/7/9/10/16/17` 的 8 个 `Dummy_*` 挂点、NPC 保证掉落附件与 3D 舞台附件已进入统一 GPU 姿态管线，附件探针 **10/10**、GPU 附件 `2 → 10 → 2 → 10`。渲染热路径进一步复用 Actor/材料/外观缓存与姿态缓冲；10 Hz Mob 快照改为首次全量、后续增量（Zone 120/199/499 缩减约 `33.7× / 22× / 20.4×`）；入口 **17/17**、移动帧比 `1`、速度均值 `99.9`、首输入 `43.6 ms`。最新全量 Node **441/440/1**，唯一失败仍为外部 VMDK `1887 B ≠ 1909 B`。详见 [R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md](R046-INTERACTION-PERFORMANCE-MAGIC-ATTACHMENTS.md)。
 
 ## 1. 结论
 
@@ -13,7 +15,7 @@
 2. **真实战斗反馈**：新增固定容量跳字与 VFX 运行时，把真实 `combat.event` 的普攻、技能、暴击、闪避、治疗、击杀与受击转为可见伤害数字、斩击、投射物、命中爆点或治疗光环；真实 Chromium 冒烟覆盖普攻 `-16` 与火控制投射物/爆点 `-20`。
 3. **装备叠加层真正可见**：修复装备 overlay 误继承基础身体 alpha mask 的问题，使装备纹理进入独立透明批次并按可见/视锥 candidate 请求贴图和等待加载，overlay-only 可独立绘制；最新 Chromium 探针中，卸装/复装橙色护甲像素为 **1,406 → 147 → 1,404**，卸装/复装差分 **10,114 / 1,064**、卸下→复装 **10,139**，控制帧差分 **1,490**，实际 overlay 绘制 **9 actors / 28 layers / 28 draw calls**。上一轮 `1,405 → 143 → 1,480`、`2/10/10` 与中间缓存复跑 `1,384 → 118 → 1,385`、`7/22/22` 仅作历史记录。
 
-同时补齐非武器附件的可审计边界：全量 **817** 条 `model=0 || texture=0` 的装备行为被拆分为 **137** 条视觉槽缺几何、**679** 条纯属性饰品与 **1** 条非视觉槽；其余非武器 key 槽附件仍因挂点、条件分支与资源 join 未闭合而保持 `webRenderReady=false`，没有伪造挂点或占位几何。
+同时补齐非武器附件的可审计边界：全量 **817** 条 `model=0 || texture=0` 的装备行为被拆分为 **137** 条视觉槽缺几何、**679** 条纯属性饰品与 **1** 条非视觉槽；E55 当时非武器 key 槽尚未闭合，E56 已进一步接入 key `5/6/7/9/10/16/17` 的 8 个 `Dummy_*` 挂点，条件分支、精确轴向/尺度与资源 join 边界仍保留。
 
 ## 2. 性能优化与实测
 
@@ -47,7 +49,7 @@ Headless Chrome 默认锁定约 30 Hz，4 秒采样 `121` 帧、平均 `33.37 ms
 - `buildCombatFeedback()` 不修改服务端载荷；支持普攻、技能伤害、暴击、闪避、治疗、击杀、玩家受击与无效事件降级。
 - 火控制 `skillId=20` 映射为施法者到目标的火焰投射物与目标命中爆点；近战技能/普攻使用斩击；治疗使用施法者与目标光环。
 - `game-app.js` 将真实 WebSocket `combat.event` 接入反馈运行时；切图、退出与 `pagehide` 清理槽位和计时器。
-- 所有反馈显式标记 `web-replica-temporary` 与 `MAGIC_GRS_NOT_RUNTIME_INTEGRATED`：当前是恢复可读可玩的战斗反馈，**尚未把原版 `magic.grs` 的帧动画、贴图、事件帧或命中时刻按原版逐项接入**。
+- E55 当时所有反馈显式标记 `web-replica-temporary` 与 `MAGIC_GRS_NOT_RUNTIME_INTEGRATED`；E56 已接入原版 PNG 候选帧闭包多帧回放（`visualSource=client-grs-magic-png-resources`）并修复延迟爆点首帧，但仍未把 `NiFlipController` 精确时序、3D 粒子、morph、DDS、事件帧/命中时刻与音效按原版逐项接入。
 
 ### 3.2 浏览器验收
 
@@ -85,17 +87,17 @@ Headless Chrome 默认锁定约 30 Hz，4 秒采样 `121` 帧、平均 `33.37 ms
 - `src/appearance.js` 为无几何装备新增稳定分类：`ITEM_LOOK_HAS_NO_GEOMETRY`，原因区分 `MODEL_AND_TEXTURE_ZERO / MODEL_ZERO / TEXTURE_ZERO`，种类区分 `visual-slot-missing-geometry / attribute-only-accessory / non-visual-slot`；不可解析 NIF 不再重复报 `ITEM_KEY_ATTACHMENT_NOT_RENDERED`。
 - 全量 Item 审计：**817** 条无几何记录 = **137** 条视觉槽缺几何 + **679** 条纯属性饰品 + **1** 条非视觉槽。视觉槽缺几何的结果必须保留在诊断里，不再静默丢失。
 - `src/character-appearance.js` 输出统一 `attachments[]` schema、未渲染原因与细分诊断，并新增 `nonWeaponAttachmentRecordCount` 区分原始记录数与逻辑附件数；`world-renderer.js` 可将未来闭合的非武器附件接入同一姿态骨骼绘制管线并保留 `weaponAttachments` 契约。
-- 但非武器 key 槽 0/1/2/16 的挂点、种族/性别/feature 条件分支与 `b0/bit8/effect/sound` 仍未闭合，`keySlotMappingCertainty / bindingCertainty / webRenderReady` 继续为未决或 `false`。当前真实附件统计仍为 `nonWeaponAttachmentActors=0`、`nonWeaponAttachmentMeshes=0`，**不得把“已接入统一渲染管线”写成“非武器附件已渲染”**。
+- E55 当时非武器 key 槽处于未决；E56 已把 key `5/6/7/9/10/16/17` 映射到 `Dummy_ear_l/r`、`Dummy_necklace`、`Dummy_wrist_l/r`、`Dummy_helm`、`Dummy_shoulder_l/r` 8 个挂点并实际绘制。Zone 499 带就绪附件的战斗人形 actor `1,540 → 1,635`、新增 3,270 条就绪附件；浏览器探针 GPU 附件数 `2 → 10 → 2 → 10`。`weapon_ammo`、条件分支、`b0/bit8/effect/sound`、逐装备轴向/尺度与不可解析 NIF 仍需保留诊断。
 
 ## 5. 自动化与边界
 
 - 重点定向回归：`skeletal-animation`、`world-renderer`、`world-render-performance`、`game-shell`、`weapon-attachments`、`combat-feedback` 初始 **52/52**、中间轮 **74/74**，审查修复后最新定向 **80/80** 通过；`skill-effects` Chromium **12/12**。
 - 新增测试：`test/combat-feedback.test.js`、`test/world-render-performance.test.js`，并扩展 `appearance`、`character-appearance`、`game-shell`、`world-renderer` 回归。
-- 最终全量 Node 复跑为 **407 tests / 406 pass / 1 fail / 0 cancelled / 0 skipped**（`node --test --test-reporter=spec --test-concurrency=2`，`duration_ms=127643.2668`）；唯一失败为既有外部 VMDK 描述符 `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全量全绿。
+- E55 全量为 **407/406/1**（历史）；E56 审查修复后最新全量为 **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=124948.4614`），唯一失败仍是既有外部 VMDK 描述符 `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全量全绿。
 - 既有 M5 全闭环旧脚本仍依赖 E52 之前的大厅内地图选择器，已属过时 artifact；本轮不改产品 UI 去迁就旧脚本，改用新的 `combat-feedback-smoke.mjs` 验证真实战斗反馈。
 - 性能优化只证明 Zone 199 当前同场景读数改善；`SPT/SpeedTree`、268 DDS、散布物剩余类型、场景碰撞/动画/阴影、全六区全景与更广硬件压测仍未完成。
-- 技能 VFX 与治疗/伤害反馈仍是 Web 临时表现；`magic.grs`、法术动画帧、命中帧、技能音效与精确特效资源链属于后续独立任务。
-- 装备基础轮廓/PNG、武器骨架挂接与动态染色既有边界不变；非武器 key 附件、`weapon_ammo`、不可解析 NIF、`TObjects` join、精确混合与 NPC 外观仍未闭合。
+- E56 已把 `magic_png.grs` 候选 PNG 帧闭包与放大接入 VFX；精确 `SkillID → magic ID`、控制器求值、3D 粒子/morph/DDS、事件帧/命中时刻与音效仍未闭合。
+- 装备基础轮廓/PNG、武器与 8 个非武器挂点、动态染色已接入；`weapon_ammo`、不可解析 NIF、条件分支、精确轴向/尺度、`TObjects` join 与精确混合仍未闭合。
 
 ## 6. 复现
 

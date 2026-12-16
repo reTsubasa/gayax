@@ -9,6 +9,7 @@ import {
   buildCharacterModelRenderData,
   buildWeaponAttachmentMatrix,
   appearanceMeshUrl,
+  resolveActorEquipmentAttachments,
   resolveActorWeaponAttachments,
 } from '../public/world-renderer.js';
 import {
@@ -153,6 +154,68 @@ test('单手剑盾与双手剑按 activeWeapon 选择骨架挂点并屏蔽冲突
   assert.ok(unsupported.unresolved.some((entry) => (
     entry.code === 'UNSUPPORTED_EQUIPMENT_NIF'
   )));
+});
+
+test('真实饰品与护甲附件按 Dummy 挂点进入统一装备解析，武器契约保持不变', () => {
+  const appearance = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [
+      equippedRow(1206, 'weapon_R'),
+      equippedRow(10346, 'ear_L'),
+      equippedRow(5020, 'ear_R'),
+      equippedRow(10428, 'neck'),
+      equippedRow(5021, 'wrist_L'),
+      equippedRow(5015, 'wrist_R'),
+      equippedRow(20747, 'armor_head'),
+      equippedRow(20756, 'armor_shoulder'),
+    ],
+  });
+  assert.ok(appearance);
+  assert.equal(appearance.weaponAttachments.length, 1);
+  assert.equal(appearance.attachments.length, 8);
+  assert.ok(appearance.attachments.every((entry) => entry.webRenderReady));
+
+  const actor = { appearance };
+  const weapons = resolveActorWeaponAttachments(actor);
+  assert.deepEqual(
+    weapons.map((entry) => [entry.sourceSlotName, entry.boneName]),
+    [['weapon_R', 'Dummy_weapon_r']],
+  );
+
+  const equipment = resolveActorEquipmentAttachments(actor);
+  assert.equal(equipment.length, 9);
+  const nonWeapon = equipment.filter(
+    (entry) => entry.attachmentKind === 'nonWeapon',
+  );
+  assert.equal(nonWeapon.length, 8);
+  assert.deepEqual(
+    nonWeapon.map((entry) => entry.boneName).sort(),
+    [
+      'Dummy_ear_l',
+      'Dummy_ear_r',
+      'Dummy_helm',
+      'Dummy_necklace',
+      'Dummy_shoulder_l',
+      'Dummy_shoulder_r',
+      'Dummy_wrist_l',
+      'Dummy_wrist_r',
+    ],
+  );
+  assert.equal(
+    new Set(equipment.map((entry) => (
+      `${entry.attachmentKind}|${entry.boneName}`
+    ))).size,
+    9,
+  );
+  assert.ok(nonWeapon.every((entry) => (
+    entry.meshUrl.startsWith('/api/appearance-assets/meshes/')
+  )));
+  assert.equal(
+    equipment.some((entry) => (
+      entry.attachmentKind === 'weapon' && entry.boneName === 'Dummy_weapon_r'
+    )),
+    true,
+  );
 });
 
 test('真实装备 NIF 转换为可解码网格包并保留顶点、UV、索引与纹理', () => {

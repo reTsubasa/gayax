@@ -1,9 +1,20 @@
 import { movementFromCamera } from './camera-math.js';
 import { createCharacterStage } from './character-stage.js';
 import {
+  isOutOfRangeError,
+  planCombatApproach,
+} from './combat-approach.js';
+import {
   buildCombatFeedback,
   createCombatFeedbackRuntime,
 } from './combat-feedback.js';
+import { createMagicAssetClient } from './magic-assets.js';
+import {
+  PREDICTION_CHARACTER_RADIUS,
+  createPredictionState,
+  reconcilePrediction,
+  stepPrediction,
+} from './predicted-movement.js';
 import {
   resolveSkillPresentation,
   selectActionBarSkills,
@@ -157,6 +168,8 @@ const state = {
   inputSeq: 0,
   gameActive: false,
   gameReady: false,
+  magicVisualResolver: null,
+  magicAssetStatus: 'idle',
   intentionalClose: false,
   sessionGeneration: 0,
   world: null,
@@ -195,6 +208,7 @@ const state = {
   animationFrame: null,
   lastFrameAt: 0,
   snapshotIntervalMs: 100,
+  characterRadius: PREDICTION_CHARACTER_RADIUS,
   lastMinimapAt: 0,
   lastNameplatesAt: 0,
   lastPortalLabelsAt: 0,
@@ -204,6 +218,7 @@ const state = {
   portalLabels: new Map(),
   selectedTarget: null,
   hoveredTarget: null,
+  autoApproach: null,
   dead: false,
   respawnAt: null,
   respawnDelayMs: 3000,
@@ -226,6 +241,8 @@ const combatFeedback = createCombatFeedbackRuntime({
   layer: $('#combatFxLayer'),
   projectActor: (actorId) => state.renderer?.projectActor?.(actorId) ?? null,
 });
+const magicAssetClient = createMagicAssetClient();
+let magicVisualResolverPromise = null;
 const nameplateRenderCache = new WeakMap();
 const portalLabelRenderCache = new WeakMap();
 let overlayViewport = { width: 0, height: 0 };
@@ -238,6 +255,23 @@ const views = {
 };
 
 let toastTimer = null;
+
+function loadMagicVisualResolver() {
+  if (magicVisualResolverPromise) return magicVisualResolverPromise;
+  state.magicAssetStatus = 'loading';
+  magicVisualResolverPromise = magicAssetClient
+    .createResolver()
+    .then((resolver) => {
+      state.magicVisualResolver = resolver;
+      state.magicAssetStatus = 'ready';
+      return resolver;
+    })
+    .catch(() => {
+      state.magicAssetStatus = 'error';
+      return null;
+    });
+  return magicVisualResolverPromise;
+}
 
 function showToast(message, duration = 2800) {
   const toast = $('#toast');
@@ -1989,6 +2023,9 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
       self.y = nextY;
       if (wasDead || player.dead === false) self.ry = nextY;
     }
+    if (nextX !== null || nextY !== null) {
+      resetSelfPrediction(self, performance.now());
+    }
   }
   if (syncLifecycle && typeof player.dead === 'boolean') {
     if (player.dead) {
@@ -2161,7 +2198,10 @@ function describeCombatEvent(payload) {
 
 function handleCombatEvent(payload = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
-  const feedback = buildCombatFeedback(payload, { selfId: state.selfId });
+  const feedback = buildCombatFeedback(payload, {
+    selfId: state.selfId,
+    magicVisualResolver: state.magicVisualResolver,
+  });
   const attackerIsSelf = sameActorId(payload.attackerId, state.selfId);
   const targetIsSelf = sameActorId(payload.targetId, state.selfId);
   const incomingAttack = targetIsSelf
@@ -2262,8 +2302,9 @@ function handleCombatReward(payload) {
     ));
     rewards.push(`掉落 ${names.join('、')}`);
   }
+  const awardedSkillPoints = Number(payload.skillPointsAwarded) || 0;
   const levelText = payload.leveledUp
-    ? `，升至 Lv.${payload.level}，获得 ${payload.skillPointsAwarded || 0} 点技能点`
+    ? `，升至 Lv.${payload.level}${awardedSkillPoints > 0 ? `，获得 ${awardedSkillPoints} 点技能点` : ''}`
     : '';
   const line = `击败 ${payload.mobName || '目标'}：${rewards.join('、') || '完成战斗'}${levelText}`;
   appendCombatMessage(line, payload.leveledUp ? 'is-levelup' : 'is-reward');
@@ -3062,6 +3103,23 @@ function handleServerError(payload) {
     state.respawnPending = false;
     updateDeathCountdown();
   }
+  const rejectedCombat = state.pendingCombat;
+  if (isOutOfRangeError(payload) && rejectedCombat?.targetId !== undefined) {
+    if (rejectedCombat.type === 'basic') state.attackReadyAt = 0;
+    if (rejectedCombat.type === 'skill') {
+      state.skillReadyAt.delete(rejectedCombat.skillId);
+    }
+    state.pendingCombat = null;
+    if (startAutoApproach({
+      targetId: rejectedCombat.targetId,
+      action: rejectedCombat.type === 'skill' ? 'skill' : 'basic',
+      skillId: rejectedCombat.skillId ?? null,
+      range: rejectedCombat.range ?? basicAttackRange(),
+    })) {
+      refreshActionBarState();
+      return;
+    }
+  }
   if (state.pendingCombat) {
     if (state.pendingCombat.type === 'basic') state.attackReadyAt = 0;
     if (state.pendingCombat.type === 'skill') {
@@ -3124,6 +3182,69 @@ function resetActorMotion(
     ...sample,
     at: receivedAt - Math.max(16, intervalMs),
   }];
+}
+
+function resetSelfPrediction(
+  actor,
+  at = performance.now(),
+  position = actor,
+) {
+  if (!actor) return;
+  actor.prediction = createPredictionState({
+    x: finiteNumberOrNull(position?.x) ?? finiteNumberOrNull(actor.x) ?? 0,
+    y: finiteNumberOrNull(position?.y) ?? finiteNumberOrNull(actor.y) ?? 0,
+    at,
+  });
+  actor.rx = actor.prediction.x;
+  actor.ry = actor.prediction.y;
+}
+
+function updateSelfPrediction(actor, timestamp) {
+  if (!actor) return;
+  if (!actor.prediction) resetSelfPrediction(actor, timestamp);
+  const [dirX, dirY] = movementVector();
+  stepPrediction(actor.prediction, {
+    timestamp,
+    dirX,
+    dirY,
+    speed: finiteNumberOrNull(actor.moveSpeed) ?? 100,
+    world: state.world,
+    radius: state.characterRadius,
+  });
+  actor.rx = actor.prediction.x;
+  actor.ry = actor.prediction.y;
+}
+
+function reconcileSelfPrediction(actor, incoming, receivedAt) {
+  if (!actor || !incoming) return;
+  if (!actor.prediction) {
+    resetSelfPrediction(actor, receivedAt, incoming);
+  }
+  const [dirX, dirY] = movementVector();
+  stepPrediction(actor.prediction, {
+    timestamp: receivedAt,
+    dirX,
+    dirY,
+    speed: finiteNumberOrNull(actor.moveSpeed)
+      ?? finiteNumberOrNull(incoming.moveSpeed)
+      ?? 100,
+    world: state.world,
+    radius: state.characterRadius,
+  });
+  const active = !state.dead
+    && !state.menuOpen
+    && Math.hypot(dirX, dirY) > 0.001;
+  reconcilePrediction(actor.prediction, {
+    x: finiteNumberOrNull(incoming.x) ?? actor.prediction.x,
+    y: finiteNumberOrNull(incoming.y) ?? actor.prediction.y,
+    active,
+  });
+  actor.prediction.blockedX = active
+    && Boolean(incoming.moveBlockedX)
+    && dirX * (finiteNumberOrNull(incoming.dirX) ?? 0) > 0;
+  actor.prediction.blockedY = active
+    && Boolean(incoming.moveBlockedY)
+    && dirY * (finiteNumberOrNull(incoming.dirY) ?? 0) > 0;
 }
 
 function recordActorMotionSample(
@@ -3198,7 +3319,11 @@ function updateActorMotion(actor, timestamp) {
 
 function updateActorMotions(timestamp) {
   for (const player of state.players.values()) {
-    updateActorMotion(player, timestamp);
+    if (sameActorId(player.id, state.selfId) && player.prediction) {
+      updateSelfPrediction(player, timestamp);
+    } else {
+      updateActorMotion(player, timestamp);
+    }
   }
   for (const mob of state.mobs.values()) {
     updateActorMotion(mob, timestamp);
@@ -3262,6 +3387,11 @@ async function startGameSession(payload) {
   state.selfId = payload.selfId;
   state.playerInfo = payload.player;
   state.world = payload.world;
+  state.characterRadius = Math.max(
+    1,
+    finiteNumberOrNull(payload.movementRules?.characterRadius)
+      ?? PREDICTION_CHARACTER_RADIUS,
+  );
   if (payload.world?.id) state.selectedWorldId = String(payload.world.id);
   state.travel = payload.travel ?? null;
   state.gameplayRules = payload.gameplayRules
@@ -3269,6 +3399,7 @@ async function startGameSession(payload) {
     ?? state.gameplayRules;
   state.attackReadyAt = 0;
   state.skillReadyAt.clear();
+  state.autoApproach = null;
   state.travelReadyAt = 0;
   state.travelPendingId = null;
   state.nearbyPortalId = null;
@@ -3293,6 +3424,9 @@ async function startGameSession(payload) {
       entityKind: 'player',
     };
     resetActorMotion(actor, performance.now());
+    if (sameActorId(player.id, state.selfId)) {
+      resetSelfPrediction(actor, performance.now(), player);
+    }
     state.players.set(player.id, actor);
   }
   state.mobs.clear();
@@ -3481,7 +3615,14 @@ function applyWorldSnapshot(payload) {
     const existing = state.players.get(incoming.id);
     if (existing) {
       recordActorMotionSample(existing, incoming, receivedAt);
+      if (sameActorId(incoming.id, state.selfId)) {
+        reconcileSelfPrediction(existing, incoming, receivedAt);
+      }
       Object.assign(existing, incoming);
+      if (existing.prediction) {
+        existing.rx = existing.prediction.x;
+        existing.ry = existing.prediction.y;
+      }
       if (incoming.dead === false && existing.animationAction === 'death') {
         clearActorAnimation(existing);
       }
@@ -3496,6 +3637,9 @@ function applyWorldSnapshot(payload) {
       };
       resetActorMotion(actor, receivedAt);
       recordActorMotionSample(actor, incoming, receivedAt);
+      if (sameActorId(incoming.id, state.selfId)) {
+        resetSelfPrediction(actor, receivedAt, incoming);
+      }
       state.players.set(incoming.id, actor);
     }
   }
@@ -3942,6 +4086,12 @@ function publishCharacterAssetDiagnostics(timestamp) {
     scatter: assets.scatter ?? null,
     baseMap: assets.baseMap ?? null,
     clientDetail: assets.clientDetail ?? null,
+    magicAssets: {
+      status: state.magicAssetStatus,
+      runtimeSource: state.magicVisualResolver
+        ? 'client-grs-magic-png-resources'
+        : 'web-replica-temporary',
+    },
     render: assets.render,
     camera: state.renderer.getCamera?.() ?? null,
     movement: self ? {
@@ -3950,6 +4100,15 @@ function publishCharacterAssetDiagnostics(timestamp) {
       authoritativeY: self.y,
       renderX: self.rx,
       renderY: self.ry,
+      predictedX: self.prediction?.x ?? self.rx,
+      predictedY: self.prediction?.y ?? self.ry,
+      predictionError: self.prediction
+        ? Math.hypot(
+          (self.prediction?.x ?? self.rx) - self.x,
+          (self.prediction?.y ?? self.ry) - self.y,
+        )
+        : null,
+      autoApproach: state.autoApproach?.targetId ?? null,
       sampleCount: self.motionSamples?.length ?? 0,
       snapshotIntervalMs: state.snapshotIntervalMs,
       interpolationDelayMs: Math.max(
@@ -3973,6 +4132,7 @@ function startGameLoop() {
         state.dyingMobs.delete(id);
       }
     }
+    updateAutoApproach(timestamp);
     updateActorMotions(timestamp);
     const actorSnapshotStartedAt = performance.now();
     const selfActor = state.players.get(state.selfId);
@@ -3982,6 +4142,15 @@ function startGameLoop() {
       y: selfActor.ry,
       authoritativeX: selfActor.x,
       authoritativeY: selfActor.y,
+      predictedX: selfActor.prediction?.x ?? selfActor.rx,
+      predictedY: selfActor.prediction?.y ?? selfActor.ry,
+      predictionError: selfActor.prediction
+        ? Math.hypot(
+          (selfActor.prediction?.x ?? selfActor.rx) - selfActor.x,
+          (selfActor.prediction?.y ?? selfActor.ry) - selfActor.y,
+        )
+        : null,
+      autoApproach: state.autoApproach?.targetId ?? null,
       speed: selfActor.moveSpeed ?? null,
       dirX: selfActor.dirX ?? 0,
       dirY: selfActor.dirY ?? 0,
@@ -4070,6 +4239,7 @@ function isTypingTarget(target) {
 }
 
 function clearMovement({ allowWhileDead = false } = {}) {
+  state.autoApproach = null;
   state.keys.clear();
   state.touchMove = { forward: 0, right: 0 };
   $('#touchJoystick')?.classList.remove('is-active');
@@ -4078,6 +4248,17 @@ function clearMovement({ allowWhileDead = false } = {}) {
 }
 
 function movementVector() {
+  if (
+    state.autoApproach
+    && state.gameActive
+    && !state.menuOpen
+    && !state.dead
+  ) {
+    const { dx, dy } = state.autoApproach;
+    if (Number.isFinite(dx) && Number.isFinite(dy)) {
+      return [dx, dy];
+    }
+  }
   let forward = 0;
   let right = 0;
   for (const code of state.keys) {
@@ -4104,6 +4285,112 @@ function syncMovementInput({ allowWhileDead = false } = {}) {
   state.inputSeq += 1;
   sendEnvelope('input.move', { dx, dy, seq: state.inputSeq });
   $('.hud-controls')?.classList.add('is-hidden');
+}
+
+function basicAttackRange() {
+  const combat = state.playerInfo?.combatStats ?? {};
+  const range = Number(combat.range ?? combat.attackRange ?? 90);
+  return Number.isFinite(range) && range > 0 ? range : 90;
+}
+
+function cancelAutoApproach({ sendStop = true } = {}) {
+  const hadApproach = Boolean(state.autoApproach);
+  state.autoApproach = null;
+  if (
+    hadApproach
+    && sendStop
+    && state.gameActive
+    && !state.dead
+    && state.keys.size === 0
+    && Math.abs(state.touchMove.forward) < 0.001
+    && Math.abs(state.touchMove.right) < 0.001
+  ) {
+    syncMovementInput();
+  }
+}
+
+function startAutoApproach({
+  targetId,
+  action,
+  skillId = null,
+  range,
+}) {
+  const target = resolveActor(targetId);
+  const self = state.players.get(state.selfId);
+  const plan = planCombatApproach({
+    selfX: self?.x,
+    selfY: self?.y,
+    targetX: target?.x,
+    targetY: target?.y,
+    range,
+  });
+  if (plan.status === 'invalid') {
+    showToast('目标位置尚未同步，请稍后再试');
+    return false;
+  }
+  if (plan.status === 'in-range') return false;
+  state.keys.clear();
+  state.touchMove = { forward: 0, right: 0 };
+  $('#touchJoystick')?.classList.remove('is-active');
+  $('#touchStick').style.transform = 'translate(-50%, -50%) translate(0px, 0px)';
+  state.autoApproach = {
+    targetId: targetId === null || targetId === undefined ? null : String(targetId),
+    action,
+    skillId,
+    range: plan.range,
+    dx: plan.dx,
+    dy: plan.dy,
+    distance: plan.distance,
+    nextSyncAt: 0,
+    startedAt: performance.now(),
+  };
+  showToast('目标超出射程，正在自动接近…', 1800);
+  syncMovementInput();
+  return true;
+}
+
+function updateAutoApproach(timestamp) {
+  const approach = state.autoApproach;
+  if (!approach) return;
+  if (!state.gameActive || state.dead) {
+    state.autoApproach = null;
+    return;
+  }
+  const target = resolveActor(approach.targetId);
+  const self = state.players.get(state.selfId);
+  if (!target || !self || target.entityKind !== 'mob' || target.dead) {
+    cancelAutoApproach();
+    return;
+  }
+  const plan = planCombatApproach({
+    selfX: self.x,
+    selfY: self.y,
+    targetX: target.x,
+    targetY: target.y,
+    range: approach.range,
+  });
+  if (plan.status === 'invalid') {
+    cancelAutoApproach();
+    showToast('失去目标位置，已停止接近');
+    return;
+  }
+  if (plan.status === 'in-range') {
+    state.autoApproach = null;
+    syncMovementInput();
+    if (approach.action === 'basic') {
+      dispatchBasicAttack(approach.targetId);
+    } else if (approach.action === 'skill') {
+      dispatchSkillCast(approach.skillId, approach.targetId);
+    }
+    return;
+  }
+  approach.dx = plan.dx;
+  approach.dy = plan.dy;
+  approach.distance = plan.distance;
+  if (timestamp >= approach.nextSyncAt) {
+    approach.nextSyncAt = timestamp + 120;
+    syncMovementInput();
+  }
 }
 
 window.addEventListener('keydown', (event) => {
@@ -4155,6 +4442,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   event.preventDefault();
+  state.autoApproach = null;
   state.keys.add(event.code);
   syncMovementInput();
 });
@@ -4358,13 +4646,51 @@ function performBasicAttack() {
     showToast('只能攻击敌对生物');
     return;
   }
+  const self = state.players.get(state.selfId);
+  const plan = planCombatApproach({
+    selfX: self?.x,
+    selfY: self?.y,
+    targetX: target.x,
+    targetY: target.y,
+    range: basicAttackRange(),
+  });
+  if (plan.status === 'invalid') {
+    showToast('目标位置尚未同步，请稍后再试');
+    return;
+  }
+  if (
+    plan.status === 'approach'
+    && startAutoApproach({
+      targetId: target.id,
+      action: 'basic',
+      range: basicAttackRange(),
+    })
+  ) {
+    return;
+  }
+  dispatchBasicAttack(target.id);
+}
+
+function dispatchBasicAttack(targetId) {
+  if (!state.gameActive || !state.gameReady || state.dead) return;
+  const now = Date.now();
+  if (now < state.attackReadyAt) return;
+  const target = resolveActor(targetId);
+  if (!target || target.entityKind !== 'mob' || target.dead) {
+    showToast('攻击目标已不存在');
+    return;
+  }
   if (!sendEnvelope('combat.attack', { targetId: target.id })) {
     showToast('世界连接尚未就绪');
     return;
   }
   const cooldown = Math.max(300, Number(state.playerInfo?.combatStats?.cooldownMs ?? 800));
   state.attackReadyAt = now + cooldown;
-  state.pendingCombat = { type: 'basic' };
+  state.pendingCombat = {
+    type: 'basic',
+    targetId: target.id,
+    range: basicAttackRange(),
+  };
   refreshActionBarState();
 }
 
@@ -4394,6 +4720,54 @@ function performSkill(skillId) {
     showToast('请先点击地图中的敌对生物');
     return;
   }
+  if (effect.kind !== 'heal') {
+    const self = state.players.get(state.selfId);
+    const range = Number(effect.range) > 0 ? Number(effect.range) : 110;
+    const plan = planCombatApproach({
+      selfX: self?.x,
+      selfY: self?.y,
+      targetX: target.x,
+      targetY: target.y,
+      range,
+    });
+    if (plan.status === 'invalid') {
+      showToast('目标位置尚未同步，请稍后再试');
+      return;
+    }
+    if (
+      plan.status === 'approach'
+      && startAutoApproach({
+        targetId: target.id,
+        action: 'skill',
+        skillId,
+        range,
+      })
+    ) {
+      return;
+    }
+  }
+  dispatchSkillCast(skillId, target?.id ?? null);
+}
+
+function dispatchSkillCast(skillId, targetId) {
+  if (!state.gameActive || !state.gameReady || state.dead) return;
+  const presentation = skillPresentationFor(skillId);
+  if (!presentation.castable) return;
+  const now = Date.now();
+  if (now < (state.skillReadyAt.get(skillId) ?? 0)) return;
+  const effect = presentation.effect;
+  if (Number(state.playerInfo?.mp ?? 0) < Number(effect.mpCost ?? 0)) {
+    showToast('法力不足');
+    return;
+  }
+  const target = targetId === null ? null : resolveActor(targetId);
+  if (
+    effect.kind !== 'heal'
+    && (!target || target.entityKind !== 'mob' || target.dead)
+  ) {
+    showToast('技能目标已不存在');
+    return;
+  }
   const payload = effect.kind === 'heal'
     ? { skillId }
     : { skillId, targetId: target.id };
@@ -4402,7 +4776,12 @@ function performSkill(skillId) {
     return;
   }
   state.skillReadyAt.set(skillId, now + Math.max(100, Number(effect.cooldownMs ?? 1500)));
-  state.pendingCombat = { type: 'skill', skillId };
+  state.pendingCombat = {
+    type: 'skill',
+    skillId,
+    targetId: target?.id ?? null,
+    range: Number(effect.range) > 0 ? Number(effect.range) : 110,
+  };
   refreshActionBarState();
 }
 
@@ -4462,13 +4841,28 @@ function updateTargetPanel() {
   interact.textContent = state.npcDialogPending
     ? '交互中…'
     : npcInteractLabel(target.roles);
+  const self = state.players.get(state.selfId);
+  const distance = isMob && self
+    ? planCombatApproach({
+      selfX: self.x,
+      selfY: self.y,
+      targetX: target.x,
+      targetY: target.y,
+      range: basicAttackRange(),
+    })
+    : null;
+  const rangeHint = distance?.status === 'invalid' || !distance
+    ? ''
+    : distance.status === 'in-range'
+      ? ` · 距离 ${Math.round(distance.distance)} / 射程 ${Math.round(distance.range)}`
+      : ` · 距离 ${Math.round(distance.distance)} / 射程 ${Math.round(distance.range)} · 按 1 自动接近`;
   $('#targetAttackHint').textContent = isPlayer
     ? '玩家不可被攻击'
     : !isMob
       ? '当前目标不可攻击'
       : target.hasNpcRoles
         ? '可交互 · 普通攻击由服务器拒绝'
-        : '按 1 或点击攻击';
+        : `${state.autoApproach ? '自动接近中' : '按 1 或点击攻击'}${rangeHint}`;
 }
 
 function interactWithSelectedTarget() {
@@ -4508,7 +4902,14 @@ const TOUCH_TAP_THRESHOLD_PX = 9;
 function selectActorTarget(actor) {
   if (state.dead) return;
   const picked = normalizePicked(actor);
-  state.selectedTarget = picked && picked.id !== state.selfId ? picked : null;
+  const nextTarget = picked && picked.id !== state.selfId ? picked : null;
+  if (
+    state.autoApproach
+    && String(state.autoApproach.targetId) !== String(nextTarget?.id ?? '')
+  ) {
+    cancelAutoApproach();
+  }
+  state.selectedTarget = nextTarget;
   updateTargetPanel();
 }
 
@@ -4656,6 +5057,7 @@ function setupTouchJoystick() {
   };
   base.addEventListener('pointerdown', (event) => {
     if (!state.gameActive || state.menuOpen || state.dead) return;
+    state.autoApproach = null;
     pointerId = event.pointerId;
     base.setPointerCapture(pointerId);
     base.classList.add('is-active');
@@ -6003,6 +6405,7 @@ function cleanupGame() {
   state.nearbyPortalId = null;
   state.pendingLearnSkillId = null;
   state.pendingCombat = null;
+  state.autoApproach = null;
   state.inventoryCache = null;
   state.inventoryLoadingSeq += 1;
   state.quests = [];
@@ -6055,6 +6458,7 @@ window.addEventListener('pagehide', () => {
 setupTouchJoystick();
 
 async function bootstrap() {
+  loadMagicVisualResolver();
   switchAuthTab('login');
   if (!state.token) {
     showView('title');

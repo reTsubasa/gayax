@@ -62,6 +62,12 @@ function firstInteger(...values) {
   return null;
 }
 
+function normalizedSlotIndex(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : null;
+}
+
 function nowMilliseconds() {
   return typeof globalThis.performance?.now === 'function'
     ? globalThis.performance.now()
@@ -303,9 +309,56 @@ export function stageAppearanceSummary(actor) {
   const visibleWeaponAttachments = weaponAttachments.filter(
     (entry) => entry.visible && entry.webRenderReady,
   );
+  const attachments = (Array.isArray(appearance?.attachments)
+    ? appearance.attachments
+    : []
+  ).map((entry) => {
+    const sourceSlotIndex = normalizedSlotIndex(
+      entry?.sourceSlotIndex
+        ?? entry?.sourceSlot
+        ?? entry?.keySlot
+        ?? entry?.slotIndex,
+    );
+    return {
+      attachmentKind: 'nonWeapon',
+      slotIndex: normalizedSlotIndex(entry?.slotIndex) ?? sourceSlotIndex,
+      sourceSlotIndex,
+      sourceSlotName: entry?.sourceSlotName ?? entry?.slotName ?? null,
+      keySlot: normalizedSlotIndex(
+        entry?.keySlot
+          ?? entry?.sourceSlotIndex
+          ?? entry?.sourceSlot
+          ?? entry?.slotIndex,
+      ),
+      itemId: entry?.itemId ?? null,
+      itemName: entry?.itemName ?? null,
+      selectorModel: Number(entry?.selectorModel) || 0,
+      selectorTexture: Number(entry?.selectorTexture) || 0,
+      targetBoneName: entry?.targetBoneName ?? null,
+      conditional: Boolean(entry?.conditional),
+      visible: entry?.visible !== false,
+      webRenderReady: Boolean(entry?.webRenderReady),
+      notRenderedReason: entry?.notRenderedReason ?? null,
+      notRenderedDetail: entry?.notRenderedDetail ?? null,
+      meshUrl: entry?.meshUrl ?? null,
+      textureUrl: entry?.textureUrl ?? null,
+      rulesSource: entry?.rulesSource ?? null,
+      bindingCertainty: entry?.bindingCertainty ?? null,
+    };
+  }).sort((left, right) => (
+    (left.sourceSlotIndex ?? -1) - (right.sourceSlotIndex ?? -1)
+    || (left.targetBoneName ?? '').localeCompare(right.targetBoneName ?? '')
+    || left.selectorModel - right.selectorModel
+  ));
+  const visibleAttachments = attachments.filter(
+    (entry) => entry.visible && entry.webRenderReady,
+  );
   const textureIds = [...new Set([
     ...appearanceTextures.map((entry) => entry.textureId),
     ...visibleWeaponAttachments
+      .map((entry) => entry.selectorTexture)
+      .filter((value) => value > 0),
+    ...visibleAttachments
       .map((entry) => entry.selectorTexture)
       .filter((value) => value > 0),
   ])].sort((left, right) => left - right);
@@ -324,6 +377,9 @@ export function stageAppearanceSummary(actor) {
     weaponAttachments,
     visibleWeaponAttachments,
     visibleWeaponAttachmentCount: visibleWeaponAttachments.length,
+    attachments,
+    visibleAttachments,
+    visibleAttachmentCount: visibleAttachments.length,
   };
 }
 
@@ -369,6 +425,13 @@ export function stageVisualKey(actor) {
       entry.selectorTexture,
       entry.targetBoneName,
     ]),
+    attachments: summary.visibleAttachments.map((entry) => [
+      entry.sourceSlotIndex,
+      entry.keySlot,
+      entry.selectorModel,
+      entry.selectorTexture,
+      entry.targetBoneName,
+    ]),
     lookcodes,
     colors,
   });
@@ -393,15 +456,15 @@ function summarizeCharacter(actor) {
   };
 }
 
-function expectedEquipmentState(summary, assetState) {
+function expectedAttachmentState(entries, assetState) {
   if (!assetState || !Array.isArray(assetState.equipmentMeshes)) {
-    return summary.visibleWeaponAttachments.map((entry) => ({
+    return entries.map((entry) => ({
       ...entry,
       status: 'unobserved',
       error: null,
     }));
   }
-  return summary.visibleWeaponAttachments.map((entry) => {
+  return entries.map((entry) => {
     const modelId = String(entry.selectorModel).padStart(4, '0');
     const textureId = String(entry.selectorTexture).padStart(4, '0');
     const record = assetState.equipmentMeshes.find((candidate) => (
@@ -414,6 +477,17 @@ function expectedEquipmentState(summary, assetState) {
       error: record?.error ?? null,
     };
   });
+}
+
+function expectedEquipmentState(summary, assetState) {
+  return expectedAttachmentState(summary.visibleWeaponAttachments, assetState);
+}
+
+function expectedNonWeaponAttachmentState(summary, assetState) {
+  return expectedAttachmentState(
+    summary.visibleAttachments ?? [],
+    assetState,
+  );
 }
 
 function expectedTextureState(summary, assetState) {
@@ -481,7 +555,10 @@ function assetsSettled(renderer, actor, summary, stats) {
       : null;
     if (!model || model.status === 'loading') return false;
   }
-  for (const attachment of expectedEquipmentState(summary, assetState)) {
+  for (const attachment of [
+    ...expectedEquipmentState(summary, assetState),
+    ...expectedNonWeaponAttachmentState(summary, assetState),
+  ]) {
     if (attachment.status === 'pending' || attachment.status === 'loading') {
       return false;
     }
@@ -702,6 +779,14 @@ export function createCharacterStage({
     );
   }
 
+  function currentAttachments() {
+    if (!activeAppearanceSummary) return [];
+    return expectedNonWeaponAttachmentState(
+      activeAppearanceSummary,
+      runtimeAssetState(),
+    );
+  }
+
   function currentRenderStats() {
     if (renderer && typeof renderer.getRenderStats === 'function') {
       try {
@@ -729,12 +814,13 @@ export function createCharacterStage({
     const appearanceTextures = currentAppearanceTextures();
     const faceTexture = currentFaceTexture();
     const weaponAttachments = currentWeaponAttachments();
+    const attachments = currentAttachments();
     const metrics = currentMetrics();
     const actualCamera = currentCamera();
     const textureErrorCount = appearanceTextures.filter(
       (entry) => entry.status === 'error',
     ).length;
-    const attachmentErrorCount = weaponAttachments.filter(
+    const attachmentErrorCount = [...weaponAttachments, ...attachments].filter(
       (entry) => entry.status === 'error',
     ).length;
     const renderFallbackCount = finiteNumber(renderStats?.fallback, 0);
@@ -771,6 +857,7 @@ export function createCharacterStage({
       appearanceTextures,
       faceTexture,
       weaponAttachments,
+      attachments,
       terrainAvailable: state.terrainAvailable,
       camera: state.camera
         ? {
@@ -793,7 +880,26 @@ export function createCharacterStage({
       counts[key] = (counts[key] ?? 0) + 1;
       return counts;
     }, {});
-    const attachmentSummary = snapshot.weaponAttachments.reduce(
+    const attachmentSummary = [
+      ...snapshot.weaponAttachments,
+      ...snapshot.attachments,
+    ].reduce(
+      (counts, entry) => {
+        const key = entry.status || 'unknown';
+        counts[key] = (counts[key] ?? 0) + 1;
+        return counts;
+      },
+      {},
+    );
+    const weaponAttachmentSummary = snapshot.weaponAttachments.reduce(
+      (counts, entry) => {
+        const key = entry.status || 'unknown';
+        counts[key] = (counts[key] ?? 0) + 1;
+        return counts;
+      },
+      {},
+    );
+    const nonWeaponAttachmentSummary = snapshot.attachments.reduce(
       (counts, entry) => {
         const key = entry.status || 'unknown';
         counts[key] = (counts[key] ?? 0) + 1;
@@ -843,6 +949,20 @@ export function createCharacterStage({
       canvas,
       'stageAttachmentStates',
       Object.entries(attachmentSummary)
+        .map(([key, count]) => `${key}:${count}`)
+        .join(','),
+    );
+    writeCanvasDataset(
+      canvas,
+      'stageWeaponAttachmentStates',
+      Object.entries(weaponAttachmentSummary)
+        .map(([key, count]) => `${key}:${count}`)
+        .join(','),
+    );
+    writeCanvasDataset(
+      canvas,
+      'stageNonWeaponAttachmentStates',
+      Object.entries(nonWeaponAttachmentSummary)
         .map(([key, count]) => `${key}:${count}`)
         .join(','),
     );
@@ -1232,7 +1352,7 @@ export function createCharacterStage({
         if (waited.timedOut) {
           throw createStageError(
             'CHARACTER_STAGE_ASSET_TIMEOUT',
-            '等待角色模型、装备贴图或武器附件超时',
+            '等待角色模型、装备贴图或装备附件超时',
           );
         }
       }
@@ -1323,7 +1443,7 @@ export function createCharacterStage({
       if (waited.timedOut) {
         throw createStageError(
           'CHARACTER_STAGE_ASSET_TIMEOUT',
-          '等待角色模型、装备贴图或武器附件超时',
+          '等待角色模型、装备贴图或装备附件超时',
         );
       }
       const timestamp = nowMilliseconds();
@@ -1417,6 +1537,7 @@ export function createCharacterStage({
       appearanceTextures: [],
       faceTexture: null,
       weaponAttachments: [],
+      attachments: [],
       canvas: currentMetrics(),
       camera: state.camera,
     };
