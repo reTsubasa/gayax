@@ -1,0 +1,595 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  appearanceAssetSummary,
+  getAppearanceAssetManifest,
+  getAppearanceAssetNif,
+  getAppearanceAssetTexture,
+} from '../src/appearance-assets.js';
+import { parsePngHeader } from '../src/client-map-format.js';
+import { collectSceneLods, parseNif } from '../src/nif-format.js';
+import {
+  importAppearanceAssets,
+  LOOKCODE_REFERENCE_SET,
+} from '../scripts/import-gayax-appearance-assets.js';
+
+const projectRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+const clientDir = path.resolve(
+  projectRoot,
+  '..',
+  'Gayax辉煌客户端',
+  'Gayax辉煌客户端',
+);
+const metadataPath = path.join(
+  projectRoot,
+  'imports',
+  'gayax-appearance-assets.json',
+);
+const manifestPath = path.join(
+  projectRoot,
+  'imports',
+  'gayax-appearance-assets.manifest.json',
+);
+const contentPath = path.join(projectRoot, 'imports', 'gayax-content.json');
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function readJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function uniqueSortedNumbers(values) {
+  return [...new Set(values)].sort((left, right) => left - right);
+}
+
+test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合边界', () => {
+  const metadata = readJson(metadataPath);
+  const manifest = readJson(manifestPath);
+  const metadataBytes = fs.readFileSync(metadataPath);
+
+  assert.equal(metadata.schema, 1);
+  assert.equal(metadata.source, 'client-grs-appearance-resources');
+  assert.equal('generatedAt' in metadata, false);
+  assert.equal(manifest.output, 'imports/gayax-appearance-assets.json');
+  assert.equal(manifest.outputBytes, metadataBytes.length);
+  assert.equal(manifest.outputSha256, sha256(metadataBytes));
+  assert.equal(
+    metadataBytes.toString('utf8'),
+    `${JSON.stringify(metadata, null, 2)}\n`,
+  );
+
+  assert.deepEqual(LOOKCODE_REFERENCE_SET.itemModels, [
+    108, 114, 119, 130, 131, 138, 164, 174, 185, 188, 240,
+  ]);
+  assert.deepEqual(LOOKCODE_REFERENCE_SET.textures, [
+    4, 5, 7, 8, 13, 14, 16, 20, 22, 25, 29, 36, 37, 39, 42,
+    43, 44, 45, 47, 49, 53, 54, 55, 92, 94,
+  ]);
+  assert.deepEqual(metadata.referenceSets.lookcode, {
+    itemModels: [...LOOKCODE_REFERENCE_SET.itemModels],
+    textures: [...LOOKCODE_REFERENCE_SET.textures],
+  });
+  assert.deepEqual(metadata.referenceSets.defaultEquipment.itemModels, [
+    108, 116, 247, 249,
+  ]);
+  assert.deepEqual(metadata.referenceSets.defaultEquipment.textures, [
+    4, 5, 7, 8, 13, 14, 16, 20, 22, 25, 29, 36, 105,
+  ]);
+  assert.equal(
+    metadata.referenceSets.defaultEquipment.catalogItemIds.length,
+    43,
+  );
+
+  const content = readJson(contentPath);
+  const expectedItemModels = uniqueSortedNumbers(
+    content.itemDefinitions
+      .map((item) => Number(item.look?.model ?? 0))
+      .filter((model) => model >= 100),
+  );
+  const expectedPrimitiveModels = uniqueSortedNumbers(
+    content.itemDefinitions
+      .map((item) => Number(item.look?.model ?? 0))
+      .filter((model) => model > 0 && model < 100),
+  );
+  const expectedTextures = uniqueSortedNumbers(
+    content.itemDefinitions
+      .map((item) => Number(item.look?.texture ?? 0))
+      .filter((texture) => texture > 0),
+  );
+  const allItems = metadata.referenceSets.allItems;
+  assert.equal(content.itemDefinitions.length, 11_761);
+  assert.equal(allItems.itemDefinitionCount, 11_761);
+  assert.equal(allItems.missingLookCount, 0);
+  assert.equal(allItems.zeroLookCount, 3_391);
+  assert.deepEqual(allItems.itemModels, expectedItemModels);
+  assert.deepEqual(allItems.primitiveModels, expectedPrimitiveModels);
+  assert.deepEqual(allItems.textures, expectedTextures);
+  assert.equal(allItems.itemModels.length, 248);
+  assert.equal(allItems.primitiveModels.length, 16);
+  assert.equal(allItems.textures.length, 114);
+  assert.deepEqual(allItems.ddsDerivedTextures, [136, 137, 138, 139]);
+  assert.deepEqual(allItems.missingItemModels, []);
+  assert.deepEqual(allItems.missingTextures, [121, 126]);
+
+  assert.deepEqual(metadata.summary, {
+    sourcePackages: 3,
+    inputs: 360,
+    itemNifs: 248,
+    textures: 112,
+    parsedItemNifs: 243,
+    unsupportedItemNifs: 5,
+    unsupportedItemNifIds: [135, 189, 294, 305, 307],
+    ddsDerivedTextures: 4,
+    ddsDerivedTextureIds: [136, 137, 138, 139],
+    lookcodeItemModels: 11,
+    lookcodeTextures: 25,
+    defaultEquipmentItemModels: 4,
+    defaultEquipmentTextures: 13,
+    allItemsItemModels: 248,
+    allItemsTextures: 114,
+    allItemsPrimitiveModels: 16,
+    unavailableItemTextures: 2,
+    additionalDefaultEquipmentItemModels: [116, 247, 249],
+    additionalDefaultEquipmentTextures: [105],
+    totalNifBytes: 2_488_775,
+    totalTextureBytes: 10_262_521,
+    totalNifBlocks: 2_154,
+    totalShapes: 302,
+    totalVertices: 44_708,
+    totalTriangles: 49_556,
+    missingReferences: {
+      lookcodeItemModels: [],
+      lookcodeTextures: [],
+      defaultEquipmentItemModels: [],
+      defaultEquipmentTextures: [],
+      allItemsItemModels: [],
+      allItemsTextures: [121, 126],
+    },
+  });
+  assert.deepEqual(manifest.counts, {
+    packages: 3,
+    inputs: 360,
+    itemNifs: 248,
+    textures: 112,
+    parsedItemNifs: 243,
+    unsupportedItemNifs: 5,
+    ddsDerivedTextures: 4,
+    lookcodeItemModels: 11,
+    lookcodeTextures: 25,
+    defaultEquipmentItemModels: 4,
+    defaultEquipmentTextures: 13,
+    allItemsItemModels: 248,
+    allItemsTextures: 114,
+  });
+
+  for (const [sourcePath, expectedHash] of Object.entries({
+    'Resource/item.grs': 'e3a10f43de5156b28f2842d254bb1f3689ffd96eab926f32d439179c5ebb177d',
+    'Resource/textures_png.grs': 'b8e8f4d8850283bd231fa52c7e4a5c9282e2c1f391eb4ecc05d6a8d2c23ddbad',
+    'Resource/textures_dds.grs': '44ddf13af50c5abe00f77e09dd741ab241a222708f56951afa4895b93dafd6ef',
+  })) {
+    const source = metadata.packages.find(
+      (entry) => entry.path === sourcePath,
+    );
+    const bytes = fs.readFileSync(path.join(clientDir, sourcePath));
+    assert.equal(source.bytes, bytes.length);
+    assert.equal(source.sha256, expectedHash);
+    assert.equal(sha256(bytes), expectedHash);
+  }
+  assert.deepEqual(
+    metadata.packages.map((entry) => [entry.key, entry.kind, entry.entryCount]),
+    [
+      ['item', 'nif', 325],
+      ['textures', 'png', 169],
+      ['textureDds', 'dds', 173],
+    ],
+  );
+
+  for (const source of metadata.referenceSources) {
+    const bytes = fs.readFileSync(path.join(projectRoot, source.path));
+    assert.equal(source.bytes, bytes.length);
+    assert.equal(source.sha256, sha256(bytes));
+  }
+
+  assert.equal(metadata.nifs.length, 248);
+  assert.equal(metadata.textures.length, 112);
+  assert.equal(
+    fs.readdirSync(path.join(projectRoot, 'imports', 'gayax-appearance-assets', 'nif')).length,
+    248,
+  );
+  assert.equal(
+    fs.readdirSync(path.join(projectRoot, 'imports', 'gayax-appearance-assets', 'textures')).length,
+    112,
+  );
+  assert.deepEqual(
+    metadata.nifs.map((entry) => entry.id),
+    expectedItemModels,
+  );
+  assert.deepEqual(
+    metadata.textures.map((entry) => entry.id),
+    expectedTextures.filter((id) => !allItems.missingTextures.includes(id)),
+  );
+
+  const nifById = new Map(metadata.nifs.map((entry) => [entry.id, entry]));
+  assert.deepEqual(nifById.get(108).referenceSets, [
+    'lookcode',
+    'defaultEquipment',
+    'allItems',
+  ]);
+  assert.deepEqual(nifById.get(114).referenceSets, ['lookcode', 'allItems']);
+  assert.deepEqual(nifById.get(116).referenceSets, [
+    'defaultEquipment',
+    'allItems',
+  ]);
+  assert.equal(nifById.get(247).entryName, '/0247.NIF');
+  assert.equal(nifById.get(249).entryName, '/0249.NIF');
+  assert.equal(nifById.get(135).parseStatus, 'unsupported');
+  assert.match(nifById.get(135).parseError, /块表数量不匹配/);
+  for (const entry of metadata.nifs) {
+    assert.match(entry.entryName, /^\/\d{4}\.NIF$/);
+    assert.equal(entry.selectionRule, 'data/item/%04d.nif');
+  }
+
+  const textureById = new Map(
+    metadata.textures.map((entry) => [entry.id, entry]),
+  );
+  assert.deepEqual(textureById.get(4).referenceSets, [
+    'lookcode',
+    'defaultEquipment',
+    'allItems',
+  ]);
+  assert.deepEqual(textureById.get(37).referenceSets, ['lookcode', 'allItems']);
+  assert.deepEqual(textureById.get(105).referenceSets, [
+    'defaultEquipment',
+    'allItems',
+  ]);
+  assert.equal(textureById.has(121), false);
+  assert.equal(textureById.has(126), false);
+  assert.deepEqual(textureById.get(136).referenceSets, ['allItems']);
+  assert.equal(textureById.get(136).derivedFromDds, true);
+
+  assert.equal(manifest.inputs.length, 360);
+  assert.equal(new Set(manifest.inputs.map((input) => input.output)).size, 360);
+  for (const input of manifest.inputs) {
+    const bytes = fs.readFileSync(path.join(projectRoot, input.output));
+    assert.equal(bytes.length, input.decodedBytes);
+    assert.equal(sha256(bytes), input.sha256);
+  }
+});
+
+test('全部可解析外观 NIF 统计一致，PNG 与 DDS 派生 PNG 头及哈希有效', () => {
+  const metadata = readJson(metadataPath);
+  const manifest = readJson(manifestPath);
+  let blocks = 0;
+  let shapes = 0;
+  let vertices = 0;
+  let triangles = 0;
+  const unsupported = [];
+  for (const entry of metadata.nifs) {
+    const bytes = fs.readFileSync(path.join(projectRoot, entry.output));
+    assert.equal(bytes.length, entry.bytes);
+    assert.equal(sha256(bytes), entry.sha256);
+    if (entry.summary === null) {
+      assert.equal(entry.parseStatus, 'unsupported');
+      assert.ok(entry.parseError);
+      assert.throws(
+        () => parseNif(bytes),
+        (error) => error.message === entry.parseError,
+      );
+      unsupported.push(entry.id);
+      continue;
+    }
+    assert.equal(entry.parseStatus, 'parsed');
+    assert.equal(entry.parseError, null);
+    const parsed = parseNif(bytes);
+    const lods = collectSceneLods(parsed);
+    const sceneShapes = lods.flatMap((lod) => lod.shapes);
+    assert.equal(parsed.blockCount, entry.summary.blockCount);
+    assert.equal(lods.length, entry.summary.lodCount);
+    assert.equal(sceneShapes.length, entry.summary.shapeCount);
+    const entryVertices = sceneShapes.reduce(
+      (sum, shape) => sum + shape.geometry.vertexCount,
+      0,
+    );
+    const entryTriangles = sceneShapes.reduce(
+      (sum, shape) => sum + shape.geometry.triangleCount,
+      0,
+    );
+    assert.equal(entryVertices, entry.summary.vertexCount);
+    assert.equal(entryTriangles, entry.summary.triangleCount);
+    blocks += parsed.blockCount;
+    shapes += sceneShapes.length;
+    vertices += entryVertices;
+    triangles += entryTriangles;
+  }
+  assert.deepEqual(unsupported, [135, 189, 294, 305, 307]);
+  assert.deepEqual({ blocks, shapes, vertices, triangles }, {
+    blocks: 2_154,
+    shapes: 302,
+    vertices: 44_708,
+    triangles: 49_556,
+  });
+  for (const entry of metadata.nifs.filter(
+    (candidate) => candidate.referenceSets.includes('lookcode')
+      || candidate.referenceSets.includes('defaultEquipment'),
+  )) {
+    assert.equal(entry.parseStatus, 'parsed', `关键 NIF ${entry.id}`);
+  }
+
+  const expectedHeaders = {
+    4: [128, 256, 6],
+    5: [128, 256, 6],
+    7: [128, 256, 6],
+    8: [128, 256, 6],
+    13: [128, 256, 6],
+    14: [128, 256, 6],
+    16: [128, 256, 6],
+    20: [128, 256, 6],
+    22: [128, 256, 6],
+    25: [128, 256, 6],
+    29: [128, 256, 6],
+    36: [256, 256, 2],
+    37: [256, 256, 2],
+    39: [128, 256, 6],
+    42: [128, 256, 2],
+    43: [256, 256, 2],
+    44: [128, 256, 2],
+    45: [128, 256, 6],
+    47: [128, 256, 6],
+    49: [256, 256, 2],
+    53: [128, 256, 2],
+    54: [128, 256, 2],
+    55: [256, 256, 2],
+    92: [256, 256, 3],
+    94: [128, 128, 2],
+    105: [256, 256, 2],
+  };
+  for (const entry of metadata.textures) {
+    const bytes = fs.readFileSync(path.join(projectRoot, entry.output));
+    assert.equal(bytes.length, entry.bytes);
+    assert.equal(sha256(bytes), entry.sha256);
+    assert.deepEqual(
+      bytes.subarray(0, 8),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+    const header = parsePngHeader(bytes, entry.entryName);
+    assert.deepEqual(entry.header, header);
+    assert.equal(header.bitDepth, 8);
+    assert.equal(header.compression, 0);
+    assert.equal(header.filter, 0);
+    assert.ok(header.interlace === 0 || header.interlace === 1);
+    if (expectedHeaders[entry.id]) {
+      assert.deepEqual(expectedHeaders[entry.id], [
+        header.width,
+        header.height,
+        header.colorType,
+      ]);
+    }
+    if (entry.derivedFromDds) {
+      assert.equal(entry.sourceKind, 'dds-to-png');
+      assert.equal(entry.sourcePackage, 'Resource/textures_dds.grs');
+      assert.match(entry.entryName, /^\/\d{4}\.dds$/);
+      assert.equal(entry.sourceDdsHeader.fourCC, 'DXT5');
+      assert.equal(entry.sourceDdsHeader.width, header.width);
+      assert.equal(entry.sourceDdsHeader.height, header.height);
+      assert.equal(entry.sourceDdsBytes, 174_928);
+      assert.equal(entry.sourceDdsSha256.length, 64);
+      const input = manifest.inputs.find(
+        (candidate) => candidate.id === entry.id && candidate.kind === 'dds-to-png',
+      );
+      assert.ok(input);
+      assert.equal(input.sourceDecodedBytes, entry.sourceDdsBytes);
+      assert.equal(input.sourceDecodedSha256, entry.sourceDdsSha256);
+    } else {
+      assert.equal(entry.sourceKind, 'png');
+      assert.equal(entry.sourcePackage, 'Resource/textures_png.grs');
+      assert.match(entry.entryName, /^\/\d{4}\.png$/i);
+    }
+  }
+  assert.deepEqual(
+    metadata.textures.filter((entry) => entry.derivedFromDds)
+      .map((entry) => entry.id),
+    [136, 137, 138, 139],
+  );
+  assert.deepEqual(
+    metadata.textures.map((entry) => entry.id),
+    metadata.referenceSets.allItems.textures.filter(
+      (id) => !metadata.referenceSets.allItems.missingTextures.includes(id),
+    ),
+  );
+});
+
+test('只读资源查询支持规范 ID，显式暴露 DDS 派生与不可解析 NIF', () => {
+  const metadata = readJson(metadataPath);
+  assert.deepEqual(getAppearanceAssetManifest(), metadata);
+  const summary = appearanceAssetSummary();
+  assert.equal(summary.status, 'ready');
+  assert.equal(summary.summary.itemNifs, 248);
+  assert.equal(summary.summary.textures, 112);
+  assert.equal(summary.summary.ddsDerivedTextures, 4);
+  assert.equal(summary.summary.unavailableItemTextures, 2);
+  assert.equal(summary.nifs.length, 248);
+  assert.equal(summary.textures.length, 112);
+  assert.equal(
+    summary.nifs.filter((entry) => entry.parseStatus === 'unsupported').length,
+    5,
+  );
+  assert.equal(summary.protocol.rulesSource, 'gayax-client+zoned-e40');
+  assert.equal(summary.protocol.wordSlots, 32);
+  assert.equal(summary.protocol.clientSlots, 22);
+  assert.deepEqual(summary.protocol.reservedSlotIndices, [
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+  ]);
+  assert.equal(summary.protocol.primitivePresetCount, 26);
+  assert.equal(summary.protocol.visualSlots.length, 22);
+  assert.equal(summary.protocol.activeWeaponGroups.length, 3);
+  assert.deepEqual(
+    summary.protocol.colorTables.map((table) => [table.name, table.count]),
+    [
+      ['hairBeard33', 33],
+      ['body65', 65],
+      ['slot21_17', 17],
+    ],
+  );
+  assert.equal(summary.protocol.webIntegration.status, 'partial');
+  assert.deepEqual(summary.protocol.baseLookcodePresets, {
+    recordCount: 73,
+    blockCount: 19,
+    classRecordCount: 36,
+    raceRecordCount: 37,
+    combinationRule: 'race-gender-base-then-class-overlay',
+    compositionConfidence: 'B-inferred',
+    runtimeApplied: false,
+    notAppliedReason: 'ZERO_SLOT_FALLBACK_BEHAVIOR_UNRESOLVED',
+  });
+  assert.equal(
+    summary.protocol.webIntegration.basePresetSource,
+    'web-replica-temporary',
+  );
+  assert.equal(summary.protocol.webIntegration.connected.length, 5);
+  assert.deepEqual(
+    summary.protocol.webIntegration.unresolved.map((entry) => entry.code),
+    [
+      'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+      'DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED',
+      'TOBJECTS_JOIN_UNRESOLVED',
+      'BASE_LOOKCODE_PRESETS_NOT_MERGED',
+      'NPC_APPEARANCE_NOT_CONNECTED',
+      'CONDITIONAL_LOOKCODE_SLOTS_UNRESOLVED',
+    ],
+  );
+
+  for (const input of [108, '108', '0108', '0108.nif', '0108.NIF']) {
+    const nif = getAppearanceAssetNif(input);
+    assert.equal(nif.id, 108);
+    assert.equal(nif.fileName, '0108.nif');
+    assert.equal(nif.contentType, 'application/octet-stream');
+    assert.equal(fs.readFileSync(nif.filePath).length, nif.bytes);
+  }
+  const unsupported = getAppearanceAssetNif('0135');
+  assert.equal(unsupported.id, 135);
+  assert.equal(unsupported.parseStatus, 'unsupported');
+  assert.match(unsupported.parseError, /块表数量不匹配/);
+  assert.equal(unsupported.summary, null);
+
+  for (const input of [4, '4', '0004', '0004.png', '0004.PNG']) {
+    const texture = getAppearanceAssetTexture(input);
+    assert.equal(texture.id, 4);
+    assert.equal(texture.fileName, '0004.png');
+    assert.equal(texture.contentType, 'image/png');
+    assert.equal(texture.header.width, 128);
+    assert.equal(fs.readFileSync(texture.filePath).length, texture.bytes);
+  }
+  const derived = getAppearanceAssetTexture('0136.png');
+  assert.equal(derived.id, 136);
+  assert.equal(derived.derivedFromDds, true);
+  assert.equal(derived.sourceKind, 'dds-to-png');
+  assert.equal(derived.header.height, 512);
+  const listed = summary.textures.find((entry) => entry.id === 136);
+  assert.equal(listed.derivedFromDds, true);
+  assert.equal(getAppearanceAssetTexture(121), null);
+  assert.equal(getAppearanceAssetTexture(126), null);
+
+  for (const input of [
+    null,
+    undefined,
+    '',
+    0,
+    -1,
+    1.5,
+    10_000,
+    '9999',
+    '../package.json',
+    '..%2Fpackage.json',
+    '0108.png',
+    '0108.nif%00',
+    '/0108.nif',
+    'C:\\0108.nif',
+  ]) {
+    assert.equal(getAppearanceAssetNif(input), null, String(input));
+  }
+  for (const input of [
+    null,
+    undefined,
+    '',
+    0,
+    -1,
+    1.5,
+    10_000,
+    '9999',
+    '../package.json',
+    '..%2Fpackage.json',
+    '0004.nif',
+    '0004.png%00',
+    '/0004.png',
+    'C:\\0004.png',
+  ]) {
+    assert.equal(getAppearanceAssetTexture(input), null, String(input));
+  }
+});
+
+test('重复运行导入器输出完全确定且文件内容不变', () => {
+  const metadataBefore = fs.readFileSync(metadataPath);
+  const manifestBefore = fs.readFileSync(manifestPath);
+  const outputProjectRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'gayax-appearance-import-'),
+  );
+  try {
+    const { metadata, manifest } = importAppearanceAssets({
+      outputProjectRoot,
+    });
+    const outputMetadataPath = path.join(
+      outputProjectRoot,
+      'imports',
+      'gayax-appearance-assets.json',
+    );
+    const outputManifestPath = path.join(
+      outputProjectRoot,
+      'imports',
+      'gayax-appearance-assets.manifest.json',
+    );
+    const metadataAfter = fs.readFileSync(outputMetadataPath);
+    const manifestAfter = fs.readFileSync(outputManifestPath);
+    assert.deepEqual(metadataAfter, metadataBefore);
+    assert.deepEqual(manifestAfter, manifestBefore);
+
+    const watchedFiles = [
+      ['nif', '0249.nif'],
+      ['nif', '0135.nif'],
+      ['textures', '0105.png'],
+      ['textures', '0136.png'],
+    ].map(([directory, name]) => {
+      const filePath = path.join(
+        outputProjectRoot,
+        'imports',
+        'gayax-appearance-assets',
+        directory,
+        name,
+      );
+      return { filePath, before: fs.readFileSync(filePath) };
+    });
+    importAppearanceAssets({ outputProjectRoot });
+    for (const file of watchedFiles) {
+      assert.deepEqual(fs.readFileSync(file.filePath), file.before);
+    }
+    assert.equal(metadata.summary.missingReferences.allItemsTextures.length, 2);
+    assert.equal(metadata.summary.unsupportedItemNifs, 5);
+    assert.equal(manifest.counts.inputs, 360);
+  } finally {
+    const resolvedTempRoot = path.resolve(outputProjectRoot);
+    const resolvedSystemTemp = path.resolve(os.tmpdir());
+    if (resolvedTempRoot.startsWith(`${resolvedSystemTemp}${path.sep}`)) {
+      fs.rmSync(resolvedTempRoot, { recursive: true, force: true });
+    }
+  }
+});

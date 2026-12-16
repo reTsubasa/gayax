@@ -1,0 +1,63 @@
+# 原客户端 `TObjects` 资源归档
+
+## 范围与产物
+
+本归档覆盖原客户端 `Resource/TObjects/` 下全部 28 个 GRS 包，不修改原客户端文件，也不把资源清单冒充已恢复的场景摆放。
+
+| 产物 | 内容 | 当前 SHA-256 |
+| --- | --- | --- |
+| `imports/gayax-tobjects.json` | 28 个包、5,029 个条目的外层与内层哈希、格式头、文本解析结果 | `f7b6f3cd0d019fc69ddae9dce384cf9c586544f148bc77084286361a06f5560a` |
+| `imports/gayax-tobjects.manifest.json` | 输出清单、计数、包摘要与未决边界 | `d92cc437ad9b4f0230b90b33fe3a9393a0c2d2d3075e3964a1e470d0af8b8813` |
+| `imports/gayax-tobjects/text/` | 14 个原始 `.txt` 文本表 | 逐文件哈希见 JSON |
+| `imports/gayax-tobjects/gob/` | `group0.grs` 的 48 个原始 `.gob` 组文件 | 逐文件哈希见 JSON |
+
+清单为 4,380,850 字节。NIF、PNG、DDS 与 SPT 保留源包偏移、条目大小、索引哈希、资源字节 SHA-256 和格式检查结果，不复制约 314 MB 的大型资产。资源字节与现有 `decodeGrsResource` 的两次固定密钥流异或结果逐字节等价；测试仍通过 `decodeGrsResource` 独立复算门户 NIF/PNG/DDS 样本哈希。
+
+## 包与条目
+
+28 个包合计：
+
+- 757 个 NIF：`noconvert` 5、`objects` 350、`building` 125、`trees` 42、`specials` 190、`grass` 45；
+- 1,911 个 PNG、2,160 个 DDS；
+- 139 个 `.spt` SpeedTree 源文件；
+- 14 个 `.txt`、48 个 `.gob`；
+- 格式检查异常 0；`realtree_png.grs` 是 0 条目空包，`texturegrass_dds.grs` 内含 PNG 条目；均按实际条目扩展名统计，不按包名猜测格式。
+
+门户直接资源位于：
+
+- `noconvert.grs`：`el_portal.NIF`、`es_portal.NIF`、`ge_portal.NIF`、`portal_1.NIF`、`ge_fire02.NIF`，均为 `NetImmerse File Format, Version 4.2.1.0`，共 5 个 NIF；
+- `noconvert_png.grs` / `noconvert_dds.grs`：各 10 张对应纹理，命名包含 `_00`、`_01`、`_02` 分片；
+- `es_portal` 与 `ge_portal` 已从该归档转换为原版静态模型并接入 36 个有向门：6 个原版 Portal 锚点门使用 `es_portal`，30 个 Web 实体门位使用 `ge_portal`（Zone 199 为 1+5），模型 JSON 404 时回退程序化门并记录 `PORTAL_MODEL_NOT_FOUND`。`ZoningPoint` 新拓扑（17 节点/18 边/36 门）已由 Node 逐门遍历；本轮新拓扑 Chromium `portal-models` **9/9**、`portal-gates` **7/7** 覆盖静态网格、PNG、透明混合、交互与 404 回退；`el_portal`、`portal_1`、`ge_fire02` 等其余门户资源、UV/动画控制器、精确碰撞与 `do_event_teleport` 事件链仍未接入，也不宣称材质/姿态 join 已闭合。
+
+## 文本表解析
+
+- 模型组表 6 个、659 条有模型名的记录：`noconvert` 5、`objects` 347、`building` 121、`trees` 41、`specials` 100、`grass` 45；`building.txt` 第 100 行只有 ID `99`，原样记录在 `idOnlyRecords` 并保留解析警告。
+- GOB 组表 4 个、49 条记录：仅 `group0.txt` 非空；`el_house03.gob` 与 `el_well.gob` 各重复出现一次，保留原表顺序，不擅自去重。
+- `trees/table.txt` 139 行数值表，每行 10 列；列语义保持未决，只保存原始数值。
+- `realtree/SpeedTree.txt` 139 条名称均与 `.spt` 文件按文件名匹配。
+- `texturegrass/texture.txt` 解析为 4 个 256×512 图集配置、79 个区域（20/20/19/20）；`texturegrass.txt` 只有结束标记。
+- 847 条组表记录在归档内匹配到至少一个文件，去重后引用 846 个归档文件；该结果只证明 TObjects 内部文件名匹配，`ge_fire02.NIF` 等重名文件会返回多个候选。
+
+## 证据边界
+
+`joinStatus` 固定为 `TOBJECTS_JOIN_UNRESOLVED`：
+
+- `objectSpawnToArchiveEntry: false`：服务端 `ObjectSpawn.objectId = 1204` 个对象 ID 到 `objects/building/specials` 组号的映射未恢复；
+- `tobTypeIdToArchiveGroup: false`：`.tob` 的 `type/id` 到本归档组表的映射未恢复；
+- `nifMaterialToTexture: false`：NIF 内部材质槽到 PNG/DDS 条目的最终选择规则未恢复。
+
+因此不能把 `TObjects` 清单当作已恢复的原版场景布局，也不宣称三村原有建筑摆放已恢复。基于本归档另导出的 14 个陈设资产、35 张 PNG 与 89 个带贴图子网格已通过 `/api/village-prop-assets/*` API 化，并形成三村 25 个 `web-replica-temporary` 临时实例（Zone 199/299/399 为 9/8/8，`collisionApplied=false`、`blocksMovement=false`）；陈设现已真实绘入 WebGL，`village-props` 最终 **11/11 通过**，详见 [VILLAGE-PROPS.md](VILLAGE-PROPS.md)。落点与距离仍为临时规则，约 40 件独立装备的 `look_model/look_texture → TObjects` 装备 join 同样仍未闭合。
+
+## 模块与验证
+
+- `scripts/import-gayax-tobjects.js`：只读取归档导入器，支持 `--client` 与 `--output-root`；
+- `src/tobjects-archive.js`：清单、摘要、文本产物白名单读取；
+- `test/tobjects-archive.test.js`：4 项测试覆盖 28 包/5,029 条目、门户样本双层解码哈希、文本表与图集解析、临时目录重复导入逐字节一致且不改写正式归档。
+
+复现：
+
+```powershell
+cd C:\Users\hyc\Documents\gayax\gayax-web
+node scripts/import-gayax-tobjects.js
+node --test --test-reporter=spec test/tobjects-archive.test.js
+```

@@ -1,0 +1,1031 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  composeMatrix4,
+} from './nif-format.js';
+
+const projectRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+
+export const ENVIRONMENT_LAYOUT_SCHEMA = 1;
+export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
+export const TOB_RECORD_BYTES = 32;
+export const GOB_RECORD_BYTES = 28;
+
+export const MODERN_ZONE_COMPOSITIONS = Object.freeze({
+  199: Object.freeze([100, 101, 102, 103, 104]),
+  299: Object.freeze([200, 201, 202, 203, 204]),
+  399: Object.freeze([300, 301, 302, 303, 304]),
+  410: Object.freeze([410]),
+  499: Object.freeze([400, 401, 402, 403, 404, 405, 406, 407, 408, 409]),
+  599: Object.freeze([500, 501, 502, 503]),
+});
+
+export const TOB_TYPE_DISPATCH = Object.freeze({
+  0: Object.freeze({ label: 'trees', supported: false }),
+  1: Object.freeze({ label: 'grass', supported: false }),
+  2: Object.freeze({ label: 'building', supported: true, modelType: 2 }),
+  3: Object.freeze({ label: 'objects', supported: false }),
+  4: Object.freeze({ label: 'specials', supported: false }),
+  6: Object.freeze({ label: 'noconvert', supported: false }),
+  7: Object.freeze({ label: 'unresolved-type-7', supported: false }),
+  10: Object.freeze({ label: 'unresolved-type-10', supported: false }),
+  100: Object.freeze({
+    label: 'group0',
+    supported: true,
+    groupTableKey: 'group0',
+    groupIndex: 0,
+  }),
+  101: Object.freeze({
+    label: 'group1',
+    supported: true,
+    groupTableKey: 'group1',
+    groupIndex: 1,
+  }),
+  102: Object.freeze({
+    label: 'group2',
+    supported: true,
+    groupTableKey: 'group2',
+    groupIndex: 2,
+  }),
+  103: Object.freeze({
+    label: 'group3',
+    supported: true,
+    groupTableKey: 'group3',
+    groupIndex: 3,
+  }),
+});
+
+export const GOB_TYPE_DISPATCH = Object.freeze({
+  2: Object.freeze({
+    label: 'building',
+    kind: 'building',
+    packageKey: 'building',
+    texturePackageKey: 'buildingPng',
+  }),
+  3: Object.freeze({
+    label: 'object',
+    kind: 'object',
+    packageKey: 'objects',
+    texturePackageKey: 'objectsPng',
+  }),
+  4: Object.freeze({
+    label: 'special',
+    kind: 'special',
+    packageKey: 'specials',
+    texturePackageKey: 'specialsPng',
+  }),
+});
+
+const MODEL_TABLES = Object.freeze({
+  2: Object.freeze({
+    type: 2,
+    kind: 'building',
+    tableKey: 'building',
+    tableFile: 'building.txt',
+    directory: 'building',
+    packageKey: 'building',
+    texturePackageKey: 'buildingPng',
+  }),
+  3: Object.freeze({
+    type: 3,
+    kind: 'object',
+    tableKey: 'objects',
+    tableFile: 'objects.txt',
+    directory: 'objects',
+    packageKey: 'objects',
+    texturePackageKey: 'objectsPng',
+  }),
+  4: Object.freeze({
+    type: 4,
+    kind: 'special',
+    tableKey: 'specials',
+    tableFile: 'specials.txt',
+    directory: 'specials',
+    packageKey: 'specials',
+    texturePackageKey: 'specialsPng',
+  }),
+});
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function round(value, digits = 6) {
+  if (!Number.isFinite(value)) return null;
+  const factor = 10 ** digits;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function relativePath(filePath) {
+  return path.relative(projectRoot, filePath).replaceAll('\\', '/');
+}
+
+function readJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function slugify(value) {
+  return String(value)
+    .replace(/\.[^.]+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function basenameOf(entryName) {
+  return String(entryName).replaceAll('\\', '/').split('/').pop();
+}
+
+function parseReferenceTable(text) {
+  const records = [];
+  for (const rawLine of String(text).replaceAll('\r\n', '\n').split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('--')) continue;
+    const match = /^(\d+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
+    if (!match) continue;
+    records.push({
+      id: Number(match[1]),
+      entryName: match[2],
+      qualifier: match[3]?.trim() || null,
+    });
+  }
+  return records;
+}
+
+function buildModelTableCaches(importsRoot) {
+  const caches = {};
+  for (const descriptor of Object.values(MODEL_TABLES)) {
+    const tablePath = path.join(
+      importsRoot,
+      'gayax-tobjects',
+      'text',
+      descriptor.directory,
+      descriptor.tableFile,
+    );
+    const buffer = fs.readFileSync(tablePath);
+    const records = parseReferenceTable(buffer.toString('utf8'));
+    const byId = new Map();
+    const byAssetId = new Map();
+    const assetIdByEntryName = new Map();
+    const usedIds = new Set();
+    const recordsWithAssetId = [];
+
+    for (const record of records) {
+      const fileName = basenameOf(record.entryName);
+      const normalizedEntryName = fileName.toLowerCase();
+      const slug = slugify(fileName);
+      let assetId = assetIdByEntryName.get(normalizedEntryName);
+      if (!assetId) {
+        let candidate = `${descriptor.kind}-${slug}`;
+        if (usedIds.has(candidate)) {
+          candidate = `${descriptor.kind}-${slug}-${record.id}`;
+        }
+        assetId = candidate;
+        assetIdByEntryName.set(normalizedEntryName, assetId);
+        usedIds.add(assetId);
+      }
+      const enriched = {
+        ...record,
+        type: descriptor.type,
+        kind: descriptor.kind,
+        fileName,
+        normalizedEntryName,
+        assetId,
+        tableKey: descriptor.tableKey,
+        packageKey: descriptor.packageKey,
+        texturePackageKey: descriptor.texturePackageKey,
+        modelIds: [record.id],
+      };
+      if (byId.has(record.id)) {
+        throw new Error(`模型表 ${descriptor.tableFile} 存在重复 ID ${record.id}`);
+      }
+      byId.set(record.id, enriched);
+      const existing = byAssetId.get(assetId);
+      if (existing) {
+        existing.modelIds.push(record.id);
+      } else {
+        byAssetId.set(assetId, enriched);
+      }
+      recordsWithAssetId.push(enriched);
+    }
+
+    caches[descriptor.type] = {
+      descriptor,
+      sourcePath: tablePath,
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      recordCount: records.length,
+      byId,
+      byAssetId,
+      records: recordsWithAssetId,
+    };
+  }
+  return caches;
+}
+
+function resolveModelReference(modelCaches, type, modelId) {
+  const cache = modelCaches[type];
+  const record = cache?.byId.get(modelId);
+  if (!record) return null;
+  return {
+    type: record.type,
+    kind: record.kind,
+    tableKey: record.tableKey,
+    modelId: record.id,
+    modelIds: [...record.modelIds],
+    entryName: record.entryName,
+    fileName: record.fileName,
+    normalizedEntryName: record.normalizedEntryName,
+    assetId: record.assetId,
+    packageKey: record.packageKey,
+    texturePackageKey: record.texturePackageKey,
+  };
+}
+
+export function parseTobBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer)) {
+    throw new TypeError('TOB 数据必须是 Buffer');
+  }
+  if (buffer.length % TOB_RECORD_BYTES !== 0) {
+    throw new RangeError(
+      `TOB 长度 ${buffer.length} 不是 ${TOB_RECORD_BYTES} 字节记录的整数倍`,
+    );
+  }
+  const records = [];
+  for (let offset = 0; offset < buffer.length; offset += TOB_RECORD_BYTES) {
+    const type = buffer.readUInt32LE(offset);
+    const dispatch = TOB_TYPE_DISPATCH[type] ?? null;
+    records.push({
+      recordIndex: offset / TOB_RECORD_BYTES,
+      type,
+      typeLabel: dispatch?.label ?? `unknown-${type}`,
+      id: buffer.readUInt16LE(offset + 4),
+      flags: buffer.readUInt16LE(offset + 6),
+      raw: {
+        clientWorldX: buffer.readFloatLE(offset + 8),
+        clientWorldY: buffer.readFloatLE(offset + 12),
+        elevation: buffer.readFloatLE(offset + 16),
+        transformA: buffer.readFloatLE(offset + 20),
+        transformB: buffer.readFloatLE(offset + 24),
+        boundExtent: buffer.readFloatLE(offset + 28),
+      },
+    });
+  }
+  return records;
+}
+
+export function parseGobBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer)) {
+    throw new TypeError('GOB 数据必须是 Buffer');
+  }
+  if (buffer.length % GOB_RECORD_BYTES !== 0) {
+    throw new RangeError(
+      `GOB 长度 ${buffer.length} 不是 ${GOB_RECORD_BYTES} 字节记录的整数倍`,
+    );
+  }
+  const records = [];
+  for (let offset = 0; offset < buffer.length; offset += GOB_RECORD_BYTES) {
+    const type = buffer.readUInt16LE(offset);
+    const dispatch = GOB_TYPE_DISPATCH[type] ?? null;
+    records.push({
+      componentIndex: offset / GOB_RECORD_BYTES,
+      type,
+      typeLabel: dispatch?.label ?? `unknown-${type}`,
+      pad: buffer.readUInt16LE(offset + 2),
+      id: buffer.readUInt16LE(offset + 4),
+      flags: buffer.readUInt16LE(offset + 6),
+      raw: {
+        x: buffer.readFloatLE(offset + 8),
+        y: buffer.readFloatLE(offset + 12),
+        z: buffer.readFloatLE(offset + 16),
+        yaw: buffer.readFloatLE(offset + 20),
+        scale: buffer.readFloatLE(offset + 24),
+      },
+    });
+  }
+  return records;
+}
+
+export function createClientTransformMatrix({
+  x = 0,
+  y = 0,
+  z = 0,
+  yaw = 0,
+  scale = 1,
+} = {}) {
+  if (
+    !Number.isFinite(x)
+    || !Number.isFinite(y)
+    || !Number.isFinite(z)
+    || !Number.isFinite(yaw)
+    || !Number.isFinite(scale)
+    || scale <= 0
+  ) {
+    throw new RangeError('客户端变换含无效数值');
+  }
+  const cosine = Math.cos(yaw) * scale;
+  const sine = Math.sin(yaw) * scale;
+  return [
+    cosine, -sine, 0, x,
+    sine, cosine, 0, y,
+    0, 0, scale, z,
+    0, 0, 0, 1,
+  ];
+}
+
+export function composeGobComponentMatrices(components) {
+  if (!Array.isArray(components) || components.length === 0) return [];
+  const rootMatrix = createClientTransformMatrix(components[0].raw);
+  return components.map((component, index) => {
+    if (index === 0) return rootMatrix;
+    const localMatrix = createClientTransformMatrix(component.raw);
+    return composeMatrix4(rootMatrix, localMatrix);
+  });
+}
+
+function buildGobCatalogs(importsRoot, modelCaches) {
+  const groupTables = new Map();
+  const groupTableInputs = [];
+  const groupsByReference = new Map();
+  const groupsByAssetId = new Map();
+  const files = [];
+  const failures = [];
+
+  for (let index = 0; index < 4; index += 1) {
+    const tableKey = `group${index}`;
+    const tablePath = path.join(
+      importsRoot,
+      'gayax-tobjects',
+      'text',
+      tableKey,
+      `${tableKey}.txt`,
+    );
+    const buffer = fs.readFileSync(tablePath);
+    const records = parseReferenceTable(buffer.toString('utf8'));
+    const byId = new Map();
+    const usedIds = new Set();
+    const entryAssetIds = new Map();
+    for (const record of records) {
+      const fileName = basenameOf(record.entryName);
+      const normalizedFileName = fileName.toLowerCase();
+      let assetId = entryAssetIds.get(normalizedFileName);
+      if (!assetId) {
+        const slug = slugify(fileName);
+        let candidate = `group-${slug}`;
+        if (usedIds.has(candidate)) {
+          candidate = `group-${slug}-${record.id}`;
+        }
+        assetId = candidate;
+        entryAssetIds.set(normalizedFileName, assetId);
+        usedIds.add(assetId);
+      }
+      byId.set(record.id, {
+        ...record,
+        fileName,
+        normalizedFileName,
+        assetId,
+      });
+    }
+    groupTables.set(index, { tableKey, byId, records });
+    groupTableInputs.push({
+      tableKey,
+      path: relativePath(tablePath),
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      recordCount: records.length,
+    });
+  }
+
+  for (let groupIndex = 0; groupIndex < 4; groupIndex += 1) {
+    const directory = path.join(
+      importsRoot,
+      'gayax-tobjects',
+      'gob',
+      `group${groupIndex}`,
+    );
+    if (!fs.existsSync(directory)) continue;
+    const groupTable = groupTables.get(groupIndex);
+    for (const fileName of fs.readdirSync(directory).sort()) {
+      if (!fileName.toLowerCase().endsWith('.gob')) continue;
+      const filePath = path.join(directory, fileName);
+      const buffer = fs.readFileSync(filePath);
+      const record = {
+        groupIndex,
+        groupTableKey: `group${groupIndex}`,
+        fileName,
+        normalizedFileName: fileName.toLowerCase(),
+        entryName: `/${fileName}`,
+        path: relativePath(filePath),
+        bytes: buffer.length,
+        sha256: sha256(buffer),
+        recordCount: buffer.length / GOB_RECORD_BYTES,
+        components: [],
+        flags: {},
+        errors: [],
+      };
+      try {
+        const parsed = parseGobBuffer(buffer);
+        const matrices = composeGobComponentMatrices(parsed);
+        record.components = parsed.map((component, index) => {
+          const model = resolveModelReference(
+            modelCaches,
+            component.type,
+            component.id,
+          );
+          if (component.flags !== 0) {
+            record.flags[component.flags] =
+              (record.flags[component.flags] ?? 0) + 1;
+          }
+          if (!model) {
+            record.errors.push({
+              componentIndex: component.componentIndex,
+              code: 'GOB_MODEL_UNRESOLVED',
+              type: component.type,
+              id: component.id,
+            });
+          }
+          return {
+            componentIndex: component.componentIndex,
+            type: component.type,
+            typeLabel: component.typeLabel,
+            pad: component.pad,
+            id: component.id,
+            flags: component.flags,
+            raw: component.raw,
+            localMatrix: matrices[index].map((value) => round(value, 9)),
+            model,
+          };
+        });
+      } catch (error) {
+        record.errors.push({
+          componentIndex: null,
+          code: 'GOB_PARSE_FAILED',
+          message: error instanceof Error ? error.message : String(error),
+        });
+        failures.push({
+          groupTableKey: record.groupTableKey,
+          fileName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      files.push(record);
+      const tableRecord = [...groupTable.byId.values()].find(
+        (candidate) => candidate.normalizedFileName === record.normalizedFileName,
+      );
+      if (tableRecord) {
+        record.tableRowIds = [...groupTable.byId.entries()]
+          .filter(([, candidate]) => (
+            candidate.normalizedFileName === record.normalizedFileName
+          ))
+          .map(([id]) => id)
+          .sort((left, right) => left - right);
+        record.assetId = tableRecord.assetId;
+        const catalogEntry = {
+          assetId: record.assetId,
+          groupIndex,
+          groupTableKey: record.groupTableKey,
+          fileName: record.fileName,
+          normalizedFileName: record.normalizedFileName,
+          entryName: record.entryName,
+          path: record.path,
+          bytes: record.bytes,
+          sha256: record.sha256,
+          tableRowIds: record.tableRowIds,
+          componentCount: record.recordCount,
+          flags: record.flags,
+          components: record.components,
+          errors: record.errors,
+        };
+        groupsByAssetId.set(record.assetId, catalogEntry);
+      }
+    }
+  }
+
+  for (const [groupIndex, table] of groupTables.entries()) {
+    const type = 100 + groupIndex;
+    for (const row of table.byId.values()) {
+      const fileRecord = files.find((candidate) => (
+        candidate.groupIndex === groupIndex
+        && candidate.normalizedFileName === row.normalizedFileName
+      ));
+      const group = fileRecord
+        ? groupsByAssetId.get(row.assetId)
+        : {
+          assetId: row.assetId,
+          groupIndex,
+          groupTableKey: table.tableKey,
+          fileName: row.fileName,
+          normalizedFileName: row.normalizedFileName,
+          entryName: row.entryName,
+          path: null,
+          bytes: 0,
+          sha256: null,
+          tableRowIds: [],
+          componentCount: 0,
+          flags: {},
+          components: [],
+          errors: [{
+            componentIndex: null,
+            code: 'GOB_FILE_MISSING',
+            message: `缺少 GOB 文件 ${row.fileName}`,
+          }],
+        };
+      groupsByReference.set(`${type}:${row.id}`, {
+        type,
+        tableId: row.id,
+        ...group,
+      });
+    }
+  }
+
+  return {
+    files,
+    failures,
+    groupTableInputs,
+    groupsByReference,
+    groupsByAssetId,
+  };
+}
+
+function normalizeTobRecord(rawRecord, sourceZone, sourceBounds, sourceFile) {
+  const worldX = rawRecord.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  const worldY = rawRecord.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  const elevation =
+    rawRecord.raw.elevation / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  const sourceLocalX = sourceBounds ? worldX - sourceBounds.minX : null;
+  const sourceLocalY = sourceBounds ? worldY - sourceBounds.minY : null;
+  return {
+    ...rawRecord,
+    sourceZoneId: sourceZone,
+    sourceFile,
+    coordinate: {
+      serverWorldX: round(worldX),
+      serverWorldY: round(worldY),
+      elevationWorld: round(elevation),
+      sourceLocalX: sourceLocalX === null ? null : round(sourceLocalX),
+      sourceLocalY: sourceLocalY === null ? null : round(sourceLocalY),
+      inSourceBounds: sourceBounds
+        ? worldX >= sourceBounds.minX
+          && worldX <= sourceBounds.maxX
+          && worldY >= sourceBounds.minY
+          && worldY <= sourceBounds.maxY
+        : null,
+    },
+  };
+}
+
+function modernLocalCoordinate(record, modernBounds) {
+  const worldX = record.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  const worldY = record.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  return {
+    x: round(worldX - modernBounds.minX),
+    y: round(worldY - modernBounds.minY),
+  };
+}
+
+function recordInBounds(record, bounds) {
+  const worldX = record.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  const worldY = record.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+  return worldX >= bounds.minX
+    && worldX <= bounds.maxX
+    && worldY >= bounds.minY
+    && worldY <= bounds.maxY;
+}
+
+function expectedGroupComponents(group) {
+  return group.components.map((component) => {
+    const model = component.model;
+    return {
+      componentIndex: component.componentIndex,
+      type: component.type,
+      typeLabel: component.typeLabel,
+      id: component.id,
+      flags: component.flags,
+      flagsStatus: component.flags === 0
+        ? 'zero'
+        : 'nonzero-preserved-transform-unverified',
+      localClient: { ...component.raw },
+      localMatrix: component.localMatrix,
+      assetId: model?.assetId ?? null,
+      model,
+    };
+  });
+}
+
+function countTypes(records) {
+  const counts = {};
+  for (const record of records) {
+    const key = String(record.type);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return Object.fromEntries(
+    Object.entries(counts).sort(([left], [right]) => Number(left) - Number(right)),
+  );
+}
+
+export function buildEnvironmentLayout({
+  importsRoot = path.join(projectRoot, 'imports'),
+} = {}) {
+  const contentPath = path.join(importsRoot, 'gayax-content.json');
+  const contentBuffer = fs.readFileSync(contentPath);
+  const content = JSON.parse(contentBuffer.toString('utf8'));
+  const boundsByZone = new Map();
+  for (const zone of content.zones ?? []) {
+    if (zone?.server?.bounds) {
+      boundsByZone.set(Number(zone.id), zone.server.bounds);
+    }
+  }
+
+  const modelCaches = buildModelTableCaches(importsRoot);
+  const gobCatalogs = buildGobCatalogs(importsRoot, modelCaches);
+  const tobDirectory = path.join(
+    importsRoot,
+    'gayax-client',
+    'map',
+    'tob',
+  );
+  const tobInputs = [];
+  const rawLayoutsBySourceZone = {};
+  const parsedBySourceZone = new Map();
+  let totalRawRecords = 0;
+
+  for (const fileName of fs.readdirSync(tobDirectory).sort()) {
+    const match = /^z(\d+)\.tob$/i.exec(fileName);
+    if (!match) continue;
+    const zoneId = Number(match[1]);
+    const filePath = path.join(tobDirectory, fileName);
+    const buffer = fs.readFileSync(filePath);
+    const records = parseTobBuffer(buffer);
+    const bounds = boundsByZone.get(zoneId) ?? null;
+    const sourceFile = relativePath(filePath);
+    const normalized = records.map((record) => normalizeTobRecord(
+      record,
+      zoneId,
+      bounds,
+      sourceFile,
+    ));
+    parsedBySourceZone.set(zoneId, normalized);
+    totalRawRecords += normalized.length;
+    const typeCounts = countTypes(normalized);
+    rawLayoutsBySourceZone[String(zoneId)] = {
+      sourceZoneId: zoneId,
+      sourceFile,
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      bounds,
+      recordCount: normalized.length,
+      typeCounts,
+      records: normalized,
+    };
+    tobInputs.push({
+      sourceZoneId: zoneId,
+      path: sourceFile,
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      recordCount: normalized.length,
+      typeCounts,
+    });
+  }
+
+  const layoutsByZone = {};
+  const outOfBoundsRecords = [];
+  const referencedModels = new Map();
+  const referencedGroups = new Map();
+  const unresolvedReferences = [];
+  let buildingRecordCount = 0;
+  let inBoundsRecordCount = 0;
+  let groupInstanceCount = 0;
+  let componentCount = 0;
+  let oobComponentCount = 0;
+
+  for (const [modernZoneKey, sourceZoneIds] of Object.entries(
+    MODERN_ZONE_COMPOSITIONS,
+  )) {
+    const modernZoneId = Number(modernZoneKey);
+    const modernBounds = boundsByZone.get(modernZoneId);
+    if (!modernBounds) {
+      throw new Error(`现代区 ${modernZoneId} 缺少 server.bounds`);
+    }
+    const zoneRecords = [];
+    const typeCounts = {};
+    const sourceZones = [];
+
+    for (const sourceZoneId of sourceZoneIds) {
+      const records = parsedBySourceZone.get(sourceZoneId) ?? [];
+      sourceZones.push({
+        sourceZoneId,
+        sourceFile: rawLayoutsBySourceZone[String(sourceZoneId)]?.sourceFile,
+        bounds: boundsByZone.get(sourceZoneId) ?? null,
+        recordCount: records.length,
+      });
+      for (const record of records) {
+        const key = String(record.type);
+        typeCounts[key] = (typeCounts[key] ?? 0) + 1;
+        const dispatch = TOB_TYPE_DISPATCH[record.type];
+        if (!dispatch?.supported) continue;
+
+        buildingRecordCount += 1;
+        const inBounds = recordInBounds(record, modernBounds);
+        const local = modernLocalCoordinate(record, modernBounds);
+        const instanceId =
+          `${modernZoneId}:z${sourceZoneId}:${record.recordIndex}`;
+        let kind;
+        let assetId = null;
+        let model = null;
+        let group = null;
+        let components = [];
+        let referenceStatus = 'resolved';
+
+        if (record.type === 2) {
+          kind = 'building';
+          model = resolveModelReference(modelCaches, 2, record.id);
+          assetId = model?.assetId ?? null;
+          if (!model) {
+            referenceStatus = 'unresolved-model';
+            unresolvedReferences.push({
+              modernZoneId,
+              sourceZoneId,
+              recordIndex: record.recordIndex,
+              type: record.type,
+              id: record.id,
+            });
+          } else if (!referencedModels.has(model.assetId)) {
+            referencedModels.set(model.assetId, {
+              ...model,
+              references: [],
+            });
+          }
+          referencedModels.get(model.assetId)?.references.push({
+            modernZoneId,
+            sourceZoneId,
+            recordIndex: record.recordIndex,
+          });
+        } else {
+          kind = dispatch.groupTableKey;
+          const groupReference = gobCatalogs.groupsByReference.get(
+            `${record.type}:${record.id}`,
+          );
+          if (!groupReference) {
+            referenceStatus = 'unresolved-group';
+            unresolvedReferences.push({
+              modernZoneId,
+              sourceZoneId,
+              recordIndex: record.recordIndex,
+              type: record.type,
+              id: record.id,
+            });
+          } else {
+            group = groupReference;
+            assetId = group.assetId;
+            components = expectedGroupComponents(group);
+            groupInstanceCount += 1;
+            componentCount += components.length;
+            if (!inBounds) oobComponentCount += components.length;
+            for (const component of components) {
+              if (!component.model || !component.assetId) continue;
+              if (!referencedModels.has(component.assetId)) {
+                referencedModels.set(component.assetId, {
+                  ...component.model,
+                  references: [],
+                });
+              }
+              referencedModels.get(component.assetId).references.push({
+                modernZoneId,
+                sourceZoneId,
+                recordIndex: record.recordIndex,
+                groupAssetId: assetId,
+                componentIndex: component.componentIndex,
+              });
+            }
+            if (!referencedGroups.has(assetId)) {
+              referencedGroups.set(assetId, {
+                ...group,
+                components: expectedGroupComponents(group),
+              });
+            }
+          }
+        }
+
+        const enriched = {
+          instanceId,
+          kind,
+          modernZoneId,
+          sourceZoneId,
+          sourceFile: record.sourceFile,
+          recordIndex: record.recordIndex,
+          type: record.type,
+          typeLabel: record.typeLabel,
+          id: record.id,
+          flags: record.flags,
+          flagsStatus: record.flags === 0
+            ? 'zero'
+            : 'nonzero-preserved-transform-unverified',
+          status: inBounds ? 'IN_MODERN_BOUNDS' : 'OUT_OF_MODERN_BOUNDS',
+          inModernBounds: inBounds,
+          assetId,
+          referenceStatus,
+          raw: { ...record.raw },
+          coordinate: {
+            ...record.coordinate,
+            modernLocalX: local.x,
+            modernLocalY: local.y,
+            inModernBounds: inBounds,
+          },
+          derivedTransform: {
+            yawRadians: round(record.raw.transformA),
+            scale: round(record.raw.transformB),
+            footprintRadiusClient: round(record.raw.boundExtent),
+            footprintRadiusWorld: round(
+              record.raw.boundExtent / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+            ),
+            interpretation: 'tob-transformA-yaw-transformB-scale-boundExtent-radius-inferred',
+          },
+          model,
+          group: group
+            ? {
+              assetId: group.assetId,
+              groupTableKey: group.groupTableKey,
+              fileName: group.fileName,
+              path: group.path,
+              sha256: group.sha256,
+              tableRowIds: group.tableRowIds,
+              componentCount: components.length,
+            }
+            : null,
+          components,
+        };
+
+        if (inBounds) {
+          enriched.instanceIndex = zoneRecords.length;
+          zoneRecords.push(enriched);
+          inBoundsRecordCount += 1;
+        } else {
+          outOfBoundsRecords.push({
+            ...enriched,
+            inBoundsRecordIndex: null,
+          });
+        }
+      }
+    }
+
+    layoutsByZone[modernZoneKey] = {
+      zoneId: modernZoneId,
+      label: content.zones.find(
+        (zone) => Number(zone.id) === modernZoneId,
+      )?.name ?? null,
+      bounds: modernBounds,
+      sourceZoneIds,
+      sourceZones,
+      rawRecordCount: Object.values(typeCounts).reduce(
+        (total, count) => total + count,
+        0,
+      ),
+      rawTypeCounts: typeCounts,
+      buildingRecordCount: zoneRecords.length,
+      directBuildingCount: zoneRecords.filter(
+        (record) => record.kind === 'building',
+      ).length,
+      groupInstanceCount: zoneRecords.filter(
+        (record) => record.kind.startsWith('group'),
+      ).length,
+      componentCount: zoneRecords.reduce(
+        (total, record) => total + record.components.length,
+        0,
+      ),
+      records: zoneRecords,
+    };
+  }
+
+  const modelCachesOutput = Object.fromEntries(
+    Object.values(MODEL_TABLES).map((descriptor) => {
+      const cache = modelCaches[descriptor.type];
+      return [descriptor.tableKey, {
+        type: descriptor.type,
+        kind: descriptor.kind,
+        path: relativePath(cache.sourcePath),
+        bytes: cache.bytes,
+        sha256: cache.sha256,
+        recordCount: cache.recordCount,
+        packageKey: descriptor.packageKey,
+        texturePackageKey: descriptor.texturePackageKey,
+      }];
+    }),
+  );
+
+  const rawTypeTotals = {};
+  for (const zone of Object.values(rawLayoutsBySourceZone)) {
+    for (const [type, count] of Object.entries(zone.typeCounts)) {
+      rawTypeTotals[type] = (rawTypeTotals[type] ?? 0) + count;
+    }
+  }
+
+  return {
+    schema: ENVIRONMENT_LAYOUT_SCHEMA,
+    source: 'client-tob-gob-tobjects-layout',
+    coordinateSystem: {
+      clientUnitsPerWorldUnit: ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      worldScale: 1 / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      formula: {
+        serverWorldX: 'clientWorldX / 20',
+        serverWorldY: 'clientWorldY / 20',
+        elevationWorld: 'elevation / 20',
+        modernLocalX: 'serverWorldX - modernBounds.minX',
+        modernLocalY: 'serverWorldY - modernBounds.minY',
+      },
+    },
+    composition: Object.fromEntries(
+      Object.entries(MODERN_ZONE_COMPOSITIONS).map(
+        ([zoneId, sourceZoneIds]) => [zoneId, [...sourceZoneIds]],
+      ),
+    ),
+    inputs: {
+      content: {
+        path: relativePath(contentPath),
+        bytes: contentBuffer.length,
+        sha256: sha256(contentBuffer),
+      },
+      tobFiles: tobInputs,
+      modelTables: modelCachesOutput,
+      groupTables: gobCatalogs.groupTableInputs,
+      gobFiles: gobCatalogs.files.map((record) => ({
+        groupTableKey: record.groupTableKey,
+        fileName: record.fileName,
+        path: record.path,
+        bytes: record.bytes,
+        sha256: record.sha256,
+        recordCount: record.recordCount,
+        flags: record.flags,
+        errors: record.errors,
+      })),
+    },
+    summary: {
+      sourceTobFiles: tobInputs.length,
+      sourceTobRecords: totalRawRecords,
+      sourceTobTypeCounts: Object.fromEntries(
+        Object.entries(rawTypeTotals).sort(
+          ([left], [right]) => Number(left) - Number(right),
+        ),
+      ),
+      gobFiles: gobCatalogs.files.length,
+      gobComponentRecords: gobCatalogs.files.reduce(
+        (total, record) => total + record.recordCount,
+        0,
+      ),
+      gobNonzeroFlagComponents: gobCatalogs.files.reduce(
+        (total, record) => (
+          total
+          + Object.values(record.flags).reduce((sum, count) => sum + count, 0)
+        ),
+        0,
+      ),
+      modernZones: Object.keys(layoutsByZone).length,
+      modernBuildingRecordsAll: buildingRecordCount,
+      modernBuildingRecordsInBounds: inBoundsRecordCount,
+      modernBuildingRecordsOutOfBounds: outOfBoundsRecords.length,
+      directBuildingInstancesInBounds: Object.values(layoutsByZone).reduce(
+        (total, zone) => total + zone.directBuildingCount,
+        0,
+      ),
+      groupInstancesAll: groupInstanceCount,
+      groupInstancesInBounds: Object.values(layoutsByZone).reduce(
+        (total, zone) => total + zone.groupInstanceCount,
+        0,
+      ),
+      groupComponentRowsAll: componentCount,
+      groupComponentRowsInBounds: Object.values(layoutsByZone).reduce(
+        (total, zone) => total + zone.componentCount,
+        0,
+      ),
+      groupComponentRowsOutOfBounds: oobComponentCount,
+      referencedUniqueModels: referencedModels.size,
+      referencedUniqueGroups: referencedGroups.size,
+    },
+    rawLayoutsBySourceZone,
+    layoutsByZone,
+    outOfBoundsRecords,
+    models: [...referencedModels.values()].sort(
+      (left, right) => left.assetId.localeCompare(right.assetId),
+    ),
+    groups: [...referencedGroups.values()].sort(
+      (left, right) => left.assetId.localeCompare(right.assetId),
+    ),
+    unresolvedReferences,
+    gobFailures: gobCatalogs.failures,
+    typeDispatch: {
+      tob: TOB_TYPE_DISPATCH,
+      gob: GOB_TYPE_DISPATCH,
+    },
+  };
+}
+
+export const ENVIRONMENT_LAYOUT_PATHS = Object.freeze({
+  projectRoot,
+  importsRoot: path.join(projectRoot, 'imports'),
+});

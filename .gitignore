@@ -1,0 +1,16 @@
+.rea-export-*/
+0x004341d0/
+Gayax辉煌客户端/
+Gayax辉煌服务端/
+outputs/
+
+gayax-web/node_modules/
+gayax-web/imports/
+gayax-web/output/
+gayax-web/.playwright-cli/
+gayax-web/data/*.sqlite
+gayax-web/data/*.sqlite-*
+*.log
+
+Gayax逆向知识库/.obsidian/workspace*.json
+Gayax逆向知识库/.trash/

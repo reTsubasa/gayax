@@ -1,0 +1,1396 @@
+import {
+  getMob,
+  getZone,
+  listSpawnGroups,
+} from './game-data.js';
+import { getMobCombatStats } from './gameplay-engine.js';
+import {
+  evadeMobAi,
+  initializeMobAiState,
+  stepMobAi,
+} from './mob-ai.js';
+import {
+  ENGAGED_STATUS_FLAG,
+  HATE_DECAY_TICK_INTERVAL,
+  planLinkMobHelp,
+  recordHostileAction as recordHostileHateAction,
+  reduceHateOverTime,
+} from './mob-ai-exact.js';
+import {
+  buildMobPresentationLayout,
+  MOB_PRESENTATION_SPACING_POLICY,
+  MOB_PRESENTATION_SPACING_SOURCE,
+} from './mob-presentation-spacing.js';
+import { deriveNpcAppearance } from './npc-appearance.js';
+import { listPatrolNodes } from './patrol-nodes.js';
+
+export {
+  MOB_PRESENTATION_SPACING_POLICY,
+  MOB_PRESENTATION_SPACING_SOURCE,
+};
+
+export const MOB_MATERIALIZATION = 'weighted-npcspawn-group';
+export const MOB_LINKMOB_MATERIALIZATION = 'linkmob-full-group';
+export const MOB_MATERIALIZATION_POLICY = 'weighted-single-or-linkmob-full';
+export const MOB_REPOP_CHECK_INTERVAL_MS = 6000;
+export const MOB_HATE_DECAY_MODIFIER_MODE =
+  'web-replica-temporary-neutral-100x1';
+export const MOB_SPAWN_LAYOUT_MODE_RELAXED = 'relaxed-slot';
+export const MOB_SPAWN_LAYOUT_MODE_STRICT = 'strict-1to1';
+export const MOB_STRICT_SPAWN_LAYOUT_ENV = 'GAYAX_STRICT_SPAWN_LAYOUT';
+export const MOB_STRICT_SPAWN_LAYOUT_POLICY = 'strict-source-layout-1to1';
+export const MOB_STRICT_SPAWN_LAYOUT_SOURCE = 'server-spawngroup-sample';
+const DETERMINISTIC_MOB_SCALE_RANDOM = () => 0;
+
+const DEFAULT_MAX_CIRCLE_ATTEMPTS = 10000;
+
+function round(value, places = 3) {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+
+function validCoordinate(value) {
+  return Number.isFinite(value);
+}
+
+function bucketKey(x, y, size) {
+  return `${Math.floor(x / size)}:${Math.floor(y / size)}`;
+}
+
+function compareEntities(left, right) {
+  return left.spawnGroupId - right.spawnGroupId
+    || left.memberIndex - right.memberIndex
+    || (left.npcSpawnId ?? 0) - (right.npcSpawnId ?? 0);
+}
+
+function unitRandom(random) {
+  const value = random();
+  if (!Number.isFinite(value) || value < 0 || value >= 1) {
+    throw new Error('Mob 随机函数必须返回 [0,1)');
+  }
+  return value;
+}
+
+function randomInteger(min, max, random) {
+  return min + Math.floor(unitRandom(random) * (max - min + 1));
+}
+
+function finiteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function optionalRound(value) {
+  const numeric = finiteNumber(value);
+  return numeric === null ? null : round(numeric);
+}
+
+function parseStrictLayoutFlag(value) {
+  if (typeof value === 'boolean') return value;
+  const normalized = String(value ?? '').trim().toLowerCase();
+  return [
+    '1',
+    'true',
+    'yes',
+    'on',
+    'strict',
+    'strict-1to1',
+  ].includes(normalized);
+}
+
+export function resolveStrictSpawnLayoutOption(
+  strictSpawnLayout,
+  env = process.env,
+) {
+  if (strictSpawnLayout !== undefined && strictSpawnLayout !== null) {
+    return parseStrictLayoutFlag(strictSpawnLayout);
+  }
+  return parseStrictLayoutFlag(env?.[MOB_STRICT_SPAWN_LAYOUT_ENV]);
+}
+
+function markMobEngaged(entity) {
+  const flags = Number.isInteger(Number(entity.aiFlags))
+    ? Number(entity.aiFlags)
+    : 0;
+  entity.aiFlags = flags | ENGAGED_STATUS_FLAG;
+}
+
+function clearMobCombatState(entity) {
+  entity.aggroTargetId = null;
+  entity.hates = [];
+  entity.aiFlags = 0;
+  entity.helpSuppressionCount = 0;
+}
+
+function sampleCircle(centerX, centerY, radius, random, maxAttempts) {
+  const integerRadius = Number.isFinite(radius) ? Math.floor(radius) : 0;
+  if (integerRadius <= 0) {
+    return { x: centerX, y: centerY, mode: 'center' };
+  }
+  const span = integerRadius * 2;
+  const radiusSquared = integerRadius * integerRadius;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const offsetX = randomInteger(0, span, random) - integerRadius;
+    const offsetY = randomInteger(0, span, random) - integerRadius;
+    if (offsetX * offsetX + offsetY * offsetY <= radiusSquared) {
+      return {
+        x: centerX + offsetX,
+        y: centerY + offsetY,
+        mode: 'circle',
+      };
+    }
+  }
+  throw new Error('Mob 圆内落点采样失败');
+}
+
+function defaultResolveSpawnZ(_x, _y, group) {
+  return group.z;
+}
+
+function defaultResolvePatrolNodes(group) {
+  const zoneId = Number(group?.zoneId);
+  const patrolPathId = Number(group?.patrolPathId);
+  if (
+    !Number.isSafeInteger(zoneId)
+    || !Number.isSafeInteger(patrolPathId)
+    || patrolPathId <= 0
+  ) {
+    return [];
+  }
+  const nodes = listPatrolNodes(zoneId, patrolPathId);
+  if (nodes.length === 0) {
+    return [];
+  }
+  const bounds = getZone(zoneId)?.server?.bounds;
+  if (!bounds) {
+    return [];
+  }
+  return nodes.map((node) => ({
+    ...node,
+    x: round(node.x - bounds.minX),
+    y: round(node.y - bounds.minY),
+  }));
+}
+
+function resolveSpawnZ(resolver, x, y, group) {
+  const value = resolver(x, y, group);
+  return Number.isFinite(value) ? value : group.z;
+}
+
+function selectWeightedCandidate(candidates, totalWeight, random) {
+  const roll = Math.min(
+    totalWeight,
+    1 + Math.floor(unitRandom(random) * totalWeight),
+  );
+  let prefix = 0;
+  for (const candidate of candidates) {
+    prefix += candidate.link.weight;
+    if (prefix >= roll) {
+      return candidate;
+    }
+  }
+  return candidates.at(-1);
+}
+
+function createEntity({
+  group,
+  link,
+  mob,
+  combatStats,
+  id,
+  x,
+  y,
+  z,
+  memberIndex,
+  isChief,
+  spawnOriginMode,
+  materialization,
+  patrolNodes,
+  strictSpawnLayout,
+}) {
+  const roles = { ...(link.roles ?? {}) };
+  const hasNpcRoles = Object.keys(roles).length > 0;
+  const appearance = deriveNpcAppearance(mob, { hasNpcRoles });
+  const isGrouped = materialization === MOB_LINKMOB_MATERIALIZATION;
+  const placementMode = strictSpawnLayout
+    ? MOB_SPAWN_LAYOUT_MODE_STRICT
+    : MOB_SPAWN_LAYOUT_MODE_RELAXED;
+  const placementSource = strictSpawnLayout
+    ? MOB_STRICT_SPAWN_LAYOUT_SOURCE
+    : MOB_PRESENTATION_SPACING_SOURCE;
+  const placementPolicy = strictSpawnLayout
+    ? MOB_STRICT_SPAWN_LAYOUT_POLICY
+    : MOB_PRESENTATION_SPACING_POLICY;
+  const entity = {
+    id,
+    spawnGroupId: group.id,
+    npcSpawnId: link.npcSpawnId,
+    mobId: link.mobId,
+    name: mob.name,
+    level: mob.level
+      ? { min: mob.level.min, max: mob.level.max }
+      : null,
+    met: finiteNumber(mob.stats?.met),
+    baseHp: mob.resources?.hp ?? null,
+    hp: combatStats.maxHp,
+    maxHp: combatStats.maxHp,
+    selectedLevel: combatStats.selectedLevel,
+    armor: combatStats.armor,
+    attackMin: combatStats.attackMin,
+    attackMax: combatStats.attackMax,
+    attackRange: combatStats.attackRange,
+    attackDelayMs: combatStats.attackDelayMs,
+    aggroRange: combatStats.aggroRange,
+    chaseRange: combatStats.chaseRange,
+    rawAggroRange: finiteNumber(mob.aggroRange),
+    rawChaseRange: finiteNumber(mob.chaseRange),
+    helpRange: Number.isFinite(Number(mob.helpRange))
+      ? Number(mob.helpRange)
+      : null,
+    runSpeed: Number.isFinite(Number(mob.runSpeed))
+      ? Number(mob.runSpeed)
+      : null,
+    wimpyRate: Number.isFinite(Number(mob.wimpyRate))
+      ? Number(mob.wimpyRate)
+      : null,
+    patrolPathId: Number.isFinite(Number(group.patrolPathId))
+      ? Number(group.patrolPathId)
+      : 0,
+    territoryRadius: Number.isFinite(Number(group.territoryRadius))
+      ? Number(group.territoryRadius)
+      : 0,
+    patrolNodes: Array.isArray(patrolNodes) ? patrolNodes : [],
+    homeX: x,
+    homeY: y,
+    homeZ: z,
+    sourceZoneId: group.zoneId ?? null,
+    sourceTableX: group.localX,
+    sourceTableY: group.localY,
+    sourceTableZ: group.z,
+    sourceTableRadius: group.radius,
+    sourceWorldX: finiteNumber(group.x),
+    sourceWorldY: finiteNumber(group.y),
+    sourceWorldZ: finiteNumber(group.z),
+    sourceX: x,
+    sourceY: y,
+    sourceZ: z,
+    sourceHomeX: x,
+    sourceHomeY: y,
+    sourceHomeZ: z,
+    presentationX: x,
+    presentationY: y,
+    presentationDeltaX: 0,
+    presentationDeltaY: 0,
+    presentationDisplacement: 0,
+    placementMode,
+    placementSource,
+    placementPolicy,
+    placementSlotKey: id,
+    presentationGroupKey: isGrouped ? `spawn:${group.id}` : null,
+    presentationGroupAnchor: isGrouped ? isChief : false,
+    dirX: 0,
+    dirY: 0,
+    aiState: 'idle',
+    aggroTargetId: null,
+    hates: [],
+    aiFlags: 0,
+    runtimeFlags: 0,
+    helpSuppressionCount: 0,
+    lastAttackAt: null,
+    lastDamagedAt: null,
+    lastAttackerId: null,
+    x,
+    y,
+    z,
+    model: mob.model ?? null,
+    mobType: mob.type ?? null,
+    subclass: mob.subclass ?? null,
+    positionType: mob.positionType ?? null,
+    hairStyle: appearance.hairStyle,
+    beardStyle: appearance.beardStyle,
+    hairColor: appearance.hairColor,
+    beardColor: appearance.beardColor,
+    height: appearance.height,
+    modelScale: appearance.modelScale,
+    appearance: appearance.appearance,
+    respawnSeconds: group.respawnSeconds,
+    roles,
+    hasNpcRoles,
+    sourceHeading: {
+      spawnGroup: group.heading,
+      npcSpawn: link.heading,
+    },
+    linkMobFlag: group.linkMobFlag ?? 0,
+    linkMobRadius: group.linkMobRadius ?? 0,
+    isLinkMob: (group.linkMobFlag ?? 0) !== 0,
+    isChief,
+    memberIndex,
+    spawnOriginMode,
+    materialization,
+  };
+  return initializeMobAiState(entity);
+}
+
+export class ZoneMobRuntime {
+  constructor({
+    spawnGroups = [],
+    resolveMob = getMob,
+    bucketSize = 512,
+    random = Math.random,
+    now = () => Date.now(),
+    maxCircleAttempts = DEFAULT_MAX_CIRCLE_ATTEMPTS,
+    initialSpawning = true,
+    resolveSpawnZ = defaultResolveSpawnZ,
+    resolvePatrolNodes = defaultResolvePatrolNodes,
+    disabledGroupIds = [],
+    strictSpawnLayout = undefined,
+    spawnLayoutOptions = {},
+    env = process.env,
+  } = {}) {
+    if (!Number.isFinite(bucketSize) || bucketSize <= 0) {
+      throw new Error('Mob 空间桶尺寸必须是正数');
+    }
+    if (typeof random !== 'function' || typeof now !== 'function') {
+      throw new Error('Mob 随机源与时钟必须是函数');
+    }
+    if (
+      !Number.isInteger(maxCircleAttempts)
+      || maxCircleAttempts < 1
+    ) {
+      throw new Error('Mob 圆内落点最大尝试次数必须是正整数');
+    }
+    if (
+      typeof resolveMob !== 'function'
+      || typeof resolveSpawnZ !== 'function'
+      || typeof resolvePatrolNodes !== 'function'
+    ) {
+      throw new Error('Mob 解析器、落点高度与巡逻路径函数必须是函数');
+    }
+
+    this.bucketSize = bucketSize;
+    this.resolveMob = resolveMob;
+    this.random = random;
+    this.now = now;
+    this.maxCircleAttempts = maxCircleAttempts;
+    this.resolveSpawnZ = resolveSpawnZ;
+    this.resolvePatrolNodes = resolvePatrolNodes;
+    this.strictSpawnLayout = resolveStrictSpawnLayoutOption(
+      strictSpawnLayout,
+      env,
+    );
+    this.spawnLayoutOptions = spawnLayoutOptions ?? {};
+    this.presentationLayout = null;
+    this.presentationSlots = new Map();
+    this.spawnLayoutInitialized = this.strictSpawnLayout;
+    this.buckets = new Map();
+    this.activeById = new Map();
+    this.aggroEntityIds = new Set();
+    this.groups = new Map();
+    this.aiTick = 0;
+    this.disabledGroupIds = new Set(
+      Array.from(disabledGroupIds, (groupId) => Number(groupId)),
+    );
+    this.stats = {
+      sourceGroups: spawnGroups.length,
+      weightedNpcGroups: 0,
+      linkMobGroups: 0,
+      linkMobMembers: 0,
+      spawnableGroups: 0,
+      spawnCapacityEntities: 0,
+      materialized: 0,
+      materializedWithNpcRoles: 0,
+      materializedWithoutNpcRoles: 0,
+      activeWeightedGroups: 0,
+      activeLinkMobGroups: 0,
+      activeLinkMobEntities: 0,
+      selectedRule: MOB_MATERIALIZATION_POLICY,
+      normalMaterialization: MOB_MATERIALIZATION,
+      linkMobMaterialization: MOB_LINKMOB_MATERIALIZATION,
+      skippedNonNpc: 0,
+      skippedNoMobLink: 0,
+      skippedInvalidCoordinate: 0,
+      skippedEvent: 0,
+      skippedMissingMob: 0,
+      skippedInvalidWeight: 0,
+      invalidMobCandidates: 0,
+      invalidWeightCandidates: 0,
+      initialSpawns: 0,
+      respawns: 0,
+      deaths: 0,
+      disabledGroups: 0,
+      hateRecords: 0,
+      hateDecayTicks: 0,
+      hateDecayNodes: 0,
+      hateDecaySkippedMissingMet: 0,
+      hateDecayModifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
+      hateNodesCleared: 0,
+      linkMobHelpTriggers: 0,
+      linkMobHelpSwitches: 0,
+      linkMobHelpHateOnly: 0,
+      spawnLayoutMode: this.strictSpawnLayout
+        ? MOB_SPAWN_LAYOUT_MODE_STRICT
+        : MOB_SPAWN_LAYOUT_MODE_RELAXED,
+      spawnLayoutSource: this.strictSpawnLayout
+        ? MOB_STRICT_SPAWN_LAYOUT_SOURCE
+        : MOB_PRESENTATION_SPACING_SOURCE,
+      spawnLayoutPolicy: this.strictSpawnLayout
+        ? MOB_STRICT_SPAWN_LAYOUT_POLICY
+        : MOB_PRESENTATION_SPACING_POLICY,
+      spawnLayoutMovedEntities: 0,
+      spawnLayoutMaxDisplacement: 0,
+      spawnLayoutMeanMovedDisplacement: 0,
+      spawnLayoutIterations: 0,
+      spawnLayoutRigidGroups: 0,
+      spawnLayoutOverlapPairsBefore: 0,
+      spawnLayoutOverlapPairsAfter: 0,
+      spawnLayoutMaxOverlapBefore: 0,
+      spawnLayoutMaxOverlapAfter: 0,
+      spawnLayoutSlotReuses: 0,
+      spawnLayoutUnplacedEntities: 0,
+    };
+
+    for (const group of spawnGroups) {
+      this.registerGroup(group);
+    }
+    if (initialSpawning) {
+      this.tick(this.now());
+    }
+  }
+
+  get entities() {
+    return Array.from(this.activeById.values()).sort(compareEntities);
+  }
+
+  resolvePlacementZ(entity, x, y) {
+    const state = this.groups.get(entity.spawnGroupId);
+    if (!state) return entity.z;
+    return resolveSpawnZ(this.resolveSpawnZ, x, y, state.group);
+  }
+
+  applyPlacementCoordinates(entity, x, y) {
+    const z = this.resolvePlacementZ(entity, x, y);
+    entity.x = x;
+    entity.y = y;
+    entity.z = z;
+    entity.homeX = x;
+    entity.homeY = y;
+    entity.homeZ = z;
+    entity.presentationX = x;
+    entity.presentationY = y;
+    const deltaX = x - entity.sourceX;
+    const deltaY = y - entity.sourceY;
+    entity.presentationDeltaX = round(deltaX);
+    entity.presentationDeltaY = round(deltaY);
+    entity.presentationDisplacement = round(Math.hypot(deltaX, deltaY));
+  }
+
+  initializeSpawnLayout() {
+    if (this.spawnLayoutInitialized) return this.presentationLayout;
+    if (this.activeById.size === 0) return null;
+    const layout = buildMobPresentationLayout(
+      this.entities,
+      this.spawnLayoutOptions,
+    );
+    const entriesById = new Map(
+      layout.entries.map((entry) => [entry.id ?? entry.key, entry]),
+    );
+    const slots = new Map();
+    for (const entity of this.activeById.values()) {
+      const entry = entriesById.get(entity.id);
+      if (!entry) {
+        this.stats.spawnLayoutUnplacedEntities += 1;
+        continue;
+      }
+      const x = entry.adjusted ? entry.presentationX : entity.sourceX;
+      const y = entry.adjusted ? entry.presentationY : entity.sourceY;
+      this.applyPlacementCoordinates(entity, x, y);
+      entity.placementMode = MOB_SPAWN_LAYOUT_MODE_RELAXED;
+      entity.placementSource = MOB_PRESENTATION_SPACING_SOURCE;
+      entity.placementPolicy = MOB_PRESENTATION_SPACING_POLICY;
+      slots.set(entity.id, { x, y });
+    }
+    this.presentationSlots = slots;
+    this.presentationLayout = layout;
+    this.rebuildBuckets();
+    this.stats.spawnLayoutMovedEntities = layout.diagnostics.movedCount;
+    this.stats.spawnLayoutMaxDisplacement =
+      layout.diagnostics.maxDisplacement;
+    this.stats.spawnLayoutMeanMovedDisplacement =
+      layout.diagnostics.meanMovedDisplacement;
+    this.stats.spawnLayoutIterations = layout.diagnostics.iterationsRun;
+    this.stats.spawnLayoutRigidGroups =
+      layout.diagnostics.rigidGroupCount;
+    this.stats.spawnLayoutOverlapPairsBefore =
+      layout.diagnostics.initialOverlapPairs;
+    this.stats.spawnLayoutOverlapPairsAfter =
+      layout.diagnostics.remainingOverlapPairs;
+    this.stats.spawnLayoutMaxOverlapBefore =
+      layout.diagnostics.initialMaxOverlap;
+    this.stats.spawnLayoutMaxOverlapAfter =
+      layout.diagnostics.remainingMaxOverlap;
+    this.spawnLayoutInitialized = true;
+    return layout;
+  }
+
+  applyCachedSpawnSlot(entity) {
+    if (
+      this.strictSpawnLayout
+      || !this.spawnLayoutInitialized
+      || this.presentationSlots.size === 0
+    ) {
+      return false;
+    }
+    const slot = this.presentationSlots.get(entity.id);
+    if (!slot) {
+      this.stats.spawnLayoutUnplacedEntities += 1;
+      return false;
+    }
+    this.applyPlacementCoordinates(entity, slot.x, slot.y);
+    entity.placementMode = MOB_SPAWN_LAYOUT_MODE_RELAXED;
+    entity.placementSource = MOB_PRESENTATION_SPACING_SOURCE;
+    entity.placementPolicy = MOB_PRESENTATION_SPACING_POLICY;
+    this.stats.spawnLayoutSlotReuses += 1;
+    return true;
+  }
+
+  registerGroup(group) {
+    if (group.type !== 'SPAWN_NPC') {
+      this.stats.skippedNonNpc += 1;
+      return;
+    }
+    if (!Array.isArray(group.mobs) || group.mobs.length === 0) {
+      this.stats.skippedNoMobLink += 1;
+      return;
+    }
+    if (
+      !validCoordinate(group.localX)
+      || !validCoordinate(group.localY)
+      || !validCoordinate(group.z)
+    ) {
+      this.stats.skippedInvalidCoordinate += 1;
+      return;
+    }
+    if ((group.eventId ?? 0) !== 0) {
+      this.stats.skippedEvent += 1;
+      return;
+    }
+
+    const mobLinks = [];
+    for (const link of group.mobs) {
+      const mob = this.resolveMob(link.mobId);
+      if (!mob?.name) {
+        this.stats.invalidMobCandidates += 1;
+        continue;
+      }
+      mobLinks.push({ link, mob });
+    }
+    if (mobLinks.length === 0) {
+      this.stats.skippedMissingMob += 1;
+      return;
+    }
+
+    const isLinkMob = (group.linkMobFlag ?? 0) !== 0;
+    let candidates = mobLinks;
+    let totalWeight = 0;
+    if (!isLinkMob) {
+      candidates = mobLinks.filter(
+        ({ link }) => Number.isFinite(link.weight) && link.weight > 0,
+      );
+      this.stats.invalidWeightCandidates += mobLinks.length - candidates.length;
+      totalWeight = candidates.reduce((sum, { link }) => sum + link.weight, 0);
+      if (candidates.length === 0 || totalWeight <= 0) {
+        this.stats.skippedInvalidWeight += 1;
+        return;
+      }
+    }
+
+    const state = {
+      group,
+      groupId: group.id,
+      kind: isLinkMob ? 'linkmob' : 'weighted',
+      candidates,
+      totalWeight,
+      activeIds: new Set(),
+      lastRefreshAt: 0,
+      lastDeathAtMs: null,
+      disabled: this.disabledGroupIds.has(Number(group.id)),
+      hasSpawned: false,
+      respawnSeconds: Number.isFinite(group.respawnSeconds)
+        ? Math.max(0, group.respawnSeconds)
+        : 0,
+    };
+    this.groups.set(group.id, state);
+    this.stats.spawnableGroups += 1;
+    this.stats.spawnCapacityEntities += isLinkMob ? candidates.length : 1;
+    if (isLinkMob) {
+      this.stats.linkMobGroups += 1;
+      this.stats.linkMobMembers += candidates.length;
+    } else {
+      this.stats.weightedNpcGroups += 1;
+    }
+    if (state.disabled) {
+      this.stats.disabledGroups += 1;
+    }
+  }
+
+  addToBucket(entity) {
+    const key = bucketKey(entity.x, entity.y, this.bucketSize);
+    const bucket = this.buckets.get(key) ?? new Set();
+    bucket.add(entity);
+    this.buckets.set(key, bucket);
+  }
+
+  rebuildBuckets() {
+    this.buckets.clear();
+    for (const entity of this.activeById.values()) {
+      this.addToBucket(entity);
+    }
+  }
+
+  removeFromBucket(entity) {
+    const key = bucketKey(entity.x, entity.y, this.bucketSize);
+    const bucket = this.buckets.get(key);
+    if (!bucket) {
+      return;
+    }
+    bucket.delete(entity);
+    if (bucket.size === 0) {
+      this.buckets.delete(key);
+    }
+  }
+
+  addActiveEntity(state, entity) {
+    const wasInactive = state.activeIds.size === 0;
+    state.activeIds.add(entity.id);
+    this.activeById.set(entity.id, entity);
+    this.addToBucket(entity);
+    this.stats.materialized += 1;
+    if (entity.hasNpcRoles) {
+      this.stats.materializedWithNpcRoles += 1;
+    } else {
+      this.stats.materializedWithoutNpcRoles += 1;
+    }
+    if (state.kind === 'linkmob') {
+      this.stats.activeLinkMobEntities += 1;
+      if (wasInactive) {
+        this.stats.activeLinkMobGroups += 1;
+      }
+    } else if (wasInactive) {
+      this.stats.activeWeightedGroups += 1;
+    }
+  }
+
+  sampleFollowerOrigin(chiefOrigin, state) {
+    const sample = sampleCircle(
+      chiefOrigin.x,
+      chiefOrigin.y,
+      state.group.linkMobRadius,
+      this.random,
+      this.maxCircleAttempts,
+    );
+    return {
+      x: sample.x,
+      y: sample.y,
+      mode: sample.mode === 'center' ? 'chief-center' : 'chief-circle',
+    };
+  }
+
+  spawnGroup(state) {
+    const patrolNodes = (
+      Number(state.group.patrolPathId) > 0
+        ? this.resolvePatrolNodes(state.group)
+        : []
+    );
+    if (state.kind === 'linkmob') {
+      const chiefSample = sampleCircle(
+        state.group.localX,
+        state.group.localY,
+        state.group.radius,
+        this.random,
+        this.maxCircleAttempts,
+      );
+      const chiefOrigin = {
+        x: chiefSample.x,
+        y: chiefSample.y,
+        mode: chiefSample.mode === 'center' ? 'center' : 'group-circle',
+      };
+      state.candidates.forEach(({ link, mob }, memberIndex) => {
+        const origin = memberIndex === 0
+          ? chiefOrigin
+          : this.sampleFollowerOrigin(chiefOrigin, state);
+        const entity = createEntity({
+          group: state.group,
+          link,
+          mob,
+          combatStats: getMobCombatStats(mob, DETERMINISTIC_MOB_SCALE_RANDOM),
+          id: `mob:${state.group.id}:${link.npcSpawnId}`,
+          x: origin.x,
+          y: origin.y,
+          z: resolveSpawnZ(
+            this.resolveSpawnZ,
+            origin.x,
+            origin.y,
+            state.group,
+          ),
+          memberIndex,
+          isChief: memberIndex === 0,
+          spawnOriginMode: origin.mode,
+          materialization: MOB_LINKMOB_MATERIALIZATION,
+          patrolNodes,
+          strictSpawnLayout: this.strictSpawnLayout,
+        });
+        this.applyCachedSpawnSlot(entity);
+        this.addActiveEntity(state, entity);
+      });
+    } else {
+      const { link, mob } = selectWeightedCandidate(
+        state.candidates,
+        state.totalWeight,
+        this.random,
+      );
+      const origin = sampleCircle(
+        state.group.localX,
+        state.group.localY,
+        state.group.radius,
+        this.random,
+        this.maxCircleAttempts,
+      );
+      const entity = createEntity({
+        group: state.group,
+        link,
+        mob,
+        combatStats: getMobCombatStats(mob, DETERMINISTIC_MOB_SCALE_RANDOM),
+        id: `mob:${state.group.id}`,
+        x: origin.x,
+        y: origin.y,
+        z: resolveSpawnZ(
+          this.resolveSpawnZ,
+          origin.x,
+          origin.y,
+          state.group,
+        ),
+        memberIndex: 0,
+        isChief: false,
+        spawnOriginMode: origin.mode === 'center' ? 'center' : 'group-circle',
+        materialization: MOB_MATERIALIZATION,
+        patrolNodes,
+        strictSpawnLayout: this.strictSpawnLayout,
+      });
+      this.applyCachedSpawnSlot(entity);
+      this.addActiveEntity(state, entity);
+    }
+
+    if (state.hasSpawned) {
+      this.stats.respawns += 1;
+    } else {
+      state.hasSpawned = true;
+      this.stats.initialSpawns += 1;
+    }
+  }
+
+  tick(nowMs = this.now()) {
+    if (!Number.isFinite(nowMs)) {
+      throw new Error('Mob 刷新时间无效');
+    }
+    const nowSeconds = Math.floor(nowMs / 1000);
+    let spawnedGroups = 0;
+    let spawnedEntities = 0;
+    for (const state of this.groups.values()) {
+      if (
+        state.activeIds.size > 0
+        || state.disabled
+        || state.respawnSeconds > nowSeconds - state.lastRefreshAt
+      ) {
+        continue;
+      }
+      const before = this.activeById.size;
+      this.spawnGroup(state);
+      spawnedGroups += 1;
+      spawnedEntities += this.activeById.size - before;
+    }
+    if (!this.spawnLayoutInitialized && this.activeById.size > 0) {
+      this.initializeSpawnLayout();
+    }
+    return {
+      spawnedGroups,
+      spawnedEntities,
+      activeEntities: this.activeById.size,
+    };
+  }
+
+  advanceTo(nowMs = this.now()) {
+    return this.tick(nowMs);
+  }
+
+  killEntity(entityId, atMs = this.now()) {
+    if (!Number.isFinite(atMs)) {
+      throw new Error('Mob 死亡时间无效');
+    }
+    const entity = this.activeById.get(entityId);
+    if (!entity) {
+      return false;
+    }
+    const state = this.groups.get(entity.spawnGroupId);
+    if (!state) {
+      return false;
+    }
+    clearMobCombatState(entity);
+    this.activeById.delete(entity.id);
+    this.aggroEntityIds.delete(entity.id);
+    this.removeFromBucket(entity);
+    state.activeIds.delete(entity.id);
+    state.lastRefreshAt = Math.floor(atMs / 1000);
+    state.lastDeathAtMs = atMs;
+    this.stats.materialized -= 1;
+    if (entity.hasNpcRoles) {
+      this.stats.materializedWithNpcRoles -= 1;
+    } else {
+      this.stats.materializedWithoutNpcRoles -= 1;
+    }
+    if (state.kind === 'linkmob') {
+      this.stats.activeLinkMobEntities -= 1;
+      if (state.activeIds.size === 0) {
+        this.stats.activeLinkMobGroups -= 1;
+      }
+    } else if (state.activeIds.size === 0) {
+      this.stats.activeWeightedGroups -= 1;
+    }
+    this.stats.deaths += 1;
+    return true;
+  }
+
+  getEntity(entityId) {
+    return this.activeById.get(entityId) ?? null;
+  }
+
+  moveEntity(entityId, x, y) {
+    if (!validCoordinate(x) || !validCoordinate(y)) {
+      throw new Error('Mob 移动坐标无效');
+    }
+    const entity = this.activeById.get(entityId);
+    if (!entity) {
+      return null;
+    }
+    if (entity.x === x && entity.y === y) {
+      return entity;
+    }
+    this.removeFromBucket(entity);
+    entity.x = x;
+    entity.y = y;
+    this.addToBucket(entity);
+    return entity;
+  }
+
+  recordHateAgainst(entity, targetId) {
+    if (
+      !entity
+      || targetId === null
+      || targetId === undefined
+      || targetId === ''
+    ) {
+      return null;
+    }
+    const hates = Array.isArray(entity.hates) ? entity.hates : [];
+    const result = recordHostileHateAction({ targetId, hates });
+    entity.hates = result.hates;
+    if (result.created) {
+      this.stats.hateRecords += 1;
+    }
+    return result;
+  }
+
+  applyLinkMobHelpTrigger(entity, targetId) {
+    if (
+      !entity
+      || targetId === null
+      || targetId === undefined
+      || targetId === ''
+    ) {
+      return null;
+    }
+    const state = this.groups.get(entity.spawnGroupId);
+    if (!state || state.kind !== 'linkmob') {
+      return null;
+    }
+    const members = Array.from(state.activeIds, (memberId) => (
+      this.activeById.get(String(memberId))
+    ))
+      .filter(Boolean)
+      .sort(compareEntities);
+    const plan = planLinkMobHelp({
+      selfId: entity.id,
+      victimId: targetId,
+      members: members.map((member) => {
+        const hasTarget = member.aggroTargetId !== null
+          && member.aggroTargetId !== undefined;
+        return {
+          id: member.id,
+          engaged: hasTarget && member.aiState !== 'evade',
+          statusFlags: hasTarget ? (member.aiFlags ?? 0) : 0,
+          hates: Array.isArray(member.hates) ? member.hates : [],
+          eligible: !member.hasNpcRoles && member.aiState !== 'evade',
+        };
+      }),
+    });
+    let switched = 0;
+    let hateOnly = 0;
+    let createdHateNodes = 0;
+    for (const assignment of plan.assignments) {
+      if (
+        assignment.action !== 'record-hate-and-switch'
+        && assignment.action !== 'record-hate-only'
+      ) {
+        continue;
+      }
+      const member = this.activeById.get(String(assignment.memberId));
+      if (!member) continue;
+      member.hates = assignment.nextMember.hates;
+      if (assignment.hateAction?.created) {
+        createdHateNodes += 1;
+      }
+      if (assignment.action === 'record-hate-and-switch') {
+        member.aggroTargetId = targetId;
+        member.aiState = 'chase';
+        member.aiFlags = assignment.nextMember.statusFlags;
+        member.helpSuppressionCount = assignment.nextMember.helpSuppressionCount;
+        member.evadeStartedAt = null;
+        member.patrolWaitUntil = null;
+        member.aiWanderWaitUntil = null;
+        this.aggroEntityIds.add(member.id);
+        switched += 1;
+      } else {
+        if (
+          member.aggroTargetId !== null
+          && member.aggroTargetId !== undefined
+        ) {
+          this.aggroEntityIds.add(member.id);
+        }
+        hateOnly += 1;
+      }
+    }
+    this.stats.linkMobHelpTriggers += 1;
+    this.stats.linkMobHelpSwitches += switched;
+    this.stats.linkMobHelpHateOnly += hateOnly;
+    return {
+      triggered: true,
+      slotLimit: plan.slotLimit,
+      totalMembers: plan.totalMembers,
+      overflowCount: plan.overflowCount,
+      distanceCheckApplied: plan.distanceCheckApplied,
+      slotOrder: 'web-active-entity-order',
+      assignments: plan.assignments.map(({ slot, memberId, action }) => ({
+        slot,
+        memberId,
+        action,
+      })),
+      switched,
+      hateOnly,
+      createdHateNodes,
+      evidenceSource: plan.evidenceSource,
+    };
+  }
+
+  decayHateEntities(entities = this.activeById.values()) {
+    this.stats.hateDecayTicks += 1;
+    let decayedEntities = 0;
+    let decayedNodes = 0;
+    let skippedMissingMet = 0;
+    for (const entity of entities) {
+      if (!Array.isArray(entity.hates) || entity.hates.length === 0) {
+        continue;
+      }
+      const met = finiteNumber(entity.met);
+      if (met === null) {
+        skippedMissingMet += 1;
+        this.stats.hateDecaySkippedMissingMet += 1;
+        continue;
+      }
+      decayedEntities += 1;
+      entity.hates = entity.hates.map((node) => {
+        const result = reduceHateOverTime({
+          rawHate: node.rawHate,
+          met,
+          statusMod: 100,
+          finalMod: 1,
+        });
+        decayedNodes += 1;
+        this.stats.hateDecayNodes += 1;
+        return {
+          ...node,
+          rawHate: result.rawHate,
+          finalHate: result.finalHate,
+          lastDecay: {
+            aiTick: this.aiTick,
+            rawBefore: result.rawBefore,
+            rawAfter: result.rawHate,
+            finalAfter: result.finalHate,
+            defectApplied: result.defectApplied,
+            modifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
+          },
+        };
+      });
+    }
+    return {
+      aiTick: this.aiTick,
+      decayedEntities,
+      decayedNodes,
+      skippedMissingMet,
+      modifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
+    };
+  }
+
+  clearAggroForPlayer(playerId, nowMs = this.now()) {
+    if (playerId === null || playerId === undefined) return 0;
+    const targetId = String(playerId);
+    let cleared = 0;
+    for (const entity of this.activeById.values()) {
+      if (Array.isArray(entity.hates) && entity.hates.length > 0) {
+        const retained = entity.hates.filter(
+          (node) => String(node.targetId) !== targetId,
+        );
+        if (retained.length !== entity.hates.length) {
+          this.stats.hateNodesCleared += entity.hates.length - retained.length;
+          entity.hates = retained;
+        }
+      }
+      if (String(entity.aggroTargetId ?? '') !== targetId) {
+        continue;
+      }
+      evadeMobAi(entity, nowMs);
+      this.aggroEntityIds.delete(entity.id);
+      cleared += 1;
+    }
+    return cleared;
+  }
+
+  listAggroEntities() {
+    const entities = [];
+    for (const entityId of this.aggroEntityIds) {
+      const entity = this.activeById.get(entityId);
+      if (entity) {
+        entities.push(entity);
+      } else {
+        this.aggroEntityIds.delete(entityId);
+      }
+    }
+    return entities;
+  }
+
+  damageEntity(entityId, amount, atMs = this.now(), attackerId = null) {
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(atMs)) {
+      throw new Error('Mob 受击伤害与时间无效');
+    }
+    const entity = this.activeById.get(entityId);
+    if (!entity) {
+      return {
+        ok: false,
+        code: 'MOB_NOT_FOUND',
+        appliedDamage: 0,
+        killed: false,
+        entity: null,
+        hateAction: null,
+        linkMobHelp: null,
+      };
+    }
+    if (entity.hp <= 0) {
+      return {
+        ok: false,
+        code: 'MOB_DEFEATED',
+        appliedDamage: 0,
+        killed: false,
+        entity,
+        hateAction: null,
+        linkMobHelp: null,
+      };
+    }
+    const appliedDamage = Math.min(
+      Math.round(entity.hp),
+      Math.max(1, Math.round(amount)),
+    );
+    entity.hp = Math.max(0, entity.hp - appliedDamage);
+    entity.lastDamagedAt = atMs;
+    entity.lastAttackerId = attackerId;
+    let hateAction = null;
+    let linkMobHelp = null;
+    if (
+      attackerId !== null
+      && attackerId !== undefined
+      && entity.aiState !== 'evade'
+    ) {
+      hateAction = this.recordHateAgainst(entity, attackerId);
+      if (
+        entity.aggroTargetId === null
+        || entity.aggroTargetId === undefined
+      ) {
+        entity.aggroTargetId = attackerId;
+        entity.aiState = 'chase';
+        entity.evadeStartedAt = null;
+        entity.patrolWaitUntil = null;
+        entity.aiWanderWaitUntil = null;
+        markMobEngaged(entity);
+        this.aggroEntityIds.add(entity.id);
+      } else if (String(entity.aggroTargetId) === String(attackerId)) {
+        markMobEngaged(entity);
+        this.aggroEntityIds.add(entity.id);
+      }
+      linkMobHelp = this.applyLinkMobHelpTrigger(entity, attackerId);
+    }
+    const killed = entity.hp <= 0;
+    if (killed) {
+      this.killEntity(entityId, atMs);
+    }
+    return {
+      ok: true,
+      code: null,
+      appliedDamage,
+      killed,
+      entity,
+      hateAction,
+      linkMobHelp,
+    };
+  }
+
+  killGroup(groupId, atMs = this.now()) {
+    const state = this.groups.get(Number(groupId));
+    if (!state) {
+      return 0;
+    }
+    const activeIds = Array.from(state.activeIds);
+    let killed = 0;
+    for (const entityId of activeIds) {
+      if (this.killEntity(entityId, atMs)) {
+        killed += 1;
+      }
+    }
+    return killed;
+  }
+
+  setGroupDisabled(groupId, disabled) {
+    const state = this.groups.get(Number(groupId));
+    if (!state) {
+      return false;
+    }
+    const next = Boolean(disabled);
+    if (state.disabled === next) {
+      return true;
+    }
+    state.disabled = next;
+    this.stats.disabledGroups += next ? 1 : -1;
+    return true;
+  }
+
+  getGroupState(groupId) {
+    const state = this.groups.get(Number(groupId));
+    if (!state) {
+      return null;
+    }
+    return {
+      groupId: state.groupId,
+      kind: state.kind,
+      eventId: state.group.eventId ?? 0,
+      respawnSeconds: state.respawnSeconds,
+      activeCount: state.activeIds.size,
+      activeEntityIds: Array.from(state.activeIds),
+      lastRefreshAt: state.lastRefreshAt,
+      lastDeathAtMs: state.lastDeathAtMs,
+      disabled: state.disabled,
+      linkMobFlag: state.group.linkMobFlag ?? 0,
+      linkMobRadius: state.group.linkMobRadius ?? 0,
+      hasSpawned: state.hasSpawned,
+    };
+  }
+
+  stepAi({
+    now,
+    dt,
+    world,
+    players = [],
+    candidateRadius = 1000,
+    canTarget = null,
+    move = null,
+    rules = null,
+  } = {}) {
+    this.aiTick += 1;
+    const candidates = new Map();
+    for (const player of players) {
+      if (
+        !player
+        || !validCoordinate(player.x)
+        || !validCoordinate(player.y)
+      ) {
+        continue;
+      }
+      for (const entity of this.queryNear(player.x, player.y, candidateRadius)) {
+        candidates.set(entity.id, entity);
+      }
+    }
+    for (const entity of this.listAggroEntities()) {
+      candidates.set(entity.id, entity);
+    }
+    const actions = [];
+    for (const entity of candidates.values()) {
+      const targetBefore = entity.aggroTargetId ?? null;
+      const action = stepMobAi(entity, {
+        now,
+        dt,
+        world,
+        players,
+        canTarget,
+        move,
+        rules: rules ?? undefined,
+      });
+      const autoAcquiredTarget = targetBefore === null
+        && entity.aggroTargetId !== null
+        && entity.aggroTargetId !== undefined
+        && entity.aiState !== 'evade';
+      if (autoAcquiredTarget) {
+        this.recordHateAgainst(entity, entity.aggroTargetId);
+        markMobEngaged(entity);
+        this.applyLinkMobHelpTrigger(entity, entity.aggroTargetId);
+      }
+      if (
+        entity.aggroTargetId !== null
+        && entity.aggroTargetId !== undefined
+      ) {
+        this.aggroEntityIds.add(entity.id);
+      } else {
+        this.aggroEntityIds.delete(entity.id);
+      }
+      if (action.attackTargetId !== null) {
+        actions.push({
+          ...action,
+          mob: entity,
+        });
+      }
+    }
+    if (this.aiTick % HATE_DECAY_TICK_INTERVAL === 0) {
+      this.decayHateEntities();
+    }
+    return actions;
+  }
+
+  queryNear(x, y, radius) {
+    if (
+      !validCoordinate(x)
+      || !validCoordinate(y)
+      || !Number.isFinite(radius)
+      || radius < 0
+    ) {
+      throw new Error('Mob 空间查询参数无效');
+    }
+    const radiusSquared = radius * radius;
+    const minBucketX = Math.floor((x - radius) / this.bucketSize);
+    const maxBucketX = Math.floor((x + radius) / this.bucketSize);
+    const minBucketY = Math.floor((y - radius) / this.bucketSize);
+    const maxBucketY = Math.floor((y + radius) / this.bucketSize);
+    const matches = [];
+    for (let bucketY = minBucketY; bucketY <= maxBucketY; bucketY += 1) {
+      for (let bucketX = minBucketX; bucketX <= maxBucketX; bucketX += 1) {
+        const bucket = this.buckets.get(`${bucketX}:${bucketY}`);
+        if (!bucket) continue;
+        for (const entity of bucket) {
+          const dx = entity.x - x;
+          const dy = entity.y - y;
+          if (dx * dx + dy * dy <= radiusSquared) {
+            matches.push(entity);
+          }
+        }
+      }
+    }
+    return matches.sort(compareEntities);
+  }
+}
+
+export function createZoneMobRuntime(zoneId, options = {}) {
+  const spawnGroups = options.spawnGroups ?? listSpawnGroups(zoneId);
+  const zoneBounds = getZone(zoneId)?.server?.bounds;
+  const derivedLayoutOptions = zoneBounds
+    ? {
+      bounds: {
+        minX: 0,
+        minY: 0,
+        maxX: zoneBounds.width,
+        maxY: zoneBounds.height,
+      },
+    }
+    : {};
+  return new ZoneMobRuntime({
+    ...options,
+    spawnGroups,
+    spawnLayoutOptions: {
+      ...derivedLayoutOptions,
+      ...(options.spawnLayoutOptions ?? {}),
+    },
+  });
+}
+
+export function publicMobEntity(entity) {
+  return {
+    id: entity.id,
+    spawnGroupId: entity.spawnGroupId,
+    npcSpawnId: entity.npcSpawnId,
+    mobId: entity.mobId,
+    name: entity.name,
+    level: entity.level,
+    selectedLevel: entity.selectedLevel,
+    baseHp: entity.baseHp,
+    hp: entity.hp,
+    maxHp: entity.maxHp,
+    armor: entity.armor,
+    attackRange: entity.attackRange,
+    attackDelayMs: entity.attackDelayMs,
+    patrolPathId: entity.patrolPathId ?? 0,
+    aiState: entity.aiState ?? 'idle',
+    aggroTargetId: entity.aggroTargetId ?? null,
+    dirX: round(entity.dirX ?? 0),
+    dirY: round(entity.dirY ?? 0),
+    x: round(entity.x),
+    y: round(entity.y),
+    z: round(entity.z),
+    sourceZoneId: entity.sourceZoneId ?? null,
+    sourceTableX: optionalRound(entity.sourceTableX),
+    sourceTableY: optionalRound(entity.sourceTableY),
+    sourceTableZ: optionalRound(entity.sourceTableZ),
+    sourceTableRadius: optionalRound(entity.sourceTableRadius),
+    sourceWorldX: optionalRound(entity.sourceWorldX),
+    sourceWorldY: optionalRound(entity.sourceWorldY),
+    sourceWorldZ: optionalRound(entity.sourceWorldZ),
+    sourceX: round(entity.sourceX ?? entity.x),
+    sourceY: round(entity.sourceY ?? entity.y),
+    sourceZ: round(entity.sourceZ ?? entity.z),
+    sourceHomeX: round(entity.sourceHomeX ?? entity.x),
+    sourceHomeY: round(entity.sourceHomeY ?? entity.y),
+    sourceHomeZ: round(entity.sourceHomeZ ?? entity.z),
+    presentationX: round(entity.presentationX ?? entity.x),
+    presentationY: round(entity.presentationY ?? entity.y),
+    presentationDeltaX: round(entity.presentationDeltaX ?? 0),
+    presentationDeltaY: round(entity.presentationDeltaY ?? 0),
+    presentationDisplacement: round(entity.presentationDisplacement ?? 0),
+    placementMode: entity.placementMode ?? null,
+    placementSource: entity.placementSource ?? null,
+    placementPolicy: entity.placementPolicy ?? null,
+    placementSlotKey: entity.placementSlotKey ?? entity.id,
+    model: entity.model,
+    mobType: entity.mobType,
+    positionType: entity.positionType,
+    hairStyle: entity.hairStyle ?? null,
+    beardStyle: entity.beardStyle ?? null,
+    hairColor: entity.hairColor ?? null,
+    beardColor: entity.beardColor ?? null,
+    height: entity.height ?? null,
+    modelScale: entity.modelScale ?? null,
+    appearance: entity.appearance ?? null,
+    respawnSeconds: entity.respawnSeconds,
+    roles: entity.roles,
+    hasNpcRoles: entity.hasNpcRoles,
+    sourceHeading: entity.sourceHeading,
+    linkMobFlag: entity.linkMobFlag,
+    linkMobRadius: entity.linkMobRadius,
+    isLinkMob: entity.isLinkMob,
+    isChief: entity.isChief,
+    memberIndex: entity.memberIndex,
+    spawnOriginMode: entity.spawnOriginMode,
+    materialization: entity.materialization,
+  };
+}

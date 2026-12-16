@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Gayax Web：基于原客户端与服务端资源复刻的浏览器 B/S 多人在线世界。"
+    />
+    <title>Gayax Web · 原版数据工作台</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <main id="authView" class="view auth-view">
+      <section class="auth-hero" aria-labelledby="heroTitle">
+        <div class="hero-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <p class="eyebrow">BROWSER WORLD · GAYAX RESOURCE RECREATION</p>
+        <h1 id="heroTitle">Gayax Web</h1>
+        <p class="hero-lead">
+          复用原客户端与作者服务端的真实 Zone、文本表和资源，重建可在浏览器游玩的 B/S 世界。
+        </p>
+        <div class="hero-principles">
+          <article>
+            <strong>权威世界</strong>
+            <span>位置、碰撞与同步由服务端决定</span>
+          </article>
+          <article>
+            <strong>短期票据</strong>
+            <span>登录会话与游戏连接清晰分离</span>
+          </article>
+          <article>
+            <strong>即时同屏</strong>
+            <span>WebSocket 同步移动、在线状态与聊天</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="auth-card" aria-label="账号入口">
+        <div class="card-tabs" role="tablist" aria-label="登录或注册">
+          <button
+            id="loginTab"
+            class="tab-button is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+          >
+            登录
+          </button>
+          <button
+            id="registerTab"
+            class="tab-button"
+            type="button"
+            role="tab"
+            aria-selected="false"
+          >
+            创建账号
+          </button>
+        </div>
+
+        <form id="loginForm" class="auth-form">
+          <div>
+            <p class="form-kicker">欢迎回来</p>
+            <h2>进入原版世界</h2>
+          </div>
+          <label>
+            <span>账号名</span>
+            <input
+              id="loginUsername"
+              name="username"
+              autocomplete="username"
+              minlength="3"
+              maxlength="24"
+              required
+              placeholder="例如 traveler_01"
+            />
+          </label>
+          <label>
+            <span>密码</span>
+            <input
+              id="loginPassword"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              minlength="8"
+              maxlength="128"
+              required
+              placeholder="至少 8 位"
+            />
+          </label>
+          <button class="primary-button" type="submit">登录并选择 Zone</button>
+          <p class="form-note">不兼容旧客户端协议，也不复用旧账号凭据。</p>
+        </form>
+
+        <form id="registerForm" class="auth-form" hidden>
+          <div>
+            <p class="form-kicker">新的角色</p>
+            <h2>创建独立账号</h2>
+          </div>
+          <label>
+            <span>账号名</span>
+            <input
+              id="registerUsername"
+              name="username"
+              autocomplete="username"
+              minlength="3"
+              maxlength="24"
+              pattern="[A-Za-z0-9_]+"
+              required
+              placeholder="3-24 位字母、数字或下划线"
+            />
+          </label>
+          <label>
+            <span>显示名称</span>
+            <input
+              id="registerDisplayName"
+              name="displayName"
+              autocomplete="nickname"
+              maxlength="24"
+              placeholder="可留空，默认与账号名一致"
+            />
+          </label>
+          <label>
+            <span>密码</span>
+            <input
+              id="registerPassword"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="128"
+              required
+              placeholder="8-128 位"
+            />
+          </label>
+          <button class="primary-button" type="submit">注册并进入大厅</button>
+          <p class="form-note">密码使用带随机盐的 scrypt 派生值保存。</p>
+        </form>
+      </section>
+    </main>
+
+    <main id="lobbyView" class="view lobby-view" hidden>
+      <header class="topbar">
+        <div class="brand-lockup">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <strong>Gayax Web</strong>
+            <small>原版资源与系统数据工作台</small>
+          </div>
+        </div>
+        <div class="account-chip">
+          <span id="accountName">玩家</span>
+          <a class="ghost-button workbench-return" href="/">进入 3D 游戏</a>
+          <button id="logoutButton" class="ghost-button" type="button">退出登录</button>
+        </div>
+      </header>
+
+      <div class="lobby-layout">
+        <section class="lobby-section" aria-labelledby="worldHeading">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">LIVE SERVICE CATALOG</p>
+              <h1 id="worldHeading">选择原版 Zone</h1>
+            </div>
+            <span id="lobbyStatus" class="status-pill">连接服务中</span>
+          </div>
+          <div id="worldList" class="world-grid" aria-live="polite"></div>
+        </section>
+
+        <section class="lobby-section" aria-labelledby="clientMapHeading">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL CLIENT MAP ASSETS</p>
+              <h2 id="clientMapHeading">原版地图底图与物件记录</h2>
+            </div>
+            <span id="clientMapStatus" class="status-pill">原始资源 · 像素对齐待验证</span>
+          </div>
+          <div
+            id="clientMapShowcase"
+            class="client-map-showcase"
+            aria-live="polite"
+          ></div>
+        </section>
+
+        <section class="lobby-section" aria-labelledby="clientTerrainHeading">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL CLIENT TERRAIN</p>
+              <h2 id="clientTerrainHeading">原版客户端地形区块</h2>
+            </div>
+            <span class="status-pill">真实 GRS 资源</span>
+          </div>
+          <div
+            id="clientTerrainList"
+            class="client-terrain-list"
+            aria-live="polite"
+          ></div>
+        </section>
+
+        <section class="lobby-section" aria-labelledby="referenceHeading">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL SYSTEM REFERENCE</p>
+              <h2 id="referenceHeading">原版系统资料库</h2>
+            </div>
+            <span class="status-pill">真实字段与证据边界</span>
+          </div>
+          <div id="referenceOverview" class="reference-overview" aria-live="polite"></div>
+          <div id="referenceTabs" class="reference-tabs" role="tablist" aria-label="资料库分类"></div>
+          <div id="referencePanel" class="reference-panel" aria-live="polite"></div>
+        </section>
+
+        <section
+          class="lobby-section npc-economy-section"
+          aria-labelledby="npcEconomyHeading"
+        >
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL NPC · SHOPS · QUESTS</p>
+              <h2 id="npcEconomyHeading">NPC / 商店 / 任务证据归档</h2>
+            </div>
+            <span id="npcEconomyStatus" class="status-pill">正在读取 NPC 与交易证据</span>
+          </div>
+          <div
+            id="npcEconomyOverview"
+            class="reference-overview npc-economy-overview"
+            aria-live="polite"
+          ></div>
+          <div
+            id="npcEconomyPanel"
+            class="npc-economy-panel"
+            aria-live="polite"
+          ></div>
+        </section>
+
+        <section
+          class="lobby-section character-init-section"
+          aria-labelledby="characterInitHeading"
+        >
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL CHARACTER INITIALIZATION</p>
+              <h2 id="characterInitHeading">建角初始化归档</h2>
+            </div>
+            <span id="characterInitStatus" class="status-pill">正在读取原始表</span>
+          </div>
+          <div
+            id="characterInitOverview"
+            class="character-init-overview"
+            aria-live="polite"
+          ></div>
+          <div
+            id="characterInitTabs"
+            class="reference-tabs"
+            role="tablist"
+            aria-label="建角初始化归档分类"
+          ></div>
+          <div
+            id="characterInitPanel"
+            class="reference-panel character-init-panel"
+            aria-live="polite"
+          ></div>
+        </section>
+
+        <section
+          class="lobby-section character-assets-section"
+          aria-labelledby="characterAssetsHeading"
+        >
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL ACTOR MESHES, TEXTURES &amp; SKELETAL KF</p>
+              <h2 id="characterAssetsHeading">原版角色与怪物模型贴图动画</h2>
+            </div>
+            <span id="characterAssetsStatus" class="status-pill">正在读取 NIF 归档</span>
+          </div>
+          <div
+            id="characterAssetsOverview"
+            class="reference-overview"
+            aria-live="polite"
+          ></div>
+          <div
+            id="characterAssetsGallery"
+            class="character-assets-gallery"
+            aria-live="polite"
+          ></div>
+          <details class="character-assets-archive">
+            <summary>查看 95 个角色/怪物模型索引与贴图链接</summary>
+            <div class="character-assets-table-wrap">
+              <table class="reference-class-table">
+                <thead>
+                  <tr>
+                    <th>模型</th>
+                    <th>类别</th>
+                    <th>变体</th>
+                    <th>LOD0 全组几何</th>
+                    <th>纹理</th>
+                    <th>源资源</th>
+                  </tr>
+                </thead>
+                <tbody id="characterAssetsTableBody"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <section
+          class="lobby-section appearance-assets-section"
+          aria-labelledby="appearanceAssetsHeading"
+        >
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ORIGINAL EQUIPMENT APPEARANCE &amp; E40 LOOKCODE</p>
+              <h2 id="appearanceAssetsHeading">原版装备外观与换装协议</h2>
+            </div>
+            <span id="appearanceAssetsStatus" class="status-pill">正在读取装备外观归档</span>
+          </div>
+          <div
+            id="appearanceAssetsOverview"
+            class="reference-overview appearance-assets-overview"
+            aria-live="polite"
+          ></div>
+          <div
+            id="appearanceAssetsProtocol"
+            class="appearance-assets-protocol"
+            aria-live="polite"
+          ></div>
+          <div
+            id="appearanceAssetsGallery"
+            class="appearance-assets-gallery"
+            aria-live="polite"
+          ></div>
+          <details class="character-assets-archive">
+            <summary>查看 248 个物品外观 NIF 与 112 张装备贴图索引</summary>
+            <div class="character-assets-table-wrap appearance-assets-table-wrap">
+              <table class="reference-class-table appearance-assets-table">
+                <thead>
+                  <tr>
+                    <th>资源</th>
+                    <th>类别</th>
+                    <th>引用集合</th>
+                    <th>状态</th>
+                    <th>几何 / 尺寸</th>
+                    <th>大小</th>
+                    <th>原版文件</th>
+                  </tr>
+                </thead>
+                <tbody id="appearanceAssetsTableBody"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <section class="lobby-section character-section" aria-labelledby="characterHeading">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">CHARACTERS</p>
+              <h2 id="characterHeading">角色名册</h2>
+            </div>
+            <span id="selectedWorldLabel" class="muted-label"></span>
+          </div>
+          <div class="character-layout">
+            <div id="characterList" class="character-list" aria-live="polite"></div>
+
+            <form id="characterForm" class="character-form">
+              <h3>创建新角色</h3>
+              <label>
+                <span>角色名</span>
+                <input
+                  id="characterName"
+                  name="name"
+                  minlength="2"
+                  maxlength="12"
+                  required
+                  placeholder="2-12 个文字字符"
+                />
+              </label>
+              <div class="character-build-grid">
+                <label>
+                  <span>种族</span>
+                  <select id="characterRaceSelect" name="raceId" required>
+                    <option value="">正在读取原始种族…</option>
+                  </select>
+                </label>
+                <label>
+                  <span>职业</span>
+                  <select id="characterClassSelect" name="classId" required>
+                    <option value="">正在读取原始职业…</option>
+                  </select>
+                </label>
+                <label>
+                  <span>性别</span>
+                  <select id="characterGenderSelect" name="genderId" required>
+                    <option value="1">男 · male</option>
+                    <option value="2">女 · female</option>
+                    <option value="3">未指定 · unspecified</option>
+                  </select>
+                </label>
+              </div>
+              <label class="character-starter-field">
+                <span>三国新手村出生点</span>
+                <select id="characterStarterVillage" name="starterVillageId" required>
+                  <option value="">正在读取三国新手村…</option>
+                </select>
+                <small>
+                  新角色固定从原版 CreateLocID 1/3/5 投影的三国新手村启程；上方其他领地仅用于查看已有角色。
+                </small>
+              </label>
+              <div class="character-stat-builder">
+                <div class="character-stat-builder-head">
+                  <div>
+                    <span>五维自由点（来自所选种族）</span>
+                    <small>
+                      已分配 <strong id="characterStatTotal">0</strong> /
+                      <strong id="characterBonusTarget">30</strong>
+                    </small>
+                  </div>
+                  <div class="character-stat-actions">
+                    <button id="characterStatEvenButton" type="button">均分</button>
+                    <button id="characterStatResetButton" type="button">清零</button>
+                  </div>
+                </div>
+                <div id="characterStatInputs" class="character-stat-inputs">
+                  <label>
+                    <span>STR</span>
+                    <input name="statAllocation.STR" data-stat="STR" type="number" min="0" max="30" step="1" value="0" required />
+                  </label>
+                  <label>
+                    <span>DEX</span>
+                    <input name="statAllocation.DEX" data-stat="DEX" type="number" min="0" max="30" step="1" value="0" required />
+                  </label>
+                  <label>
+                    <span>VIT</span>
+                    <input name="statAllocation.VIT" data-stat="VIT" type="number" min="0" max="30" step="1" value="0" required />
+                  </label>
+                  <label>
+                    <span>MET</span>
+                    <input name="statAllocation.MET" data-stat="MET" type="number" min="0" max="30" step="1" value="0" required />
+                  </label>
+                  <label>
+                    <span>CHA</span>
+                    <input name="statAllocation.CHA" data-stat="CHA" type="number" min="0" max="30" step="1" value="0" required />
+                  </label>
+                </div>
+              </div>
+              <p id="characterBuildPreview" class="character-build-preview">
+                选择种族与职业后显示原始初始资源预览。
+              </p>
+              <fieldset>
+                <legend>角色颜色</legend>
+                <div id="colorOptions" class="color-options">
+                  <label><input type="radio" name="color" value="#65d6c4" checked /><span class="swatch swatch-teal">青</span></label>
+                  <label><input type="radio" name="color" value="#7cb8ff" /><span class="swatch swatch-blue">蓝</span></label>
+                  <label><input type="radio" name="color" value="#ff8f70" /><span class="swatch swatch-orange">橙</span></label>
+                  <label><input type="radio" name="color" value="#f3c969" /><span class="swatch swatch-gold">金</span></label>
+                  <label><input type="radio" name="color" value="#c49bff" /><span class="swatch swatch-purple">紫</span></label>
+                  <label><input type="radio" name="color" value="#ff8fc7" /><span class="swatch swatch-pink">粉</span></label>
+                </div>
+              </fieldset>
+              <button id="createCharacterButton" class="secondary-button" type="submit">创建角色</button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main id="gameView" class="view game-view" hidden>
+      <canvas id="gameCanvas" aria-label="Gayax 游戏世界"></canvas>
+
+      <header class="game-hud">
+        <div class="hud-world">
+          <span id="connectionDot" class="connection-dot" aria-hidden="true"></span>
+          <div>
+            <strong id="hudWorldName">世界</strong>
+            <small id="hudCharacterName">角色</small>
+          </div>
+        </div>
+        <div class="hud-stats">
+          <span id="hudCoords">0, 0</span>
+          <span id="hudOnline">1 人在线</span>
+          <span id="hudMobs" title="附近真实刷点：普通组按累计权重单选，LinkMob 组全量生成；游戏已接入真实血量、玩家战斗、真实掉落、整组重生与 NIF/PNG 外观。工作台此处为 2D 预览；原版 PatrolNode 真实巡逻、基础主动仇恨追击以及 E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑/职业施法、怪物技能与动态阻挡尚未恢复">附近刷点 0</span>
+          <span id="hudPing">-- ms</span>
+        </div>
+        <button id="leaveButton" class="ghost-button" type="button">返回大厅</button>
+      </header>
+
+      <aside class="player-panel" aria-label="在线角色">
+        <div class="panel-title">
+          <strong>同屏玩家</strong>
+          <span id="playerCount">1</span>
+        </div>
+        <ul id="playerList"></ul>
+      </aside>
+
+      <section class="chat-panel" aria-label="世界聊天">
+        <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+        <form id="chatForm" class="chat-form">
+          <input
+            id="chatInput"
+            maxlength="200"
+            autocomplete="off"
+            placeholder="发送附近消息…"
+            aria-label="聊天内容"
+          />
+          <button type="submit">发送</button>
+        </form>
+      </section>
+
+      <div class="control-hint" aria-hidden="true">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+        <span>方向键同样可用</span>
+      </div>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

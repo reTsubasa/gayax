@@ -1,0 +1,775 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  APPEARANCE_RULES_SOURCE,
+  CLIENT_LOOKCODE_SLOTS,
+  DYNAMIC_COLOR_TABLES,
+  EQUIPMENT_SLOT_LABELS,
+  ITEM_KEY_ATTACHMENT_RULES,
+  LOOKCODE_WORD_SLOTS,
+  PRIMITIVE_PRESETS,
+  RESERVED_LOOKCODE_SLOT_INDICES,
+  VISUAL_SLOT_DEFINITIONS,
+  WEAPON_ACTIVE_GROUPS,
+  WEAPON_SLOT_TO_ACTIVE_WEAPON,
+  buildEquipmentLookcodes,
+  decodeLookcode,
+  encodeLookcode,
+  getActiveWeaponGroup,
+  getDynamicColor,
+  resolveAppearance,
+} from '../src/appearance.js';
+import { ITEM_EQUIPMENT_SLOT_LABELS } from '../src/character-init-format.js';
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const content = JSON.parse(
+  fs.readFileSync(path.join(projectRoot, 'imports', 'gayax-content.json'), 'utf8'),
+);
+const realItemById = new Map(
+  content.itemDefinitions.map((item) => [Number(item.id), item]),
+);
+
+function realLookup(itemId) {
+  return realItemById.get(Number(itemId)) ?? null;
+}
+
+function makeItem({
+  id,
+  slotMask,
+  model,
+  texture,
+  effect = 0,
+  sound = 0,
+  transition = 0,
+  objectColor = 0,
+  feature = 0,
+  category = 'armor',
+}) {
+  return {
+    id,
+    name: `item-${id}`,
+    category,
+    equipmentSlotMask: slotMask,
+    look: {
+      model,
+      texture,
+      effect,
+      sound,
+      transition,
+      objectColor,
+      feature,
+    },
+  };
+}
+
+function warningCodes(result) {
+  return result.warnings.map((entry) => entry.code);
+}
+
+test('规则常量与原版 22 槽、26 项 primitive 和主动武器组完全对齐', () => {
+  assert.equal(APPEARANCE_RULES_SOURCE, 'gayax-client+zoned-e40');
+  assert.equal(LOOKCODE_WORD_SLOTS, 32);
+  assert.equal(CLIENT_LOOKCODE_SLOTS, 22);
+  assert.deepEqual(EQUIPMENT_SLOT_LABELS, ITEM_EQUIPMENT_SLOT_LABELS);
+  assert.deepEqual(RESERVED_LOOKCODE_SLOT_INDICES, [
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+  ]);
+
+  assert.deepEqual(
+    VISUAL_SLOT_DEFINITIONS.map((slot) => [slot.index, slot.name]),
+    [
+      [0, 'Root'],
+      [1, 'Hair'],
+      [2, 'Head'],
+      [3, 'Ears'],
+      [4, 'Beard'],
+      [5, 'Body'],
+      [6, 'Legs'],
+      [7, 'Hands'],
+      [8, 'Feet'],
+      [9, 'Robebody'],
+      [10, 'Longskirt'],
+      [11, 'Shortskirt'],
+      [12, 'Gloves01'],
+      [13, 'Gloves02'],
+      [14, 'Gloves03'],
+      [15, 'Boots'],
+      [16, 'Boots2'],
+      [17, 'Boots3'],
+      [18, 'Surcoat'],
+      [19, 'Mantle'],
+      [20, 'Hood'],
+      [21, 'All'],
+    ],
+  );
+  assert.deepEqual(
+    VISUAL_SLOT_DEFINITIONS.map((slot) => slot.colorTable),
+    [
+      'body65',
+      'hairBeard33',
+      'body65',
+      'body65',
+      'hairBeard33',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'body65',
+      'slot21_17',
+    ],
+  );
+
+  assert.equal(PRIMITIVE_PRESETS.length, 26);
+  assert.deepEqual(
+    PRIMITIVE_PRESETS.map((preset) => [...preset]),
+    [
+      [],
+      [5],
+      [5, 11],
+      [6],
+      [7],
+      [12],
+      [8],
+      [15],
+      [9],
+      [9, 10],
+      [10],
+      [11, 6],
+      [18],
+      [19],
+      [19, 20],
+      [19, 20],
+      [2],
+      [5, 6],
+      [13],
+      [14],
+      [5, 7],
+      [6, 8],
+      [6, 8, 11],
+      [16],
+      [17],
+      [11],
+    ],
+  );
+
+  assert.deepEqual(
+    WEAPON_ACTIVE_GROUPS.map((group) => ({
+      activeWeapon: group.activeWeapon,
+      slotIndices: [...group.slotIndices],
+      slotNames: [...group.slotNames],
+    })),
+    [
+      {
+        activeWeapon: 0,
+        slotIndices: [0, 1],
+        slotNames: ['weapon_L', 'weapon_R'],
+      },
+      {
+        activeWeapon: 1,
+        slotIndices: [2],
+        slotNames: ['weapon_2hand'],
+      },
+      {
+        activeWeapon: 2,
+        slotIndices: [3, 4],
+        slotNames: ['weapon_range', 'weapon_ammo'],
+      },
+    ],
+  );
+  assert.deepEqual(WEAPON_SLOT_TO_ACTIVE_WEAPON, {
+    weapon_L: 0,
+    weapon_R: 0,
+    weapon_2hand: 1,
+    weapon_range: 2,
+    weapon_ammo: 2,
+  });
+  assert.deepEqual(getActiveWeaponGroup(1), {
+    activeWeapon: 1,
+    key: 'two-handed',
+    slotIndices: [2],
+    slotNames: ['weapon_2hand'],
+    conflictPriority: 1,
+  });
+
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(ITEM_KEY_ATTACHMENT_RULES).map(([key, rule]) => [
+        key,
+        [rule.targetVisualSlots, rule.conditional],
+      ]),
+    ),
+    {
+      0: [[3, 5, 7], true],
+      1: [[4, 6], true],
+      2: [[4, 9], true],
+      3: [[3], false],
+      5: [[12], false],
+      6: [[13], false],
+      7: [[11], false],
+      9: [[14], false],
+      10: [[15], false],
+      16: [[0], true],
+      17: [[1, 2], false],
+    },
+  );
+});
+
+test('lookcode 32-bit 位域编解码匹配真实 Item 与原版 lookcode.txt 样例', () => {
+  const cases = [
+    [1206, 488261120],
+    [1249, 1044973058],
+    [1235, 1037714433],
+    [1237, 4259840],
+    [1238, 46202880],
+    [10813, 1019823616],
+    [20765, 554452480],
+    [20754, 1251656757],
+    [20727, 478741505],
+  ];
+  for (const [itemId, expectedWord] of cases) {
+    const word = encodeLookcode(realItemById.get(itemId).look);
+    assert.equal(word, expectedWord, `item ${itemId}`);
+    assert.equal(decodeLookcode(word).word, word);
+  }
+
+  const decoded = decodeLookcode(731348992);
+  assert.equal(decoded.model, 174);
+  assert.equal(decoded.texture, 94);
+  assert.equal(decoded.isItemNifSelector, true);
+  assert.equal(decoded.isPrimitivePreset, false);
+
+  const fields = decodeLookcode(encodeLookcode({
+    model: 1000,
+    texture: 250,
+    effect: 7,
+    sound: 3,
+    transition: 1,
+    objectColor: 63,
+    feature: 2,
+  }));
+  assert.deepEqual(
+    {
+      model: fields.model,
+      texture: fields.texture,
+      effect: fields.effect,
+      sound: fields.sound,
+      transition: fields.transition,
+      objectColor: fields.objectColor,
+      feature: fields.feature,
+    },
+    {
+      model: 1000,
+      texture: 250,
+      effect: 7,
+      sound: 3,
+      transition: 1,
+      objectColor: 63,
+      feature: 2,
+    },
+  );
+  assert.equal(fields.isItemNifSelector, true);
+  assert.equal(decodeLookcode(0).isPrimitivePreset, true);
+
+  assert.throws(
+    () => encodeLookcode({ model: 1024, texture: 0 }),
+    /look\.model/,
+  );
+  assert.throws(
+    () => encodeLookcode({ model: 1, texture: 256 }),
+    /look\.texture/,
+  );
+  assert.throws(
+    () => encodeLookcode({ model: 1, texture: 1 }, { instanceColor: 64 }),
+    /instanceColor/,
+  );
+  assert.throws(() => decodeLookcode(-1), /lookcode/);
+  assert.throws(() => decodeLookcode(0x100000000), /lookcode/);
+});
+
+test('真实装备构建 32 槽 lookcode，并支持实例颜色覆盖与槽掩码推断', () => {
+  const result = buildEquipmentLookcodes(
+    [
+      { itemId: 1206, slotName: 'weapon_R', color: 0 },
+      { itemId: 1249, slotName: 'weapon_L' },
+      { itemId: 1237, slot: 'armor_chest' },
+      { itemId: 1238, equippedSlot: 'armor_legs' },
+    ],
+    { lookupItem: realLookup },
+  );
+
+  assert.equal(result.source, APPEARANCE_RULES_SOURCE);
+  assert.equal(result.lookcodes.length, 32);
+  assert.equal(result.lookcodes[0], 1044973058);
+  assert.equal(result.lookcodes[1], 488261120);
+  assert.equal(result.lookcodes[18], 4259840);
+  assert.equal(result.lookcodes[21], 46202880);
+  assert.equal(result.activeWeapon, 0);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(
+    result.equippedSlots.map((entry) => [
+      entry.slotIndex,
+      entry.slot,
+      entry.itemId,
+      entry.word,
+    ]),
+    [
+      [0, 'weapon_L', 1249, 1044973058],
+      [1, 'weapon_R', 1206, 488261120],
+      [18, 'armor_chest', 1237, 4259840],
+      [21, 'armor_legs', 1238, 46202880],
+    ],
+  );
+
+  const inferred = buildEquipmentLookcodes(
+    [{ itemId: 1206 }],
+    { lookupItem: realLookup },
+  );
+  assert.equal(inferred.lookcodes[0], 488261120);
+  assert.equal(inferred.lookcodes[1], 0);
+  assert.deepEqual(inferred.diagnostics.inferredSlotIndices, [0]);
+  assert.deepEqual(warningCodes(inferred), ['EQUIPMENT_SLOT_INFERRED']);
+
+  const twoHanded = buildEquipmentLookcodes(
+    [{ itemId: 10813, slotName: 'weapon_2hand' }],
+    { lookupItem: realLookup },
+  );
+  assert.equal(twoHanded.activeWeapon, 1);
+  assert.equal(twoHanded.lookcodes[2], 1019823616);
+
+  const baseColored = buildEquipmentLookcodes(
+    [{ itemId: 20754, slotName: 'weapon_R' }],
+    { lookupItem: realLookup },
+  );
+  const overridden = buildEquipmentLookcodes(
+    [{ itemId: 20754, slotName: 'weapon_R', instanceColor: 5 }],
+    { lookupItem: realLookup },
+  );
+  const zeroColor = buildEquipmentLookcodes(
+    [{ itemId: 20754, slotName: 'weapon_R', color: 0 }],
+    { lookupItem: realLookup },
+  );
+  assert.equal(baseColored.lookcodes[1], 1251656757);
+  assert.equal(overridden.lookcodes[1], 1251656725);
+  assert.equal(zeroColor.lookcodes[1], 1251656757);
+  assert.equal(decodeLookcode(overridden.lookcodes[1]).objectColor, 5);
+  assert.equal(decodeLookcode(overridden.lookcodes[1]).feature, 1);
+  assert.equal(overridden.equippedSlots[0].instanceColorApplied, true);
+  assert.deepEqual(overridden.diagnostics.overriddenColorSlotIndices, [1]);
+  assert.equal(zeroColor.equippedSlots[0].instanceColorApplied, false);
+});
+
+test('装备构建器显式报告非法槽、重复槽、颜色冲突和主动武器冲突', () => {
+  const customItems = new Map([
+    [9001, makeItem({ id: 9001, slotMask: 8, model: 300, texture: 41 })],
+    [9002, makeItem({ id: 9002, slotMask: 2, model: 301, texture: 42 })],
+    [9003, { id: 9003, name: 'no-look', equipmentSlotMask: 1 }],
+  ]);
+  const lookup = (id) => customItems.get(Number(id)) ?? realLookup(id) ?? null;
+
+  const conflict = buildEquipmentLookcodes(
+    [
+      { itemId: 1206, slotName: 'weapon_R' },
+      { itemId: 10813, slotName: 'weapon_2hand' },
+      { itemId: 9001, slotName: 'weapon_range' },
+    ],
+    { lookupItem: lookup },
+  );
+  assert.equal(conflict.activeWeapon, 1);
+  assert.deepEqual(conflict.diagnostics.activeWeaponCandidates, [1, 2, 0]);
+  assert.deepEqual(warningCodes(conflict), ['ACTIVE_WEAPON_CONFLICT']);
+
+  const duplicates = buildEquipmentLookcodes(
+    [
+      { itemId: 1206, slotName: 'weapon_R' },
+      { itemId: 20754, slotName: 'weapon_R' },
+    ],
+    { lookupItem: lookup },
+  );
+  assert.equal(duplicates.equippedSlots.length, 1);
+  assert.equal(duplicates.equippedSlots[0].itemId, 1206);
+  assert.deepEqual(warningCodes(duplicates), ['DUPLICATE_EQUIPMENT_SLOT']);
+  assert.equal(duplicates.warnings[0].existingItemId, 1206);
+
+  const invalidColor = buildEquipmentLookcodes(
+    [{ itemId: 20754, slotName: 'weapon_R', instanceColor: 64 }],
+    { lookupItem: lookup },
+  );
+  assert.equal(invalidColor.lookcodes[1], 1251656757);
+  assert.deepEqual(warningCodes(invalidColor), ['INVALID_INSTANCE_COLOR']);
+  assert.deepEqual(invalidColor.diagnostics.ignoredInstanceColorSlotIndices, [1]);
+
+  const invalidRows = buildEquipmentLookcodes(
+    [
+      { itemId: 1206, slotName: 'armor_chest' },
+      { itemId: 1250, slotName: 'weapon_R' },
+      { itemId: 9002, slotName: 'weapon_R' },
+      { itemId: 9003, slotName: 'weapon_L' },
+      { itemId: 99999, slotName: 'weapon_R' },
+      { slotName: 'weapon_R' },
+      { itemId: 1206, slotName: 'not-a-slot' },
+    ],
+    { lookupItem: lookup },
+  );
+  assert.equal(invalidRows.equippedSlots.length, 1);
+  assert.equal(invalidRows.equippedSlots[0].itemId, 9002);
+  assert.deepEqual(warningCodes(invalidRows), [
+    'EQUIPMENT_SLOT_NOT_ALLOWED',
+    'NON_EQUIPPABLE_ITEM',
+    'MISSING_ITEM_LOOK',
+    'ITEM_NOT_FOUND',
+    'MISSING_ITEM_ID',
+    'UNKNOWN_EQUIPMENT_SLOT',
+  ]);
+  assert.equal(invalidRows.diagnostics.skippedCount, 6);
+});
+
+test('resolveAppearance 解码 primitive 预设、条件挂接与可见视觉组', () => {
+  const lookcodes = Array(32).fill(0);
+  lookcodes[0] = encodeLookcode({
+    model: 116,
+    texture: 105,
+    objectColor: 5,
+    feature: 0,
+  });
+  lookcodes[17] = encodeLookcode({
+    model: 174,
+    texture: 94,
+    objectColor: 32,
+  });
+  lookcodes[18] = encodeLookcode({
+    model: 1,
+    texture: 4,
+    objectColor: 16,
+  });
+  lookcodes[21] = encodeLookcode({
+    model: 11,
+    texture: 4,
+    objectColor: 2,
+  });
+  const before = [...lookcodes];
+
+  const result = resolveAppearance({
+    lookcodes,
+    race: 3,
+    classId: 6,
+    gender: 2,
+  });
+
+  assert.equal(result.source, APPEARANCE_RULES_SOURCE);
+  assert.equal(result.lookcodeCount, 32);
+  assert.equal(result.clientSlotCount, 22);
+  assert.equal(result.lookcodes.length, 32);
+  assert.deepEqual(lookcodes, before);
+  assert.equal(result.activeWeapon, 0);
+  assert.equal(result.activeWeaponGroup.key, 'one-handed');
+  assert.deepEqual(result.characterContext, {
+    race: 3,
+    classId: 6,
+    gender: 2,
+  });
+  assert.equal(result.slots.length, 22);
+  assert.equal(result.slots[0].kind, 'item-nif-selector');
+  assert.equal(result.slots[18].kind, 'primitive-preset');
+  assert.deepEqual(result.slots[18].primitiveSlotIndices, [5]);
+  assert.deepEqual(result.slots[21].primitiveSlotIndices, [11, 6]);
+
+  assert.deepEqual(
+    result.visiblePrimitiveSlots.map((entry) => [
+      entry.visualSlot,
+      entry.group,
+      entry.sourceSlot,
+      entry.selectorModel,
+    ]),
+    [
+      [5, 'Body', 18, 1],
+      [6, 'Legs', 21, 11],
+      [11, 'Shortskirt', 21, 11],
+    ],
+  );
+
+  assert.equal(result.attachments.length, 2);
+  assert.deepEqual(
+    result.attachments.map((entry) => [
+      entry.sourceSlot,
+      entry.targetVisualSlot,
+      entry.group,
+      entry.conditional,
+    ]),
+    [
+      [17, 1, 'Hair', false],
+      [17, 2, 'Head', false],
+    ],
+  );
+  assert.equal(result.weaponAttachments.length, 1);
+  assert.deepEqual(
+    result.weaponAttachments.map((entry) => [
+      entry.slotIndex,
+      entry.sourceSlotName,
+      entry.selectorModel,
+      entry.selectorTexture,
+      entry.targetBoneName,
+      entry.visible,
+    ]),
+    [[0, 'weapon_L', 116, 105, 'Dummy_weapon_l', true]],
+  );
+  for (const attachment of result.attachments) {
+    assert.equal(attachment.finalResourcePath, null);
+    assert.equal(attachment.resourceJoinCertainty, 'unresolved');
+    assert.equal(attachment.selectorPathRule, 'data/item/%04d.nif');
+  }
+
+  assert.deepEqual(
+    result.visibleGroups.map((entry) => [
+      entry.slotIndex,
+      entry.group,
+      entry.kind,
+      entry.conditional,
+      entry.sourceSlot,
+    ]),
+    [
+      [1, 'Hair', 'item-nif', false, 17],
+      [2, 'Head', 'item-nif', false, 17],
+      [5, 'Body', 'primitive', false, 18],
+      [6, 'Legs', 'primitive', false, 21],
+      [11, 'Shortskirt', 'primitive', false, 21],
+    ],
+  );
+  assert.equal(
+    result.visibleGroups.find((entry) => entry.kind === 'item-nif' && entry.sourceSlot === 17)
+      .renderReady,
+    true,
+  );
+
+  assert.deepEqual(result.diagnostics.conditionalAttachmentSlots, []);
+  assert.equal(result.colors.hairBeard.entries.length, 1);
+  assert.deepEqual(result.colors.hairBeard.entries[0].rgb, [0, 0, 0]);
+  assert.equal(result.colors.hairBeard.entries[0].hex, '#000000');
+  assert.equal(
+    result.colors.body.entries.find((entry) => entry.targetVisualSlot === 2).hex,
+    '#afe2ff',
+  );
+  assert.equal(
+    result.colors.body.entries.find((entry) => (
+      entry.targetVisualSlot === 5
+      && entry.sourceSlotIndex === 18
+    )).hex,
+    '#071c33',
+  );
+  assert.equal(
+    result.colors.body.entries.find((entry) => entry.targetVisualSlot === 11).hex,
+    '#b59984',
+  );
+});
+
+test('activeWeapon 控制武器物品选择器的可见资格且不丢弃原始选择器', () => {
+  const lookcodes = Array(32).fill(0);
+  lookcodes[0] = encodeLookcode({ model: 116, texture: 105 });
+  lookcodes[2] = encodeLookcode({ model: 243, texture: 37 });
+  const result = resolveAppearance({
+    lookcodes,
+    activeWeapon: 1,
+  });
+
+  assert.equal(result.activeWeapon, 1);
+  assert.equal(result.activeWeaponGroup.key, 'two-handed');
+  assert.equal(result.diagnostics.activeWeaponSource, 'explicit');
+  assert.deepEqual(result.diagnostics.inactiveWeaponSelectorSlots, [0]);
+  assert.equal(result.slots[0].itemSelector.activeWeaponEligible, false);
+  assert.equal(result.slots[2].itemSelector.activeWeaponEligible, true);
+
+  assert.equal(result.attachments.length, 0);
+  assert.deepEqual(
+    result.weaponAttachments.map((entry) => [
+      entry.slotIndex,
+      entry.selectorModel,
+      entry.targetBoneName,
+      entry.visible,
+    ]),
+    [
+      [0, 116, 'Dummy_weapon_l', false],
+      [2, 243, 'Dummy_weapon_r', true],
+    ],
+  );
+  assert.equal(result.visibleGroups.some((entry) => entry.sourceSlot === 0), false);
+  assert.deepEqual(result.visibleGroups, []);
+  assert.equal(result.diagnostics.weaponAttachmentCount, 2);
+  assert.equal(result.diagnostics.visibleWeaponAttachmentCount, 1);
+});
+
+test('动态颜色表保持原版三套槽归属、RGB 与越界诊断', () => {
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(DYNAMIC_COLOR_TABLES).map(([name, table]) => [
+        name,
+        {
+          sourceFile: table.sourceFile,
+          count: table.count,
+          entries: table.entries.length,
+          slots: [...table.slots],
+          sourceBase: table.sourceBase,
+          runtimeBase: table.runtimeBase,
+        },
+      ]),
+    ),
+    {
+      hairBeard33: {
+        sourceFile: 'palette_tables.json',
+        count: 33,
+        entries: 33,
+        slots: [1, 4],
+        sourceBase: '0x0081cc50',
+        runtimeBase: '0x0081d22c',
+      },
+      body65: {
+        sourceFile: 'palette_tables.json',
+        count: 65,
+        entries: 65,
+        slots: [0, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+        sourceBase: '0x0081ce40',
+        runtimeBase: '0x0081d2b8',
+      },
+      slot21_17: {
+        sourceFile: 'palette_tables.json',
+        count: 17,
+        entries: 17,
+        slots: [21],
+        sourceBase: '0x0081d160',
+        runtimeBase: '0x0081cdf8',
+      },
+    },
+  );
+  assert.deepEqual(getDynamicColor('body65', 16).rgb, [7, 28, 51]);
+  assert.deepEqual(getDynamicColor('body65', 64).rgb, [0, 0, 0]);
+  assert.equal(getDynamicColor('hairBeard33', 32).hex, '#000000');
+  assert.equal(getDynamicColor('slot21_17', 16).hex, '#d6d6d6');
+  assert.equal(getDynamicColor('slot21_17', 0).clearDefaultCertainty, 'unresolved');
+  assert.equal(getDynamicColor('slot21_17', 17), null);
+  assert.equal(getDynamicColor('hairBeard33', -1), null);
+  assert.throws(() => getDynamicColor('missing', 0), /未知动态颜色表/);
+
+  const outOfRangeWord = encodeLookcode({
+    model: 174,
+    texture: 94,
+    objectColor: 33,
+  });
+  const lookcodes = Array(32).fill(0);
+  lookcodes[17] = outOfRangeWord;
+  const resolved = resolveAppearance({ lookcodes });
+  assert.equal(resolved.colors.hairBeard.entries.length, 1);
+  assert.equal(resolved.colors.hairBeard.entries[0].resolved, false);
+  assert.equal(resolved.colors.hairBeard.entries[0].reason, 'COLOR_INDEX_OUT_OF_RANGE');
+  assert.equal(resolved.colors.hairBeard.entries[0].maxIndex, 32);
+  assert.equal(resolved.diagnostics.colorLookupFailures.length, 1);
+  assert.ok(
+    resolved.unresolved.some((entry) => entry.code === 'COLOR_INDEX_OUT_OF_RANGE'),
+  );
+});
+
+test('未决规则、保留槽与未知选择器均显式返回，不伪造最终资源路径', () => {
+  const lookcodes = Array(32).fill(0);
+  lookcodes[3] = encodeLookcode({ model: 26, texture: 1 });
+  lookcodes[4] = encodeLookcode({ model: 301, texture: 5 });
+  lookcodes[31] = 0x12345678;
+  const result = resolveAppearance({ lookcodes });
+
+  assert.deepEqual(result.lookcodes, lookcodes);
+  assert.deepEqual(result.visibleGroups, []);
+  assert.equal(result.slots[3].itemSelector, null);
+  assert.equal(result.slots[4].itemSelector.finalResourcePath, null);
+  assert.equal(result.slots[4].itemSelector.resourceJoinCertainty, 'unresolved');
+  assert.deepEqual(result.diagnostics.unknownPrimitiveModels, [
+    {
+      slotIndex: 3,
+      equipmentSlot: 'weapon_range',
+      model: 26,
+      word: lookcodes[3],
+    },
+  ]);
+  assert.deepEqual(result.diagnostics.unknownAttachmentKeys, [4]);
+  assert.deepEqual(result.diagnostics.reservedNonzeroSlotIndices, [31]);
+
+  const unresolvedCodes = result.unresolved.map((entry) => entry.code);
+  for (const code of [
+    'LOOKCODE_B0_SEMANTICS',
+    'LOOKCODE_TRANSITION_BIT8',
+    'LOOKCODE_EFFECT_SOUND',
+    'TOBJECTS_SELECTOR_JOIN',
+    'RESERVED_LOOKCODE_SLOTS_22_31',
+    'ATTACHMENT_BRANCH_CONDITIONS',
+    'COLOR_ZERO_DEFAULT_BEHAVIOR',
+    'UNKNOWN_PRIMITIVE_PRESET',
+    'WEAPON_ATTACHMENT_BONE_UNRESOLVED',
+    'RESERVED_LOOKCODE_SLOT_NONZERO',
+  ]) {
+    assert.ok(unresolvedCodes.includes(code), `missing unresolved code ${code}`);
+  }
+  assert.equal(
+    result.unresolved.find((entry) => entry.code === 'RESERVED_LOOKCODE_SLOT_NONZERO').word,
+    0x12345678,
+  );
+  assert.equal(
+    result.unresolved.find((entry) => entry.code === 'TOBJECTS_SELECTOR_JOIN').scope,
+    'global',
+  );
+  for (const attachment of result.attachments) {
+    assert.equal(attachment.finalResourcePath, null);
+  }
+});
+
+test('返回数组与对象为独立副本，常量与输入均不被调用方污染', () => {
+  const lookcode = encodeLookcode({ model: 1, texture: 4, objectColor: 16 });
+  const input = [lookcode];
+  const result = resolveAppearance({ lookcodes: input });
+  assert.equal(input.length, 1);
+  assert.equal(input[0], lookcode);
+  assert.equal(result.lookcodes.length, 32);
+  assert.equal(result.lookcodes[0], lookcode);
+
+  result.lookcodes[0] = 0;
+  result.slots[0].decoded.model = 999;
+  result.visibleGroups.length = 0;
+  result.colors.body.entries.length = 0;
+  assert.equal(input[0], lookcode);
+
+  const fresh = resolveAppearance({ lookcodes: input });
+  assert.equal(fresh.lookcodes[0], lookcode);
+  assert.equal(fresh.slots[0].decoded.model, 1);
+  assert.equal(fresh.visibleGroups.length, 1);
+  assert.equal(fresh.colors.body.entries.length, 1);
+
+  const item = makeItem({
+    id: 7777,
+    slotMask: 2,
+    model: 120,
+    texture: 10,
+  });
+  const itemSnapshot = structuredClone(item);
+  const equippedInput = [
+    { item, slotName: 'weapon_R', instanceColor: 2 },
+  ];
+  const equippedSnapshot = structuredClone(equippedInput);
+  const built = buildEquipmentLookcodes(equippedInput);
+  assert.deepEqual(item, itemSnapshot);
+  assert.deepEqual(equippedInput, equippedSnapshot);
+  built.lookcodes[1] = 0;
+  built.equippedSlots[0].decoded.model = 0;
+  assert.equal(item.look.model, 120);
+  assert.equal(equippedInput[0].item.look.model, 120);
+  assert.equal(Object.isFrozen(PRIMITIVE_PRESETS), true);
+  assert.equal(Object.isFrozen(DYNAMIC_COLOR_TABLES.body65.entries[0].rgb), true);
+});

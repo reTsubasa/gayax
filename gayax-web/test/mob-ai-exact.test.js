@@ -1,0 +1,797 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  CAST_PHASE_NAMES,
+  CAST_PHASE_TICK_INTERVAL,
+  DEFAULT_INITIAL_HATE,
+  DISALLOWED_BATTLE_FLAG,
+  ENGAGED_STATUS_FLAG,
+  FLEE_CHASE_TEMPLATE_MODES,
+  HATE_DECAY_TICK_INTERVAL,
+  HATE_FINAL_CAP,
+  HEARTBEAT_PHASES,
+  HELP_EVENT_DELAY_PULSES,
+  HELP_EVENT_TARGET_LIMIT,
+  HELP_EVENT_TYPE,
+  LINK_MOB_HELP_SLOT_LIMIT,
+  MOB_ART_SLOTS,
+  MOB_ART_SLOT_COUNT,
+  MOB_AI_EXACT_BOUNDARIES,
+  MOB_AI_EXACT_EVIDENCE,
+  MOB_AI_EXACT_SOURCE,
+  NEIGHBOR_TICK_INTERVAL,
+  casterTypeCastingProbability,
+  checkNpcAggro2,
+  findMaxHateTarget,
+  helpHealSlot,
+  integerHpPercent,
+  isHpWimpy,
+  isNpcHelperType,
+  isPcTargetType,
+  meleeTypeCastingProbability,
+  performFleeTemplateAllowed,
+  planLinkMobHelp,
+  planShoutHelp,
+  planShoutYell,
+  recordHostileAction,
+  reduceHateOverTime,
+  resolveHelpEvent,
+  rotateChaseAttackSlot,
+  scaleMobRange,
+  swapInterruptSlot,
+  templarChaseHealSlot,
+  truncTowardZero,
+} from '../src/mob-ai-exact.js';
+
+test('E39 常量完整保留心跳顺序、16 Art 槽位与兼容边界', () => {
+  assert.equal(MOB_AI_EXACT_SOURCE, 'zoned-e39-exact-compatible');
+  assert.equal(MOB_AI_EXACT_EVIDENCE.evidenceId, 'E39');
+  assert.equal(
+    MOB_AI_EXACT_EVIDENCE.binarySha256,
+    '37296c8cca2659b821607ff8293a7076452fb4670a8bccf2fd1dc242847519bb',
+  );
+  assert.equal(MOB_AI_EXACT_EVIDENCE.functions.checkNpcAggro2, '0x08090e58');
+  assert.deepEqual(HEARTBEAT_PHASES, [
+    'perform_get_neighbor',
+    'perform_pathfinding',
+    'perform_idlenpc',
+    'perform_flee',
+    'perform_chase',
+    'perform_localspawn',
+    'perform_managing_turning_spawn',
+    'perform_cast',
+    'perform_bullet',
+    'perform_recast',
+    'perform_violence',
+  ]);
+  assert.ok(HEARTBEAT_PHASES.indexOf('perform_flee')
+    < HEARTBEAT_PHASES.indexOf('perform_chase'));
+  assert.deepEqual(CAST_PHASE_NAMES, [
+    'perform_cast',
+    'perform_bullet',
+    'perform_recast',
+  ]);
+  assert.equal(CAST_PHASE_TICK_INTERVAL, 5);
+  assert.equal(NEIGHBOR_TICK_INTERVAL, 20);
+  assert.equal(HATE_DECAY_TICK_INTERVAL, 60);
+  assert.equal(DEFAULT_INITIAL_HATE, 10);
+  assert.equal(HATE_FINAL_CAP, 200_000_000);
+  assert.equal(LINK_MOB_HELP_SLOT_LIMIT, 8);
+  assert.equal(HELP_EVENT_TARGET_LIMIT, 8);
+  assert.equal(HELP_EVENT_DELAY_PULSES, 10);
+  assert.equal(HELP_EVENT_TYPE, 2);
+  assert.equal(DISALLOWED_BATTLE_FLAG, 0x200);
+  assert.equal(ENGAGED_STATUS_FLAG, 0x10);
+  assert.deepEqual(FLEE_CHASE_TEMPLATE_MODES, [
+    'dummy',
+    'knight',
+    'templar',
+    'wizard',
+    'mystick',
+    'slaughter',
+    'basedummy',
+  ]);
+  assert.equal(MOB_ART_SLOTS.length, MOB_ART_SLOT_COUNT);
+  assert.equal(MOB_ART_SLOTS.length, 16);
+  assert.deepEqual(MOB_ART_SLOTS[0], {
+    slot: 0,
+    source: 'NpcBase',
+    artField: 'art_id_1',
+    role: 'heal',
+  });
+  assert.deepEqual(MOB_ART_SLOTS[1], {
+    slot: 1,
+    source: 'NpcSample',
+    artField: 'art_id_1',
+    role: 'heal',
+  });
+  assert.deepEqual(
+    MOB_ART_SLOTS.slice(6, 12).map((entry) => entry.role),
+    Array(6).fill('chase-attack'),
+  );
+  assert.deepEqual(
+    MOB_ART_SLOTS.slice(12, 14).map((entry) => entry.role),
+    ['flee-escape', 'flee-escape'],
+  );
+  assert.deepEqual(
+    MOB_ART_SLOTS.slice(14, 16).map((entry) => entry.role),
+    ['interrupt', 'interrupt'],
+  );
+  assert.ok(Object.isFrozen(HEARTBEAT_PHASES));
+  assert.ok(Object.isFrozen(MOB_ART_SLOTS));
+  assert.ok(Object.isFrozen(MOB_ART_SLOTS[0]));
+  assert.match(MOB_AI_EXACT_BOUNDARIES.randomTable, /1000/);
+  assert.ok(Object.isFrozen(MOB_AI_EXACT_BOUNDARIES));
+  assert.deepEqual(planShoutYell({
+    candidates: [{ id: 1, type: 4, friendly: true, distance: 0 }],
+  }), []);
+});
+
+test('truncTowardZero 与 NPC/PC 类型谓词遵循原版位掩码', () => {
+  assert.equal(truncTowardZero(7.9), 7);
+  assert.equal(truncTowardZero(-7.9), -7);
+  assert.throws(() => truncTowardZero(Number.NaN), RangeError);
+  assert.equal(isNpcHelperType(4), true);
+  assert.equal(isNpcHelperType(5), true);
+  assert.equal(isNpcHelperType(0x18), true);
+  assert.equal(isNpcHelperType(0x19), true);
+  assert.equal(isNpcHelperType(6), false);
+  assert.equal(isPcTargetType(2), true);
+  assert.equal(isPcTargetType(3), true);
+  assert.equal(isPcTargetType(4), false);
+});
+
+test('checkNpcAggro2 保留阵营阈值、consider 过滤、等级与截断边界', () => {
+  const self = { level: 8, hp: 50, maxHp: 100 };
+  const target = { level: 12, hp: 100, maxHp: 100 };
+  assert.equal(checkNpcAggro2({
+    faction: -2999,
+    self,
+    target,
+  }), 0);
+  assert.equal(checkNpcAggro2({
+    faction: -3000,
+    consider: 3,
+    targetFlags: 0,
+    self,
+    target,
+  }), 0);
+  assert.equal(checkNpcAggro2({
+    faction: -3000,
+    consider: 3,
+    targetFlags: 1,
+    self,
+    target,
+  }), -2910);
+  assert.equal(checkNpcAggro2({
+    faction: -5000,
+    self: { level: 12, hp: 50, maxHp: 100 },
+    target: { level: 12, hp: 100, maxHp: 100 },
+  }), -5000);
+  assert.equal(checkNpcAggro2({
+    faction: -5000,
+    self: { level: 8, hp: 50, maxHp: 100 },
+    target: { level: 12, hp: 100, maxHp: 100 },
+  }), -2910);
+  assert.equal(checkNpcAggro2({
+    faction: -3000,
+    self: { level: 11, hp: 75, maxHp: 100 },
+    target: { level: 12, hp: 100, maxHp: 100 },
+  }), -2150);
+  assert.equal(checkNpcAggro2({
+    faction: -3000,
+    self: { level: 1, hp: 0, maxHp: 100 },
+    target: { level: 100, hp: 100, maxHp: 100 },
+  }), 0);
+  assert.throws(() => checkNpcAggro2({
+    faction: -5000,
+    self: { level: 1, hp: 10, maxHp: 0 },
+    target,
+  }), /self\.maxHp/);
+});
+
+test('recordHostileAction 新建初始 10 仇恨，已有目标零增量保持 final/modified', () => {
+  const existing = {
+    targetId: 'player:1',
+    rawHate: 25,
+    finalHate: 17,
+    auxiliaryHate: 3,
+    marker: '保留',
+  };
+  const hatesBefore = [existing];
+  const snapshot = structuredClone(hatesBefore);
+  const unchanged = recordHostileAction({
+    targetId: 'player:1',
+    hates: hatesBefore,
+  });
+  assert.equal(unchanged.created, false);
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.rawHate, 25);
+  assert.equal(unchanged.finalHate, 17);
+  assert.equal(unchanged.auxiliaryHate, 3);
+  assert.deepEqual(unchanged.hates[0].marker, '保留');
+  assert.deepEqual(hatesBefore, snapshot);
+
+  const created = recordHostileAction({
+    targetId: 'player:2',
+    hates: hatesBefore,
+  });
+  assert.equal(created.created, true);
+  assert.equal(created.changed, true);
+  assert.equal(created.rawHate, 10);
+  assert.equal(created.finalHate, 10);
+  assert.equal(created.auxiliaryHate, 0);
+  assert.equal(created.hates.length, 2);
+  assert.deepEqual(hatesBefore, snapshot);
+  assert.throws(() => recordHostileAction({
+    targetId: 'player:2',
+    rawIncrement: 1,
+  }), /NON_ZERO_HATE_INCREMENT_UNRESOLVED/);
+  assert.throws(() => recordHostileAction({
+    targetId: '',
+  }), /targetId/);
+});
+
+test('reduceHateOverTime 应用 MET 衰减并在超限时复现写错字段缺陷', () => {
+  const normalInput = {
+    rawHate: 100,
+    met: 100,
+    statusMod: 2,
+    finalMod: 1.5,
+  };
+  const snapshot = { ...normalInput };
+  const normal = reduceHateOverTime(normalInput);
+  assert.equal(normal.decay, 0.8);
+  assert.equal(normal.truncatedRaw, 80);
+  assert.equal(normal.rawHate, 80);
+  assert.equal(normal.computedFinal, 2);
+  assert.equal(normal.finalHate, 2);
+  assert.equal(normal.defectApplied, false);
+  assert.equal(normal.defect, null);
+  assert.deepEqual(normalInput, snapshot);
+
+  assert.equal(
+    reduceHateOverTime({ rawHate: 10, met: -1000 }).decay,
+    0.5,
+  );
+  assert.equal(
+    reduceHateOverTime({ rawHate: 100, met: 500 }).decay,
+    0.99,
+  );
+  const capped = reduceHateOverTime({
+    rawHate: 20_000_000_000,
+    met: 100,
+    statusMod: 2,
+    finalMod: 1,
+  });
+  assert.equal(capped.decay, 0.8);
+  assert.equal(capped.truncatedRaw, 16_000_000_000);
+  assert.equal(capped.computedFinal, 320_000_000);
+  assert.equal(capped.rawHate, 200_000_000);
+  assert.equal(capped.finalHate, 320_000_000);
+  assert.equal(capped.defectApplied, true);
+  assert.deepEqual(capped.defect, {
+    code: 'FINAL_HATE_CAP_WRITTEN_TO_RAW',
+    expectedField: 'finalHate',
+    writtenField: 'rawHate',
+    cap: 200_000_000,
+  });
+});
+
+test('scaleMobRange 以 MET 缩放 aggro/chase 原始范围', () => {
+  assert.equal(scaleMobRange({ rawRange: 50, met: 80 }), 110);
+  assert.equal(scaleMobRange({ rawRange: 160, met: 80 }), 352);
+  assert.equal(scaleMobRange({ rawRange: 0, met: 999 }), 0);
+  assert.throws(() => scaleMobRange({ rawRange: -1, met: 0 }), RangeError);
+});
+
+test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离模式', () => {
+  const candidates = [
+    { id: 'a', x: 10, y: 0, hostile: true, alive: true, flags: 0, finalHate: 50 },
+    { id: 'b', x: 20, y: 0, hostile: true, alive: true, flags: 0, finalHate: 80 },
+    { id: 'blocked', x: 1, y: 0, hostile: true, alive: true, flags: 0x200, finalHate: 999 },
+    { id: 'not-hostile', x: 1, y: 0, hostile: false, alive: true, flags: 0, finalHate: 999 },
+    { id: 'dead', x: 1, y: 0, hostile: true, alive: false, flags: 0, finalHate: 999 },
+    { id: 'tie', x: 30, y: 0, hostile: true, alive: true, flags: 0, finalHate: 80 },
+  ];
+  const snapshot = structuredClone(candidates);
+  const hateResult = findMaxHateTarget({
+    candidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 100,
+  });
+  assert.equal(hateResult.mode, 'hate');
+  assert.equal(hateResult.selectedId, 'b');
+  assert.equal(hateResult.bestHate, 80);
+  assert.equal(hateResult.eligibleCount, 3);
+  assert.equal(hateResult.defectApplied, false);
+  assert.deepEqual(candidates, snapshot);
+
+  const distanceCandidates = [
+    { id: 'first', x: 10, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'blocked', x: 0, y: 0, hostile: true, alive: true, flags: 0x200, finalHate: 999 },
+    { id: 'second', x: 2, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'third-not-nearest', x: 5, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'fourth-too-far', x: 11, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+  ];
+  const distanceResult = findMaxHateTarget({
+    candidates: distanceCandidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 0,
+  });
+  assert.equal(distanceResult.mode, 'distance');
+  assert.equal(distanceResult.selectedId, 'third-not-nearest');
+  assert.equal(distanceResult.distanceBaseline, 10);
+  assert.equal(distanceResult.eligibleCount, 4);
+  assert.equal(distanceResult.defectApplied, true);
+  assert.deepEqual(distanceResult.defect, {
+    code: 'DISTANCE_BASELINE_NOT_UPDATED',
+    field: 'local_18',
+    value: 10,
+  });
+  const noTarget = findMaxHateTarget({
+    candidates: [],
+    self: { x: 0, y: 0 },
+    spawnB50: 0,
+  });
+  assert.equal(noTarget.selected, null);
+  assert.equal(noTarget.selectedId, null);
+});
+
+test('planLinkMobHelp 固定 8 槽、无距离检查且已战斗成员仍补仇恨', () => {
+  const members = [
+    { id: 'self', engaged: true, currentTargetId: 'victim', hates: [] },
+    { id: 'victim', engaged: true, currentTargetId: 'self', hates: [] },
+    { id: 'invalid', valid: false, engaged: false },
+    {
+      id: 'engaged-other',
+      engaged: true,
+      currentTargetId: 'other',
+      hates: [{ targetId: 'other', rawHate: 30, finalHate: 20 }],
+    },
+    {
+      id: 'engaged-victim',
+      engaged: true,
+      currentTargetId: 'victim',
+      hates: [{
+        targetId: 'victim',
+        rawHate: 40,
+        finalHate: 25,
+        auxiliaryHate: 2,
+      }],
+    },
+    { id: 'idle-a', engaged: false, hates: [] },
+    {
+      id: 'idle-b',
+      engaged: false,
+      hates: [{ targetId: 'victim', rawHate: 7, finalHate: 4 }],
+    },
+    { id: 'idle-c', engaged: false, hates: [] },
+    { id: 'overflow', engaged: false, hates: [] },
+  ];
+  const snapshot = structuredClone(members);
+  const plan = planLinkMobHelp({
+    selfId: 'self',
+    victimId: 'victim',
+    members,
+  });
+  assert.equal(plan.slotLimit, 8);
+  assert.equal(plan.totalMembers, 9);
+  assert.equal(plan.overflowCount, 1);
+  assert.equal(plan.distanceCheckApplied, false);
+  assert.equal(plan.assignments.length, 8);
+  assert.deepEqual(plan.assignments.map((entry) => entry.action), [
+    'skip-self',
+    'skip-victim',
+    'skip-invalid',
+    'record-hate-only',
+    'record-hate-only',
+    'record-hate-and-switch',
+    'record-hate-and-switch',
+    'record-hate-and-switch',
+  ]);
+  const engagedOther = plan.assignments[3];
+  assert.equal(engagedOther.hateAction.created, true);
+  assert.equal(engagedOther.nextMember.currentTargetId, 'other');
+  assert.equal(engagedOther.nextMember.hates.length, 2);
+  assert.equal(engagedOther.nextMember.hates[1].rawHate, 10);
+
+  const engagedVictim = plan.assignments[4];
+  assert.equal(engagedVictim.hateAction.created, false);
+  assert.equal(engagedVictim.hateAction.rawHate, 40);
+  assert.equal(engagedVictim.hateAction.finalHate, 25);
+  assert.equal(engagedVictim.hateAction.auxiliaryHate, 2);
+  assert.equal(engagedVictim.nextMember.currentTargetId, 'victim');
+
+  const idleA = plan.assignments[5];
+  assert.equal(idleA.nextMember.engaged, true);
+  assert.equal(idleA.nextMember.currentTargetId, 'victim');
+  assert.equal(idleA.nextMember.statusFlags & ENGAGED_STATUS_FLAG, ENGAGED_STATUS_FLAG);
+  assert.equal(idleA.nextMember.helpSuppressionCount, 1);
+  assert.equal(idleA.nextMember.hates[0].rawHate, 10);
+
+  const idleB = plan.assignments[6];
+  assert.equal(idleB.hateAction.created, false);
+  assert.equal(idleB.nextMember.hates[0].rawHate, 7);
+  assert.equal(idleB.nextMember.hates[0].finalHate, 4);
+  assert.deepEqual(members, snapshot);
+});
+
+test('planShoutHelp 仅接受 PC、helpRange 与友好候选并限制 8 个 type 2 事件', () => {
+  const validCandidates = Array.from({ length: 10 }, (_, index) => ({
+    id: `c${index}`,
+    type: index % 2 === 0 ? 4 : 0x18,
+    flags: 0,
+    friendly: true,
+    distance: index === 0 ? 100.9 : index,
+  }));
+  const candidates = [
+    validCandidates[0],
+    {
+      id: 'masked-type',
+      type: 0x19,
+      flags: 0,
+      friendly: true,
+      distance: 10,
+    },
+    {
+      id: 'blocked-flags',
+      type: 4,
+      flags: 0x200,
+      friendly: true,
+      distance: 1,
+    },
+    {
+      id: 'hostile',
+      type: 4,
+      flags: 0,
+      friendly: false,
+      distance: 1,
+    },
+    {
+      id: 'outside-rounding',
+      type: 4,
+      flags: 0,
+      friendly: true,
+      distance: 100.9,
+    },
+    ...validCandidates.slice(1),
+  ];
+  const snapshot = structuredClone(candidates);
+  const events = planShoutHelp({
+    target: { id: 101, type: 2 },
+    helperId: 'helper-1',
+    helpRange: 100,
+    candidates,
+  });
+  assert.equal(events.length, 8);
+  assert.deepEqual(events[0], {
+    type: 2,
+    delayPulses: 10,
+    sourceId: 'helper-1',
+    recipientId: 'c0',
+    targetId: 101,
+    evidenceSource: 'zoned-e39-exact-compatible',
+  });
+  assert.ok(events.some((event) => event.recipientId === 'masked-type'));
+  assert.ok(!events.some((event) => event.recipientId === 'blocked-flags'));
+  assert.ok(!events.some((event) => event.recipientId === 'hostile'));
+  assert.ok(events.every((event) => event.type === HELP_EVENT_TYPE));
+  assert.ok(events.every((event) => event.delayPulses === HELP_EVENT_DELAY_PULSES));
+  assert.deepEqual(candidates, snapshot);
+  assert.deepEqual(planShoutHelp({
+    target: { id: 102, type: 4 },
+    helperId: 'helper-1',
+    helpRange: 100,
+    candidates,
+  }), []);
+  assert.deepEqual(planShoutHelp({
+    target: { id: 101, type: 2 },
+    helperId: 'helper-1',
+    helpRange: 0,
+    candidates,
+  }), []);
+  assert.throws(() => planShoutHelp({
+    target: { id: 101, type: 2 },
+    helpRange: 0x10000,
+    candidates,
+  }), /helpRange/);
+});
+
+test('resolveHelpEvent 区分已战斗候选与未战斗候选，并继续求援治疗窗口', () => {
+  const engaged = {
+    id: 'engaged',
+    engaged: true,
+    currentTargetId: 'other',
+    hates: [{ targetId: 'other', rawHate: 33, finalHate: 22 }],
+  };
+  const engagedSnapshot = structuredClone(engaged);
+  const skipped = resolveHelpEvent({
+    candidate: engaged,
+    victimId: 'player:7',
+    hpPercent: 27,
+  });
+  assert.equal(skipped.engagementSkipped, true);
+  assert.equal(skipped.recordsHate, false);
+  assert.equal(skipped.switchesTarget, false);
+  assert.equal(skipped.healSlot, 0);
+  assert.deepEqual(skipped.nextCandidate.hates, engaged.hates);
+  assert.deepEqual(engaged, engagedSnapshot);
+
+  const idle = {
+    id: 'idle',
+    engaged: false,
+    consider: 2,
+    currentTargetId: null,
+    hates: [],
+  };
+  const applied = resolveHelpEvent({
+    candidate: idle,
+    victimId: 'player:7',
+    hpPercent: 57,
+  });
+  assert.equal(applied.engagementSkipped, false);
+  assert.equal(applied.recordsHate, true);
+  assert.equal(applied.switchesTarget, true);
+  assert.equal(applied.healSlot, 1);
+  assert.equal(applied.nextCandidate.engaged, true);
+  assert.equal(applied.nextCandidate.currentTargetId, 'player:7');
+  assert.equal(applied.nextCandidate.hates[0].rawHate, 10);
+
+  const rejected = resolveHelpEvent({
+    candidate: {
+      id: 'con',
+      engaged: false,
+      consider: 3,
+      hates: [],
+    },
+    victimId: 'player:7',
+    hpPercent: 27,
+  });
+  assert.equal(rejected.engagementSkipped, true);
+  assert.equal(rejected.recordsHate, false);
+  assert.equal(rejected.healSlot, 0);
+});
+
+test('templar 追击与求援治疗窗口互不混用', () => {
+  assert.equal(templarChaseHealSlot(20), null);
+  assert.equal(templarChaseHealSlot(21), 0);
+  assert.equal(templarChaseHealSlot(29), 0);
+  assert.equal(templarChaseHealSlot(30), null);
+  assert.equal(templarChaseHealSlot(50), null);
+  assert.equal(templarChaseHealSlot(51), 1);
+  assert.equal(templarChaseHealSlot(59), 1);
+  assert.equal(templarChaseHealSlot(60), null);
+  assert.equal(templarChaseHealSlot(26), 0);
+  assert.equal(templarChaseHealSlot(56), 1);
+
+  assert.equal(helpHealSlot(25), null);
+  assert.equal(helpHealSlot(26), 0);
+  assert.equal(helpHealSlot(29), 0);
+  assert.equal(helpHealSlot(30), null);
+  assert.equal(helpHealSlot(55), null);
+  assert.equal(helpHealSlot(56), 1);
+  assert.equal(helpHealSlot(59), 1);
+  assert.equal(helpHealSlot(60), null);
+  assert.equal(helpHealSlot(21), null);
+  assert.equal(helpHealSlot(51), null);
+
+  assert.equal(integerHpPercent(21, 100), 21);
+  assert.equal(integerHpPercent(299, 1000), 29);
+  assert.equal(templarChaseHealSlot({ hp: 29, maxPct: 100, maxHp: 100 }), 0);
+  assert.equal(helpHealSlot({ hpPercent: 58 }), 1);
+  assert.throws(() => helpHealSlot(101), RangeError);
+});
+
+test('isHpWimpy 保留目标为空提前返回、HP 阈值与置清 bit0 语义', () => {
+  const common = {
+    npcType: 4,
+    pureVitHp: 101,
+    wimpyRate: 50,
+  };
+  const clearLow = isHpWimpy({
+    ...common,
+    target: { hp: 40 },
+    self: { hp: 50 },
+    stateFlags: 0x3,
+    inBattle: true,
+  });
+  assert.equal(clearLow.applicable, true);
+  assert.equal(clearLow.threshold, 51);
+  assert.equal(clearLow.belowThreshold, true);
+  assert.equal(clearLow.stateFlags, 0x2);
+  assert.equal(clearLow.changed, true);
+  assert.equal(clearLow.clearPath, true);
+
+  const setBit = isHpWimpy({
+    ...common,
+    target: { hp: 60 },
+    self: { hp: 50 },
+    stateFlags: 0,
+  });
+  assert.equal(setBit.stateFlags, 1);
+  assert.equal(setBit.changed, true);
+  assert.equal(setBit.clearPath, false);
+
+  const restored = isHpWimpy({
+    ...common,
+    target: { hp: 60 },
+    self: { hp: 51 },
+    stateFlags: 0x3,
+  });
+  assert.equal(restored.belowThreshold, false);
+  assert.equal(restored.stateFlags, 0x2);
+  assert.equal(restored.changed, true);
+
+  const noTarget = isHpWimpy({
+    ...common,
+    target: null,
+    self: { hp: 1 },
+    stateFlags: 1,
+  });
+  assert.equal(noTarget.applicable, true);
+  assert.equal(noTarget.threshold, null);
+  assert.equal(noTarget.stateFlags, 1);
+  assert.equal(noTarget.changed, false);
+
+  const wrongType = isHpWimpy({
+    ...common,
+    npcType: 6,
+    target: { hp: 0 },
+    self: { hp: 1 },
+    stateFlags: 1,
+  });
+  assert.equal(wrongType.applicable, false);
+  assert.equal(wrongType.stateFlags, 1);
+
+  assert.equal(performFleeTemplateAllowed(1), true);
+  assert.equal(performFleeTemplateAllowed(0), false);
+  assert.equal(performFleeTemplateAllowed(2), false);
+  assert.equal(performFleeTemplateAllowed(3), false);
+});
+
+test('施法概率按 MET 计算 desired/chance，并严格使用 roll < threshold', () => {
+  const base = {
+    met: 80,
+    chaseRange: 160,
+    attackRange: 50,
+    spawnB50: 100,
+    roll: 5,
+  };
+  const atAttack = casterTypeCastingProbability({
+    ...base,
+    distance: 50,
+  });
+  assert.equal(atAttack.desired, 435.2);
+  assert.equal(atAttack.lookupThreshold, 6);
+  assert.equal(atAttack.triggered, true);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 50,
+    roll: 6,
+  }).triggered, false);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 90,
+  }).lookupThreshold, 10);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 91,
+  }).lookupThreshold, 50);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 435.2,
+  }).lookupThreshold, 0);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 91,
+    roll: 49,
+  }).triggered, true);
+  assert.equal(casterTypeCastingProbability({
+    ...base,
+    distance: 91,
+    roll: 50,
+  }).triggered, false);
+
+  const lowDesired = casterTypeCastingProbability({
+    met: 0,
+    chaseRange: 100,
+    attackRange: 50,
+    distance: 107.9,
+    spawnB50: 10,
+    roll: 0,
+  });
+  assert.equal(lowDesired.desired, 108);
+  assert.equal(lowDesired.lookupThreshold, 50);
+  assert.equal(casterTypeCastingProbability({
+    met: 0,
+    chaseRange: 100,
+    attackRange: 50,
+    distance: 108,
+    spawnB50: 10,
+    roll: 0,
+  }).lookupThreshold, 0);
+
+  const autoSuccess = casterTypeCastingProbability({
+    met: 80,
+    chaseRange: 160,
+    attackRange: 50,
+    distance: 50,
+    spawnB50: 0,
+  });
+  assert.equal(autoSuccess.autoSuccess, true);
+  assert.equal(autoSuccess.lookupThreshold, 1);
+  assert.equal(autoSuccess.triggered, true);
+
+  assert.equal(meleeTypeCastingProbability({
+    distance: 40,
+    attackRange: 40,
+    roll: 49,
+  }).triggered, true);
+  assert.equal(meleeTypeCastingProbability({
+    distance: 40,
+    attackRange: 40,
+    roll: 50,
+  }).triggered, false);
+  assert.equal(meleeTypeCastingProbability({
+    distance: 41,
+    attackRange: 40,
+    roll: 0,
+  }).lookupThreshold, 0);
+});
+
+test('追击攻击与打断槽重排返回副本并按证据范围校验', () => {
+  const slots = Array.from({ length: 16 }, (_, index) => `art-${index}`);
+  const snapshot = [...slots];
+  const chase = rotateChaseAttackSlot({
+    slots,
+    selectedSlot: 6,
+  });
+  assert.deepEqual(chase.slots, [
+    ...snapshot.slice(0, 6),
+    ...snapshot.slice(7, 12),
+    snapshot[6],
+    ...snapshot.slice(12),
+  ]);
+  assert.equal(chase.movedFrom, 6);
+  assert.equal(chase.movedTo, 11);
+  assert.equal(chase.changed, true);
+  assert.deepEqual(slots, snapshot);
+
+  const chaseAtEnd = rotateChaseAttackSlot({
+    slots,
+    selectedSlot: 11,
+  });
+  assert.deepEqual(chaseAtEnd.slots, slots);
+  assert.notEqual(chaseAtEnd.slots, slots);
+  assert.equal(chaseAtEnd.changed, false);
+
+  const interrupt = swapInterruptSlot({
+    slots,
+    selectedSlot: 14,
+  });
+  assert.equal(interrupt.slots[14], snapshot[15]);
+  assert.equal(interrupt.slots[15], snapshot[14]);
+  assert.equal(interrupt.changed, true);
+  assert.deepEqual(slots, snapshot);
+  const interruptEnd = swapInterruptSlot({
+    slots,
+    selectedSlot: 15,
+  });
+  assert.deepEqual(interruptEnd.slots, slots);
+  assert.equal(interruptEnd.changed, false);
+
+  assert.throws(() => rotateChaseAttackSlot({
+    slots,
+    selectedSlot: 5,
+  }), /6\.\.11/);
+  assert.throws(() => rotateChaseAttackSlot({
+    slots: slots.slice(0, 15),
+    selectedSlot: 6,
+  }), /16/);
+  assert.throws(() => swapInterruptSlot({
+    slots,
+    selectedSlot: 13,
+  }), /14\.\.15/);
+});
