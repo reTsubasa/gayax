@@ -1813,6 +1813,202 @@ a {
   opacity: 0.46;
 }
 
+.roster-header-actions {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.roster-create-button {
+  min-height: 2.35rem;
+  flex: 0 0 auto;
+  padding: 0.52rem 0.86rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.character-card-actions {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.32rem;
+  align-items: center;
+}
+
+.delete-character-button {
+  min-height: 2.25rem;
+  padding: 0.48rem 0.68rem;
+  border: 1px solid rgba(238, 120, 106, 0.34);
+  color: #efb8ae;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(63, 24, 22, 0.38);
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.delete-character-button:hover,
+.delete-character-button:focus-visible {
+  border-color: rgba(238, 120, 106, 0.78);
+  color: #fff3ef;
+  background: rgba(112, 38, 31, 0.68);
+  outline: none;
+}
+
+.character-create-view {
+  min-height: 100dvh;
+}
+
+.character-create-shell {
+  position: relative;
+  z-index: 2;
+  width: min(1480px, 100%);
+  margin: 0 auto;
+  padding: clamp(1rem, 2.2vw, 2.2rem) clamp(1rem, 3vw, 3rem) 3rem;
+}
+
+.character-create-heading {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  padding: 0.2rem 0.1rem;
+}
+
+.character-create-heading h1 {
+  margin: 0.14rem 0 0.36rem;
+  font-family: var(--serif);
+  font-size: clamp(1.7rem, 2.8vw, 2.4rem);
+  font-weight: 500;
+}
+
+.character-create-heading p:not(.panel-kicker) {
+  max-width: 52rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.65;
+}
+
+.character-create-view .character-form {
+  margin-top: 0;
+  padding: clamp(0.85rem, 1.7vw, 1.35rem);
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(160deg, rgba(20, 38, 31, 0.82), rgba(6, 13, 11, 0.88));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 214, 0.05),
+    0 20px 70px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(18px);
+}
+
+.character-delete-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  overflow: visible;
+}
+
+.character-delete-dialog::backdrop {
+  background: rgba(2, 7, 5, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.character-delete-card {
+  display: grid;
+  gap: 0.68rem;
+  padding: 1.35rem;
+  border: 1px solid rgba(238, 120, 106, 0.42);
+  border-top: 2px solid var(--danger);
+  background:
+    radial-gradient(circle at 88% 0%, rgba(180, 63, 49, 0.18), transparent 14rem),
+    linear-gradient(160deg, #152820, #07100d);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58);
+}
+
+.character-delete-card h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  font-weight: 500;
+}
+
+.character-delete-copy,
+.character-delete-meta,
+.character-delete-warning {
+  margin: 0;
+  line-height: 1.58;
+}
+
+.character-delete-copy {
+  color: #e9e2d1;
+  font-size: 0.82rem;
+}
+
+.character-delete-copy strong {
+  color: #ffd4cb;
+}
+
+.character-delete-meta {
+  color: var(--gold-300);
+  font-size: 0.68rem;
+}
+
+.character-delete-warning {
+  padding: 0.56rem 0.64rem;
+  border-left: 2px solid var(--danger);
+  color: #efb8ae;
+  font-size: 0.68rem;
+  background: rgba(86, 29, 25, 0.35);
+}
+
+.character-delete-error {
+  margin: 0;
+  padding: 0.58rem 0.68rem;
+  border: 1px solid rgba(238, 120, 106, 0.52);
+  color: #ffe7e1;
+  font-size: 0.72rem;
+  line-height: 1.55;
+  background: rgba(103, 32, 26, 0.64);
+}
+
+.character-delete-error[hidden] {
+  display: none;
+}
+
+.character-delete-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+}
+
+.character-delete-actions button {
+  min-height: 2.55rem;
+}
+
+.danger-button {
+  border: 1px solid rgba(238, 120, 106, 0.58);
+  color: #fff4f0;
+  font-weight: 800;
+  background: linear-gradient(135deg, #b64f43, #7f2f2b);
+  transition: filter 140ms ease, transform 140ms ease, opacity 140ms ease;
+}
+
+.danger-button:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.danger-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 /* --------------------------------------------------------------------------
    In-game 3D viewport and HUD
    -------------------------------------------------------------------------- */
@@ -4377,6 +4573,12 @@ a {
     min-height: auto;
   }
 
+  .roster-header-actions {
+    align-items: flex-end;
+    flex-direction: column;
+    gap: 0.42rem;
+  }
+
   .lobby-workspace {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
@@ -4402,6 +4604,16 @@ a {
 
   .character-builder-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .character-create-shell {
+    padding: 0.8rem 0.75rem 2rem;
+  }
+
+  .character-create-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.55rem;
   }
 
   .character-preview-stage {
@@ -4571,8 +4783,12 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .character-card .enter-button {
+  .character-card-actions {
     grid-column: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .character-card .enter-button {
     width: 100%;
   }
 

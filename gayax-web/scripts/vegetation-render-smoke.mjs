@@ -10,7 +10,14 @@ import { getEnvironmentAssetArchive } from '../src/environment-assets.js';
 import { createApplication } from '../src/server.js';
 import { WORLDS } from '../src/worlds.js';
 import {
+  ENVIRONMENT_DRAW_DISTANCE,
+  SCATTER_DRAW_DISTANCE,
+  SCATTER_MAX_INSTANCES,
+  SCATTER_PRELOAD_DISTANCE,
+  VEGETATION_GRASS_DRAW_DISTANCE,
   VEGETATION_PRELOAD_DISTANCE,
+  VEGETATION_TREE_DRAW_DISTANCE,
+  WORLD_CLIENT_UNIT_SCALE,
   selectEnvironmentPreloadEntries,
 } from '../public/world-renderer.js';
 
@@ -28,6 +35,8 @@ const reportMarkdownPath = path.join(
   'vegetation-render-report.md',
 );
 const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const sceneWaitTimeoutMs =
+  Number(process.env.GAYAX_SMOKE_WAIT_MS) || 90000;
 const archiveAssets = new Map(
   getEnvironmentAssetArchive().assets.map((asset) => [asset.id, asset]),
 );
@@ -50,6 +59,14 @@ const ZONES = [
     screenshot: 'vegetation-zone299.png',
   },
   {
+    id: 'elrunie-兰蒂',
+    name: '兰蒂',
+    countryName: '日出之国',
+    starterVillageId: 'elrunie-兰蒂',
+    worldId: '399',
+    screenshot: 'vegetation-zone399.png',
+  },
+  {
     id: 'border-red',
     name: '国界',
     countryName: '国界',
@@ -63,11 +80,39 @@ for (const zone of ZONES) {
   zone.countryName = WORLDS.get(zone.worldId).name;
 }
 
+function effectiveSceneDistance(record, focus) {
+  return Math.max(
+    0,
+    Math.hypot(record.x - focus.x, record.y - focus.y)
+      - Math.max(0, Number(record.footprintRadiusWorld) || 0),
+  );
+}
+
 function expectedVegetation(zone) {
   const world = WORLDS.get(zone.worldId);
   assert.ok(world, `Zone ${zone.worldId} 必须存在`);
   const records = world.vegetationScene?.records ?? [];
   assert.ok(records.length > 0, `Zone ${zone.worldId} 必须有真实植被记录`);
+  const nearRecords = records.filter((record) => (
+    effectiveSceneDistance(record, world.spawn)
+      <= VEGETATION_PRELOAD_DISTANCE
+  ));
+  const nearTreeInstances = records.filter((record) => (
+    record.kind === 'tree'
+    && Math.hypot(
+      record.x - world.spawn.x,
+      record.y - world.spawn.y,
+    )
+      <= VEGETATION_TREE_DRAW_DISTANCE
+  )).length;
+  const nearGrassInstances = records.filter((record) => (
+    record.kind === 'grass'
+    && Math.hypot(
+      record.x - world.spawn.x,
+      record.y - world.spawn.y,
+    )
+      <= VEGETATION_GRASS_DRAW_DISTANCE
+  )).length;
   const nearEntries = selectEnvironmentPreloadEntries(records, {
     focus: { x: world.spawn.x, y: world.spawn.y },
     distance: VEGETATION_PRELOAD_DISTANCE,
@@ -79,21 +124,88 @@ function expectedVegetation(zone) {
     unresolvedCount: world.vegetationScene.unresolvedRecords.length,
     treeCount: world.vegetationScene.summary.treeInstanceCount,
     grassCount: world.vegetationScene.summary.grassInstanceCount,
-    nearInstanceCount: records.filter((record) => {
-      const distance = Math.max(
-        0,
-        Math.hypot(
-          record.x - world.spawn.x,
-          record.y - world.spawn.y,
-        ) - Math.max(0, Number(record.footprintRadiusWorld) || 0),
-      );
-      return distance <= VEGETATION_PRELOAD_DISTANCE;
-    }).length,
+    nearInstanceCount: nearRecords.length,
+    nearDrawableInstanceCount: nearTreeInstances + nearGrassInstances,
+    nearTreeInstances,
+    nearGrassInstances,
     assetIds,
     materialColorAssets: assetIds.filter((assetId) => (
       (archiveAssets.get(assetId)?.summary?.materialColoredShapes ?? 0) > 0
     )),
     texturedAssets: assetIds.filter((assetId) => (
+      (archiveAssets.get(assetId)?.summary?.textureCount ?? 0) > 0
+    )),
+  };
+}
+
+function expectedEnvironment(zone) {
+  const world = WORLDS.get(zone.worldId);
+  const records = world?.environmentScene?.records ?? [];
+  const nearRecords = records.filter((record) => (
+    Math.hypot(
+      record.x - world.spawn.x,
+      record.y - world.spawn.y,
+    )
+      <= ENVIRONMENT_DRAW_DISTANCE
+  ));
+  return {
+    recordCount: records.length,
+    nearInstanceCount: nearRecords.length,
+    portalCount: world.portals.length,
+    exactPortalCount: world.portals.filter((portal) => portal.exactAnchor).length,
+    visiblePortalCount: world.portals.filter(
+      (portal) => portal.visible !== false && portal.visibleInWorld !== false,
+    ).length,
+    nearAssetIds: [...new Set(
+      nearRecords.map((record) => record.assetId),
+    )].sort(),
+  };
+}
+
+function expectedScatter(zone) {
+  const world = WORLDS.get(zone.worldId);
+  const scene = world?.scatterScene;
+  assert.ok(scene, `Zone ${zone.worldId} 必须有真实散布布局`);
+  const records = scene.records ?? [];
+  const failedAssetIds = new Set(scene.failedAssetIds ?? []);
+  const failedInstanceCount = records.filter((record) => (
+    failedAssetIds.has(record.assetId)
+  )).length;
+  const nearRecords = records.filter((record) => {
+    return effectiveSceneDistance(record, world.spawn)
+      <= SCATTER_DRAW_DISTANCE;
+  });
+  const preloadEntries = selectEnvironmentPreloadEntries(
+    records.filter((record) => !failedAssetIds.has(record.assetId)),
+    {
+      focus: { x: world.spawn.x, y: world.spawn.y },
+      distance: SCATTER_PRELOAD_DISTANCE,
+      limit: Number.MAX_SAFE_INTEGER,
+    },
+  );
+  const preloadAssetIds = preloadEntries.map(({ assetId }) => assetId).sort();
+  return {
+    recordCount: records.length,
+    failedAssetIds: [...failedAssetIds].sort(),
+    failedInstanceCount,
+    drawableInstanceCount: records.length - failedInstanceCount,
+    nearInstanceCount: nearRecords.length,
+    nearDrawableInstanceCount: nearRecords.filter((record) => (
+      !failedAssetIds.has(record.assetId)
+    )).length,
+    nearObjectInstanceCount: nearRecords.filter((record) => (
+      record.kind === 'scatter-object'
+      && !failedAssetIds.has(record.assetId)
+    )).length,
+    nearSpecialInstanceCount: nearRecords.filter((record) => (
+      record.kind === 'scatter-special'
+      && !failedAssetIds.has(record.assetId)
+    )).length,
+    preloadAssetIds,
+    materialColorAssets: preloadAssetIds.filter((assetId) => (
+      (archiveAssets.get(assetId)?.summary?.materialColoredShapes ?? 0) > 0
+    )),
+    texturedAssets: preloadAssetIds.filter((assetId) => (
       (archiveAssets.get(assetId)?.summary?.textureCount ?? 0) > 0
     )),
   };
@@ -256,7 +368,7 @@ async function travelCharacter(identity, destinationWorldId) {
 }
 
 async function enterCharacter(page, identity, zone) {
-  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await page.locator('#lobbyView').waitFor({
     state: 'visible',
     timeout: 20000,
@@ -292,6 +404,8 @@ async function readState(page) {
       vegetation: assets.vegetation ?? null,
       environment: assets.environment ?? null,
       environmentModels: assets.environmentModels ?? {},
+      scatter: assets.scatter ?? null,
+      scatterModels: assets.scatterModels ?? {},
       portals: assets.portals ?? null,
       characterRender: assets.render ?? null,
       camera: assets.camera ?? null,
@@ -299,12 +413,19 @@ async function readState(page) {
   });
 }
 
-async function waitForVegetation(page, zone, expected) {
-  await page.waitForFunction(({
-    countryName,
-    recordCount,
-    assetIds,
-  }) => {
+async function waitForSceneAssets(page, zone, expected) {
+  try {
+    await page.waitForFunction(({
+      countryName,
+      recordCount,
+      assetIds,
+      hasNearVegetation,
+      hasNearEnvironment,
+      scatterRecordCount,
+      scatterFailedInstanceCount,
+      scatterFailedAssetIds,
+      scatterPreloadAssetIds,
+    }) => {
     const canvas = document.querySelector('#gameCanvas');
     const assets = JSON.parse(canvas?.dataset.characterAssets || '{}');
     if (
@@ -315,12 +436,42 @@ async function waitForVegetation(page, zone, expected) {
     }
     const vegetation = assets.vegetation;
     const environment = assets.environment;
+    const scatter = assets.scatter;
     const models = assets.environmentModels ?? {};
-    return (
+    const scatterModels = assets.scatterModels ?? {};
+    const scatterClosure = Boolean(
+      scatter
+      && scatter.total === scatterRecordCount
+      && scatter.real > 0
+      && scatter.loading === 0
+      && Object.keys(scatter.errors ?? {}).length === 0
+      && scatter.candidateCount === scatter.real + scatter.cappedByBudget
+      && scatter.real + scatter.skipped + scatter.culled === scatter.total
+      && scatter.expectedFailedInstances === scatterFailedInstanceCount
+      && scatter.expectedFailedAssetIds?.length === scatterFailedAssetIds.length
+      && scatterFailedAssetIds.every((assetId) => (
+        scatter.expectedFailedAssetIds.includes(assetId)
+      ))
+      && scatter.placementStatus?.collisionApplied === false
+      && scatter.placementStatus?.elevationAuthoritative === false
+      && scatter.placementStatus?.rotationAuthoritative === false
+    );
+    const scatterModelsReady = scatterPreloadAssetIds.every((assetId) => (
+      scatterModels[assetId]?.status === 'ready'
+      && scatterModels[assetId]?.hasGpu === true
+      && scatterModels[assetId]?.error === null
+      && scatterModels[assetId]?.triangles > 0
+      && (
+        scatterModels[assetId]?.textures > 0
+        || scatterModels[assetId]?.materialColorPrimitives > 0
+      )
+    ));
+    const ready = (
       vegetation?.total === recordCount
-      && vegetation?.real > 0
+      && (!hasNearVegetation || vegetation?.real > 0)
       && vegetation?.loading === 0
       && Object.keys(vegetation?.errors ?? {}).length === 0
+      && (!hasNearEnvironment || environment?.real > 0)
       && environment?.loading === 0
       && Object.keys(environment?.errors ?? {}).length === 0
       && assetIds.every((assetId) => (
@@ -333,23 +484,98 @@ async function waitForVegetation(page, zone, expected) {
           || models[assetId]?.materialColorPrimitives > 0
         )
       ))
-      && assets.portals?.real === assets.portals?.total
+      && assets.portals?.total === 0
+      && assets.portals?.real === 0
       && assets.portals?.fallback === 0
+      && assets.portals?.placements?.length === 0
+      && assets.portals?.cameraIntersections === 0
+      && assets.portals?.maxWorldHeight === 0
+      && assets.portals?.maxScreenFraction === 0
       && assets.render?.fallback === 0
+      && scatterClosure
+      && scatterModelsReady
     );
-  }, {
-    countryName: zone.countryName,
-    recordCount: expected.recordCount,
-    assetIds: expected.assetIds,
-  }, { timeout: 90000 });
+    if (!ready) {
+      window.__gayaxSceneStability = null;
+      return false;
+    }
+    const signature = JSON.stringify([
+      vegetation.real,
+      vegetation.candidateCount,
+      vegetation.skipped,
+      vegetation.culled,
+      vegetation.byAsset,
+      vegetation.skipReasons,
+      environment.real,
+      environment.candidateCount,
+      environment.culled,
+      scatter.real,
+      scatter.candidateCount,
+      scatter.skipped,
+      scatter.culled,
+      scatter.onDemandRequested,
+      scatter.byAsset,
+      scatter.skipReasons,
+    ]);
+    const now = performance.now();
+    const tracker = window.__gayaxSceneStability;
+    if (!tracker || tracker.signature !== signature) {
+      window.__gayaxSceneStability = { signature, since: now };
+      return false;
+    }
+    return now - tracker.since >= 1600;
+    }, {
+      countryName: zone.countryName,
+      recordCount: expected.recordCount,
+      assetIds: expected.assetIds,
+      hasNearVegetation: expected.nearDrawableInstanceCount > 0,
+      hasNearEnvironment: expected.environment.nearInstanceCount > 0,
+      scatterRecordCount: expected.scatter.recordCount,
+      scatterFailedInstanceCount: expected.scatter.failedInstanceCount,
+      scatterFailedAssetIds: expected.scatter.failedAssetIds,
+      scatterPreloadAssetIds: expected.scatter.preloadAssetIds,
+    }, { timeout: sceneWaitTimeoutMs });
+  } catch (error) {
+    const state = await readState(page);
+    const scatterModelStates = Object.fromEntries(
+      expected.scatter.preloadAssetIds.map((assetId) => [
+        assetId,
+        {
+          status: state.scatterModels[assetId]?.status ?? null,
+          error: state.scatterModels[assetId]?.error ?? null,
+          textures: state.scatterModels[assetId]?.textures ?? null,
+          triangles: state.scatterModels[assetId]?.triangles ?? null,
+          hasGpu: state.scatterModels[assetId]?.hasGpu ?? null,
+        },
+      ]),
+    );
+    throw new Error(
+      `Zone ${zone.worldId} 场景等待超时：${error.message}；`
+      + JSON.stringify({
+        scatter: state.scatter,
+        scatterModelStates,
+        environment: state.environment,
+        vegetation: state.vegetation,
+        portals: state.portals,
+        characterRender: state.characterRender,
+      }),
+    );
+  }
 }
 
 function validateState(state, zone, expected) {
   assert.equal(state.worldName, zone.countryName);
   assert.equal(state.vegetation.total, expected.recordCount);
-  assert.ok(
-    state.vegetation.real > 0,
-    `${zone.worldId} 应实际绘制植被`,
+  if (expected.nearDrawableInstanceCount > 0) {
+    assert.ok(
+      state.vegetation.real > 0,
+      `${zone.worldId} 有近场植被候选时，应实际绘制植被`,
+    );
+  }
+  assert.equal(
+    state.vegetation.real,
+    state.vegetation.candidateCount,
+    `${zone.worldId} 可见植被预算不应饥饿`,
   );
   assert.ok(
     state.vegetation.real <= state.vegetation.candidateCount,
@@ -357,10 +583,58 @@ function validateState(state, zone, expected) {
   );
   assert.equal(state.vegetation.loading, 0);
   assert.deepEqual(state.vegetation.errors, {});
+  if (expected.environment.nearInstanceCount > 0) {
+    assert.ok(
+      state.environment.real > 0,
+      `${zone.worldId} 有近场环境建筑候选时，应实际绘制建筑`,
+    );
+  }
   assert.equal(state.environment.loading, 0);
   assert.deepEqual(state.environment.errors, {});
-  assert.equal(state.portals.real, state.portals.total);
-  assert.equal(state.portals.fallback, 0);
+  assert.equal(state.scatter.total, expected.scatter.recordCount);
+  assert.ok(
+    state.scatter.real > 0,
+    `${zone.worldId} 应实际绘制散布物`,
+  );
+  assert.equal(
+    state.scatter.candidateCount,
+    state.scatter.real + state.scatter.cappedByBudget,
+    `${zone.worldId} 散布物候选预算统计应闭合`,
+  );
+  assert.equal(
+    state.scatter.real + state.scatter.skipped + state.scatter.culled,
+    state.scatter.total,
+    `${zone.worldId} 散布物总实例应完全闭合`,
+  );
+  assert.equal(
+    state.scatter.cappedByBudget,
+    0,
+    `${zone.worldId} 散布物预算不应饥饿近场候选`,
+  );
+  assert.ok(
+    state.scatter.real <= SCATTER_MAX_INSTANCES,
+    `${zone.worldId} 散布物实例数不得超过预算`,
+  );
+  assert.equal(state.scatter.loading, 0);
+  assert.deepEqual(state.scatter.errors, {});
+  assert.equal(
+    state.scatter.expectedFailedInstances,
+    expected.scatter.failedInstanceCount,
+  );
+  assert.deepEqual(
+    state.scatter.expectedFailedAssetIds,
+    expected.scatter.failedAssetIds,
+  );
+  assert.equal(
+    state.scatter.skipReasons['expected-model-failure'],
+    expected.scatter.failedInstanceCount,
+  );
+  assert.equal(state.scatter.placementStatus.collisionApplied, false);
+  assert.equal(state.scatter.placementStatus.elevationAuthoritative, false);
+  assert.equal(state.scatter.placementStatus.rotationAuthoritative, false);
+  assert.equal(state.scatter.rotationBranchStatus, 'unresolved');
+  assert.equal(state.scatter.flagsPreserved, true);
+  validatePortalPlacements(state, zone, expected);
   assert.equal(state.characterRender.fallback, 0);
   for (const assetId of expected.assetIds) {
     const model = state.environmentModels[assetId];
@@ -373,16 +647,129 @@ function validateState(state, zone, expected) {
       `${assetId} 应包含真实纹理或原始材质色几何`,
     );
   }
-  if (zone.worldId === '199' || zone.worldId === '499') {
-    assert.ok(state.vegetation.byKind.tree > 0);
+  for (const assetId of expected.scatter.preloadAssetIds) {
+    const model = state.scatterModels[assetId];
+    assert.ok(model, `${zone.worldId} 应加载散布物模型 ${assetId}`);
+    assert.equal(model.status, 'ready', `${assetId} 应为 ready`);
+    assert.equal(model.hasGpu, true, `${assetId} 应有 GPU 资源`);
+    assert.equal(model.error, null);
+    assert.ok(model.triangles > 0, `${assetId} 应包含三角面`);
+    assert.ok(
+      model.textures > 0 || model.materialColorPrimitives > 0,
+      `${assetId} 应包含真实纹理或原始材质色几何`,
+    );
   }
-  if (zone.worldId === '299') {
-    assert.ok(state.vegetation.byKind.grass > 0, 'Zone 299 应绘制真实草类');
+  if (expected.nearTreeInstances > 0) {
+    assert.ok(
+      (state.vegetation.byKind.tree ?? 0) > 0,
+      `${zone.worldId} 有近场树候选时应绘制真实树`,
+    );
   }
-  assert.ok(
-    state.vegetation.materialColorInstances > 0,
-    `${zone.worldId} 应实际绘制真实材质色几何`,
+  if (expected.nearGrassInstances > 0) {
+    assert.ok(
+      (state.vegetation.byKind.grass ?? 0) > 0,
+      `${zone.worldId} 有近场草候选时应绘制真实草`,
+    );
+  }
+  if (expected.scatter.nearObjectInstanceCount > 0) {
+    assert.ok(
+      (state.scatter.byKind['scatter-object'] ?? 0) > 0,
+      `${zone.worldId} 应绘制 TOB type3 散布物件`,
+    );
+  }
+  if (expected.scatter.nearSpecialInstanceCount > 0) {
+    assert.ok(
+      (state.scatter.byKind['scatter-special'] ?? 0) > 0,
+      `${zone.worldId} 应绘制 TOB type4 特殊散布物`,
+    );
+  }
+  assert.equal(
+    expected.materialColorAssets.length,
+    0,
+    `${zone.worldId} 植被源 NIF 不应包含可见材质色资产`,
   );
+  assert.equal(
+    state.vegetation.materialColorInstances,
+    0,
+    `${zone.worldId} 不应把 APP_CULLED 隐藏代理绘制成材质色植被`,
+  );
+  assert.equal(
+    expected.assetIds.every((assetId) => (
+      state.environmentModels[assetId].materialColorPrimitives === 0
+    )),
+    true,
+    `${zone.worldId} 近场植被模型不应包含可见材质色 primitive`,
+  );
+  const expectedVegetationDrawCalls = Object.entries(
+    state.vegetation.byAsset,
+  ).reduce((total, [assetId, instanceCount]) => (
+    total + instanceCount * state.environmentModels[assetId].batches
+  ), 0);
+  assert.equal(
+    state.vegetation.drawCalls,
+    expectedVegetationDrawCalls,
+    `${zone.worldId} 每实例每个 batch 只应发起一次植被绘制`,
+  );
+  const expectedEnvironmentDrawCalls = Object.entries(
+    state.environment.byAsset,
+  ).reduce((total, [assetId, instanceCount]) => (
+    total + instanceCount * state.environmentModels[assetId].batches
+  ), 0);
+  assert.equal(
+    state.environment.drawCalls,
+    expectedEnvironmentDrawCalls,
+    `${zone.worldId} 每实例每个 batch 只应发起一次环境建筑绘制`,
+  );
+  const expectedScatterDrawCalls = Object.entries(
+    state.scatter.byAsset,
+  ).reduce((total, [assetId, instanceCount]) => (
+    total + instanceCount * state.scatterModels[assetId].batches
+  ), 0);
+  assert.equal(
+    state.scatter.drawCalls,
+    expectedScatterDrawCalls,
+    `${zone.worldId} 每实例每个 batch 只应发起一次散布物绘制`,
+  );
+  const legacyDrawCalls = legacyStaticPrimitiveDrawCalls(state);
+  assert.ok(
+    state.environment.drawCalls + state.vegetation.drawCalls
+      + state.scatter.drawCalls
+      < legacyDrawCalls,
+    `${zone.worldId} 静态整批绘制应低于旧逐子网格基线`,
+  );
+}
+
+function validatePortalPlacements(state, zone, expected) {
+  const portals = state.portals;
+  assert.equal(expected.environment.visiblePortalCount, 0);
+  assert.ok(expected.environment.portalCount > 0);
+  assert.equal(portals.total, 0, `${zone.worldId} 不应在出生点绘制临时实体门`);
+  assert.equal(portals.real, 0);
+  assert.equal(portals.fallback, 0);
+  assert.equal(portals.placements.length, 0);
+  assert.deepEqual(portals.byModel, {});
+  assert.equal(portals.cameraIntersections, 0);
+  assert.equal(portals.maxWorldHeight, 0);
+  assert.equal(portals.maxScreenFraction, 0);
+}
+
+function legacyStaticPrimitiveDrawCalls(state) {
+  let total = 0;
+  for (const renderState of [
+    state.environment,
+    state.vegetation,
+    state.scatter,
+  ]) {
+    for (const [assetId, instanceCount] of Object.entries(
+      renderState.byAsset,
+    )) {
+      const model = renderState === state.scatter
+        ? state.scatterModels[assetId]
+        : state.environmentModels[assetId];
+      total += instanceCount * model.primitives;
+    }
+  }
+  return total;
 }
 
 function validateNetwork(diagnostics, expected) {
@@ -410,6 +797,26 @@ function validateNetwork(diagnostics, expected) {
       `${assetId} 应按模型缓存只请求一次`,
     );
   }
+  for (const assetId of expected.scatter.preloadAssetIds) {
+    const requests = meshResponses.filter(
+      (entry) => entry.url.endsWith(`/meshes/${assetId}.json`),
+    );
+    assert.equal(
+      requests.length,
+      1,
+      `散布物 ${assetId} 应按模型缓存只请求一次`,
+    );
+  }
+  for (const assetId of expected.scatter.failedAssetIds) {
+    const requests = meshResponses.filter(
+      (entry) => entry.url.endsWith(`/meshes/${assetId}.json`),
+    );
+    assert.equal(
+      requests.length,
+      0,
+      `已知无网格散布物 ${assetId} 不应触发无效网格请求`,
+    );
+  }
   assert.equal(
     diagnostics.environmentAssetResponses.some((entry) => (
       /material-color|__untextured__|procedural-material/i.test(entry.url)
@@ -421,28 +828,46 @@ function validateNetwork(diagnostics, expected) {
 
 async function probeFrames(page) {
   return page.evaluate(() => new Promise((resolve) => {
-    const samples = [];
-    let last = performance.now();
-    const startedAt = last;
-    const sample = (now) => {
-      samples.push(now - last);
-      last = now;
-      if (now - startedAt < 1200) {
-        requestAnimationFrame(sample);
-        return;
-      }
-      const sorted = [...samples].sort((left, right) => left - right);
-      resolve({
-        frameCount: samples.length,
-        averageMs: samples.reduce((sum, value) => sum + value, 0)
-          / Math.max(1, samples.length),
-        p95Ms: sorted[Math.min(
-          sorted.length - 1,
-          Math.floor(sorted.length * 0.95),
-        )] ?? null,
-      });
+    const prototype = WebGL2RenderingContext.prototype;
+    const originalDrawElements = prototype.drawElements;
+    let drawCalls = 0;
+    prototype.drawElements = function countedDrawElements(...args) {
+      drawCalls += 1;
+      return originalDrawElements.apply(this, args);
     };
-    requestAnimationFrame(sample);
+    requestAnimationFrame(() => {
+      const samples = [];
+      const drawCallSamples = [];
+      drawCalls = 0;
+      let last = performance.now();
+      const startedAt = last;
+      const sample = (now) => {
+        samples.push(now - last);
+        drawCallSamples.push(drawCalls);
+        drawCalls = 0;
+        last = now;
+        if (now - startedAt < 1200) {
+          requestAnimationFrame(sample);
+          return;
+        }
+        prototype.drawElements = originalDrawElements;
+        const sorted = [...samples].sort((left, right) => left - right);
+        resolve({
+          frameCount: samples.length,
+          averageMs: samples.reduce((sum, value) => sum + value, 0)
+            / Math.max(1, samples.length),
+          p95Ms: sorted[Math.min(
+            sorted.length - 1,
+            Math.floor(sorted.length * 0.95),
+          )] ?? null,
+          drawCallsPerFrame: drawCallSamples,
+          drawCallsMedian: [...drawCallSamples].sort(
+            (left, right) => left - right,
+          )[Math.floor(drawCallSamples.length / 2)] ?? null,
+        });
+      };
+      requestAnimationFrame(sample);
+    });
   }));
 }
 
@@ -478,7 +903,11 @@ async function exerciseContextRestore(page) {
 }
 
 async function runZone(browser, zone, index) {
-  const expected = expectedVegetation(zone);
+  const expected = {
+    ...expectedVegetation(zone),
+    scatter: expectedScatter(zone),
+    environment: expectedEnvironment(zone),
+  };
   const identity = await createIdentity(zone, `${index + 1}`);
   if (identity.character.worldId !== zone.worldId) {
     await travelCharacter(identity, zone.worldId);
@@ -494,7 +923,7 @@ async function runZone(browser, zone, index) {
   const page = await context.newPage();
   const diagnostics = attachDiagnostics(page);
   await enterCharacter(page, identity, zone);
-  await waitForVegetation(page, zone, expected);
+  await waitForSceneAssets(page, zone, expected);
   await page.waitForTimeout(1200);
   const state = await readState(page);
   validateState(state, zone, expected);
@@ -506,7 +935,7 @@ async function runZone(browser, zone, index) {
   if (zone.worldId === '499') {
     contextRestore = await exerciseContextRestore(page);
     await page.waitForTimeout(900);
-    await waitForVegetation(page, zone, expected);
+    await waitForSceneAssets(page, zone, expected);
     const restoredState = await readState(page);
     validateState(restoredState, zone, expected);
     contextRestore.restoredState = restoredState;
@@ -533,7 +962,11 @@ async function runZone(browser, zone, index) {
 }
 
 async function runMobile(browser, zone) {
-  const expected = expectedVegetation(zone);
+  const expected = {
+    ...expectedVegetation(zone),
+    scatter: expectedScatter(zone),
+    environment: expectedEnvironment(zone),
+  };
   const identity = await createIdentity(zone, 'm');
   if (identity.character.worldId !== zone.worldId) {
     await travelCharacter(identity, zone.worldId);
@@ -549,7 +982,7 @@ async function runMobile(browser, zone) {
   const page = await context.newPage();
   const diagnostics = attachDiagnostics(page);
   await enterCharacter(page, identity, zone);
-  await waitForVegetation(page, zone, expected);
+  await waitForSceneAssets(page, zone, expected);
   await page.waitForTimeout(900);
   const state = await readState(page);
   validateState(state, zone, expected);
@@ -577,7 +1010,7 @@ async function runMobile(browser, zone) {
 
 function buildMarkdown(report) {
   const lines = [
-    '# 真实植被 Chromium 验收',
+    '# 真实植被与散布物 Chromium 验收',
     '',
     `- 状态：${report.status}`,
     `- 开始：${report.startedAt}`,
@@ -589,8 +1022,15 @@ function buildMarkdown(report) {
     ...report.villages.map((entry) => (
       `- Zone ${entry.worldId}：${entry.state.vegetation.real}/${entry.expected.recordCount} 实例，`
       + `树 ${entry.state.vegetation.byKind.tree ?? 0}、草 ${entry.state.vegetation.byKind.grass ?? 0}，`
-      + `材质色实例 ${entry.state.vegetation.materialColorInstances}，`
-      + `draw calls ${entry.state.vegetation.drawCalls}，`
+      + `可见植被材质色实例 ${entry.state.vegetation.materialColorInstances}（隐藏代理未计入），`
+      + `散布物 ${entry.state.scatter.real}/${entry.state.scatter.total} 实例`
+      + `（对象 ${entry.state.scatter.byKind['scatter-object'] ?? 0}、`
+      + `特殊 ${entry.state.scatter.byKind['scatter-special'] ?? 0}、`
+      + `预期失败 ${entry.state.scatter.expectedFailedInstances}），`
+      + `draw calls ${entry.state.vegetation.drawCalls + entry.state.scatter.drawCalls}，`
+      + `建筑+植被+散布物 ${entry.state.environment.drawCalls + entry.state.vegetation.drawCalls + entry.state.scatter.drawCalls}`
+      + `（旧基线 ${legacyStaticPrimitiveDrawCalls(entry.state)}），`
+      + `整帧 GL drawElements 中位 ${entry.frameProbe.drawCallsMedian}，`
       + `平均帧时 ${entry.frameProbe.averageMs.toFixed(1)} ms`
     )),
     '',
@@ -668,10 +1108,63 @@ try {
   const borderRun = runs.find((run) => run.result.worldId === '499');
   report.assertions = {
     threeTargetZonesRenderRealVegetation: report.villages.every((entry) => (
-      entry.state.vegetation.real > 0
+      (entry.expected.nearDrawableInstanceCount === 0
+        || entry.state.vegetation.real > 0)
       && entry.state.vegetation.loading === 0
       && Object.keys(entry.state.vegetation.errors).length === 0
     )),
+    starterZonesAndBorderRenderRealScatter: report.villages.every((entry) => (
+      entry.state.scatter.real > 0
+      && entry.state.scatter.loading === 0
+      && entry.state.scatter.cappedByBudget === 0
+      && entry.state.scatter.candidateCount
+        === entry.state.scatter.real + entry.state.scatter.cappedByBudget
+      && Object.keys(entry.state.scatter.errors).length === 0
+      && entry.state.scatter.real
+        + entry.state.scatter.skipped
+        + entry.state.scatter.culled
+        === entry.state.scatter.total
+    )),
+    scatterExpectedFailuresFilteredWithoutInvalidRequests: report.villages.every(
+      (entry) => (
+        entry.state.scatter.expectedFailedInstances
+          === entry.expected.scatter.failedInstanceCount
+        && entry.expected.scatter.failedAssetIds.every((assetId) => (
+          !entry.diagnostics.environmentAssetResponses.some((response) => (
+            response.url.endsWith(`/meshes/${assetId}.json`)
+          ))
+        ))
+      ),
+    ),
+    scatterModelsUseRealGpuTexturesAndBatches: report.villages.every(
+      (entry) => (
+        entry.expected.scatter.preloadAssetIds.every((assetId) => (
+          entry.state.scatterModels[assetId]?.status === 'ready'
+          && entry.state.scatterModels[assetId]?.hasGpu === true
+          && entry.state.scatterModels[assetId]?.triangles > 0
+          && (
+            entry.state.scatterModels[assetId]?.textures > 0
+            || entry.state.scatterModels[assetId]?.materialColorPrimitives > 0
+          )
+        ))
+        && Object.entries(entry.state.scatter.byAsset).every(([
+          assetId,
+          instanceCount,
+        ]) => (
+          instanceCount * entry.state.scatterModels[assetId].batches
+            > 0
+        ))
+      ),
+    ),
+    scatterDiagnosticsNeverClaimUnresolvedAuthority: report.villages.every(
+      (entry) => (
+        entry.state.scatter.placementStatus.collisionApplied === false
+        && entry.state.scatter.placementStatus.elevationAuthoritative === false
+        && entry.state.scatter.placementStatus.rotationAuthoritative === false
+        && entry.state.scatter.rotationBranchStatus === 'unresolved'
+        && entry.state.scatter.flagsPreserved === true
+      ),
+    ),
     nearModelsReadyWithGpuAndRealGeometry: report.villages.every((entry) => (
       entry.expected.assetIds.every((assetId) => (
         entry.state.environmentModels[assetId]?.status === 'ready'
@@ -685,21 +1178,46 @@ try {
       ))
     )),
     treesAndGrassActuallyDrawn: (
-      report.villages.some(
-        (entry) => (entry.state.vegetation.byKind.tree ?? 0) > 0,
-      )
-      && report.villages.some(
-        (entry) => (entry.state.vegetation.byKind.grass ?? 0) > 0,
-      )
+      report.villages.every((entry) => (
+        (
+          entry.expected.nearTreeInstances === 0
+          || (entry.state.vegetation.byKind.tree ?? 0) > 0
+        )
+        && (
+          entry.expected.nearGrassInstances === 0
+          || (entry.state.vegetation.byKind.grass ?? 0) > 0
+        )
+      ))
     ),
-    originalMaterialColorsActuallyDrawn: report.villages.every(
-      (entry) => entry.state.vegetation.materialColorInstances > 0,
+    hiddenCollisionProxiesNotDrawnAsMaterialColors: report.villages.every(
+      (entry) => (
+        entry.expected.materialColorAssets.length === 0
+        && entry.state.vegetation.materialColorInstances === 0
+        && entry.expected.assetIds.every((assetId) => (
+          entry.state.environmentModels[assetId].materialColorPrimitives === 0
+        ))
+      ),
+    ),
+    staticSceneBatchesCollapsePrimitiveDrawCalls: report.villages.every(
+      (entry) => {
+        const legacyDrawCalls = legacyStaticPrimitiveDrawCalls(entry.state);
+        const batchedDrawCalls = entry.state.environment.drawCalls
+          + entry.state.vegetation.drawCalls
+          + entry.state.scatter.drawCalls;
+        return batchedDrawCalls < legacyDrawCalls
+          && entry.frameProbe.drawCallsMedian >= batchedDrawCalls;
+      },
     ),
     modelCacheAvoidsPerInstanceMeshRequests: report.villages.every(
       (entry) => entry.diagnostics.environmentAssetResponses
         .filter((response) => response.url.includes('/meshes/'))
         .every((response) => response.status === 200)
         && entry.expected.assetIds.every((assetId) => (
+          entry.diagnostics.environmentAssetResponses.filter(
+            (response) => response.url.endsWith(`/meshes/${assetId}.json`),
+          ).length === 1
+        ))
+        && entry.expected.scatter.preloadAssetIds.every((assetId) => (
           entry.diagnostics.environmentAssetResponses.filter(
             (response) => response.url.endsWith(`/meshes/${assetId}.json`),
           ).length === 1
@@ -715,28 +1233,64 @@ try {
       borderRun.result.state.vegetation.cappedByBudget === 0
       && borderRun.result.state.vegetation.real
         === borderRun.result.state.vegetation.candidateCount
+      && borderRun.result.state.scatter.cappedByBudget === 0
+      && borderRun.result.state.scatter.real
+        === borderRun.result.state.scatter.candidateCount
     ),
     contextLossRebuildsMaterialColorAndTexturedModels: (
       borderRun.result.contextRestore?.restored === true
-      && borderRun.result.contextRestore?.restoredState.vegetation.real > 0
       && Object.keys(
         borderRun.result.contextRestore?.restoredState.vegetation.errors ?? {},
       ).length === 0
-      && borderRun.result.contextRestore?.restoredState.environmentModels[
-        borderRun.result.expected.assetIds[0]
+      && borderRun.result.contextRestore?.restoredState.scatter.real > 0
+      && Object.keys(
+        borderRun.result.contextRestore?.restoredState.scatter.errors ?? {},
+      ).length === 0
+      && borderRun.result.contextRestore?.restoredState.scatterModels[
+        borderRun.result.expected.scatter.preloadAssetIds[0]
       ]?.hasGpu === true
     ),
-    buildingsPortalsAndCharactersRemainReal: report.villages.every(
+    buildingsZonesAndCharactersRemainReal: report.villages.every(
       (entry) => (
-        entry.state.environment.real > 0
+        (
+          entry.expected.environment.nearInstanceCount === 0
+          || entry.state.environment.real > 0
+        )
         && Object.keys(entry.state.environment.errors).length === 0
-        && entry.state.portals.real === entry.state.portals.total
+        && entry.state.scatter.real > 0
+        && Object.keys(entry.state.scatter.errors).length === 0
+        && entry.expected.environment.portalCount > 0
+        && entry.state.portals.total === 0
+        && entry.state.portals.real === 0
         && entry.state.portals.fallback === 0
         && entry.state.characterRender.fallback === 0
       ),
     ),
+    temporaryPortalModelsRemainRemoved: report.villages.every(
+      (entry) => (
+        entry.expected.environment.visiblePortalCount === 0
+        && entry.state.portals.placements.length === 0
+        && Object.keys(entry.state.portals.byModel).length === 0
+      ),
+    ),
+    hiddenPortalModelsDoNotAffectCamera: (
+      report.villages.every((entry) => (
+        entry.state.portals.cameraIntersections === 0
+        && entry.state.portals.maxScreenFraction === 0
+      ))
+      && mobile.result.state.portals.cameraIntersections === 0
+      && mobile.result.state.portals.maxScreenFraction === 0
+    ),
     mobileViewportRendersVegetationCleanly: (
-      mobile.result.state.vegetation.real > 0
+      (
+        mobile.result.expected.nearDrawableInstanceCount === 0
+        || mobile.result.state.vegetation.real > 0
+      )
+      && (
+        mobile.result.expected.environment.nearInstanceCount === 0
+        || mobile.result.state.environment.real > 0
+      )
+      && mobile.result.state.scatter.real > 0
       && mobile.result.diagnostics.consoleErrors.length === 0
       && mobile.result.diagnostics.pageErrors.length === 0
       && mobile.result.diagnostics.failedResponses.length === 0
@@ -759,7 +1313,8 @@ try {
   report.artifacts = {
     zone199: runs[0].screenshotPath,
     zone299: runs[1].screenshotPath,
-    zone499: runs[2].screenshotPath,
+    zone399: runs[2].screenshotPath,
+    zone499: runs[3].screenshotPath,
     mobile: mobile.screenshotPath,
   };
   report.status = 'passed';

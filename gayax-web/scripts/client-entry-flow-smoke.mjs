@@ -197,20 +197,194 @@ async function measureStageCharacterPixels(page, selector) {
   }, { imageBase64: screenshot.toString('base64') });
 }
 
-async function moveUntilChanged(page, initialCoords) {
+async function measureBrowserMovement(page, initialCoords) {
+  await page.bringToFront();
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    window.focus();
+  });
+  const attempts = [];
   for (const key of ['w', 'd', 's', 'a']) {
     await page.keyboard.down(key);
-    await delay(700);
-    await page.keyboard.up(key);
-    await delay(250);
-    const next = parseCoords(await page.locator('#hudCoords').textContent());
-    if (next && (next.x !== initialCoords.x || next.y !== initialCoords.y)) {
-      await delay(350);
-      const settled = parseCoords(await page.locator('#hudCoords').textContent());
-      return { key, coords: settled ?? next };
+    let capture;
+    try {
+      capture = await page.evaluate(() => new Promise((resolve) => {
+        const records = [];
+        const startedAt = performance.now();
+        let firstState = null;
+        let movedAt = null;
+        const sample = (timestamp) => {
+          const canvas = document.querySelector('#gameCanvas');
+          const movement = canvas?.__gayaxMovementState;
+          if (movement) {
+            const record = {
+              at: Number.isFinite(movement.at) ? movement.at : timestamp,
+              x: movement.x,
+              y: movement.y,
+              authoritativeX: movement.authoritativeX,
+              authoritativeY: movement.authoritativeY,
+              speed: movement.speed,
+              frameTimings: canvas?.__gayaxFrameTimings ?? null,
+              loopTimings: canvas?.__gayaxLoopTimings ?? null,
+            };
+            records.push(record);
+            if (!firstState) firstState = record;
+            if (
+              movedAt === null
+              && (
+                Math.hypot(
+                  record.x - firstState.x,
+                  record.y - firstState.y,
+                ) > 0.05
+                || Math.hypot(
+                  record.authoritativeX - firstState.authoritativeX,
+                  record.authoritativeY - firstState.authoritativeY,
+                ) > 0.05
+              )
+            ) {
+              movedAt = timestamp;
+            }
+            if (movedAt !== null && timestamp - movedAt >= 1_600) {
+              resolve({
+                records,
+                movedAt,
+                waitedMs: movedAt - startedAt,
+                timedOut: false,
+              });
+              return;
+            }
+          }
+          if (movedAt === null && timestamp - startedAt >= 1_000) {
+            resolve({
+              records,
+              movedAt: null,
+              waitedMs: timestamp - startedAt,
+              timedOut: true,
+            });
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }));
+    } finally {
+      await page.keyboard.up(key);
+    }
+    await delay(260);
+    const coords = parseCoords(await page.locator('#hudCoords').textContent());
+    const samples = capture.records;
+    let pathDistance = 0;
+    let activeDurationMs = 0;
+    let movingFrameCount = 0;
+    let eligibleFrameCount = 0;
+    let rawMaxFrameGapMs = 0;
+    let skippedFrameCount = 0;
+    const positiveSpeeds = [];
+    for (let index = 1; index < samples.length; index += 1) {
+      const dt = samples[index].at - samples[index - 1].at;
+      if (Number.isFinite(dt) && dt > 0) {
+        rawMaxFrameGapMs = Math.max(rawMaxFrameGapMs, dt);
+      }
+    }
+    for (let index = 1; index < samples.length; index += 1) {
+      const previous = samples[index - 1];
+      const current = samples[index];
+      const dt = current.at - previous.at;
+      if (
+        capture.movedAt === null
+        || current.at < capture.movedAt + 180
+      ) {
+        continue;
+      }
+      const distance = Math.hypot(
+        current.x - previous.x,
+        current.y - previous.y,
+      );
+      if (!Number.isFinite(dt) || dt <= 0 || dt > 250) {
+        skippedFrameCount += 1;
+        continue;
+      }
+      eligibleFrameCount += 1;
+      activeDurationMs += dt;
+      pathDistance += distance;
+      if (distance > 0.01) {
+        movingFrameCount += 1;
+        positiveSpeeds.push((distance / dt) * 1_000);
+      }
+    }
+    positiveSpeeds.sort((left, right) => left - right);
+    const medianSpeed = positiveSpeeds.length > 0
+      ? positiveSpeeds[Math.floor(positiveSpeeds.length / 2)]
+      : 0;
+    const authoritativeSpeeds = Array.from(new Set(
+      samples.map((sample) => sample.speed).filter(Number.isFinite),
+    ));
+    const lastFrameTimings = samples.at(-1)?.frameTimings ?? null;
+    const lastLoopTimings = samples.at(-1)?.loopTimings ?? null;
+    const sampleTimes = samples.map((sample) => sample.at);
+    const distinctSampleTimes = new Set(sampleTimes).size;
+    const coordsChanged = Boolean(
+      coords
+      && (coords.x !== initialCoords.x || coords.y !== initialCoords.y)
+    );
+    const metrics = {
+      key,
+      coords,
+      coordsChanged,
+      sampleCount: samples.length,
+      distinctSampleTimes,
+      sampleFirstAt: Number((sampleTimes[0] ?? 0).toFixed(1)),
+      sampleLastAt: Number((sampleTimes.at(-1) ?? 0).toFixed(1)),
+      sampleTimespanMs: Number(
+        ((sampleTimes.at(-1) ?? 0) - (sampleTimes[0] ?? 0)).toFixed(1),
+      ),
+      eligibleFrameCount,
+      skippedFrameCount,
+      waitedForMotionMs: Number(capture.waitedMs.toFixed(1)),
+      motionTimedOut: capture.timedOut,
+      pathDistance: Number(pathDistance.toFixed(2)),
+      activeDurationMs: Number(activeDurationMs.toFixed(1)),
+      averageSpeed: Number(
+        (pathDistance / Math.max(1, activeDurationMs / 1_000)).toFixed(2),
+      ),
+      medianMovingFrameSpeed: Number(medianSpeed.toFixed(2)),
+      movingFrameRatio: Number(
+        (movingFrameCount / Math.max(1, eligibleFrameCount)).toFixed(3),
+      ),
+      rawMaxFrameGapMs: Number(rawMaxFrameGapMs.toFixed(1)),
+      lastFrameTimings,
+      lastLoopTimings,
+      authoritativeSpeeds,
+    };
+    metrics.accepted = Boolean(
+      coordsChanged
+      && !capture.timedOut
+      && metrics.pathDistance >= 60
+      && metrics.eligibleFrameCount >= 12
+      && metrics.activeDurationMs >= 900
+      && metrics.averageSpeed >= 78
+      && metrics.averageSpeed <= 122
+      && metrics.movingFrameRatio >= 0.8
+      && metrics.medianMovingFrameSpeed >= 70
+      && metrics.medianMovingFrameSpeed <= 135
+      && metrics.rawMaxFrameGapMs <= 250
+      && metrics.skippedFrameCount === 0
+      && authoritativeSpeeds.length === 1
+      && authoritativeSpeeds[0] === 100
+    );
+    attempts.push(metrics);
+    if (metrics.accepted) {
+      return { ...metrics, attempts };
     }
   }
-  throw new Error('角色在出生点附近尝试四向移动后坐标均未变化');
+  const best = attempts.sort((left, right) => (
+    Number(right.accepted) - Number(left.accepted)
+    || right.pathDistance - left.pathDistance
+    || right.eligibleFrameCount - left.eligibleFrameCount
+  ))[0];
+  return { ...best, attempts };
 }
 
 const serverErrors = [];
@@ -255,8 +429,9 @@ try {
     args: [
       '--enable-webgl',
       '--ignore-gpu-blocklist',
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
+      ...(process.env.GAYAX_SMOKE_SOFTWARE === '1'
+        ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+        : []),
     ],
   });
   const context = await browser.newContext({
@@ -265,7 +440,7 @@ try {
   });
   let page = await context.newPage();
   let diagnostics = attachDiagnostics(page);
-  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await page.locator('#titleView').waitFor({ state: 'visible' });
   report.artifacts.title = path.join(outputDir, 'client-entry-title.png');
   await page.screenshot({ path: report.artifacts.title });
@@ -276,9 +451,18 @@ try {
   await page.locator('#registerPassword').fill(password);
   await page.locator('#registerForm button[type="submit"]').click();
   await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 20_000 });
-  await page.locator('#characterRace option').first().waitFor({ state: 'attached' });
 
   assert.equal(await page.locator('#worldList').count(), 0);
+  assert.equal(await page.locator('#lobbyView #characterForm').count(), 0);
+  assert.equal(await page.locator('#characterCreateView').isVisible(), false);
+  assert.equal(await page.locator('#openCharacterCreate').isVisible(), true);
+  await page.locator('#openCharacterCreate').click();
+  await page.locator('#characterCreateView').waitFor({
+    state: 'visible',
+    timeout: 20_000,
+  });
+  assert.equal(await page.locator('#lobbyView').isVisible(), false);
+  await page.locator('#characterRace option').first().waitFor({ state: 'attached' });
   assert.equal(await page.locator('select#characterStarterVillage').count(), 1);
   assert.equal(await page.locator('#characterStarterVillage option').count(), 3);
   assert.deepEqual(
@@ -359,10 +543,24 @@ try {
   previewStage.zoomControlDistance = previewZoomedDistance;
   previewStage.skinPixels = previewPixels;
   report.steps.characterPreviewStage = previewStage;
-  report.artifacts.lobby = path.join(outputDir, 'client-entry-lobby.png');
-  await page.screenshot({ path: report.artifacts.lobby, fullPage: true });
+  report.artifacts.characterCreate = path.join(
+    outputDir,
+    'client-entry-character-create.png',
+  );
+  await page.screenshot({
+    path: report.artifacts.characterCreate,
+    fullPage: true,
+  });
 
   await page.locator('#characterForm button[type="submit"]').click();
+  await page.locator('#lobbyView').waitFor({
+    state: 'visible',
+    timeout: 20_000,
+  });
+  await page.locator('#characterCreateView').waitFor({
+    state: 'hidden',
+    timeout: 20_000,
+  });
   const createdCard = await waitForCharacterCard(page, {
     location: '上次下线：日出之国',
     zone: '399',
@@ -371,9 +569,13 @@ try {
   assert.match(createdCard.text, /继续冒险/);
   const createdCharacterId = await createdCard.card.getAttribute('data-character-id');
   assert.ok(createdCharacterId);
-  await page.waitForFunction(() => (
-    document.querySelector('#characterStarterVillage')?.value === 'gerania-图本萨'
-  ));
+  assert.equal(await page.locator('#characterName').inputValue(), '');
+  assert.equal(await page.locator('#characterStarterVillage').inputValue(), 'gerania-图本萨');
+  await page.locator('#openCharacterCreate').click();
+  await page.locator('#characterCreateView').waitFor({
+    state: 'visible',
+    timeout: 20_000,
+  });
   assert.match(
     await page.locator('#characterPreviewMeta').textContent(),
     /图本萨/,
@@ -384,6 +586,15 @@ try {
   assert.equal(postCreationPreview.fallback, 0);
   assert.ok(postCreationPreview.real > 0);
   report.steps.postCreationPreviewReset = postCreationPreview;
+  await page.locator('#characterCreateBack').click();
+  await page.locator('#lobbyView').waitFor({
+    state: 'visible',
+    timeout: 20_000,
+  });
+  await page.locator('#characterCreateView').waitFor({
+    state: 'hidden',
+    timeout: 20_000,
+  });
   const lobbyStage = await waitForStage(page, '#lobbyStageCanvas', {
     worldId: '399',
     actorId: createdCharacterId,
@@ -475,7 +686,51 @@ try {
   };
 
   const initialCoords = parseCoords(spawnedState.coords);
-  const movement = await moveUntilChanged(page, initialCoords);
+  const movement = await measureBrowserMovement(page, initialCoords);
+  report.steps.moved = movement;
+  report.diagnostics.push(diagnostics);
+  assert.equal(
+    movement.coordsChanged,
+    true,
+    '持续按键后角色坐标没有变化',
+  );
+  assert.equal(
+    movement.motionTimedOut,
+    false,
+    `等待角色开始移动超时（${movement.waitedForMotionMs}ms）`,
+  );
+  assert.ok(
+    movement.eligibleFrameCount >= 12,
+    `有效移动帧不足：${movement.eligibleFrameCount}`,
+  );
+  assert.ok(
+    movement.activeDurationMs >= 900,
+    `有效移动时长不足：${movement.activeDurationMs}ms`,
+  );
+  assert.equal(
+    movement.skippedFrameCount,
+    0,
+    `移动采样丢弃了 ${movement.skippedFrameCount} 帧`,
+  );
+  assert.equal(movement.accepted, true);
+  assert.ok(
+    movement.averageSpeed >= 78 && movement.averageSpeed <= 122,
+    `浏览器实测平均移速应接近原版 100 单位/秒，实际 ${movement.averageSpeed}`,
+  );
+  assert.ok(
+    movement.movingFrameRatio >= 0.8,
+    `连续移动帧比例过低，疑似 10Hz 步进：${movement.movingFrameRatio}`,
+  );
+  assert.ok(
+    movement.medianMovingFrameSpeed >= 70
+      && movement.medianMovingFrameSpeed <= 135,
+    `移动帧中位速度异常：${movement.medianMovingFrameSpeed}`,
+  );
+  assert.ok(
+    movement.rawMaxFrameGapMs <= 250,
+    `移动采样出现异常帧间隔：${movement.rawMaxFrameGapMs}ms`,
+  );
+  assert.deepEqual(movement.authoritativeSpeeds, [100]);
   report.steps.moved = movement;
   report.artifacts.world = path.join(outputDir, 'client-entry-world.png');
   await page.screenshot({ path: report.artifacts.world });
@@ -502,11 +757,60 @@ try {
     worldId: persistedCharacter.worldId,
     coords: persistedCoords,
   };
+  const disposableCharacter = await api('/api/characters', {
+    method: 'POST',
+    token: loginForPersistence.token,
+    body: {
+      name: '待删角色',
+      color: '#ff8f70',
+      starterVillageId: 'gerania-图本萨',
+    },
+  });
+  assert.ok(disposableCharacter.character.id);
 
   page = await context.newPage();
   diagnostics = attachDiagnostics(page);
-  await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 20_000 });
+  const disposableCard = page.locator('#characterList .character-card').filter({
+    hasText: '待删角色',
+  }).first();
+  await disposableCard.waitFor({ state: 'visible', timeout: 20_000 });
+  await disposableCard.locator('.delete-character-button').click();
+  const deleteDialog = page.locator('#deleteCharacterDialog');
+  await deleteDialog.waitFor({ state: 'visible', timeout: 5_000 });
+  assert.match(
+    await page.locator('#deleteCharacterCopy').textContent(),
+    /待删角色/,
+  );
+  assert.match(
+    await page.locator('#deleteCharacterMeta').textContent(),
+    /Zone 199/,
+  );
+  report.artifacts.deleteCharacter = path.join(
+    outputDir,
+    'client-entry-delete-confirm.png',
+  );
+  await page.screenshot({ path: report.artifacts.deleteCharacter });
+  await page.locator('#cancelDeleteCharacter').click();
+  await deleteDialog.waitFor({ state: 'hidden', timeout: 5_000 });
+  assert.equal(await disposableCard.count(), 1);
+  await disposableCard.locator('.delete-character-button').click();
+  await deleteDialog.waitFor({ state: 'visible', timeout: 5_000 });
+  await page.locator('#confirmDeleteCharacter').click();
+  await disposableCard.waitFor({ state: 'detached', timeout: 10_000 });
+  await deleteDialog.waitFor({ state: 'hidden', timeout: 5_000 });
+  const rosterAfterDelete = await api('/api/characters', {
+    token: loginForPersistence.token,
+  });
+  assert.deepEqual(
+    rosterAfterDelete.characters.map((character) => character.name),
+    [characterName],
+  );
+  report.steps.characterDeletion = {
+    deletedCharacterId: disposableCharacter.character.id,
+    remainingNames: rosterAfterDelete.characters.map((character) => character.name),
+  };
   const restoredCard = await waitForCharacterCard(page, {
     location: '上次下线：日出之国',
     zone: '399',
@@ -574,16 +878,19 @@ try {
   report.assertions = {
     accountRegistrationAndLoginWork: true,
     lobbyHasNoWorldDirectoryAndOnlyThreeStarterVillages: true,
+    characterSelectionAndCreationUseSeparatePages: true,
     starterVillageDefaultsByRaceAndCanBeExplicitlyOverridden: true,
     creationStageLoadsRealModelEquipmentAndTerrain: true,
     femaleMageLegUnderlayAndOutfitOverlayRemainVisible: true,
     lobbyStageLoadsSelectedCharacterRealAppearance: true,
     characterCreatedInExplicitLantiVillage: true,
-    createdCharacterResetsManualStarterAndRefreshesPreview: true,
+    characterCreationReturnsToLobbyAndResetsDraft: true,
+    characterDeleteConfirmationRemovesRosterEntry: true,
     duplicateEntryClickOpensOnlyOneTicket: true,
     threeDWorldLoadsWithRealEnvironment: true,
     lobbyStageCtaEntersWorld: true,
     playerCanMoveInBrowser: true,
+    movementUsesOriginal100SpeedWithoutTenHzStepping: true,
     reconnectRestoresLastWorldAndCoordinates: true,
     browserAndServerDiagnosticsClean: true,
   };
@@ -616,8 +923,14 @@ try {
       ? `- 大厅 3D 角色舞台：模型 \`${report.steps.lobbyCharacterStage.modelId}\`，持械网格 \`${report.steps.lobbyCharacterStage.attachmentMeshes}\``
       : '- 大厅 3D 角色舞台：未执行',
     report.steps.moved
-      ? `- 移动后下线坐标：\`${report.steps.persistedAfterDisconnect?.coords.x ?? '—'}, ${report.steps.persistedAfterDisconnect?.coords.y ?? '—'}\``
+      ? `- 移动实测：平均 \`${report.steps.moved.averageSpeed}\` 单位/秒，移动帧占比 \`${report.steps.moved.movingFrameRatio}\`，帧中位速度 \`${report.steps.moved.medianMovingFrameSpeed}\`，最大帧间隔 \`${report.steps.moved.rawMaxFrameGapMs}ms\``
       : '- 移动后坐标：未执行',
+    report.steps.persistedAfterDisconnect
+      ? `- 移动后下线坐标：\`${report.steps.persistedAfterDisconnect.coords.x}, ${report.steps.persistedAfterDisconnect.coords.y}\``
+      : '- 移动后下线坐标：未执行',
+    report.steps.characterDeletion
+      ? `- 删除角色：\`#${report.steps.characterDeletion.deletedCharacterId}\`，剩余名册 \`${report.steps.characterDeletion.remainingNames.join('、')}\``
+      : '- 删除角色：未执行',
     report.steps.reloginRoster
       ? `- 重新登录角色卡：${report.steps.reloginRoster.cardText}`
       : '- 重新登录角色卡：未执行',

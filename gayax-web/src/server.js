@@ -12,7 +12,12 @@ import {
 } from './client-terrain.js';
 import { getClientMapAsset, getClientMapOverview } from './client-map.js';
 import {
+  getClientDetailAsset,
+  getClientDetailOverview,
+} from './client-detail.js';
+import {
   getCharacterAssetAnimation,
+  getCharacterAssetFaceTexture,
   getCharacterAssetManifest,
   getCharacterAssetModel,
   getCharacterAssetTexture,
@@ -33,6 +38,7 @@ import {
   getEnvironmentMeshPackage,
   getEnvironmentTexture,
   getEnvironmentZoneLayout,
+  getScatterZoneLayout,
   getVegetationZoneLayout,
 } from './environment-assets.js';
 import {
@@ -682,6 +688,29 @@ export function createApplication(overrides = {}) {
       return;
     }
 
+    const detailAssetMatch =
+      /^\/api\/client-detail\/assets\/(detail|decal)\/([a-z0-9_]+)\.dds$/.exec(route);
+    if (detailAssetMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = getClientDetailAsset(
+        detailAssetMatch[1],
+        detailAssetMatch[2],
+      );
+      if (!asset) {
+        throw new AppError(404, 'DETAIL_ASSET_NOT_FOUND', '客户端地表细节资源不存在');
+      }
+      res.writeHead(200, {
+        'Content-Type': asset.contentType,
+        'Content-Length': asset.bytes,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        createReadStream(asset.filePath).pipe(res);
+      }
+      return;
+    }
+
     if (
       (method === 'GET' || method === 'HEAD')
       && route === '/api/portal-assets/manifest'
@@ -976,6 +1005,28 @@ export function createApplication(overrides = {}) {
       return;
     }
 
+    const scatterLayoutMatch =
+      /^\/api\/environment-assets\/scatter-layouts\/([a-z0-9-]+)\.json$/i.exec(route);
+    if (scatterLayoutMatch && (method === 'GET' || method === 'HEAD')) {
+      const layout = getScatterZoneLayout(scatterLayoutMatch[1]);
+      if (!layout) {
+        throw new AppError(
+          404,
+          'SCATTER_LAYOUT_NOT_FOUND',
+          '散布物区域布局不存在',
+        );
+      }
+      const body = JSON.stringify(layout);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
     const environmentMeshMatch =
       /^\/api\/environment-assets\/meshes\/([a-z0-9]+(?:-[a-z0-9]+)*)\.json$/i.exec(route);
     if (environmentMeshMatch && (method === 'GET' || method === 'HEAD')) {
@@ -1146,6 +1197,21 @@ export function createApplication(overrides = {}) {
       return;
     }
 
+    const characterFaceTextureMatch =
+      /^\/api\/character-assets\/faces\/(\d{4}\.png)$/i.exec(route);
+    if (characterFaceTextureMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = getCharacterAssetFaceTexture(characterFaceTextureMatch[1]);
+      if (!asset) {
+        throw new AppError(
+          404,
+          'CHARACTER_FACE_TEXTURE_NOT_FOUND',
+          '角色脸部贴图资源不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
+      return;
+    }
+
     const characterAnimationMatch =
       /^\/api\/character-assets\/animations\/([pm]\d{4})\.json$/i.exec(route);
     if (characterAnimationMatch && (method === 'GET' || method === 'HEAD')) {
@@ -1234,6 +1300,12 @@ export function createApplication(overrides = {}) {
     if (method === 'GET' && route === '/api/client-map') {
       await authenticate(req);
       sendJson(res, 200, getClientMapOverview());
+      return;
+    }
+
+    if (method === 'GET' && route === '/api/client-detail') {
+      await authenticate(req);
+      sendJson(res, 200, getClientDetailOverview());
       return;
     }
 
@@ -1376,6 +1448,31 @@ export function createApplication(overrides = {}) {
         inventorySlots: settings.inventorySlots,
       });
       sendJson(res, 201, { character: serializeCharacter(character) });
+      return;
+    }
+
+    const characterMatch = route.match(/^\/api\/characters\/(\d+)$/);
+    if (method === 'DELETE' && characterMatch) {
+      const auth = await authenticate(req);
+      const character = requireOwnedCharacter(
+        auth.user.id,
+        characterMatch[1],
+      );
+      if (hub.isCharacterOnline(character.id)) {
+        throw new AppError(
+          409,
+          'CHARACTER_ONLINE',
+          '该角色正在世界中在线，请先退出游戏再删除',
+        );
+      }
+      const deleted = database.deleteCharacter(character.id, auth.user.id);
+      if (!deleted) {
+        throw new AppError(404, 'CHARACTER_NOT_FOUND', '角色不存在');
+      }
+      sendJson(res, 200, {
+        ok: true,
+        deletedCharacterId: character.id,
+      });
       return;
     }
 

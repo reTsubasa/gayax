@@ -682,6 +682,13 @@ export class GameDatabase {
     return mapCharacter(row);
   }
 
+  deleteCharacter(characterId, userId) {
+    const result = this.db
+      .prepare('DELETE FROM characters WHERE id = ? AND user_id = ?')
+      .run(characterId, userId);
+    return result.changes === 1;
+  }
+
   saveCharacterRuntime(characterId, state) {
     this.db
       .prepare(

@@ -3,19 +3,29 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  composeMatrix4,
-} from './nif-format.js';
-
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
 );
 
 export const ENVIRONMENT_LAYOUT_SCHEMA = 1;
+export const SCATTER_LAYOUT_SCHEMA = 1;
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const TOB_RECORD_BYTES = 32;
 export const GOB_RECORD_BYTES = 28;
+const CONFIRMED_TOB_LAYOUT_TYPES = new Set([
+  0,
+  1,
+  2,
+  3,
+  4,
+  6,
+  7,
+  100,
+  101,
+  102,
+  103,
+]);
 
 export const MODERN_ZONE_COMPOSITIONS = Object.freeze({
   199: Object.freeze([100, 101, 102, 103, 104]),
@@ -30,8 +40,20 @@ export const TOB_TYPE_DISPATCH = Object.freeze({
   0: Object.freeze({ label: 'trees', supported: false }),
   1: Object.freeze({ label: 'grass', supported: false }),
   2: Object.freeze({ label: 'building', supported: true, modelType: 2 }),
-  3: Object.freeze({ label: 'objects', supported: false }),
-  4: Object.freeze({ label: 'specials', supported: false }),
+  3: Object.freeze({
+    label: 'objects',
+    supported: true,
+    modelType: 3,
+    scene: 'scatter',
+    kind: 'scatter-object',
+  }),
+  4: Object.freeze({
+    label: 'specials',
+    supported: true,
+    modelType: 4,
+    scene: 'scatter',
+    kind: 'scatter-special',
+  }),
   6: Object.freeze({ label: 'noconvert', supported: false }),
   7: Object.freeze({ label: 'unresolved-type-7', supported: false }),
   10: Object.freeze({ label: 'unresolved-type-10', supported: false }),
@@ -262,12 +284,30 @@ export function parseTobBuffer(buffer) {
   for (let offset = 0; offset < buffer.length; offset += TOB_RECORD_BYTES) {
     const type = buffer.readUInt32LE(offset);
     const dispatch = TOB_TYPE_DISPATCH[type] ?? null;
+    const id = buffer.readUInt16LE(offset + 4);
+    const flags = buffer.readUInt16LE(offset + 6);
+    if (!CONFIRMED_TOB_LAYOUT_TYPES.has(type)) {
+      records.push({
+        recordIndex: offset / TOB_RECORD_BYTES,
+        type,
+        typeLabel: dispatch?.label ?? `unknown-${type}`,
+        id,
+        flags,
+        flagsLowByte: flags & 0xff,
+        flagsHighBitSet: (flags & 0x8000) !== 0,
+        layoutStatus: 'unresolved-type-layout',
+        rawHex: buffer
+          .subarray(offset, offset + TOB_RECORD_BYTES)
+          .toString('hex'),
+      });
+      continue;
+    }
     records.push({
       recordIndex: offset / TOB_RECORD_BYTES,
       type,
       typeLabel: dispatch?.label ?? `unknown-${type}`,
-      id: buffer.readUInt16LE(offset + 4),
-      flags: buffer.readUInt16LE(offset + 6),
+      id,
+      flags,
       raw: {
         clientWorldX: buffer.readFloatLE(offset + 8),
         clientWorldY: buffer.readFloatLE(offset + 12),
@@ -319,7 +359,9 @@ export function createClientTransformMatrix({
   z = 0,
   yaw = 0,
   scale = 1,
+  flags = 0,
 } = {}) {
+  const normalizedFlags = Number(flags);
   if (
     !Number.isFinite(x)
     || !Number.isFinite(y)
@@ -327,26 +369,97 @@ export function createClientTransformMatrix({
     || !Number.isFinite(yaw)
     || !Number.isFinite(scale)
     || scale <= 0
+    || !Number.isInteger(normalizedFlags)
+    || normalizedFlags < 0
+    || normalizedFlags > 0xffff
   ) {
     throw new RangeError('客户端变换含无效数值');
   }
-  const cosine = Math.cos(yaw) * scale;
-  const sine = Math.sin(yaw) * scale;
+  const yawCosine = Math.cos(yaw);
+  const yawSine = Math.sin(yaw);
+  let rotation;
+  if (normalizedFlags === 0) {
+    rotation = [
+      yawCosine, yawSine, 0,
+      -yawSine, yawCosine, 0,
+      0, 0, 1,
+    ];
+  } else {
+    const quarterTurn = (normalizedFlags & 0xff) % 4;
+    const axisCosine = quarterTurn === 0
+      ? 1
+      : quarterTurn === 2
+        ? -1
+        : 0;
+    const axisSine = quarterTurn === 1
+      ? 1
+      : quarterTurn === 3
+        ? -1
+        : 0;
+    const axisRotation = (normalizedFlags & 0x8000) === 0
+      ? [
+        1, 0, 0,
+        0, axisCosine, axisSine,
+        0, -axisSine, axisCosine,
+      ]
+      : [
+        axisCosine, 0, -axisSine,
+        0, 1, 0,
+        axisSine, 0, axisCosine,
+      ];
+    const yawRotation = [
+      yawCosine, yawSine, 0,
+      -yawSine, yawCosine, 0,
+      0, 0, 1,
+    ];
+    rotation = [
+      yawRotation[0] * axisRotation[0]
+        + yawRotation[1] * axisRotation[3]
+        + yawRotation[2] * axisRotation[6],
+      yawRotation[0] * axisRotation[1]
+        + yawRotation[1] * axisRotation[4]
+        + yawRotation[2] * axisRotation[7],
+      yawRotation[0] * axisRotation[2]
+        + yawRotation[1] * axisRotation[5]
+        + yawRotation[2] * axisRotation[8],
+      yawRotation[3] * axisRotation[0]
+        + yawRotation[4] * axisRotation[3]
+        + yawRotation[5] * axisRotation[6],
+      yawRotation[3] * axisRotation[1]
+        + yawRotation[4] * axisRotation[4]
+        + yawRotation[5] * axisRotation[7],
+      yawRotation[3] * axisRotation[2]
+        + yawRotation[4] * axisRotation[5]
+        + yawRotation[5] * axisRotation[8],
+      yawRotation[6] * axisRotation[0]
+        + yawRotation[7] * axisRotation[3]
+        + yawRotation[8] * axisRotation[6],
+      yawRotation[6] * axisRotation[1]
+        + yawRotation[7] * axisRotation[4]
+        + yawRotation[8] * axisRotation[7],
+      yawRotation[6] * axisRotation[2]
+        + yawRotation[7] * axisRotation[5]
+        + yawRotation[8] * axisRotation[8],
+    ];
+  }
   return [
-    cosine, -sine, 0, x,
-    sine, cosine, 0, y,
-    0, 0, scale, z,
+    rotation[0] * scale, rotation[1] * scale, rotation[2] * scale, x,
+    rotation[3] * scale, rotation[4] * scale, rotation[5] * scale, y,
+    rotation[6] * scale, rotation[7] * scale, rotation[8] * scale, z,
     0, 0, 0, 1,
   ];
 }
 
 export function composeGobComponentMatrices(components) {
   if (!Array.isArray(components) || components.length === 0) return [];
-  const rootMatrix = createClientTransformMatrix(components[0].raw);
   return components.map((component, index) => {
-    if (index === 0) return rootMatrix;
-    const localMatrix = createClientTransformMatrix(component.raw);
-    return composeMatrix4(rootMatrix, localMatrix);
+    if (!component?.raw || typeof component.raw !== 'object') {
+      throw new TypeError(`GOB 组件 #${index} 缺少原始变换字段`);
+    }
+    return createClientTransformMatrix({
+      ...component.raw,
+      flags: component.flags ?? component.raw.flags ?? 0,
+    });
   });
 }
 
@@ -555,6 +668,13 @@ function buildGobCatalogs(importsRoot, modelCaches) {
 }
 
 function normalizeTobRecord(rawRecord, sourceZone, sourceBounds, sourceFile) {
+  if (!rawRecord.raw) {
+    return {
+      ...rawRecord,
+      sourceZoneId: sourceZone,
+      sourceFile,
+    };
+  }
   const worldX = rawRecord.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   const worldY = rawRecord.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   const elevation =
@@ -582,6 +702,7 @@ function normalizeTobRecord(rawRecord, sourceZone, sourceBounds, sourceFile) {
 }
 
 function modernLocalCoordinate(record, modernBounds) {
+  if (!record.raw) return { x: null, y: null };
   const worldX = record.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   const worldY = record.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   return {
@@ -591,6 +712,7 @@ function modernLocalCoordinate(record, modernBounds) {
 }
 
 function recordInBounds(record, bounds) {
+  if (!record.raw) return false;
   const worldX = record.raw.clientWorldX / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   const worldY = record.raw.clientWorldY / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
   return worldX >= bounds.minX
@@ -610,7 +732,7 @@ function expectedGroupComponents(group) {
       flags: component.flags,
       flagsStatus: component.flags === 0
         ? 'zero'
-        : 'nonzero-preserved-transform-unverified',
+        : 'nonzero-rotation-decoded-other-bits-unverified',
       localClient: { ...component.raw },
       localMatrix: component.localMatrix,
       assetId: model?.assetId ?? null,
@@ -628,6 +750,360 @@ function countTypes(records) {
   return Object.fromEntries(
     Object.entries(counts).sort(([left], [right]) => Number(left) - Number(right)),
   );
+}
+
+function trackReferencedModel(referencedModels, model, usage) {
+  if (!model) return null;
+  let entry = referencedModels.get(model.assetId);
+  if (!entry) {
+    entry = {
+      ...model,
+      usage: [],
+      references: [],
+      scatterReferenceCount: 0,
+      scatterReferenceTypeCounts: {},
+    };
+    referencedModels.set(model.assetId, entry);
+  }
+  if (!entry.usage.includes(usage)) {
+    entry.usage.push(usage);
+  }
+  return entry;
+}
+
+function addCount(target, key, amount = 1) {
+  target[key] = (target[key] ?? 0) + amount;
+}
+
+function sortedNumericRecord(record) {
+  return Object.fromEntries(
+    Object.entries(record).sort(
+      ([left], [right]) => Number(left) - Number(right),
+    ),
+  );
+}
+
+function buildScatterRecord({
+  record,
+  model,
+  modernZoneId,
+  modernBounds,
+  inBounds,
+  localCoordinate,
+}) {
+  const flags = record.flags;
+  const footprintSource = record.raw.boundExtent;
+  const footprintMagnitude = Math.abs(footprintSource);
+  let status = 'IN_MODERN_BOUNDS';
+  if (!model) status = 'UNRESOLVED_MODEL_REFERENCE';
+  else if (!inBounds) status = 'OUT_OF_MODERN_BOUNDS';
+  return {
+    instanceId: `${modernZoneId}:s:z${record.sourceZoneId}:${record.recordIndex}`,
+    kind: record.type === 3 ? 'scatter-object' : 'scatter-special',
+    modernZoneId,
+    sourceZoneId: record.sourceZoneId,
+    sourceFile: record.sourceFile,
+    recordIndex: record.recordIndex,
+    type: record.type,
+    typeLabel: record.typeLabel,
+    id: record.id,
+    flags,
+    flagsLowByte: flags & 0xff,
+    flagsHighBitSet: (flags & 0x8000) !== 0,
+    flagsStatus: flags === 0
+      ? 'zero'
+      : 'nonzero-preserved-rotation-branch-unresolved',
+    rotationBranchStatus: 'unresolved',
+    rotationBranch: {
+      status: 'unresolved',
+      flagsLowByte: flags & 0xff,
+      flagsHighBitSet: (flags & 0x8000) !== 0,
+      appliedYawSource: 'transformA-inferred',
+      branchSemantics: 'unresolved',
+    },
+    status,
+    inModernBounds: inBounds,
+    assetId: model?.assetId ?? null,
+    referenceStatus: model ? 'resolved' : 'unresolved-model',
+    raw: { ...record.raw },
+    coordinate: {
+      ...record.coordinate,
+      modernLocalX: localCoordinate.x,
+      modernLocalY: localCoordinate.y,
+      inModernBounds: inBounds,
+    },
+    derivedTransform: {
+      yawRadians: round(record.raw.transformA),
+      scale: round(record.raw.transformB),
+      footprintRadiusClient: round(footprintMagnitude),
+      footprintRadiusWorld: round(
+        footprintMagnitude / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      ),
+      sourceBoundExtentClient: round(footprintSource),
+      boundExtentStatus: footprintSource < 0
+        ? 'negative-unresolved-absolute-radius-for-culling'
+        : 'positive-radius',
+      interpretation: 'tob-transformA-yaw-transformB-scale-boundExtent-radius-inferred',
+    },
+    placementStatus: {
+      collisionApplied: false,
+      elevationAuthoritative: false,
+    },
+    model,
+  };
+}
+
+function buildScatterLayout({
+  content,
+  boundsByZone,
+  parsedBySourceZone,
+  rawLayoutsBySourceZone,
+  modelCaches,
+  referencedModels,
+}) {
+  const layoutsByZone = {};
+  const outOfBoundsRecords = [];
+  const unresolvedReferences = [];
+  const referencedModelAssetIds = new Set();
+  const referencedModelsByType = new Map([[3, new Set()], [4, new Set()]]);
+  const flagsDistribution = {};
+  const flagsByType = {
+    3: { nonzeroRecordCount: 0, distribution: {} },
+    4: { nonzeroRecordCount: 0, distribution: {} },
+  };
+  const rawCountsByType = { 3: 0, 4: 0 };
+  const inBoundsCountsByType = { 3: 0, 4: 0 };
+  const mappedCountsByType = { 3: 0, 4: 0 };
+  const flagsNonzeroByType = { 3: 0, 4: 0 };
+
+  for (const [modernZoneKey, sourceZoneIds] of Object.entries(
+    MODERN_ZONE_COMPOSITIONS,
+  )) {
+    const modernZoneId = Number(modernZoneKey);
+    const modernBounds = boundsByZone.get(modernZoneId);
+    if (!modernBounds) {
+      throw new Error(`现代区 ${modernZoneId} 缺少 server.bounds`);
+    }
+    const zoneRecords = [];
+    const zoneUnresolved = [];
+    const zoneOutOfBounds = [];
+    const rawTypeCounts = {};
+    const sourceZones = [];
+    let nonzeroFlagRecordCount = 0;
+    let rawScatterRecordCount = 0;
+
+    for (const sourceZoneId of sourceZoneIds) {
+      const records = parsedBySourceZone.get(sourceZoneId) ?? [];
+      sourceZones.push({
+        sourceZoneId,
+        sourceFile: rawLayoutsBySourceZone[String(sourceZoneId)]?.sourceFile,
+        bounds: boundsByZone.get(sourceZoneId) ?? null,
+        recordCount: records.length,
+      });
+      for (const record of records) {
+        if (record.type !== 3 && record.type !== 4) continue;
+        rawScatterRecordCount += 1;
+        rawCountsByType[record.type] += 1;
+        addCount(rawTypeCounts, String(record.type));
+        addCount(flagsDistribution, String(record.flags));
+        if (record.flags !== 0) {
+          nonzeroFlagRecordCount += 1;
+          flagsNonzeroByType[record.type] += 1;
+          flagsByType[record.type].nonzeroRecordCount += 1;
+          addCount(flagsByType[record.type].distribution, String(record.flags));
+        }
+        const inBounds = recordInBounds(record, modernBounds);
+        if (inBounds) inBoundsCountsByType[record.type] += 1;
+        const localCoordinate = modernLocalCoordinate(record, modernBounds);
+        const model = resolveModelReference(
+          modelCaches,
+          record.type,
+          record.id,
+        );
+        const scatterRecord = buildScatterRecord({
+          record,
+          model,
+          modernZoneId,
+          modernBounds,
+          inBounds,
+          localCoordinate,
+        });
+
+        if (!model) {
+          const unresolved = {
+            ...scatterRecord,
+            inBoundsRecordIndex: null,
+          };
+          unresolvedReferences.push(unresolved);
+          zoneUnresolved.push(unresolved);
+          continue;
+        }
+
+        const modelEntry = trackReferencedModel(
+          referencedModels,
+          model,
+          'scatter',
+        );
+        modelEntry.scatterReferenceCount += 1;
+        addCount(
+          modelEntry.scatterReferenceTypeCounts,
+          String(record.type),
+        );
+        referencedModelAssetIds.add(model.assetId);
+        referencedModelsByType.get(record.type).add(model.assetId);
+
+        if (!inBounds) {
+          const outOfBounds = {
+            ...scatterRecord,
+            inBoundsRecordIndex: null,
+          };
+          outOfBoundsRecords.push(outOfBounds);
+          zoneOutOfBounds.push(outOfBounds);
+          continue;
+        }
+
+        scatterRecord.instanceIndex = zoneRecords.length;
+        zoneRecords.push(scatterRecord);
+        mappedCountsByType[record.type] += 1;
+      }
+    }
+
+    layoutsByZone[modernZoneKey] = {
+      zoneId: modernZoneId,
+      label: content.zones.find(
+        (zone) => Number(zone.id) === modernZoneId,
+      )?.name ?? null,
+      bounds: modernBounds,
+      sourceZoneIds: [...sourceZoneIds],
+      sourceZones,
+      rawScatterRecordCount,
+      rawTypeCounts: sortedNumericRecord(rawTypeCounts),
+      mappedRecordCount: zoneRecords.length,
+      objectInstanceCount: zoneRecords.filter(
+        (record) => record.kind === 'scatter-object',
+      ).length,
+      specialInstanceCount: zoneRecords.filter(
+        (record) => record.kind === 'scatter-special',
+      ).length,
+      nonzeroFlagRecordCount,
+      rotationBranchUnresolvedRecordCount: rawScatterRecordCount,
+      unresolvedRecordCount: zoneUnresolved.length,
+      outOfBoundsRecordCount: zoneOutOfBounds.length,
+      records: zoneRecords,
+      unresolvedRecords: zoneUnresolved,
+      outOfBoundsRecords: zoneOutOfBounds,
+    };
+  }
+
+  const sourceRecordCount = rawCountsByType[3] + rawCountsByType[4];
+  const mappedRecordCount = mappedCountsByType[3] + mappedCountsByType[4];
+  const unresolvedModelIds = [
+    ...new Set(
+      unresolvedReferences.map((record) => record.id),
+    ),
+  ].sort((left, right) => left - right);
+  const referencedTypes = Object.fromEntries(
+    [...referencedModelAssetIds].sort().map((assetId) => [
+      assetId,
+      referencedModels.get(assetId)?.type ?? null,
+    ]),
+  );
+  return {
+    schema: SCATTER_LAYOUT_SCHEMA,
+    status: 'ready',
+    source: 'client-tob-type3-type4-original-layout',
+    coordinateSystem: {
+      clientUnitsPerWorldUnit: ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      worldScale: 1 / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
+      formula: {
+        serverWorldX: 'clientWorldX / 20',
+        serverWorldY: 'clientWorldY / 20',
+        elevationWorld: 'elevation / 20',
+        modernLocalX: 'serverWorldX - modernBounds.minX',
+        modernLocalY: 'serverWorldY - modernBounds.minY',
+      },
+    },
+    placementStatus: {
+      source: 'client-tob-type3-type4-original-layout',
+      originalLayoutRecovered: true,
+      collisionApplied: false,
+      elevationAuthoritative: false,
+      rotationAuthoritative: false,
+      terrainAnchoringRecommended: true,
+    },
+    summary: {
+      modernZones: Object.keys(layoutsByZone).length,
+      sourceRecordCount,
+      rawType3Count: rawCountsByType[3],
+      rawType4Count: rawCountsByType[4],
+      inBoundsRawType3Count: inBoundsCountsByType[3],
+      inBoundsRawType4Count: inBoundsCountsByType[4],
+      mappedRecordCount,
+      mappedType3Count: mappedCountsByType[3],
+      mappedType4Count: mappedCountsByType[4],
+      objectInstanceCount: mappedCountsByType[3],
+      specialInstanceCount: mappedCountsByType[4],
+      outOfBoundsRecordCount: outOfBoundsRecords.length,
+      outOfBoundsType3Count: outOfBoundsRecords.filter(
+        (record) => record.type === 3,
+      ).length,
+      outOfBoundsType4Count: outOfBoundsRecords.filter(
+        (record) => record.type === 4,
+      ).length,
+      unresolvedReferenceCount: unresolvedReferences.length,
+      unresolvedType3ReferenceCount: unresolvedReferences.filter(
+        (record) => record.type === 3,
+      ).length,
+      unresolvedType4ReferenceCount: unresolvedReferences.filter(
+        (record) => record.type === 4,
+      ).length,
+      unresolvedModelIds,
+      nonzeroFlagRecordCount: flagsDistribution
+        ? Object.entries(flagsDistribution).reduce(
+          (total, [flag, count]) => (
+            Number(flag) === 0 ? total : total + count
+          ),
+          0,
+        )
+        : 0,
+      nonzeroFlagType3Count: flagsNonzeroByType[3],
+      nonzeroFlagType4Count: flagsNonzeroByType[4],
+      flagsDistribution: sortedNumericRecord(flagsDistribution),
+      flagsByType: {
+        3: {
+          nonzeroRecordCount: flagsByType[3].nonzeroRecordCount,
+          distribution: sortedNumericRecord(flagsByType[3].distribution),
+        },
+        4: {
+          nonzeroRecordCount: flagsByType[4].nonzeroRecordCount,
+          distribution: sortedNumericRecord(flagsByType[4].distribution),
+        },
+      },
+      rotationBranchUnresolvedRecordCount: sourceRecordCount,
+      referencedUniqueModelCount: referencedModelAssetIds.size,
+      referencedType3ModelCount: referencedModelsByType.get(3).size,
+      referencedType4ModelCount: referencedModelsByType.get(4).size,
+    },
+    layoutsByZone,
+    outOfBoundsRecords,
+    unresolvedReferences,
+    referencedModelAssetIds: [...referencedModelAssetIds].sort(),
+    referencedModelTypes: referencedTypes,
+    boundaries: {
+      typeCoverage:
+        'TOB type 3 objects and type 4 specials only; type 6 and type 10 are not mapped into rendered layouts.',
+      type6Status: 'unresolved-not-rendered',
+      type10Status: 'raw-bytes-preserved-not-rendered',
+      rotationBranch:
+        'flags are preserved verbatim; low-byte and bit15 rotation branch semantics remain unresolved and transformA yaw is inferred.',
+      collision:
+        'collisionApplied=false; these records do not participate in world movement blocking.',
+      elevation:
+        'elevationAuthoritative=false; renderer should anchor to authoritative terrain.',
+      modelFailures:
+        'Referenced model NIFs that fail decoding are omitted from generated mesh assets and listed in failures.meshFailures rather than replaced with placeholders.',
+    },
+  };
 }
 
 export function buildEnvironmentLayout({
@@ -654,6 +1130,11 @@ export function buildEnvironmentLayout({
   const tobInputs = [];
   const rawLayoutsBySourceZone = {};
   const parsedBySourceZone = new Map();
+  const modernSourceZoneIds = new Set(
+    Object.values(MODERN_ZONE_COMPOSITIONS).flat(),
+  );
+  const type10BySourceZone = {};
+  const type10Records = [];
   let totalRawRecords = 0;
 
   for (const fileName of fs.readdirSync(tobDirectory).sort()) {
@@ -673,6 +1154,18 @@ export function buildEnvironmentLayout({
     ));
     parsedBySourceZone.set(zoneId, normalized);
     totalRawRecords += normalized.length;
+    const type10InZone = normalized.filter(
+      (record) => record.type === 10,
+    );
+    if (type10InZone.length > 0) {
+      type10BySourceZone[String(zoneId)] = type10InZone.length;
+      for (const record of type10InZone) {
+        type10Records.push({
+          ...record,
+          modernSource: modernSourceZoneIds.has(zoneId),
+        });
+      }
+    }
     const typeCounts = countTypes(normalized);
     rawLayoutsBySourceZone[String(zoneId)] = {
       sourceZoneId: zoneId,
@@ -729,7 +1222,7 @@ export function buildEnvironmentLayout({
         const key = String(record.type);
         typeCounts[key] = (typeCounts[key] ?? 0) + 1;
         const dispatch = TOB_TYPE_DISPATCH[record.type];
-        if (!dispatch?.supported) continue;
+        if (!dispatch?.supported || dispatch.scene === 'scatter') continue;
 
         buildingRecordCount += 1;
         const inBounds = recordInBounds(record, modernBounds);
@@ -756,17 +1249,16 @@ export function buildEnvironmentLayout({
               type: record.type,
               id: record.id,
             });
-          } else if (!referencedModels.has(model.assetId)) {
-            referencedModels.set(model.assetId, {
-              ...model,
-              references: [],
+          } else {
+            trackReferencedModel(referencedModels, model, 'building');
+          }
+          if (model) {
+            referencedModels.get(model.assetId)?.references.push({
+              modernZoneId,
+              sourceZoneId,
+              recordIndex: record.recordIndex,
             });
           }
-          referencedModels.get(model.assetId)?.references.push({
-            modernZoneId,
-            sourceZoneId,
-            recordIndex: record.recordIndex,
-          });
         } else {
           kind = dispatch.groupTableKey;
           const groupReference = gobCatalogs.groupsByReference.get(
@@ -790,11 +1282,12 @@ export function buildEnvironmentLayout({
             if (!inBounds) oobComponentCount += components.length;
             for (const component of components) {
               if (!component.model || !component.assetId) continue;
-              if (!referencedModels.has(component.assetId)) {
-                referencedModels.set(component.assetId, {
-                  ...component.model,
-                  references: [],
-                });
+              if (component.model) {
+                trackReferencedModel(
+                  referencedModels,
+                  component.model,
+                  'building',
+                );
               }
               referencedModels.get(component.assetId).references.push({
                 modernZoneId,
@@ -903,6 +1396,41 @@ export function buildEnvironmentLayout({
     };
   }
 
+  const scatter = buildScatterLayout({
+    content,
+    boundsByZone,
+    parsedBySourceZone,
+    rawLayoutsBySourceZone,
+    modelCaches,
+    referencedModels,
+  });
+
+  const unresolvedType10 = {
+    schema: 1,
+    status: 'unresolved-type-layout',
+    renderable: false,
+    recordCount: type10Records.length,
+    modernSourceRecordCount: type10Records.filter(
+      (record) => record.modernSource,
+    ).length,
+    nonModernSourceRecordCount: type10Records.filter(
+      (record) => !record.modernSource,
+    ).length,
+    bySourceZone: Object.fromEntries(
+      Object.entries(type10BySourceZone).sort(
+        ([left], [right]) => Number(left) - Number(right),
+      ),
+    ),
+    records: type10Records,
+    boundaries: {
+      numericLayoutParsed: false,
+      coordinateSemantics: null,
+      renderable: false,
+      policy:
+        'Only recordIndex/type/id/flags and complete 32-byte rawHex are preserved; no placement or model binding is derived.',
+    },
+  };
+
   const modelCachesOutput = Object.fromEntries(
     Object.values(MODEL_TABLES).map((descriptor) => {
       const cache = modelCaches[descriptor.type];
@@ -1005,11 +1533,21 @@ export function buildEnvironmentLayout({
       ),
       groupComponentRowsOutOfBounds: oobComponentCount,
       referencedUniqueModels: referencedModels.size,
+      scatterReferencedUniqueModels:
+        scatter.summary.referencedUniqueModelCount,
+      scatterMappedRecords: scatter.summary.mappedRecordCount,
+      scatterOutOfBoundsRecords:
+        scatter.summary.outOfBoundsRecordCount,
+      scatterUnresolvedReferences:
+        scatter.summary.unresolvedReferenceCount,
+      type10UnresolvedRecords: unresolvedType10.recordCount,
       referencedUniqueGroups: referencedGroups.size,
     },
     rawLayoutsBySourceZone,
     layoutsByZone,
     outOfBoundsRecords,
+    scatter,
+    unresolvedType10,
     models: [...referencedModels.values()].sort(
       (left, right) => left.assetId.localeCompare(right.assetId),
     ),

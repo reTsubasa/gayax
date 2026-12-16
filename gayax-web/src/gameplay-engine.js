@@ -41,6 +41,8 @@ const LEARN_SKILL_COST = 1;
 const BASE_UNARMED_DAMAGE = Object.freeze({ min: 3, max: 6 });
 const DEFAULT_ATTACK_DELAY_MS = 800;
 const DEFAULT_ATTACK_RANGE = 55;
+const MOB_ATTACK_SCALE = 0.08;
+const MOB_ARMOR_SCALE = 0.05;
 const MOB_DELAY_MS_SCALE = 20;
 const WEAPON_DELAY_MS_SCALE = 50;
 const BASE_MISS_CHANCE = 0.05;
@@ -335,6 +337,8 @@ export const GAMEPLAY_RULES = Object.freeze({
       '4 + floor(MET / 20) to 4 + floor(MET / 20) + ceil(MET / 30)',
     weaponDelayFormula:
       `max(${DEFAULT_ATTACK_DELAY_MS}, raw attackDelay * ${WEAPON_DELAY_MS_SCALE}ms)`,
+    mobAttackScale: MOB_ATTACK_SCALE,
+    mobArmorScale: MOB_ARMOR_SCALE,
     mobDelayFormula:
       `clamp(raw delay * ${MOB_DELAY_MS_SCALE}ms, 1000ms, 4000ms)`,
     currentAcFormula:
@@ -353,7 +357,7 @@ export const GAMEPLAY_RULES = Object.freeze({
     basicAttackCriticalMultiplier:
       `(${BASE_CRITICAL_ADJUST} + criticalAdjust) / 100 (base 2.0x)`,
     npcDamageFormula:
-      'round(0.02 * weaponDamage * mobLevel) + round(0.01 * handDamage * statBonus)',
+      `round(0.02 * weaponDamage * mobLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
     dropProbabilityInterpretation:
       'percentage in [0,100], each drop slot rolled independently',
     killExperience:
@@ -379,7 +383,7 @@ export const GAMEPLAY_RULES = Object.freeze({
     mobAiStateMachine:
       'web-replica-temporary idle/patrol/wander/chase/attack/evade orchestration; E39 MET range scaling, 10-point hate creation, LinkMob help and 60-tick decay are integrated, while the full zoned heartbeat remains unported',
     mobAiAggro:
-      'E39 (100 + 1.5 * MET) scaling for raw aggroRange when MET and raw ranges are available; otherwise raw aggroRange is clamped to 30..300; aggroRange=0 stays passive until damaged',
+      'E39 (100 + 1.5 * MET) scaling for raw aggroRange when MET and raw ranges are available; otherwise raw aggroRange is clamped to 30..300; aggroRange=0 or level<20 stays passive until damaged (lower-level LinkMob members do not join help)',
     mobAiChaseAndLeash:
       'E39 (100 + 1.5 * MET) scaling for raw chaseRange when MET and raw ranges are available; otherwise raw chaseRange is clamped to 60..900; territoryRadius defaults to 300 and caps the home leash',
     mobAiHateAndHelp:
@@ -935,6 +939,8 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
   const rawDamageMax = Number.isFinite(rawMax)
     ? Math.max(rawDamageMin, rawMax)
     : rawDamageMin;
+  const scaledDamageMin = rawDamageMin * MOB_ATTACK_SCALE;
+  const scaledDamageMax = rawDamageMax * MOB_ATTACK_SCALE;
   const rawWeaponMin = Number(
     mob.weaponDamage?.min
     ?? mob.activeWeaponDamage?.min
@@ -973,17 +979,21 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
   );
   const attackMin = Math.max(
     1,
-    Math.round(0.02 * weaponDamageMin * selectedLevel)
-      + Math.round(0.01 * rawDamageMin * dexRangeMinDamage),
+    Math.round(
+      0.02 * weaponDamageMin * selectedLevel
+        + 0.01 * scaledDamageMin * dexRangeMinDamage,
+    ),
   );
   const attackMax = Math.max(
     attackMin,
-    Math.round(0.02 * weaponDamageMax * selectedLevel)
-      + Math.round(0.01 * rawDamageMax * strRangeMaxDamage),
+    Math.round(
+      0.02 * weaponDamageMax * selectedLevel
+        + 0.01 * scaledDamageMax * strRangeMaxDamage,
+    ),
   );
   const rawAc = Number(mob.ac);
   const baseAC = Number.isFinite(rawAc)
-    ? Math.max(0, Math.round(rawAc))
+    ? Math.max(0, Math.round(rawAc * MOB_ARMOR_SCALE))
     : 0;
   const defenseSkill = Math.max(
     0,
@@ -1055,9 +1065,17 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
     },
     diagnostics: {
       damageFormula:
-        'round(0.02 * weaponDamage * selectedLevel) + round(0.01 * handDamage * statBonus)',
+        `round(0.02 * weaponDamage * selectedLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
       armorFormula:
         'defenseSkill * 5 + (round(0.01 * defenseSkill) + 1) * baseAC',
+      combatScaling: {
+        handDamage: MOB_ATTACK_SCALE,
+        armor: MOB_ARMOR_SCALE,
+        effectiveHandDamage: {
+          min: scaledDamageMin,
+          max: scaledDamageMax,
+        },
+      },
       statBonus: {
         strength: mobStrength,
         dexterity: mobDexterity,

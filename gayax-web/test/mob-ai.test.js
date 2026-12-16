@@ -7,6 +7,8 @@ import {
   evadeMobAi,
   initializeMobAiState,
   isInStarterSafeZone,
+  isLowLevelPassiveMob,
+  resolveMobLevel,
   resolveMobAiProfile,
   stepMobAi,
 } from '../src/mob-ai.js';
@@ -314,6 +316,83 @@ test('aggroRange=0 不主动索敌，但受击后仍可反击', () => {
   assert.equal(counter.attackTargetId, player.id);
   assert.equal(counter.attackTarget, player);
   assert.equal(counter.moved, false);
+});
+
+test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级怪仍会追击反击', () => {
+  assert.equal(MOB_AI_RULES.lowLevelPassiveThreshold, 20);
+  assert.equal(resolveMobLevel({
+    selectedLevel: 20,
+    level: { min: 1, max: 3 },
+  }), 20);
+  assert.equal(resolveMobLevel({ level: 17 }), 17);
+  assert.equal(resolveMobLevel({ level: { min: 1, max: 19 } }), 19);
+  assert.equal(resolveMobLevel({}), null);
+
+  for (const level of [1, 19]) {
+    const mob = makeMob({
+      id: `mob:passive:${level}`,
+      x: 0,
+      y: 0,
+      aggroRange: 200,
+      positionType: 'fixed',
+      selectedLevel: level,
+    });
+    const player = makePlayer({ x: 100, y: 0 });
+    assert.equal(isLowLevelPassiveMob(mob), true);
+    const result = stepMob(mob, { players: [player] });
+    assert.equal(result.state, MOB_AI_STATES.idle);
+    assert.equal(result.targetId, null);
+    assert.equal(result.attackTargetId, null);
+    assert.equal(mob.aggroTargetId, null);
+  }
+
+  const activeMob = makeMob({
+    id: 'mob:active:20',
+    x: 0,
+    y: 0,
+    aggroRange: 200,
+    attackRange: 120,
+    positionType: 'fixed',
+    selectedLevel: 20,
+  });
+  const activePlayer = makePlayer({ x: 100, y: 0 });
+  assert.equal(isLowLevelPassiveMob(activeMob), false);
+  const activeResult = stepMob(activeMob, { players: [activePlayer] });
+  assert.equal(activeResult.state, MOB_AI_STATES.attack);
+  assert.equal(activeResult.targetId, activePlayer.id);
+  assert.equal(activeResult.attackTargetId, activePlayer.id);
+
+  const lowLevelChaser = makeMob({
+    id: 'mob:passive-hit',
+    x: 0,
+    y: 0,
+    aggroRange: 200,
+    attackRange: 40,
+    positionType: 'randomwalk',
+    selectedLevel: 1,
+  });
+  const chaserPlayer = makePlayer({ x: 100, y: 0 });
+  const beforeHit = stepMob(lowLevelChaser, { players: [chaserPlayer] });
+  assert.equal(beforeHit.targetId, null);
+  assert.equal(lowLevelChaser.aggroTargetId, null);
+
+  lowLevelChaser.aggroTargetId = chaserPlayer.id;
+  lowLevelChaser.aiState = MOB_AI_STATES.chase;
+  const chaseResult = stepMob(lowLevelChaser, { players: [chaserPlayer] });
+  assert.equal(chaseResult.state, MOB_AI_STATES.chase);
+  assert.equal(chaseResult.targetId, chaserPlayer.id);
+  assert.equal(chaseResult.moved, true);
+  assert.equal(lowLevelChaser.x, 25);
+
+  lowLevelChaser.x = 70;
+  const attackResult = stepMob(lowLevelChaser, {
+    players: [chaserPlayer],
+    now: NOW_MS + 100,
+  });
+  assert.equal(attackResult.state, MOB_AI_STATES.attack);
+  assert.equal(attackResult.targetId, chaserPlayer.id);
+  assert.equal(attackResult.attackTargetId, chaserPlayer.id);
+  assert.equal(attackResult.attackTarget, chaserPlayer);
 });
 
 test('NPC 职责实体永不索敌、攻击或沿路径移动', () => {

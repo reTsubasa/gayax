@@ -4,7 +4,7 @@
 
 本归档覆盖原客户端 `Resource/TObjects/` 下全部 28 个 GRS 包，不修改原客户端文件，也不把资源清单冒充已恢复的场景摆放。
 
-> **2026-12-16 R-031 状态同步**：本文件仍记录只读基础归档的通用 `TOBJECTS_JOIN_UNRESOLVED` 元数据；后续独立产物 `imports/gayax-environment.json` 已在该归档基础上恢复当前渲染所需的选定映射：`TOB` type 2 与 100–103 经 `building/group*` 表转为建筑/组合布局，type 0/1 经 `trees/grass` 表转为经典植被，type 7 在默认 `UseRealTree=false` 下经 `trees/table.txt` 的 `ftol(transformB)` 首匹配转为 type 0。基础归档清单本身不改写；`ObjectSpawn → objects`、约 40 件装备 `look_model/look_texture → TObjects` 等未决项仍保持独立边界。当前统一环境归档为 364 模型（278 建筑 + 86 植被）、727 PNG，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
+> **2026-12-16 E54 状态同步**：本文件仍记录只读基础归档的通用 `TOBJECTS_JOIN_UNRESOLVED` 元数据；独立产物 `imports/gayax-environment.json` 已在该归档基础上恢复当前渲染所需的选定映射：`TOB` type 0/1/2/3/4/7 与 type 100–103 分别转为真实散布、经典植被、单体建筑与 GOB 组合。基础归档清单不改写；`ObjectSpawn → objects`、约 40 件装备 `look_model/look_texture → TObjects` 等未决项保持独立。当前统一环境归档为 **58,650,757 B / SHA-256 `744bab458c208d179688642dbe5ccbc1da12f34f7068ab93ec61f29251788f6d`**，含 **607 模型（239 单体 + 242 仅散布 + 40 GOB + 86 植被）、1,208 PNG、6,028 可绘制散布实例与 5,649 经典植被实例**；E54 建筑/地表 **13/13**、植被/散布 **19/19**，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
 
 | 产物 | 内容 | 当前 SHA-256 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 
 - `noconvert.grs`：`el_portal.NIF`、`es_portal.NIF`、`ge_portal.NIF`、`portal_1.NIF`、`ge_fire02.NIF`，均为 `NetImmerse File Format, Version 4.2.1.0`，共 5 个 NIF；
 - `noconvert_png.grs` / `noconvert_dds.grs`：各 10 张对应纹理，命名包含 `_00`、`_01`、`_02` 分片；
-- `es_portal` 与 `ge_portal` 已从该归档转换为原版静态模型并接入 36 个有向门：6 个原版 Portal 锚点门使用 `es_portal`，30 个 Web 实体门位使用 `ge_portal`（Zone 199 为 1+5），模型 JSON 404 时回退程序化门并记录 `PORTAL_MODEL_NOT_FOUND`。`ZoningPoint` 新拓扑（17 节点/18 边/36 门）已由 Node 逐门遍历；本轮新拓扑 Chromium `portal-models` **9/9**、`portal-gates` **7/7** 覆盖静态网格、PNG、透明混合、交互与 404 回退；`el_portal`、`portal_1`、`ge_fire02` 等其余门户资源、UV/动画控制器、精确碰撞与 `do_event_teleport` 事件链仍未接入，也不宣称材质/姿态 join 已闭合。
+- `es_portal` 与 `ge_portal` 已从该归档转换为原版静态模型；E49 曾用它们接入 36 个可见门（`portal-models` 9/9、`portal-gates` 7/7），该实现已降为历史快照。E54 的 36 个方向全部改为不可见触发区与零可见门模型，正常换图使用 `ZoningPoint.triggerBox`、命中点 + `delta` 投影与安全落点；`portal-gates` 当前 **6/6**、`gameplay-teleport-integration` **4/4**。`el_portal`、`portal_1`、`ge_fire02` 等其他门户资源、UV/动画控制器、精确碰撞与 `do_event_teleport` 事件链仍未接入。
 
 ## 文本表解析
 

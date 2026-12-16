@@ -495,6 +495,15 @@ export function planLinkMobHelp({
         nextMember: cloneData(member),
       };
     }
+    if (member.passive === true) {
+      return {
+        slot,
+        memberId: member.id,
+        action: 'skip-passive',
+        hateAction: null,
+        nextMember: cloneData(member),
+      };
+    }
     const wasEngaged = isMemberEngaged(member);
     const hates = Array.isArray(member.hates) ? member.hates : [];
     const hateAction = recordHostileAction({
@@ -534,6 +543,9 @@ export function planLinkMobHelp({
     totalMembers: members.length,
     overflowCount: Math.max(0, members.length - LINK_MOB_HELP_SLOT_LIMIT),
     distanceCheckApplied: false,
+    passiveSkipped: assignments.filter(
+      (assignment) => assignment.action === 'skip-passive',
+    ).length,
     assignments,
     evidenceSource: MOB_AI_EXACT_SOURCE,
   };

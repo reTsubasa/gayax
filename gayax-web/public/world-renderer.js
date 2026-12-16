@@ -1,7 +1,6 @@
 import {
   GAYAX_CAMERA_SPEC,
   GAYAX_HORIZONTAL_FOV,
-  clampCameraHeightOffset,
   clampCameraPitch,
   horizontalFovToVerticalFov,
   mat4LookAt,
@@ -26,6 +25,13 @@ import {
   decodeUint16ArrayBase64,
 } from './character-mesh-format.js';
 import {
+  CHARACTER_FACE_RUNTIME_SOURCE,
+  CHARACTER_FACE_TEXTURE_BASE_PATH,
+  characterFaceTextureUrl,
+  isCharacterFacePrimitive,
+  resolveCharacterFaceSelection,
+} from './character-face-format.js';
+import {
   buildSkeletalPose,
   computePrimitivePalette,
   convertNifRowMatrixToWebglMatrix,
@@ -46,11 +52,24 @@ import {
   interiorSceneCameraBvhSummary,
   resolveInteriorSceneCameraOrbit,
 } from './interior-scene-camera.js';
+import {
+  CLIENT_DETAIL_DECAL_LAYER_COUNT,
+  buildClientDetailDataTextures,
+  buildClientDetailRectData as buildClientDetailRuntimeRectData,
+  buildCompressedTextureArrayPayload,
+  mapClientDetailTextureLayers,
+  resolveClientDetailRuntimeLayers,
+} from './client-detail-runtime.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
   VILLAGE_PROP_TEXTURE_BASE_PATH,
 };
+export {
+  CHARACTER_FACE_RUNTIME_SOURCE,
+  CHARACTER_FACE_TEXTURE_BASE_PATH,
+  characterFaceTextureUrl,
+} from './character-face-format.js';
 
 export const TERRAIN_READY_RADIUS = 1;
 export const TERRAIN_STREAM_RADIUS = 3;
@@ -69,20 +88,30 @@ export const ETC_ZONE_TEXTURE_BASE_PATH = '/api/etc-zone-assets/textures';
 export const ENVIRONMENT_MODEL_BASE_PATH = '/api/environment-assets/meshes';
 export const ENVIRONMENT_TEXTURE_BASE_PATH = '/api/environment-assets/textures';
 export const ENVIRONMENT_MESH_PACKAGE_FORMAT = 'gayax-environment-mesh-v1';
+export const WORLD_CLIENT_UNITS_PER_WORLD_UNIT = 20;
+export const WORLD_CLIENT_UNIT_SCALE = 1 / WORLD_CLIENT_UNITS_PER_WORLD_UNIT;
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE = 0.05;
-export const ENVIRONMENT_PRELOAD_DISTANCE = 1400;
+export const ENVIRONMENT_PRELOAD_DISTANCE = 500;
 export const ENVIRONMENT_PRELOAD_LIMIT = 18;
-export const ENVIRONMENT_DRAW_DISTANCE = 2200;
+export const ENVIRONMENT_DRAW_DISTANCE = 650;
 export const ENVIRONMENT_MAX_INSTANCES = 1600;
-export const VEGETATION_PRELOAD_DISTANCE = 1400;
+export const VEGETATION_PRELOAD_DISTANCE = 500;
 export const VEGETATION_PRELOAD_LIMIT = 12;
-export const VEGETATION_TREE_DRAW_DISTANCE = 1800;
-export const VEGETATION_GRASS_DRAW_DISTANCE = 1200;
+export const VEGETATION_TREE_DRAW_DISTANCE = 650;
+export const VEGETATION_GRASS_DRAW_DISTANCE = 500;
 export const VEGETATION_MAX_INSTANCES = 1400;
+export const SCATTER_PRELOAD_DISTANCE = 500;
+export const SCATTER_PRELOAD_LIMIT = 24;
+export const SCATTER_DRAW_DISTANCE = 650;
+export const SCATTER_MAX_INSTANCES = 480;
+export const SCATTER_ON_DEMAND_LIMIT = 4;
 export const CLIENT_BASE_MAP_ATLAS_MAX_LAYERS = 12;
 export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
+const CLIENT_DETAIL_EMPTY_DECAL_LAYERS = new Int32Array(
+  CLIENT_DETAIL_DECAL_LAYER_COUNT,
+).fill(-1);
 export const ENVIRONMENT_ASSET_ID_PATTERN =
   /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const ENVIRONMENT_TEXTURE_URL_PATTERN =
@@ -91,10 +120,17 @@ export const PORTAL_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
 export const WEAPON_ATTACHMENT_RULES_SOURCE = 'web-replica-temporary';
-export const CHARACTER_ASSET_PRELOAD_DISTANCE = 1200;
+export const CHARACTER_ASSET_PRELOAD_DISTANCE_CLIENT_UNITS = 2000;
+export const CHARACTER_ASSET_PRELOAD_DISTANCE =
+  CHARACTER_ASSET_PRELOAD_DISTANCE_CLIENT_UNITS * WORLD_CLIENT_UNIT_SCALE;
+export const CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS = 10000;
+export const CHARACTER_ASSET_DRAW_DISTANCE =
+  CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS * WORLD_CLIENT_UNIT_SCALE;
 export const CHARACTER_ASSET_PRELOAD_LIMIT = 24;
+export const CHARACTER_ASSET_ON_DEMAND_LIMIT = 4;
 export const CHARACTER_ASSET_RETRY_MS = 15_000;
-export const INTERIOR_SCENE_SELF_HIDE_DISTANCE = 220;
+export const INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS = 220;
+export const INTERIOR_SCENE_SELF_HIDE_DISTANCE = 11;
 export const PLAYER_RACE_MODEL_IDS = Object.freeze({
   1: Object.freeze({ 1: 'p0001', 2: 'p0002' }),
   2: Object.freeze({ 1: 'p0004', 2: 'p0005' }),
@@ -114,20 +150,36 @@ export const PLAYER_DEFAULT_VISIBLE_GROUPS = Object.freeze([
   'Head',
   'Gloves01',
 ]);
-export const DEFAULT_CAMERA = Object.freeze({
-  yaw: 0,
-  pitch: GAYAX_CAMERA_SPEC.pitch,
-  distance: GAYAX_CAMERA_SPEC.distance,
-  heightOffset: GAYAX_CAMERA_SPEC.heightOffset,
-  minDistance: GAYAX_CAMERA_SPEC.minDistance,
-  maxDistance: GAYAX_CAMERA_SPEC.maxDistance,
-  minHeightOffset: GAYAX_CAMERA_SPEC.minHeightOffset,
-  maxHeightOffset: GAYAX_CAMERA_SPEC.maxHeightOffset,
-  fovHorizontal: GAYAX_HORIZONTAL_FOV,
-  fovY: horizontalFovToVerticalFov(GAYAX_HORIZONTAL_FOV, 16 / 9),
-  near: GAYAX_CAMERA_SPEC.near,
-  far: GAYAX_CAMERA_SPEC.far,
-});
+export function createDefaultCamera(clientUnitScale = WORLD_CLIENT_UNIT_SCALE) {
+  const scale = Number.isFinite(clientUnitScale) && clientUnitScale > 0
+    ? clientUnitScale
+    : WORLD_CLIENT_UNIT_SCALE;
+  // World cameras treat heightOffset as the terrain-relative focus height.
+  // The orbit pitch and distance position the eye relative to that focus.
+  return Object.freeze({
+    yaw: 0,
+    pitch: GAYAX_CAMERA_SPEC.pitch,
+    distance: GAYAX_CAMERA_SPEC.distance * scale,
+    heightOffset: GAYAX_CAMERA_SPEC.heightOffset * scale,
+    minDistance: GAYAX_CAMERA_SPEC.minDistance * scale,
+    maxDistance: GAYAX_CAMERA_SPEC.maxDistance * scale,
+    minHeightOffset: GAYAX_CAMERA_SPEC.minHeightOffset * scale,
+    maxHeightOffset: GAYAX_CAMERA_SPEC.maxHeightOffset * scale,
+    fovHorizontal: GAYAX_HORIZONTAL_FOV,
+    fovY: horizontalFovToVerticalFov(GAYAX_HORIZONTAL_FOV, 16 / 9),
+    near: GAYAX_CAMERA_SPEC.near * scale,
+    far: GAYAX_CAMERA_SPEC.far * scale,
+    collisionSafetyMargin: GAYAX_CAMERA_SPEC.collisionSafetyMargin * scale,
+  });
+}
+
+export function cameraYawFromSpawnHeading(headingDegrees) {
+  const heading = Number(headingDegrees);
+  if (!Number.isFinite(heading)) return 0;
+  return normalizeAngle((-heading * Math.PI) / 180);
+}
+
+export const DEFAULT_CAMERA = createDefaultCamera(WORLD_CLIENT_UNIT_SCALE);
 
 export function orbitCameraAngles(cameraState, deltaX, deltaY) {
   return {
@@ -158,7 +210,7 @@ const DEFAULT_SKY = {
   accent: [0.9, 0.7, 0.42],
 };
 const SUN_DIRECTION = [-0.46, 0.82, 0.34];
-const FOG_DISTANCE = 2200;
+export const SCENE_FOG_DISTANCE = 2200;
 const ACTOR_HEAD_HEIGHT = 198;
 
 function clamp(value, minimum, maximum) {
@@ -188,6 +240,8 @@ function emptyEnvironmentRenderStats() {
     culledByDistance: 0,
     candidateCount: 0,
     cappedByBudget: 0,
+    expectedFailedInstances: 0,
+    onDemandRequested: 0,
     blended: 0,
     alphaTestInstances: 0,
     alphaBlendInstances: 0,
@@ -197,6 +251,22 @@ function emptyEnvironmentRenderStats() {
     byKind: {},
     byAsset: {},
     skipReasons: {},
+  };
+}
+
+function emptyPortalRenderStats() {
+  return {
+    total: 0,
+    real: 0,
+    fallback: 0,
+    loading: 0,
+    errors: {},
+    byModel: {},
+    fallbackReasons: {},
+    placements: [],
+    cameraIntersections: 0,
+    maxWorldHeight: 0,
+    maxScreenFraction: 0,
   };
 }
 
@@ -220,6 +290,29 @@ export function characterTextureDrawLayers(baseTexture, overlayTexture = null) {
     return [baseTexture];
   }
   return [baseTexture, overlayTexture];
+}
+
+export function canBatchStaticSceneEntry(entry) {
+  return entry?.staticBatchDraw === true
+    && !entry.visibleGroups
+    && !entry.appearanceTextures
+    && !entry.appearanceColors
+    && !entry.paletteTexture;
+}
+
+export function countSceneModelDrawCalls(entries) {
+  let count = 0;
+  for (const entry of entries) {
+    const batches = entry?.gpu?.batches ?? [];
+    if (canBatchStaticSceneEntry(entry)) {
+      count += batches.length;
+      continue;
+    }
+    for (const batch of batches) {
+      count += batch.subPrimitives?.length ?? 0;
+    }
+  }
+  return count;
 }
 
 function mixColor(left, right, amount) {
@@ -789,17 +882,29 @@ export function resolvePortalPlacement(
   portal,
   bounds,
   runtimePlacement = null,
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
 ) {
   const modelId = resolvePortalModelId(portal);
   const defaultScale = modelId === 'es_portal' ? 0.067 : 0.05;
   const defaultYaw = modelId === 'ge_portal' ? Math.PI / 2 : 0;
-  const sourceScale = Number(runtimePlacement?.scale);
+  const unitScale = Number(clientUnitScale);
+  const normalizedClientUnitScale =
+    Number.isFinite(unitScale) && unitScale > 0
+      ? unitScale
+      : WORLD_CLIENT_UNIT_SCALE;
+  const sourceScale = Number(
+    runtimePlacement?.sourceScale ?? runtimePlacement?.scale,
+  );
   const sourceYaw = Number(runtimePlacement?.yawRadians);
+  const normalizedSourceScale =
+    Number.isFinite(sourceScale) && sourceScale > 0
+      ? sourceScale
+      : defaultScale;
   return {
     modelId,
-    scale: Number.isFinite(sourceScale) && sourceScale > 0
-      ? sourceScale
-      : defaultScale,
+    sourceScale: normalizedSourceScale,
+    clientUnitScale: normalizedClientUnitScale,
+    scale: normalizedSourceScale * normalizedClientUnitScale,
     yawRadians: Number.isFinite(sourceYaw) ? sourceYaw : defaultYaw,
     groundOffset: Array.isArray(bounds?.min) && Number.isFinite(bounds.min[1])
       ? -bounds.min[1]
@@ -808,13 +913,128 @@ export function resolvePortalPlacement(
   };
 }
 
+export function resolvePortalWorldBounds(
+  portal,
+  elevation = 0,
+  bounds = null,
+  placement = null,
+) {
+  if (
+    !placement
+    || !Array.isArray(bounds?.min)
+    || !Array.isArray(bounds?.max)
+    || bounds.min.length < 3
+    || bounds.max.length < 3
+  ) {
+    return null;
+  }
+  const scale = Number(placement.scale);
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return null;
+  }
+  const groundOffset = finiteNumber(Number(placement.groundOffset), 0);
+  const localMin = bounds.min.map((value) => finiteNumber(Number(value), 0));
+  const localMax = bounds.max.map((value) => finiteNumber(Number(value), 0));
+  const yaw = Number.isFinite(placement.yawRadians)
+    ? placement.yawRadians
+    : 0;
+  const cosine = Math.abs(Math.cos(yaw));
+  const sine = Math.abs(Math.sin(yaw));
+  const halfLocalX = (localMax[0] - localMin[0]) / 2;
+  const halfLocalY = (localMax[1] - localMin[1]) / 2;
+  const halfLocalZ = (localMax[2] - localMin[2]) / 2;
+  const halfX = (halfLocalX * cosine + halfLocalZ * sine) * scale;
+  const halfY = halfLocalY * scale;
+  const halfZ = (halfLocalX * sine + halfLocalZ * cosine) * scale;
+  const centerX = finiteNumber(Number(portal?.x), 0);
+  const centerY =
+    finiteNumber(Number(elevation), 0)
+    + ((localMin[1] + localMax[1]) / 2 + groundOffset) * scale;
+  const centerZ = finiteNumber(Number(portal?.y), 0);
+  return {
+    center: [centerX, centerY, centerZ],
+    min: [centerX - halfX, centerY - halfY, centerZ - halfZ],
+    max: [centerX + halfX, centerY + halfY, centerZ + halfZ],
+    size: [halfX * 2, halfY * 2, halfZ * 2],
+  };
+}
+
+export function portalWorldBoundsContainsPoint(
+  worldBounds,
+  point,
+  margin = 0,
+) {
+  if (
+    !worldBounds
+    || !Array.isArray(point)
+    || point.length < 3
+    || !point.every(Number.isFinite)
+  ) {
+    return false;
+  }
+  const padding = Math.max(0, Number(margin) || 0);
+  return (
+    point[0] >= worldBounds.min[0] - padding
+    && point[0] <= worldBounds.max[0] + padding
+    && point[1] >= worldBounds.min[1] - padding
+    && point[1] <= worldBounds.max[1] + padding
+    && point[2] >= worldBounds.min[2] - padding
+    && point[2] <= worldBounds.max[2] + padding
+  );
+}
+
+export function resolvePortalScreenFraction(
+  worldBounds,
+  cameraEye,
+  fovHorizontal = GAYAX_HORIZONTAL_FOV,
+  fovY = horizontalFovToVerticalFov(GAYAX_HORIZONTAL_FOV, 16 / 9),
+) {
+  if (
+    !worldBounds
+    || !Array.isArray(cameraEye)
+    || cameraEye.length < 3
+  ) {
+    return {
+      distance: Number.POSITIVE_INFINITY,
+      widthFraction: 0,
+      heightFraction: 0,
+      maxFraction: 0,
+    };
+  }
+  const distance = Math.max(
+    1e-6,
+    Math.hypot(
+      worldBounds.center[0] - cameraEye[0],
+      worldBounds.center[1] - cameraEye[1],
+      worldBounds.center[2] - cameraEye[2],
+    ),
+  );
+  const verticalTan = Math.max(1e-6, Math.tan(Number(fovY) / 2));
+  const horizontalTan = Math.max(1e-6, Math.tan(Number(fovHorizontal) / 2));
+  const width = Math.max(worldBounds.size[0], worldBounds.size[2]);
+  const widthFraction = width / (2 * distance * horizontalTan);
+  const heightFraction = worldBounds.size[1] / (2 * distance * verticalTan);
+  return {
+    distance,
+    widthFraction,
+    heightFraction,
+    maxFraction: Math.max(widthFraction, heightFraction),
+  };
+}
+
 export function buildPortalModelMatrix({
   portal,
   elevation = 0,
   bounds = null,
   runtimePlacement = null,
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
 } = {}) {
-  const placement = resolvePortalPlacement(portal, bounds, runtimePlacement);
+  const placement = resolvePortalPlacement(
+    portal,
+    bounds,
+    runtimePlacement,
+    clientUnitScale,
+  );
   const matrix = buildActorModelMatrix({
     x: finiteNumber(Number(portal?.x), 0),
     y: finiteNumber(Number(elevation), 0),
@@ -830,7 +1050,9 @@ export function resolvePortalRenderData(world) {
   if (!Array.isArray(world?.portals)) {
     return [];
   }
-  return world.portals.map((portal) => {
+  return world.portals
+    .filter((portal) => portal?.visible !== false && portal?.visibleInWorld !== false)
+    .map((portal) => {
     const modelAssetId = resolvePortalModelId(portal);
     return {
       id: portal.id,
@@ -857,7 +1079,7 @@ export function resolvePortalRenderData(world) {
       animationStatus: portal.animationStatus ?? 'static-only',
       anchorPortalId: portal.anchorPortalId ?? null,
     };
-  });
+    });
 }
 
 export function buildPortalGeometry() {
@@ -1055,6 +1277,32 @@ function emptyClientBaseMapState() {
     failedLayerCount: 0,
     errors: {},
     pendingPromises: [],
+  };
+}
+
+function emptyClientDetailState() {
+  return {
+    worldId: null,
+    layers: [],
+    rectData: new Float32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS * 4),
+    textureLayers: {
+      detailLayerIndexById: new Map(),
+      decalLayerIndexByKey: new Map(),
+      detailAssets: [],
+      decalAssets: [],
+    },
+    dataTextures: null,
+    dataTextureObjects: null,
+    detailTexture: null,
+    decalTexture: null,
+    uploadedDetailLayerCount: 0,
+    uploadedDecalLayerCount: 0,
+    failedAssetCount: 0,
+    errors: {},
+    pendingPromises: [],
+    preloadCompleted: false,
+    lastRebuildResult: null,
+    lastRebuildStage: 'idle',
   };
 }
 
@@ -1465,6 +1713,52 @@ export function selectEnvironmentPreloadEntries(
     .slice(0, maximumEntries);
 }
 
+export function requestMissingEnvironmentModels(
+  candidates,
+  {
+    hasModel = () => false,
+    requestModel,
+    failedAssetIds = null,
+    limit = Number.MAX_SAFE_INTEGER,
+  } = {},
+) {
+  const failed = failedAssetIds instanceof Set
+    ? failedAssetIds
+    : new Set(
+      Array.from(failedAssetIds ?? [], (assetId) => (
+        String(assetId ?? '').trim().toLowerCase()
+      )).filter(Boolean),
+    );
+  const unique = new Map();
+  for (const candidate of candidates ?? []) {
+    const assetId = String(candidate?.assetId ?? '').trim().toLowerCase();
+    if (!ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)) continue;
+    if (failed.has(assetId) || hasModel(assetId)) continue;
+    const distanceValue = Number(candidate?.distance);
+    const distance = Number.isFinite(distanceValue)
+      ? Math.max(0, distanceValue)
+      : 0;
+    const existing = unique.get(assetId);
+    if (!existing || distance < existing.distance) {
+      unique.set(assetId, { assetId, distance });
+    }
+  }
+  const maximum = Math.max(0, Math.floor(Number(limit)));
+  const selected = Array.from(unique.values())
+    .sort((left, right) => (
+      left.distance - right.distance
+      || left.assetId.localeCompare(right.assetId)
+    ))
+    .slice(0, maximum)
+    .map(({ assetId }) => assetId);
+  if (typeof requestModel === 'function') {
+    for (const assetId of selected) {
+      requestModel(assetId);
+    }
+  }
+  return selected;
+}
+
 export function actorWorldPosition(actor) {
   return {
     x: finiteNumber(Number(actor?.rx), finiteNumber(Number(actor?.x), 0)),
@@ -1553,6 +1847,149 @@ export function resolveActorModel(actor, kind) {
     category: 'unknown',
     fallbackReason: 'unknown-actor-kind',
   };
+}
+
+function actorFaceCandidates(actor) {
+  const appearance = actor?.appearance;
+  return [
+    actor?.faceIndex,
+    actor?.faceStyle,
+    typeof actor?.face === 'number' || typeof actor?.face === 'string'
+      ? actor.face
+      : null,
+    appearance?.faceIndex,
+    appearance?.faceStyle,
+    typeof appearance?.face === 'number'
+      || typeof appearance?.face === 'string'
+      ? appearance.face
+      : null,
+  ];
+}
+
+export function resolveActorFaceTexture(
+  actor,
+  kind = 'player',
+  basePath = CHARACTER_FACE_TEXTURE_BASE_PATH,
+) {
+  const resolvedModel = resolveActorModel(actor, kind);
+  if (!resolvedModel?.id) return null;
+  let selection = null;
+  for (const face of [...actorFaceCandidates(actor), 0]) {
+    if (face === null || face === undefined || face === '') continue;
+    selection = resolveCharacterFaceSelection({
+      modelId: resolvedModel.id,
+      face,
+    });
+    if (selection) break;
+  }
+  if (!selection) return null;
+  return {
+    ...selection,
+    kind: 'face',
+    faceIndex: selection.face,
+    modelId: selection.characterId,
+    url: characterFaceTextureUrl(selection.textureId, basePath),
+  };
+}
+
+export function characterAssetViewDistance(
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
+  clientUnitDistance = CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS,
+) {
+  const scale = Number.isFinite(clientUnitScale) && clientUnitScale > 0
+    ? clientUnitScale
+    : WORLD_CLIENT_UNIT_SCALE;
+  const distance = Number.isFinite(Number(clientUnitDistance))
+    && Number(clientUnitDistance) >= 0
+    ? Number(clientUnitDistance)
+    : CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS;
+  return distance * scale;
+}
+
+export function characterAssetPreloadDistance(
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
+) {
+  return characterAssetViewDistance(
+    clientUnitScale,
+    CHARACTER_ASSET_PRELOAD_DISTANCE_CLIENT_UNITS,
+  );
+}
+
+export function isWorldSphereInFrustum(viewProjection, center, radius = 0) {
+  if (
+    !viewProjection
+    || viewProjection.length !== 16
+    || !center
+    || center.length !== 3
+    || !center.every(Number.isFinite)
+    || !Number.isFinite(radius)
+    || radius < 0
+  ) {
+    return true;
+  }
+  const [x, y, z] = center;
+  const m = viewProjection;
+  const planes = [
+    [m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]],
+    [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
+    [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]],
+    [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
+    [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]],
+    [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]],
+  ];
+  for (const [a, b, c, d] of planes) {
+    const length = Math.hypot(a, b, c);
+    if (length <= 1e-8) continue;
+    if ((a * x + b * y + c * z + d) / length < -radius) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function requestMissingActorModels(
+  items,
+  {
+    resolveModel = resolveActorModel,
+    hasModel = () => false,
+    requestModel,
+    limit = CHARACTER_ASSET_ON_DEMAND_LIMIT,
+  } = {},
+) {
+  const candidates = new Map();
+  for (const item of items ?? []) {
+    const resolved = item.resolved ?? resolveModel(item.actor, item.kind);
+    if (!resolved?.id || resolved.fallbackReason) continue;
+    const key = String(resolved.id).toLowerCase();
+    if (hasModel(key)) continue;
+    const priority = item.kind === 'self' ? 0 : item.kind === 'player' ? 1 : 2;
+    const distance = Number.isFinite(item.distance) ? item.distance : 0;
+    const current = candidates.get(key);
+    if (
+      !current
+      || priority < current.priority
+      || (
+        priority === current.priority
+        && distance < current.distance
+      )
+    ) {
+      candidates.set(key, { id: key, priority, distance });
+    }
+  }
+  const requested = Array.from(candidates.values())
+    .sort((left, right) => (
+      left.priority - right.priority
+      || left.distance - right.distance
+      || left.id.localeCompare(right.id)
+    ))
+    .slice(0, Math.max(0, Number(limit) || 0))
+    .map(({ id }) => id);
+  if (typeof requestModel === 'function') {
+    for (const id of requested) {
+      requestModel(id);
+    }
+  }
+  return requested;
 }
 
 export function resolveActorVisibleGroups(actor, renderData) {
@@ -2053,11 +2490,17 @@ export function buildCharacterModelRenderData(
     for (const primitive of group.primitives) {
       const { positions, normals, uvs, indices: sourceIndices } = primitive.geometry;
       const primitiveVertexCount = positions.length / 3;
+      const isFaceMaterial = isCharacterFacePrimitive(primitive);
       subPrimitives.push({
         primitiveId: primitive.id ?? null,
         shapeBlockIndex: primitive.shapeBlockIndex ?? null,
         group: primitive.group ?? primitive.name ?? null,
         name: primitive.name ?? primitive.group ?? null,
+        sourceMaterialName: primitive.sourceMaterialName
+          ?? primitive.material?.sourceMaterialName
+          ?? primitive.material?.name
+          ?? null,
+        isFaceMaterial,
         materialColor: group.materialOnly
           ? [...group.materialColor]
           : [1, 1, 1],
@@ -2308,6 +2751,7 @@ void main() {
 const TERRAIN_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
+precision highp usampler2DArray;
 in vec3 vNormal;
 in vec3 vWorldPosition;
 in vec2 vMeta;
@@ -2319,6 +2763,13 @@ uniform float uFallback;
 uniform sampler2DArray uBaseMapAtlas;
 uniform vec4 uBaseMapRects[12];
 uniform int uBaseMapLayerCount;
+uniform int uHasClientDetail;
+uniform sampler2DArray uDetailTextures;
+uniform sampler2DArray uDecalTextures;
+uniform usampler2DArray uDetailInfo0;
+uniform usampler2DArray uDetailInfo3;
+uniform usampler2DArray uDetailMask;
+uniform ivec4 uDecalLayerIndices[12];
 out vec4 outColor;
 
 void main() {
@@ -2334,6 +2785,8 @@ void main() {
   float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
   vec4 baseMap = vec4(0.0);
   float baseMask = 0.0;
+  int sourceLayer = -1;
+  vec2 sourceUv = vec2(0.0);
   for (int layer = 0; layer < 12; layer += 1) {
     if (layer >= uBaseMapLayerCount) break;
     vec4 rect = uBaseMapRects[layer];
@@ -2350,7 +2803,105 @@ void main() {
       );
       baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
       baseMask = clamp(baseMap.a, 0.0, 1.0);
+      sourceLayer = layer;
+      sourceUv = uv;
       break;
+    }
+  }
+
+  vec3 detailedBaseColor = baseMap.rgb;
+  if (uHasClientDetail != 0 && sourceLayer >= 0) {
+    vec2 zoneTileCoordinate = clamp(sourceUv, vec2(0.0), vec2(0.999999))
+      * 640.0;
+    vec2 tileIndex = min(floor(zoneTileCoordinate), vec2(639.0));
+    ivec2 tileI = ivec2(tileIndex);
+    ivec2 chunk = tileI / 64;
+    ivec2 localTile = tileI - chunk * 64;
+    vec2 tileFraction = zoneTileCoordinate - tileIndex;
+    vec2 detailUv = (vec2(localTile) + tileFraction) * 0.125;
+    ivec2 macroCell = chunk * 8 + ivec2(localTile.x / 8, localTile.y / 8);
+    uvec4 mask = texelFetch(
+      uDetailMask,
+      ivec3(macroCell, sourceLayer),
+      0
+    );
+    uvec4 info = texelFetch(
+      uDetailInfo0,
+      ivec3(chunk, sourceLayer),
+      0
+    );
+    uint layerDetail3 = texelFetch(
+      uDetailInfo3,
+      ivec3(chunk, sourceLayer),
+      0
+    ).r;
+    if (info.r > 0u) {
+      vec3 baseDetail = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.r - 1u))
+      ).rgb;
+      detailedBaseColor *= baseDetail;
+    }
+    ivec4 decalLayers = uDecalLayerIndices[sourceLayer];
+    if (mask.r > 0u && info.g > 0u && decalLayers.x >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(sourceUv, float(decalLayers.x))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.g - 1u))
+      ).rgb;
+      detailedBaseColor = mix(
+        detailedBaseColor,
+        detailedBaseColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.g > 0u && info.b > 0u && decalLayers.y >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(sourceUv, float(decalLayers.y))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.b - 1u))
+      ).rgb;
+      detailedBaseColor = mix(
+        detailedBaseColor,
+        detailedBaseColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.b > 0u && info.a > 0u && decalLayers.z >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(sourceUv, float(decalLayers.z))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.a - 1u))
+      ).rgb;
+      detailedBaseColor = mix(
+        detailedBaseColor,
+        detailedBaseColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.a > 0u && layerDetail3 > 0u && decalLayers.w >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(sourceUv, float(decalLayers.w))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(layerDetail3 - 1u))
+      ).rgb;
+      detailedBaseColor = mix(
+        detailedBaseColor,
+        detailedBaseColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
     }
   }
 
@@ -2364,7 +2915,7 @@ void main() {
     vec3(0.27, 0.15, 0.14),
     clamp(vMeta.y, 0.0, 1.0) * 0.24 * (1.0 - baseMask)
   );
-  color = mix(color, baseMap.rgb, baseMask);
+  color = mix(color, detailedBaseColor, baseMask);
 
   vec2 gridCoordinates = vWorldPosition.xz / 50.0;
   vec2 gridWidth = max(fwidth(gridCoordinates), vec2(0.00001));
@@ -2964,10 +3515,20 @@ function createGlResources(gl) {
     'uFallback',
     'uBaseMapAtlas',
     'uBaseMapLayerCount',
+    'uHasClientDetail',
+    'uDetailTextures',
+    'uDecalTextures',
+    'uDetailInfo0',
+    'uDetailInfo3',
+    'uDetailMask',
   ]);
   terrainUniforms.uBaseMapRects = gl.getUniformLocation(
     terrainProgram,
     'uBaseMapRects[0]',
+  );
+  terrainUniforms.uDecalLayerIndices = gl.getUniformLocation(
+    terrainProgram,
+    'uDecalLayerIndices[0]',
   );
   const actorUniforms = uniformLocations(gl, actorProgram, [
     'uViewProjection',
@@ -3142,6 +3703,7 @@ function normalizeActorCollection(collection) {
 
 export function createWorldRenderer({
   canvas,
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
   fetchTerrainPatch,
   fetchCharacterModel = null,
   fetchCharacterAnimation = null,
@@ -3153,6 +3715,7 @@ export function createWorldRenderer({
   fetchEtcZoneScene = null,
   characterModelBasePath = CHARACTER_MODEL_BASE_PATH,
   characterTextureBasePath = CHARACTER_TEXTURE_BASE_PATH,
+  characterFaceBasePath = CHARACTER_FACE_TEXTURE_BASE_PATH,
   characterAnimationBasePath = CHARACTER_ANIMATION_BASE_PATH,
   appearanceTextureBasePath = APPEARANCE_TEXTURE_BASE_PATH,
   appearanceMeshBasePath = APPEARANCE_MESH_BASE_PATH,
@@ -3171,6 +3734,12 @@ export function createWorldRenderer({
   if (typeof fetchTerrainPatch !== 'function') {
     throw new Error('创建 3D 渲染器需要 fetchTerrainPatch 回调');
   }
+  const sceneClientUnitScale =
+    Number.isFinite(Number(clientUnitScale)) && Number(clientUnitScale) > 0
+      ? Number(clientUnitScale)
+      : WORLD_CLIENT_UNIT_SCALE;
+  const sceneDefaultCamera = createDefaultCamera(sceneClientUnitScale);
+  const sceneFogDistance = SCENE_FOG_DISTANCE;
   const gl = canvas.getContext('webgl2', {
     antialias: true,
     alpha: false,
@@ -3204,8 +3773,9 @@ export function createWorldRenderer({
   let lastCameraEye = [0, 0, 0];
   let cameraInitialized = false;
   let cameraTarget = [0, 0, 0];
-  let camera = { ...DEFAULT_CAMERA };
-  let lastCameraDistance = DEFAULT_CAMERA.distance;
+  let camera = { ...sceneDefaultCamera };
+  let spawnFacingYaw = 0;
+  let lastCameraDistance = sceneDefaultCamera.distance;
   let lastInteriorCameraOcclusion = null;
   let viewportCssWidth = 1;
   let viewportCssHeight = 1;
@@ -3230,6 +3800,8 @@ export function createWorldRenderer({
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
   let clientBaseMapState = emptyClientBaseMapState();
+  const clientDetailDdsCache = new Map();
+  let clientDetailState = emptyClientDetailState();
   const characterTextureImageCache = new Map();
   const characterTextureGpuCache = new Map();
   const requestedAppearanceTextureSignatures = new WeakMap();
@@ -3251,18 +3823,15 @@ export function createWorldRenderer({
     attachmentLoading: 0,
     attachmentErrors: {},
     attachmentBones: {},
+    faceActors: 0,
+    faceTextures: 0,
+    faceLoading: 0,
+    faceTextureErrors: {},
     byModel: {},
     fallbackReasons: {},
   };
-  let lastPortalRenderStats = {
-    total: 0,
-    real: 0,
-    fallback: 0,
-    loading: 0,
-    errors: {},
-    byModel: {},
-    fallbackReasons: {},
-  };
+  let lastFrameTimings = null;
+  let lastPortalRenderStats = emptyPortalRenderStats();
   let pendingPortalBlendedEntries = [];
   let lastPropRenderStats = {
     total: 0,
@@ -3282,6 +3851,10 @@ export function createWorldRenderer({
   let pendingVegetationBlendedEntries = [];
   let vegetationPreloadCursor = 0;
   let vegetationPreloadPromise = null;
+  let lastScatterRenderStats = emptyEnvironmentRenderStats();
+  let pendingScatterBlendedEntries = [];
+  let scatterPreloadCursor = 0;
+  let scatterPreloadPromise = null;
   let lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
   let pendingInteriorSceneBlendedEntries = [];
 
@@ -3606,6 +4179,23 @@ export function createWorldRenderer({
         );
       }
     }
+    if (texture.kind === 'face') {
+      const faceId = Number(
+        texture.textureId
+          ?? texture.id
+          ?? String(fileName).replace(/\.png$/i, ''),
+      );
+      if (
+        characterFaceBasePath === CHARACTER_FACE_TEXTURE_BASE_PATH
+        && typeof texture.url === 'string'
+        && /^\/api\/character-assets\/faces\/\d{4}\.png$/.test(texture.url)
+      ) {
+        return texture.url;
+      }
+      if (Number.isInteger(faceId)) {
+        return characterFaceTextureUrl(faceId, characterFaceBasePath);
+      }
+    }
     if (
       typeof texture.url === 'string'
       && texture.url.startsWith('/')
@@ -3634,7 +4224,9 @@ export function createWorldRenderer({
             ? '室内场景纹理'
             : texture.kind === 'base-map'
               ? '原版底图'
-              : '角色纹理';
+              : texture.kind === 'face'
+                ? '脸部纹理'
+                : '角色纹理';
     const errorPrefix = texture.kind === 'environment'
       ? 'ENVIRONMENT'
       : texture.kind === 'portal'
@@ -3645,7 +4237,9 @@ export function createWorldRenderer({
             ? 'ETC_ZONE'
             : texture.kind === 'base-map'
               ? 'CLIENT_BASE_MAP'
-              : 'CHARACTER';
+              : texture.kind === 'face'
+                ? 'CHARACTER_FACE'
+                : 'CHARACTER';
     if (typeof createImageBitmap !== 'function') {
       if (typeof Image === 'undefined') {
         throw new Error('当前环境缺少图像解码能力');
@@ -3957,7 +4551,430 @@ export function createWorldRenderer({
     };
   }
 
-  function requestActorAppearanceTextures(actor) {
+  function requestClientDetailDds(asset) {
+    const key = asset.url;
+    const existing = clientDetailDdsCache.get(key);
+    if (existing?.status === 'ready') {
+      return Promise.resolve(existing);
+    }
+    if (existing?.status === 'loading') {
+      return existing.promise;
+    }
+    if (
+      existing?.status === 'error'
+      && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
+    ) {
+      return Promise.resolve(existing);
+    }
+    const record = {
+      status: 'loading',
+      url: key,
+      buffer: null,
+      error: null,
+      failedAt: 0,
+      promise: null,
+    };
+    if (typeof globalThis.fetch !== 'function') {
+      const error = new Error('当前环境缺少 fetch，无法读取地表细节纹理');
+      error.code = 'FETCH_UNAVAILABLE';
+      record.status = 'error';
+      record.error = error;
+      record.failedAt = Date.now();
+      clientDetailDdsCache.set(key, record);
+      return Promise.resolve(record);
+    }
+    record.promise = globalThis.fetch(key)
+      .then(async (response) => {
+        if (!response.ok) {
+          const error = new Error(
+            `地表细节纹理 ${key} 读取失败 (${response.status})`,
+          );
+          error.code = response.status === 404
+            ? 'CLIENT_DETAIL_ASSET_NOT_FOUND'
+            : 'CLIENT_DETAIL_ASSET_FETCH_FAILED';
+          error.status = response.status;
+          throw error;
+        }
+        record.buffer = await response.arrayBuffer();
+        record.status = 'ready';
+        return record;
+      })
+      .catch((error) => {
+        record.status = 'error';
+        record.error = error;
+        record.failedAt = Date.now();
+        return record;
+      });
+    clientDetailDdsCache.set(key, record);
+    return record.promise;
+  }
+
+  function releaseClientDetailTextures() {
+    const textures = [
+      clientDetailState.detailTexture,
+      clientDetailState.decalTexture,
+      clientDetailState.dataTextureObjects?.info0,
+      clientDetailState.dataTextureObjects?.info3,
+      clientDetailState.dataTextureObjects?.masks,
+    ];
+    for (const texture of textures) {
+      if (texture) gl.deleteTexture(texture);
+    }
+    clientDetailState.detailTexture = null;
+    clientDetailState.decalTexture = null;
+    clientDetailState.dataTextureObjects = null;
+    clientDetailState.uploadedDetailLayerCount = 0;
+    clientDetailState.uploadedDecalLayerCount = 0;
+  }
+
+  function createClientDetailIntegerTexture({
+    width,
+    height,
+    layerCount,
+    internalFormat,
+    format,
+    type,
+    data,
+  }) {
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(
+      gl.TEXTURE_2D_ARRAY,
+      0,
+      internalFormat,
+      width,
+      height,
+      layerCount,
+      0,
+      format,
+      type,
+      data,
+    );
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    return texture;
+  }
+
+  function uploadClientDetailDataTextures(data) {
+    if (
+      !data
+      || data.layerCount < 1
+      || typeof gl.texImage3D !== 'function'
+    ) {
+      return null;
+    }
+    let info0 = null;
+    let info3 = null;
+    let masks = null;
+    try {
+      info0 = createClientDetailIntegerTexture({
+        width: data.textureWidth,
+        height: data.textureHeight,
+        layerCount: data.layerCount,
+        internalFormat: gl.RGBA16UI,
+        format: gl.RGBA_INTEGER,
+        type: gl.UNSIGNED_SHORT,
+        data: data.info0,
+      });
+      info3 = createClientDetailIntegerTexture({
+        width: data.textureWidth,
+        height: data.textureHeight,
+        layerCount: data.layerCount,
+        internalFormat: gl.R16UI,
+        format: gl.RED_INTEGER,
+        type: gl.UNSIGNED_SHORT,
+        data: data.info3,
+      });
+      masks = createClientDetailIntegerTexture({
+        width: data.maskTextureWidth,
+        height: data.maskTextureHeight,
+        layerCount: data.layerCount,
+        internalFormat: gl.RGBA8UI,
+        format: gl.RGBA_INTEGER,
+        type: gl.UNSIGNED_BYTE,
+        data: data.masks,
+      });
+      return { info0, info3, masks };
+    } catch (error) {
+      for (const texture of [info0, info3, masks]) {
+        if (texture) gl.deleteTexture(texture);
+      }
+      gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
+      clientDetailState.errors.CLIENT_DETAIL_DATA_TEXTURE_UPLOAD_FAILED =
+        (clientDetailState.errors.CLIENT_DETAIL_DATA_TEXTURE_UPLOAD_FAILED ?? 0) + 1;
+      clientDetailState.lastUploadError = error?.message ?? String(error);
+      return null;
+    }
+  }
+
+  function uploadClientDetailCompressedTexture({
+    assets,
+    expectedFourCC,
+    wrap,
+  }) {
+    if (assets.length === 0) return null;
+    const s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc');
+    if (
+      !s3tc
+      || typeof gl.compressedTexImage3D !== 'function'
+    ) {
+      clientDetailState.errors.CLIENT_DETAIL_S3TC_UNSUPPORTED =
+        (clientDetailState.errors.CLIENT_DETAIL_S3TC_UNSUPPORTED ?? 0) + 1;
+      return null;
+    }
+    const buffers = [];
+    for (const asset of assets) {
+      const record = clientDetailDdsCache.get(asset.url);
+      if (record?.status !== 'ready' || !record.buffer) {
+        return null;
+      }
+      buffers.push(record.buffer);
+    }
+    let payload;
+    try {
+      payload = buildCompressedTextureArrayPayload(buffers);
+    } catch (error) {
+      clientDetailState.errors.CLIENT_DETAIL_DDS_INVALID =
+        (clientDetailState.errors.CLIENT_DETAIL_DDS_INVALID ?? 0) + 1;
+      clientDetailState.lastUploadError = error?.message ?? String(error);
+      return null;
+    }
+    if (payload.fourCC !== expectedFourCC) {
+      clientDetailState.errors.CLIENT_DETAIL_DDS_FORMAT_MISMATCH =
+        (clientDetailState.errors.CLIENT_DETAIL_DDS_FORMAT_MISMATCH ?? 0) + 1;
+      return null;
+    }
+    const internalFormat = payload.fourCC === 'DXT1'
+      ? s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
+      : s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT;
+    const texture = gl.createTexture();
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      for (const level of payload.levels) {
+        gl.compressedTexImage3D(
+          gl.TEXTURE_2D_ARRAY,
+          level.level,
+          internalFormat,
+          level.width,
+          level.height,
+          payload.layerCount,
+          0,
+          level.data,
+        );
+      }
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, wrap);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MAX_LEVEL,
+        payload.mipMapCount - 1,
+      );
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+      return texture;
+    } catch (error) {
+      gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
+      gl.deleteTexture?.(texture);
+      clientDetailState.errors.CLIENT_DETAIL_TEXTURE_UPLOAD_FAILED =
+        (clientDetailState.errors.CLIENT_DETAIL_TEXTURE_UPLOAD_FAILED ?? 0) + 1;
+      clientDetailState.lastUploadError = error?.message ?? String(error);
+      return null;
+    }
+  }
+
+  function rebuildClientDetailTextures() {
+    const state = clientDetailState;
+    releaseClientDetailTextures();
+    state.lastRebuildStage = 'starting';
+    if (
+      state.layers.length === 0
+      || !state.dataTextures
+      || state.textureLayers.detailAssets.length === 0
+    ) {
+      return false;
+    }
+    const dataTextureObjects = uploadClientDetailDataTextures(
+      state.dataTextures,
+    );
+    if (!dataTextureObjects) return false;
+    state.lastRebuildStage = 'data-uploaded';
+    const detailTexture = uploadClientDetailCompressedTexture({
+      assets: state.textureLayers.detailAssets,
+      expectedFourCC: 'DXT1',
+      wrap: gl.REPEAT,
+    });
+    if (!detailTexture) {
+      state.lastRebuildStage = 'detail-upload-failed';
+      for (const texture of Object.values(dataTextureObjects)) {
+        gl.deleteTexture(texture);
+      }
+      return false;
+    }
+    state.dataTextureObjects = dataTextureObjects;
+    state.detailTexture = detailTexture;
+    state.uploadedDetailLayerCount = state.textureLayers.detailAssets.length;
+    state.lastRebuildStage = 'detail-uploaded';
+    const decalTexture = uploadClientDetailCompressedTexture({
+      assets: state.textureLayers.decalAssets,
+      expectedFourCC: 'DXT5',
+      wrap: gl.CLAMP_TO_EDGE,
+    });
+    state.decalTexture = decalTexture;
+    state.uploadedDecalLayerCount = decalTexture
+      ? state.textureLayers.decalAssets.length
+      : 0;
+    state.lastRebuildStage = 'complete';
+    return true;
+  }
+
+  function prepareClientDetailState(worldInput) {
+    releaseClientDetailTextures();
+    clientDetailState = emptyClientDetailState();
+    clientDetailState.worldId = worldInput?.id === undefined
+      ? null
+      : String(worldInput.id);
+    clientDetailState.layers = resolveClientDetailRuntimeLayers(worldInput);
+    clientDetailState.rectData = buildClientDetailRuntimeRectData(
+      clientDetailState.layers,
+    );
+    clientDetailState.textureLayers = mapClientDetailTextureLayers(
+      worldInput?.clientDetail?.detailTextureIds,
+      worldInput?.clientDetail?.decalKeys,
+    );
+    if (
+      clientDetailState.layers.length > 0
+      && clientDetailState.textureLayers.detailAssets.length > 0
+    ) {
+      clientDetailState.dataTextures = buildClientDetailDataTextures(
+        clientDetailState.layers,
+        clientDetailState.textureLayers,
+      );
+    }
+  }
+
+  async function preloadClientDetail({ awaitLoads = false } = {}) {
+    const state = clientDetailState;
+    if (!state.dataTextures) {
+      return awaitLoads ? Promise.resolve(false) : null;
+    }
+    const assets = [
+      ...state.textureLayers.detailAssets,
+      ...state.textureLayers.decalAssets,
+    ];
+    const loadPromise = Promise.all(
+      assets.map(async (asset) => {
+        const record = await requestClientDetailDds(asset);
+        if (state !== clientDetailState) return;
+        if (record.status === 'error') {
+          const code = record.error?.code ?? 'CLIENT_DETAIL_ASSET_ERROR';
+          state.errors[code] = (state.errors[code] ?? 0) + 1;
+          state.failedAssetCount += 1;
+        }
+      }),
+    ).then(() => {
+      if (state !== clientDetailState || disposed || contextLost) return false;
+      state.preloadCompleted = true;
+      state.lastRebuildResult = rebuildClientDetailTextures();
+      return state.lastRebuildResult;
+    });
+    state.pendingPromises = [loadPromise];
+    return awaitLoads ? loadPromise : null;
+  }
+
+  function clientDetailAssetState() {
+    const state = clientDetailState;
+    const detailAssets = state.textureLayers.detailAssets.map((asset) => {
+      const record = clientDetailDdsCache.get(asset.url);
+      return {
+        id: asset.id,
+        layerIndex: asset.layerIndex,
+        url: asset.url,
+        status: record?.status ?? 'idle',
+        error: record?.error
+          ? {
+            code: record.error.code ?? 'CLIENT_DETAIL_ASSET_ERROR',
+            message: record.error.message,
+          }
+          : null,
+      };
+    });
+    const decalAssets = state.textureLayers.decalAssets.map((asset) => {
+      const record = clientDetailDdsCache.get(asset.url);
+      return {
+        key: asset.key,
+        layerIndex: asset.layerIndex,
+        url: asset.url,
+        status: record?.status ?? 'idle',
+        error: record?.error
+          ? {
+            code: record.error.code ?? 'CLIENT_DETAIL_ASSET_ERROR',
+            message: record.error.message,
+          }
+          : null,
+      };
+    });
+    const dataTextureReady = Boolean(
+      state.dataTextureObjects?.info0
+      && state.dataTextureObjects?.info3
+      && state.dataTextureObjects?.masks,
+    );
+    const detailTextureReady = Boolean(state.detailTexture);
+    const decalTextureReady = Boolean(state.decalTexture);
+    const decalComplete = state.textureLayers.decalAssets.length === 0
+      || decalTextureReady;
+    return {
+      worldId: state.worldId,
+      status: detailTextureReady && dataTextureReady
+        ? decalComplete
+          ? 'runtime-ready'
+          : 'detail-only'
+        : state.layers.length > 0
+          ? 'fallback'
+          : 'unavailable',
+      layerCount: state.layers.length,
+      detailAssetCount: detailAssets.length,
+      decalAssetCount: decalAssets.length,
+      uploadedDetailLayerCount: state.uploadedDetailLayerCount,
+      uploadedDecalLayerCount: state.uploadedDecalLayerCount,
+      failedAssetCount: state.failedAssetCount,
+      preloadCompleted: state.preloadCompleted,
+      lastRebuildResult: state.lastRebuildResult,
+      lastRebuildStage: state.lastRebuildStage,
+      dataTextureReady,
+      detailTextureReady,
+      decalTextureReady,
+      renderReady: dataTextureReady && detailTextureReady,
+      texturesReady: dataTextureReady && detailTextureReady && decalComplete,
+      errors: { ...state.errors },
+      detailAssets,
+      decalAssets,
+    };
+  }
+
+  function requestActorFaceTexture(actor, kind = 'player') {
+    const faceTexture = resolveActorFaceTexture(actor, kind, characterFaceBasePath);
+    if (!faceTexture) return null;
+    const url = resolveTextureRequestUrl(faceTexture);
+    requestCharacterTextureImage(faceTexture);
+    const record = characterTextureImageCache.get(
+      textureAssetCacheKey(faceTexture, url),
+    ) ?? null;
+    return { faceTexture, record };
+  }
+
+  function requestActorAppearanceTextures(actor, kind = 'player') {
     const textures = resolveActorAppearanceTextures(
       actor,
       appearanceTextureBasePath,
@@ -3967,12 +4984,13 @@ export function createWorldRenderer({
       .sort()
       .join('|');
     if (requestedAppearanceTextureSignatures.get(actor) === signature) {
-      return;
+      return requestActorFaceTexture(actor, kind);
     }
     requestedAppearanceTextureSignatures.set(actor, signature);
     for (const texture of textures.values()) {
       requestCharacterTextureImage(texture);
     }
+    return requestActorFaceTexture(actor, kind);
   }
 
   function requestActorWeaponAttachments(actor) {
@@ -4846,15 +5864,19 @@ export function createWorldRenderer({
   }
 
   function preloadCharacterAssets({
-    distance = CHARACTER_ASSET_PRELOAD_DISTANCE,
+    distance = characterAssetPreloadDistance(sceneClientUnitScale),
     limit = CHARACTER_ASSET_PRELOAD_LIMIT,
     awaitLoads = false,
   } = {}) {
     const candidates = new Map();
     const attachmentLoads = [];
+    const faceLoads = [];
     for (const item of renderableActors()) {
       if (item.distance > distance) continue;
-      requestActorAppearanceTextures(item.actor);
+      const faceRequest = requestActorAppearanceTextures(item.actor, item.kind);
+      if (faceRequest?.record?.promise) {
+        faceLoads.push(faceRequest.record.promise);
+      }
       attachmentLoads.push(...requestActorWeaponAttachments(item.actor));
       const resolved = resolveActorModel(item.actor, item.kind);
       if (!resolved.id) continue;
@@ -4877,13 +5899,17 @@ export function createWorldRenderer({
       .slice(0, Math.max(0, limit));
     const loads = ordered.map(({ id }) => requestCharacterModel(id));
     if (awaitLoads) {
-      return Promise.all([...loads, ...attachmentLoads]);
+      return Promise.all([...loads, ...attachmentLoads, ...faceLoads]);
     }
     return null;
   }
 
   function preloadPortalModels({ awaitLoads = false } = {}) {
-    const portals = Array.isArray(world?.portals) ? world.portals : [];
+    const portals = Array.isArray(world?.portals)
+      ? world.portals.filter(
+          (portal) => portal?.visible !== false && portal?.visibleInWorld !== false,
+        )
+      : [];
     const modelIds = [...new Set(
       portals.map((portal) => resolvePortalModelId(portal)).filter(Boolean),
     )].sort();
@@ -4909,10 +5935,30 @@ export function createWorldRenderer({
     return Array.isArray(records) ? records : [];
   }
 
+  function runtimeScatterScene() {
+    return world?.scatterScene ?? null;
+  }
+
+  function runtimeScatterRecords() {
+    if (world?.interiorScene) return [];
+    const records = runtimeScatterScene()?.records;
+    return Array.isArray(records) ? records : [];
+  }
+
+  function runtimeScatterFailedAssetIds() {
+    const ids = runtimeScatterScene()?.failedAssetIds;
+    return new Set(
+      (Array.isArray(ids) ? ids : [])
+        .map((assetId) => String(assetId ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+  }
+
   function hasRuntimeEnvironmentScene() {
     return (
       runtimeEnvironmentRecords().length > 0
       || runtimeVegetationRecords().length > 0
+      || runtimeScatterRecords().length > 0
     );
   }
 
@@ -5049,6 +6095,78 @@ export function createWorldRenderer({
     return awaitLoads ? batchPromise : null;
   }
 
+  function preloadScatterAssets({
+    awaitLoads = false,
+    distance = SCATTER_PRELOAD_DISTANCE,
+    limit = SCATTER_PRELOAD_LIMIT,
+  } = {}) {
+    const scatterRecords = runtimeScatterRecords();
+    if (scatterRecords.length === 0) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    if (scatterPreloadPromise) {
+      return awaitLoads ? scatterPreloadPromise : null;
+    }
+    const failedAssetIds = runtimeScatterFailedAssetIds();
+    const entries = selectEnvironmentPreloadEntries(
+      scatterRecords.filter((record) => (
+        !failedAssetIds.has(
+          String(record?.assetId ?? '').trim().toLowerCase(),
+        )
+      )),
+      {
+        focus: { x: cameraTarget[0], y: cameraTarget[2] },
+        distance,
+        limit: Number.MAX_SAFE_INTEGER,
+      },
+    );
+    const pending = entries.filter(({ assetId }) => {
+      const record = environmentModelCache.get(assetId);
+      if (!record) return true;
+      if (record.status === 'ready' || record.status === 'loading') {
+        return false;
+      }
+      return (
+        record.status === 'error'
+        && Date.now() - record.failedAt >= CHARACTER_ASSET_RETRY_MS
+      );
+    });
+    if (pending.length === 0) {
+      scatterPreloadCursor = 0;
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const batchSize = Math.max(0, Math.floor(Number(limit) || 0));
+    if (batchSize === 0) {
+      return awaitLoads ? Promise.resolve([]) : null;
+    }
+    const start = scatterPreloadCursor % pending.length;
+    const selected = Array.from(
+      { length: Math.min(batchSize, pending.length) },
+      (_, offset) => pending[(start + offset) % pending.length],
+    );
+    const preloadGeneration = generation;
+    const loads = selected.map(({ assetId }) => {
+      const record = requestEnvironmentModel(assetId);
+      return record.promise ?? Promise.resolve(record);
+    });
+    const batchPromise = Promise.all(loads)
+      .then((records) => {
+        if (generation === preloadGeneration) {
+          scatterPreloadCursor = pending.length > 0
+            ? (start + selected.length) % pending.length
+            : 0;
+        }
+        return records;
+      })
+      .finally(() => {
+        if (scatterPreloadPromise === batchPromise) {
+          scatterPreloadPromise = null;
+        }
+      });
+    scatterPreloadPromise = batchPromise;
+    return awaitLoads ? batchPromise : null;
+  }
+
   function preloadVillageProps({ awaitLoads = false } = {}) {
     if (hasRuntimeEnvironmentScene()) {
       return awaitLoads ? Promise.resolve([]) : null;
@@ -5109,6 +6227,11 @@ export function createWorldRenderer({
         errors: { ...lastPortalRenderStats.errors },
         byModel: { ...lastPortalRenderStats.byModel },
         fallbackReasons: { ...lastPortalRenderStats.fallbackReasons },
+        placements: lastPortalRenderStats.placements.map((placement) => ({
+          ...placement,
+          worldCenter: [...placement.worldCenter],
+          worldSize: [...placement.worldSize],
+        })),
       },
     };
   }
@@ -5184,6 +6307,54 @@ export function createWorldRenderer({
         byKind: { ...lastEnvironmentRenderStats.byKind },
         byAsset: { ...lastEnvironmentRenderStats.byAsset },
         skipReasons: { ...lastEnvironmentRenderStats.skipReasons },
+      },
+    };
+  }
+
+  function scatterAssetState() {
+    const scene = runtimeScatterScene();
+    const expectedFailedAssetIds = Array.from(
+      runtimeScatterFailedAssetIds(),
+    ).sort();
+    const referencedAssetIds = new Set(
+      runtimeScatterRecords()
+        .map((record) => (
+          String(record?.assetId ?? '').trim().toLowerCase()
+        ))
+        .filter(Boolean),
+    );
+    const models = environmentAssetState().models.filter((model) => (
+      referencedAssetIds.has(model.id)
+    ));
+    const summary = scene?.summary ? { ...scene.summary } : null;
+    const placementStatus = {
+      ...(scene?.placementStatus ?? {}),
+      collisionApplied: false,
+      elevationAuthoritative: false,
+      rotationAuthoritative: false,
+    };
+    return {
+      models,
+      render: {
+        ...lastScatterRenderStats,
+        errors: { ...lastScatterRenderStats.errors },
+        byKind: { ...lastScatterRenderStats.byKind },
+        byAsset: { ...lastScatterRenderStats.byAsset },
+        skipReasons: { ...lastScatterRenderStats.skipReasons },
+        sceneKind: 'scatter',
+        zoneId: scene?.zoneId ?? null,
+        source: scene?.source ?? null,
+        placementStatus,
+        rotationBranchStatus: 'unresolved',
+        flagsPreserved: true,
+        nonzeroFlagRecordCount: summary?.nonzeroFlagRecordCount ?? 0,
+        rotationBranchUnresolvedCount:
+          summary?.rotationBranchUnresolvedCount ?? 0,
+        expectedFailedAssetIds,
+        expectedFailedAssetCount: expectedFailedAssetIds.length,
+        expectedFailedInstanceCount:
+          summary?.failedMeshInstanceCount ?? 0,
+        sceneSummary: summary,
       },
     };
   }
@@ -5319,6 +6490,7 @@ export function createWorldRenderer({
       }),
     );
     const environmentState = environmentAssetState();
+    const scatterState = scatterAssetState();
     const propState = villagePropAssetState();
     const interiorState = interiorSceneAssetState();
     return {
@@ -5333,6 +6505,8 @@ export function createWorldRenderer({
       props: propState.render,
       environmentModels: environmentState.models,
       environment: environmentState.render,
+      scatterModels: scatterState.models,
+      scatter: scatterState.render,
       vegetation: {
         ...lastVegetationRenderStats,
         errors: { ...lastVegetationRenderStats.errors },
@@ -5343,6 +6517,7 @@ export function createWorldRenderer({
       interiorSceneModels: interiorState.models,
       interiorScene: interiorState.render,
       baseMap: clientBaseMapAssetState(),
+      clientDetail: clientDetailAssetState(),
       render: { ...lastCharacterRenderStats },
     };
   }
@@ -5455,7 +6630,7 @@ export function createWorldRenderer({
     }
     return sampleTerrainHeight(cameraTarget[0], cameraTarget[2])
       ?? (Number.isFinite(Number(cameraTarget[1]))
-        ? cameraTarget[1] - 110
+        ? cameraTarget[1] - 110 * sceneClientUnitScale
         : 0);
   }
 
@@ -5481,24 +6656,23 @@ export function createWorldRenderer({
     if (selfId !== null) {
       elevationCache.set(selfId, elevation);
     }
-    const desiredTarget = [selfLocation.x, elevation + 112, selfLocation.y];
-    if (!cameraInitialized || deltaSeconds <= 0) {
-      cameraTarget = desiredTarget;
-      cameraInitialized = true;
-    } else {
-      const response = 1 - Math.exp(-deltaSeconds * 9);
-      cameraTarget[0] += (desiredTarget[0] - cameraTarget[0]) * response;
-      cameraTarget[1] += (desiredTarget[1] - cameraTarget[1]) * response;
-      cameraTarget[2] += (desiredTarget[2] - cameraTarget[2]) * response;
-    }
+    // heightOffset is the focus height above ground; the orbit collision
+    // receives heightOffset=0 so the eye is pitch*distance relative to focus.
+    const desiredTarget = [
+      selfLocation.x,
+      elevation + camera.heightOffset,
+      selfLocation.y,
+    ];
+    cameraTarget = desiredTarget;
+    cameraInitialized = true;
 
     const collision = resolveCameraOrbitCollision({
       target: cameraTarget,
       yaw: camera.yaw,
       pitch: camera.pitch,
       distance: camera.distance,
-      heightOffset: camera.heightOffset,
-      safetyMargin: GAYAX_CAMERA_SPEC.collisionSafetyMargin,
+      heightOffset: 0,
+      safetyMargin: sceneDefaultCamera.collisionSafetyMargin,
       steps: 64,
       minimumDistance: Math.min(camera.near, camera.distance),
       sampleHeight: sampleTerrainHeight,
@@ -5519,10 +6693,11 @@ export function createWorldRenderer({
           yaw: camera.yaw,
           pitch: camera.pitch,
           distance: camera.distance,
-          heightOffset: camera.heightOffset,
-          safetyMargin: INTERIOR_SCENE_CAMERA_SAFETY_MARGIN,
+          heightOffset: 0,
+          safetyMargin:
+            INTERIOR_SCENE_CAMERA_SAFETY_MARGIN * sceneClientUnitScale,
           minimumDistance: Math.min(
-            INTERIOR_SCENE_CAMERA_MIN_DISTANCE,
+            INTERIOR_SCENE_CAMERA_MIN_DISTANCE * sceneClientUnitScale,
             camera.distance,
           ),
         });
@@ -5797,9 +6972,13 @@ export function createWorldRenderer({
     clearTerrainEntries();
     world = worldInput;
     prepareClientBaseMapState(worldInput);
+    prepareClientDetailState(worldInput);
     layout = terrainLayout(world);
     activePalette = skyPaletteForWorld(world);
-    camera = { ...DEFAULT_CAMERA };
+    spawnFacingYaw = cameraYawFromSpawnHeading(
+      world?.spawnHeading ?? world?.starterVillage?.spawnHeading,
+    );
+    camera = { ...sceneDefaultCamera, yaw: spawnFacingYaw };
     lastCameraDistance = camera.distance;
     lastInteriorCameraOcclusion = inactiveInteriorCameraOcclusion();
     cameraInitialized = false;
@@ -5825,18 +7004,14 @@ export function createWorldRenderer({
       attachmentLoading: 0,
       attachmentErrors: {},
       attachmentBones: {},
+      faceActors: 0,
+      faceTextures: 0,
+      faceLoading: 0,
+      faceTextureErrors: {},
       byModel: {},
       fallbackReasons: {},
     };
-    lastPortalRenderStats = {
-      total: 0,
-      real: 0,
-      fallback: 0,
-      loading: 0,
-      errors: {},
-      byModel: {},
-      fallbackReasons: {},
-    };
+    lastPortalRenderStats = emptyPortalRenderStats();
     pendingPortalBlendedEntries = [];
     lastPropRenderStats = {
       total: 0,
@@ -5856,6 +7031,10 @@ export function createWorldRenderer({
     pendingVegetationBlendedEntries = [];
     vegetationPreloadCursor = 0;
     vegetationPreloadPromise = null;
+    lastScatterRenderStats = emptyEnvironmentRenderStats();
+    pendingScatterBlendedEntries = [];
+    scatterPreloadCursor = 0;
+    scatterPreloadPromise = null;
     lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
     pendingInteriorSceneBlendedEntries = [];
     propElevationCache.clear();
@@ -5882,9 +7061,11 @@ export function createWorldRenderer({
         preloadPortalModels({ awaitLoads: true }),
         preloadEnvironmentAssets({ awaitLoads: true }),
         preloadVegetationAssets({ awaitLoads: true }),
+        preloadScatterAssets({ awaitLoads: true }),
         preloadVillageProps({ awaitLoads: true }),
         preloadInteriorScene({ awaitLoads: true }),
         preloadClientBaseMap({ awaitLoads: true }),
+        preloadClientDetail({ awaitLoads: true }),
       ]);
       if (requestGeneration !== generation || disposed) {
         return {
@@ -5950,9 +7131,11 @@ export function createWorldRenderer({
       preloadPortalModels({ awaitLoads: true }),
       preloadEnvironmentAssets({ awaitLoads: true }),
       preloadVegetationAssets({ awaitLoads: true }),
+      preloadScatterAssets({ awaitLoads: true }),
       preloadVillageProps({ awaitLoads: true }),
       preloadInteriorScene({ awaitLoads: true }),
       preloadClientBaseMap({ awaitLoads: true }),
+      preloadClientDetail({ awaitLoads: true }),
     ]);
     if (requestGeneration !== generation || disposed) {
       return { terrainAvailable: true, fallback: false, stale: true };
@@ -5978,17 +7161,23 @@ export function createWorldRenderer({
     }
     if ('players' in actorsInput) {
       players = normalizeActorCollection(actorsInput.players);
-      for (const actor of players.values()) {
-        requestActorAppearanceTextures(actor);
+      for (const [id, actor] of players.entries()) {
+        requestActorAppearanceTextures(
+          actor,
+          id === selfId ? 'self' : 'player',
+        );
         requestActorWeaponAttachments(actor);
       }
     }
     if (explicitSelf) {
-      requestActorAppearanceTextures(explicitSelf);
+      requestActorAppearanceTextures(explicitSelf, 'self');
       requestActorWeaponAttachments(explicitSelf);
     }
     if ('mobs' in actorsInput) {
       mobs = normalizeActorCollection(actorsInput.mobs);
+      for (const actor of mobs.values()) {
+        requestActorFaceTexture(actor, 'mob');
+      }
     }
   }
 
@@ -6060,7 +7249,11 @@ export function createWorldRenderer({
       );
     }
     if (Number.isFinite(nextCamera.heightOffset)) {
-      camera.heightOffset = clampCameraHeightOffset(nextCamera.heightOffset);
+      camera.heightOffset = clamp(
+        nextCamera.heightOffset,
+        camera.minHeightOffset,
+        camera.maxHeightOffset,
+      );
     }
   }
 
@@ -6179,7 +7372,7 @@ export function createWorldRenderer({
     gl.uniform3fv(resources.terrainUniforms.uCameraPosition, cameraEye);
     gl.uniform3fv(resources.terrainUniforms.uSunDirection, SUN_DIRECTION);
     gl.uniform3fv(resources.terrainUniforms.uFogColor, palette.fog);
-    gl.uniform1f(resources.terrainUniforms.uFogDistance, FOG_DISTANCE);
+    gl.uniform1f(resources.terrainUniforms.uFogDistance, sceneFogDistance);
     const baseMapHasTexture = Boolean(clientBaseMapState.texture);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(
@@ -6198,6 +7391,60 @@ export function createWorldRenderer({
       gl.uniform4fv(
         resources.terrainUniforms.uBaseMapRects,
         clientBaseMapState.rectData,
+      );
+    }
+    const detailRenderReady = Boolean(
+      baseMapHasTexture
+      && clientDetailState.detailTexture
+      && clientDetailState.dataTextureObjects,
+    );
+    gl.uniform1i(
+      resources.terrainUniforms.uHasClientDetail,
+      detailRenderReady ? 1 : 0,
+    );
+    gl.uniform1i(resources.terrainUniforms.uDetailTextures, 1);
+    gl.uniform1i(resources.terrainUniforms.uDecalTextures, 2);
+    gl.uniform1i(resources.terrainUniforms.uDetailInfo0, 3);
+    gl.uniform1i(resources.terrainUniforms.uDetailInfo3, 4);
+    gl.uniform1i(resources.terrainUniforms.uDetailMask, 5);
+    const detailTextures = detailRenderReady
+      ? clientDetailState
+      : null;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.detailTexture ?? null,
+    );
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.decalTexture ?? null,
+    );
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.dataTextureObjects?.info0 ?? null,
+    );
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.dataTextureObjects?.info3 ?? null,
+    );
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.dataTextureObjects?.masks ?? null,
+    );
+    if (resources.terrainUniforms.uDecalLayerIndices) {
+      const decalLayerIndices = (
+        detailTextures?.decalTexture
+        && detailTextures?.dataTextures?.decalLayerIndices
+      )
+        ? detailTextures.dataTextures.decalLayerIndices
+        : CLIENT_DETAIL_EMPTY_DECAL_LAYERS;
+      gl.uniform4iv(
+        resources.terrainUniforms.uDecalLayerIndices,
+        decalLayerIndices,
       );
     }
 
@@ -6346,23 +7593,27 @@ export function createWorldRenderer({
   }
 
   function sceneDrawCallCount(entries) {
-    let count = 0;
-    for (const entry of entries) {
-      for (const batch of entry.gpu.batches) {
-        count += batch.subPrimitives?.length ?? 0;
-      }
-    }
-    return count;
+    return countSceneModelDrawCalls(entries);
   }
 
   function collectSceneModelEntries(records, {
     cameraEye,
     maxInstances,
     drawDistanceFor,
+    failedAssetIds = null,
+    maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
   }) {
     const stats = emptyEnvironmentRenderStats();
     stats.total = records.length;
     const candidates = [];
+    const expectedFailedAssetIds = failedAssetIds instanceof Set
+      ? failedAssetIds
+      : new Set(
+        Array.from(failedAssetIds ?? [], (assetId) => (
+          String(assetId ?? '').trim().toLowerCase()
+        )).filter(Boolean),
+      );
+    const missingRequests = [];
     for (const record of records) {
       stats.considered += 1;
       const assetId = String(record?.assetId ?? '').trim().toLowerCase();
@@ -6372,6 +7623,13 @@ export function createWorldRenderer({
         stats.skipped += 1;
         stats.skipReasons['invalid-position'] =
           (stats.skipReasons['invalid-position'] ?? 0) + 1;
+        continue;
+      }
+      if (expectedFailedAssetIds.has(assetId)) {
+        stats.skipped += 1;
+        stats.expectedFailedInstances += 1;
+        stats.skipReasons['expected-model-failure'] =
+          (stats.skipReasons['expected-model-failure'] ?? 0) + 1;
         continue;
       }
       const drawDistance = Math.max(0, Number(drawDistanceFor(record)) || 0);
@@ -6389,6 +7647,16 @@ export function createWorldRenderer({
       const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
         ? environmentModelCache.get(assetId) ?? null
         : null;
+      if (
+        !modelRecord
+        && Number.isFinite(elevation)
+        && ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+      ) {
+        missingRequests.push({
+          assetId,
+          distance: Math.max(0, horizontalDistance - radius),
+        });
+      }
       const renderState = resolveEnvironmentRenderState(
         record,
         modelRecord,
@@ -6448,12 +7716,22 @@ export function createWorldRenderer({
         visibleGroups: null,
         appearanceTextures: null,
         appearanceColors: null,
+        staticBatchDraw: true,
         distanceToEye,
         record,
         placement,
         assetId,
       });
     }
+    stats.onDemandRequested = requestMissingEnvironmentModels(
+      missingRequests,
+      {
+        hasModel: (assetId) => environmentModelCache.has(assetId),
+        requestModel: requestEnvironmentModel,
+        failedAssetIds: expectedFailedAssetIds,
+        limit: maxOnDemandRequests,
+      },
+    ).length;
     candidates.sort((left, right) => (
       left.distanceToEye - right.distanceToEye
       || left.assetId.localeCompare(right.assetId)
@@ -6568,6 +7846,31 @@ export function createWorldRenderer({
     if (pendingVegetationBlendedEntries.length === 0) return;
     const entries = pendingVegetationBlendedEntries;
     pendingVegetationBlendedEntries = [];
+    drawSceneModelBlended(entries, cameraEye, viewProjection);
+  }
+
+  function drawScatter(cameraEye, viewProjection) {
+    const records = runtimeScatterRecords();
+    pendingScatterBlendedEntries = [];
+    const { entries, stats } = collectSceneModelEntries(records, {
+      cameraEye,
+      maxInstances: SCATTER_MAX_INSTANCES,
+      drawDistanceFor: () => SCATTER_DRAW_DISTANCE,
+      failedAssetIds: runtimeScatterFailedAssetIds(),
+      maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT,
+    });
+    pendingScatterBlendedEntries = entries
+      .filter((entry) => entry.gpu.batches.some((batch) => batch.alphaBlend))
+      .sort((left, right) => right.distanceToEye - left.distanceToEye);
+    stats.blended = pendingScatterBlendedEntries.length;
+    lastScatterRenderStats = stats;
+    drawSceneModelOpaque(entries, cameraEye, viewProjection);
+  }
+
+  function drawScatterBlendedPass(cameraEye, viewProjection) {
+    if (pendingScatterBlendedEntries.length === 0) return;
+    const entries = pendingScatterBlendedEntries;
+    pendingScatterBlendedEntries = [];
     drawSceneModelBlended(entries, cameraEye, viewProjection);
   }
 
@@ -6695,16 +7998,13 @@ export function createWorldRenderer({
   }
 
   function drawPortals(cameraEye, viewProjection, timestamp) {
-    const portals = Array.isArray(world?.portals) ? world.portals : [];
-    const stats = {
-      total: portals.length,
-      real: 0,
-      fallback: 0,
-      loading: 0,
-      errors: {},
-      byModel: {},
-      fallbackReasons: {},
-    };
+    const portals = Array.isArray(world?.portals)
+      ? world.portals.filter(
+          (portal) => portal?.visible !== false && portal?.visibleInWorld !== false,
+        )
+      : [];
+    const stats = emptyPortalRenderStats();
+    stats.total = portals.length;
     pendingPortalBlendedEntries = [];
     if (portals.length === 0) {
       lastPortalRenderStats = stats;
@@ -6726,15 +8026,61 @@ export function createWorldRenderer({
             elevation,
             bounds,
             runtimePlacement: record.renderData.runtimePlacement,
+            clientUnitScale: sceneClientUnitScale,
           });
-          const centerX = finiteNumber(Number(portal.x), 0);
-          const centerY = elevation + bounds.size[1] * placement.scale * 0.5;
-          const centerZ = finiteNumber(Number(portal.y), 0);
-          const distanceToEye = Math.hypot(
-            centerX - cameraEye[0],
-            centerY - cameraEye[1],
-            centerZ - cameraEye[2],
+          const worldBounds = resolvePortalWorldBounds(
+            portal,
+            elevation,
+            bounds,
+            placement,
           );
+          const center = worldBounds?.center ?? [
+            finiteNumber(Number(portal.x), 0),
+            elevation + bounds.size[1] * placement.scale * 0.5,
+            finiteNumber(Number(portal.y), 0),
+          ];
+          const distanceToEye = Math.hypot(
+            center[0] - cameraEye[0],
+            center[1] - cameraEye[1],
+            center[2] - cameraEye[2],
+          );
+          const cameraIntersection = portalWorldBoundsContainsPoint(
+            worldBounds,
+            cameraEye,
+          );
+          const screenFraction = resolvePortalScreenFraction(
+            worldBounds,
+            cameraEye,
+            camera.fovHorizontal,
+            camera.fovY,
+          );
+          if (worldBounds) {
+            stats.placements.push({
+              id: portal.id,
+              destinationZoneId: portal.destinationZoneId ?? null,
+              modelId,
+              sourceScale: placement.sourceScale,
+              clientUnitScale: placement.clientUnitScale,
+              scale: placement.scale,
+              yawRadians: placement.yawRadians,
+              worldCenter: [...worldBounds.center],
+              worldSize: [...worldBounds.size],
+              cameraIntersection,
+              distanceToEye,
+              screenWidthFraction: screenFraction.widthFraction,
+              screenHeightFraction: screenFraction.heightFraction,
+              screenFraction: screenFraction.maxFraction,
+            });
+            stats.maxWorldHeight = Math.max(
+              stats.maxWorldHeight,
+              worldBounds.size[1],
+            );
+            stats.maxScreenFraction = Math.max(
+              stats.maxScreenFraction,
+              screenFraction.maxFraction,
+            );
+            if (cameraIntersection) stats.cameraIntersections += 1;
+          }
           modelEntries.push({
             gpu: record.gpu,
             transform: {
@@ -6801,7 +8147,7 @@ export function createWorldRenderer({
     gl.uniform3fv(resources.portalUniforms.uCameraPosition, cameraEye);
     gl.uniform3fv(resources.portalUniforms.uSunDirection, SUN_DIRECTION);
     gl.uniform3fv(resources.portalUniforms.uFogColor, palette.fog);
-    gl.uniform1f(resources.portalUniforms.uFogDistance, FOG_DISTANCE);
+    gl.uniform1f(resources.portalUniforms.uFogDistance, sceneFogDistance);
     gl.uniform1f(resources.portalUniforms.uTime, timestamp * 0.001);
     for (const portal of fallbackPortals) {
       const elevation = portalElevation(portal);
@@ -6809,6 +8155,7 @@ export function createWorldRenderer({
         x: finiteNumber(Number(portal.x), 0),
         y: elevation,
         z: finiteNumber(Number(portal.y), 0),
+        scale: sceneClientUnitScale,
       });
       gl.uniformMatrix4fv(resources.portalUniforms.uModel, false, model);
       gl.uniform3fv(
@@ -6856,7 +8203,8 @@ export function createWorldRenderer({
 
   function actorFacing(item) {
     const key = `${item.kind}:${item.id}`;
-    const fallback = actorFacingCache.get(key) ?? 0;
+    const fallback = actorFacingCache.get(key)
+      ?? (item.kind === 'self' ? spawnFacingYaw : 0);
     const yaw = resolveActorFacing(item.actor, fallback);
     actorFacingCache.set(key, yaw);
     return yaw;
@@ -6881,7 +8229,8 @@ export function createWorldRenderer({
       if (count >= MAX_ACTOR_INSTANCES) break;
       const elevation = actorElevation(item.actor, item.kind, item.location);
       const color = resolveActorColor(item.actor, item.kind);
-      const scale = actorProxyScale(item.actor, item.kind);
+      const scale = actorProxyScale(item.actor, item.kind)
+        * sceneClientUnitScale;
       instanceData[offset] = item.location.x;
       instanceData[offset + 1] = elevation;
       instanceData[offset + 2] = item.location.y;
@@ -6905,7 +8254,7 @@ export function createWorldRenderer({
     gl.uniform3fv(resources.actorUniforms.uCameraPosition, cameraEye);
     gl.uniform3fv(resources.actorUniforms.uSunDirection, SUN_DIRECTION);
     gl.uniform3fv(resources.actorUniforms.uFogColor, palette.fog);
-    gl.uniform1f(resources.actorUniforms.uFogDistance, FOG_DISTANCE);
+    gl.uniform1f(resources.actorUniforms.uFogDistance, sceneFogDistance);
     gl.bindVertexArray(resources.actorVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, resources.actorInstanceBuffer);
     gl.bufferSubData(
@@ -7158,7 +8507,7 @@ export function createWorldRenderer({
     gl.uniform3fv(uniforms.uCameraPosition, cameraEye);
     gl.uniform3fv(uniforms.uSunDirection, SUN_DIRECTION);
     gl.uniform3fv(uniforms.uFogColor, palette.fog);
-    gl.uniform1f(uniforms.uFogDistance, FOG_DISTANCE);
+    gl.uniform1f(uniforms.uFogDistance, sceneFogDistance);
     gl.uniform3fv(uniforms.uDynamicColor, DEFAULT_ACTOR_DYNAMIC_COLOR);
     gl.uniform1i(uniforms.uTexture, 0);
     gl.uniform1i(uniforms.uBoneTexture, 1);
@@ -7172,7 +8521,9 @@ export function createWorldRenderer({
         visibleGroups,
         appearanceTextures,
         appearanceColors,
+        faceTexture,
       } = entry;
+      const staticBatchDraw = canBatchStaticSceneEntry(entry);
       gl.uniformMatrix4fv(uniforms.uModel, false, transform.matrix);
       gl.uniform1f(uniforms.uHighlight, transform.highlight);
       gl.activeTexture(gl.TEXTURE1);
@@ -7187,6 +8538,24 @@ export function createWorldRenderer({
         gl.uniform1f(uniforms.uAlphaBlend, batch.alphaBlend ? 1 : 0);
         gl.uniform1f(uniforms.uMaterialOpacity, batch.materialOpacity ?? 1);
         gl.bindVertexArray(batch.vao);
+        if (staticBatchDraw) {
+          gl.uniform1f(uniforms.uSkinned, 0);
+          gl.uniform1i(uniforms.uPaletteRow, 0);
+          gl.uniform3fv(
+            uniforms.uDynamicColor,
+            batch.materialOnly
+              ? batch.materialColor ?? batch.texture?.materialColor ?? [1, 1, 1]
+              : DEFAULT_ACTOR_DYNAMIC_COLOR,
+          );
+          gl.bindTexture(gl.TEXTURE_2D, baseTexture);
+          gl.drawElements(
+            gl.TRIANGLES,
+            batch.indexCount,
+            gl.UNSIGNED_SHORT,
+            0,
+          );
+          continue;
+        }
         let boundTexture = null;
         for (const sub of batch.subPrimitives ?? []) {
           if (
@@ -7200,8 +8569,16 @@ export function createWorldRenderer({
           const overlayTexture = overrideTexture
             ? ensureCharacterTextureGpu(batch, overrideTexture)
             : null;
+          let effectiveBaseTexture = baseTexture;
+          if (sub.isFaceMaterial && faceTexture) {
+            effectiveBaseTexture = ensureCharacterTextureGpu(
+              batch,
+              faceTexture,
+            );
+            if (!effectiveBaseTexture) continue;
+          }
           const drawTextures = characterTextureDrawLayers(
-            baseTexture,
+            effectiveBaseTexture,
             overlayTexture,
           );
           const skinned = Boolean(
@@ -7241,8 +8618,12 @@ export function createWorldRenderer({
 
   function drawActors(cameraEye, viewProjection, timestamp) {
     const actors = renderableActors();
+    const drawDistance = characterAssetViewDistance(sceneClientUnitScale);
     const stats = {
-      total: actors.length,
+      total: 0,
+      considered: actors.length,
+      culledByDistance: 0,
+      culledByFrustum: 0,
       real: 0,
       fallback: 0,
       loading: 0,
@@ -7258,6 +8639,10 @@ export function createWorldRenderer({
       attachmentLoading: 0,
       attachmentErrors: {},
       attachmentBones: {},
+      faceActors: 0,
+      faceTextures: 0,
+      faceLoading: 0,
+      faceTextureErrors: {},
       byModel: {},
       fallbackReasons: {},
     };
@@ -7265,22 +8650,75 @@ export function createWorldRenderer({
       lastCharacterRenderStats = stats;
       return;
     }
+    const drawCandidates = [];
+    for (const item of actors) {
+      const isMandatory = item.kind === 'self'
+        || item.actor.id === highlightedId
+        || item.id === highlightedId;
+      if (!isMandatory && item.distance > drawDistance) {
+        stats.culledByDistance += 1;
+        continue;
+      }
+      const elevation = actorElevation(item.actor, item.kind, item.location);
+      const resolved = resolveActorModel(item.actor, item.kind);
+      const record = resolved.id ? characterModelCache.get(resolved.id) : null;
+      const realBounds = record?.status === 'ready'
+        ? record.renderData?.bounds
+        : null;
+      const scale = realBounds
+        ? actorModelScale(item.actor, item.kind, realBounds) * sceneClientUnitScale
+        : actorProxyScale(item.actor, item.kind) * sceneClientUnitScale;
+      const modelHeight = realBounds
+        ? Math.max(8 * sceneClientUnitScale, realBounds.size[1] * scale)
+        : ACTOR_HEAD_HEIGHT * scale;
+      const modelRadius = realBounds
+        ? Math.max(
+          modelHeight * 0.5,
+          realBounds.size[0] * scale * 0.65,
+          realBounds.size[2] * scale * 0.65,
+        )
+        : modelHeight * 0.65;
+      const center = [
+        item.location.x,
+        elevation + modelHeight * 0.5,
+        item.location.y,
+      ];
+      if (
+        !isMandatory
+        && !isWorldSphereInFrustum(viewProjection, center, modelRadius)
+      ) {
+        stats.culledByFrustum += 1;
+        continue;
+      }
+      drawCandidates.push({
+        ...item,
+        elevation,
+        resolved,
+      });
+    }
+    stats.total = drawCandidates.length;
+    requestMissingActorModels(drawCandidates, {
+      hasModel: (id) => characterModelCache.has(id),
+      requestModel: requestCharacterModel,
+    });
     const proxyEntries = [];
     const realEntries = [];
     const attachmentEntries = [];
-    for (const item of actors) {
+    const faceRecordsByFile = new Map();
+    for (const item of drawCandidates) {
       if (realEntries.length + proxyEntries.length >= MAX_ACTOR_INSTANCES) {
         break;
       }
-      const resolved = resolveActorModel(item.actor, item.kind);
+      const resolved = item.resolved;
       const record = resolved.id ? characterModelCache.get(resolved.id) : null;
       if (record?.status === 'ready') {
         uploadCharacterModelGpu(record);
       }
       if (record?.status === 'ready' && record.gpu?.batches?.length > 0) {
         const bounds = record.renderData.bounds;
-        const elevation = actorElevation(item.actor, item.kind, item.location);
-        const scale = actorModelScale(item.actor, item.kind, bounds);
+        const elevation = item.elevation;
+        const scale = actorModelScale(item.actor, item.kind, bounds)
+          * sceneClientUnitScale;
         const yaw = actorFacing(item);
         const highlight = actorHighlight(item);
         const matrix = buildActorModelMatrix({
@@ -7299,7 +8737,9 @@ export function createWorldRenderer({
         if (
           item.kind === 'self'
           && world?.interiorScene
-          && distanceToEye < INTERIOR_SCENE_SELF_HIDE_DISTANCE
+          && distanceToEye
+            < INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS
+              * sceneClientUnitScale
         ) {
           stats.selfHiddenForCamera += 1;
           continue;
@@ -7363,6 +8803,14 @@ export function createWorldRenderer({
           stats.dynamicColorActors += 1;
           stats.dynamicColorGroups += appearanceColors.size;
         }
+        const faceRequest = requestActorFaceTexture(item.actor, item.kind);
+        const faceTexture = faceRequest?.faceTexture ?? null;
+        if (faceTexture) {
+          stats.faceActors += 1;
+          if (!faceRecordsByFile.has(faceTexture.fileName)) {
+            faceRecordsByFile.set(faceTexture.fileName, faceRequest.record);
+          }
+        }
         realEntries.push({
           item,
           record,
@@ -7376,6 +8824,7 @@ export function createWorldRenderer({
             appearanceTextureBasePath,
           ),
           appearanceColors,
+          faceTexture,
           transform: { matrix, highlight },
           paletteTexture,
           distanceToEye,
@@ -7480,6 +8929,19 @@ export function createWorldRenderer({
         stats.fallbackReasons[reason] = (stats.fallbackReasons[reason] ?? 0) + 1;
       }
     }
+    for (const record of faceRecordsByFile.values()) {
+      if (record?.status === 'ready') {
+        stats.faceTextures += 1;
+      } else if (record?.status === 'error') {
+        const errorKey = record.error?.code
+          ?? 'CHARACTER_FACE_TEXTURE_ERROR';
+        stats.faceTextureErrors[errorKey] = (
+          stats.faceTextureErrors[errorKey] ?? 0
+        ) + 1;
+      } else {
+        stats.faceLoading += 1;
+      }
+    }
     lastCharacterRenderStats = stats;
 
     gl.enable(gl.DEPTH_TEST);
@@ -7546,10 +9008,10 @@ export function createWorldRenderer({
       ? record.renderData.bounds
       : null;
     const scale = realBounds
-      ? actorModelScale(actor, kind, realBounds)
-      : actorProxyScale(actor, kind);
+      ? actorModelScale(actor, kind, realBounds) * sceneClientUnitScale
+      : actorProxyScale(actor, kind) * sceneClientUnitScale;
     const modelHeight = realBounds
-      ? Math.max(8, realBounds.size[1] * scale)
+      ? Math.max(8 * sceneClientUnitScale, realBounds.size[1] * scale)
       : ACTOR_HEAD_HEIGHT * scale;
     const radiusRatio = realBounds
       ? clamp(
@@ -7559,7 +9021,11 @@ export function createWorldRenderer({
       )
       : 0.3;
     const headPoint = [location.x, elevation + modelHeight, location.y];
-    const feetPoint = [location.x, elevation + 2, location.y];
+    const feetPoint = [
+      location.x,
+      elevation + 2 * sceneClientUnitScale,
+      location.y,
+    ];
     const headNdc = projectPoint(lastViewProjection, headPoint);
     const feetNdc = projectPoint(lastViewProjection, feetPoint);
     const headScreen = ndcToScreen(
@@ -7650,12 +9116,12 @@ export function createWorldRenderer({
     const pointY = finiteNumber(Number(portal.y), 0);
     const topNdc = projectPoint(lastViewProjection, [
       pointX,
-      elevation + 190,
+      elevation + 190 * sceneClientUnitScale,
       pointY,
     ]);
     const bottomNdc = projectPoint(lastViewProjection, [
       pointX,
-      elevation + 4,
+      elevation + 4 * sceneClientUnitScale,
       pointY,
     ]);
     const top = ndcToScreen(topNdc, viewportCssWidth, viewportCssHeight);
@@ -7678,7 +9144,7 @@ export function createWorldRenderer({
       depth: topNdc.z,
       distance: Math.hypot(
         pointX - lastCameraEye[0],
-        elevation + 108 - lastCameraEye[1],
+        elevation + 108 * sceneClientUnitScale - lastCameraEye[1],
         pointY - lastCameraEye[2],
       ),
     };
@@ -7716,23 +9182,39 @@ export function createWorldRenderer({
     preloadCharacterAssets();
     preloadEnvironmentAssets();
     preloadVegetationAssets();
-    gl.viewport(0, 0, Math.max(1, canvas.width), Math.max(1, canvas.height));
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    drawSky(timestamp);
-    drawTerrain(frame.eye, frame.viewProjection);
-    drawInteriorScene(frame.eye, frame.viewProjection);
-    drawEnvironment(frame.eye, frame.viewProjection);
-    drawVegetation(frame.eye, frame.viewProjection);
-    drawVillageProps(frame.eye, frame.viewProjection);
-    drawPortals(frame.eye, frame.viewProjection, timestamp);
-    drawActors(frame.eye, frame.viewProjection, timestamp);
-    drawInteriorSceneBlendedPass(frame.eye, frame.viewProjection);
-    drawEnvironmentBlendedPass(frame.eye, frame.viewProjection);
-    drawVegetationBlendedPass(frame.eye, frame.viewProjection);
-    drawVillagePropBlendedPass(frame.eye, frame.viewProjection);
-    drawPortalBlendedPass(frame.eye, frame.viewProjection);
+    preloadScatterAssets();
+    const timings = { totalStart: performance.now() };
+    const profileGpu = globalThis.__gayaxProfileGpuFrames === true;
+    const measure = (name, callback) => {
+      const startedAt = performance.now();
+      callback();
+      if (profileGpu) gl.finish();
+      timings[name] = Number((performance.now() - startedAt).toFixed(2));
+    };
+    measure('viewport', () => {
+      gl.viewport(0, 0, Math.max(1, canvas.width), Math.max(1, canvas.height));
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    });
+    measure('sky', () => drawSky(timestamp));
+    measure('terrain', () => drawTerrain(frame.eye, frame.viewProjection));
+    measure('interior', () => drawInteriorScene(frame.eye, frame.viewProjection));
+    measure('environment', () => drawEnvironment(frame.eye, frame.viewProjection));
+    measure('vegetation', () => drawVegetation(frame.eye, frame.viewProjection));
+    measure('scatter', () => drawScatter(frame.eye, frame.viewProjection));
+    measure('props', () => drawVillageProps(frame.eye, frame.viewProjection));
+    measure('portals', () => drawPortals(frame.eye, frame.viewProjection, timestamp));
+    measure('actors', () => drawActors(frame.eye, frame.viewProjection, timestamp));
+    measure('interiorBlended', () => drawInteriorSceneBlendedPass(frame.eye, frame.viewProjection));
+    measure('environmentBlended', () => drawEnvironmentBlendedPass(frame.eye, frame.viewProjection));
+    measure('vegetationBlended', () => drawVegetationBlendedPass(frame.eye, frame.viewProjection));
+    measure('scatterBlended', () => drawScatterBlendedPass(frame.eye, frame.viewProjection));
+    measure('propsBlended', () => drawVillagePropBlendedPass(frame.eye, frame.viewProjection));
+    measure('portalsBlended', () => drawPortalBlendedPass(frame.eye, frame.viewProjection));
     gl.bindVertexArray(null);
+    timings.total = Number((performance.now() - timings.totalStart).toFixed(2));
+    delete timings.totalStart;
+    lastFrameTimings = timings;
     return true;
   }
 
@@ -7762,12 +9244,18 @@ export function createWorldRenderer({
     pendingPropBlendedEntries = [];
     pendingEnvironmentBlendedEntries = [];
     pendingVegetationBlendedEntries = [];
+    pendingScatterBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
     characterTextureGpuCache.clear();
     clientBaseMapState.texture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
     clientBaseMapState.uploadedLayerCount = 0;
+    clientDetailState.detailTexture = null;
+    clientDetailState.decalTexture = null;
+    clientDetailState.dataTextureObjects = null;
+    clientDetailState.uploadedDetailLayerCount = 0;
+    clientDetailState.uploadedDecalLayerCount = 0;
     for (const cache of actorAnimationCache.values()) {
       cache.texture = null;
       cache.data = null;
@@ -7817,6 +9305,9 @@ export function createWorldRenderer({
       entry.gpu = createTerrainGpuMesh(gl, entry.mesh);
     }
     rebuildClientBaseMapTexture();
+    if (clientDetailState.dataTextures) {
+      rebuildClientDetailTextures();
+    }
     if (fallbackEntry) {
       fallbackEntry.gpu = createTerrainGpuMesh(gl, fallbackEntry.mesh);
       ready = true;
@@ -7867,6 +9358,7 @@ export function createWorldRenderer({
       deleteCharacterModelGpu(gl, record.gpu);
     }
     releaseClientBaseMapTexture();
+    releaseClientDetailTextures();
     for (const texture of characterTextureGpuCache.values()) {
       gl.deleteTexture(texture);
     }
@@ -7885,6 +9377,8 @@ export function createWorldRenderer({
     characterTextureGpuCache.clear();
     clientBaseMapImageCache.clear();
     clientBaseMapState = emptyClientBaseMapState();
+    clientDetailDdsCache.clear();
+    clientDetailState = emptyClientDetailState();
     equipmentMeshCache.clear();
     portalModelCache.clear();
     villagePropModelCache.clear();
@@ -7895,11 +9389,14 @@ export function createWorldRenderer({
     pendingPropBlendedEntries = [];
     pendingEnvironmentBlendedEntries = [];
     pendingVegetationBlendedEntries = [];
+    pendingScatterBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
     environmentPreloadPromise = null;
     environmentPreloadCursor = 0;
     vegetationPreloadPromise = null;
     vegetationPreloadCursor = 0;
+    scatterPreloadPromise = null;
+    scatterPreloadCursor = 0;
     propElevationCache.clear();
     deleteGlResources(gl, resources);
     resources = null;
@@ -7923,9 +9420,14 @@ export function createWorldRenderer({
     getPortalAssetState: portalAssetState,
     getVillagePropAssetState: villagePropAssetState,
     getEnvironmentAssetState: environmentAssetState,
+    getScatterAssetState: scatterAssetState,
     getInteriorSceneAssetState: interiorSceneAssetState,
     getClientBaseMapAssetState: clientBaseMapAssetState,
+    getClientDetailAssetState: clientDetailAssetState,
     getRenderStats: () => ({ ...lastCharacterRenderStats }),
+    getFrameTimings: () => (
+      lastFrameTimings ? { ...lastFrameTimings } : null
+    ),
     sampleTerrainHeight,
     projectActor,
     projectPortal,

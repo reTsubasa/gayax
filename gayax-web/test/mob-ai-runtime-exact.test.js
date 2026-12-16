@@ -17,7 +17,7 @@ function makeMob(id, overrides = {}) {
   return {
     id,
     name: `精确 AI 测试怪 ${id}`,
-    level: { min: 1, max: 1 },
+    level: { min: 80, max: 80 },
     resources: { hp: 500 },
     stats: { met: 80 },
     ac: 0,
@@ -270,6 +270,91 @@ test('LinkMob 受击唤来空闲成员，已战斗成员只补仇恨，NPC 成�
   assert.equal(runtime.stats.linkMobHelpTriggers, 1);
   assert.equal(runtime.stats.linkMobHelpSwitches, 1);
   assert.equal(runtime.stats.linkMobHelpHateOnly, 1);
+});
+
+test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常追击并进入攻击动作', () => {
+  const passiveRuntime = createRuntime({
+    mobs: [makeMob(24, { level: { min: 1, max: 1 } })],
+    groups: [spawnGroup(24, [spawnLink(241, 24)])],
+  });
+  const passiveMob = passiveRuntime.entities[0];
+  const passivePlayer = makePlayer('player:passive-target', 120, 0);
+  assert.equal(passiveMob.selectedLevel, 1);
+
+  assert.deepEqual(passiveRuntime.stepAi({
+    now: NOW_MS,
+    dt: 0.1,
+    players: [passivePlayer],
+    canTarget: () => true,
+    move: directMove,
+  }), []);
+  assert.equal(passiveMob.aggroTargetId, null);
+  assert.equal(passiveMob.aiState, 'idle');
+  assert.deepEqual(passiveMob.hates, []);
+
+  const hit = passiveRuntime.damageEntity(
+    passiveMob.id,
+    10,
+    NOW_MS,
+    passivePlayer.id,
+  );
+  assert.equal(hit.ok, true);
+  assert.equal(passiveMob.aggroTargetId, passivePlayer.id);
+  assert.equal(passiveMob.aiState, 'chase');
+  assert.ok(passiveMob.hates.some((node) => node.targetId === passivePlayer.id));
+
+  const counterActions = passiveRuntime.stepAi({
+    now: NOW_MS + 100,
+    dt: 0.1,
+    players: [passivePlayer],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.equal(counterActions.length, 1);
+  assert.equal(counterActions[0].attackTargetId, passivePlayer.id);
+  assert.equal(counterActions[0].attackTarget, passivePlayer);
+  assert.equal(passiveMob.aiState, 'attack');
+
+  const linkedRuntime = createRuntime({
+    mobs: [
+      makeMob(250, { level: { min: 1, max: 1 } }),
+      makeMob(251, { level: { min: 1, max: 1 } }),
+      makeMob(252),
+    ],
+    groups: [spawnGroup(250, [
+      spawnLink(2501, 250),
+      spawnLink(2502, 251),
+      spawnLink(2503, 252),
+    ], {
+      linkMobFlag: 1,
+      linkMobRadius: 2,
+    })],
+  });
+  const [attackedPassive, idlePassive, highLevelHelper] = linkedRuntime.entities;
+  const helpResult = linkedRuntime.damageEntity(
+    attackedPassive.id,
+    10,
+    NOW_MS,
+    'player:linked-attacker',
+  );
+  assert.equal(helpResult.linkMobHelp.triggered, true);
+  assert.equal(helpResult.linkMobHelp.passiveSkipped, 1);
+  assert.equal(helpResult.linkMobHelp.switched, 1);
+  assert.deepEqual(
+    helpResult.linkMobHelp.assignments.map(({ action }) => action),
+    [
+      'skip-self',
+      'skip-passive',
+      'record-hate-and-switch',
+    ],
+  );
+  assert.equal(attackedPassive.aggroTargetId, 'player:linked-attacker');
+  assert.equal(idlePassive.aggroTargetId, null);
+  assert.deepEqual(idlePassive.hates, []);
+  assert.equal(idlePassive.aiState, 'idle');
+  assert.equal(highLevelHelper.aggroTargetId, 'player:linked-attacker');
+  assert.equal(highLevelHelper.aiState, 'chase');
+  assert.equal(linkedRuntime.stats.linkMobHelpPassiveSkipped, 1);
 });
 
 test('每 60 次 AI tick 按 MET 衰减仇恨，缺失 MET 时跳过并显式记录兼容修正', () => {

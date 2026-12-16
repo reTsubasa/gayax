@@ -5,6 +5,7 @@ import {
 import {
   createWorldRenderer,
   resolveActorAppearanceTextures,
+  resolveActorFaceTexture,
   resolveActorModel,
 } from './world-renderer.js';
 
@@ -12,8 +13,8 @@ export const STAGE_ACTOR_ID = 'stage-preview';
 export const STAGE_PORTRAIT_TARGET_HEIGHT = 320;
 export const STAGE_PORTRAIT_CAMERA = Object.freeze({
   yaw: 0,
-  pitch: 0.035,
-  heightOffset: 50,
+  pitch: 0.35,
+  heightOffset: 112,
 });
 export const STAGE_CAMERA_FACING_DIRECTION = Object.freeze({
   dirX: 0,
@@ -24,6 +25,7 @@ export const STAGE_WORLD_OMITTED_LAYERS = Object.freeze([
   'props',
   'environmentScene',
   'vegetationScene',
+  'scatterScene',
   'interiorScene',
   'obstacles',
 ]);
@@ -177,6 +179,8 @@ export function prepareStageWorld(world) {
     environmentSceneCount: 0,
     vegetationScene: null,
     vegetationSceneCount: 0,
+    scatterScene: null,
+    scatterSceneCount: 0,
     interiorScene: null,
     interiorSceneCount: 0,
   };
@@ -275,6 +279,7 @@ export function stageAppearanceSummary(actor) {
       left.textureId - right.textureId
       || left.group.localeCompare(right.group)
     ));
+  const faceTexture = resolveActorFaceTexture(actor, 'self');
   const weaponAttachments = (Array.isArray(appearance?.weaponAttachments)
     ? appearance.weaponAttachments
     : []
@@ -314,6 +319,7 @@ export function stageAppearanceSummary(actor) {
       : 0,
     visibleGroups,
     appearanceTextures,
+    faceTexture,
     textureIds,
     weaponAttachments,
     visibleWeaponAttachments,
@@ -349,6 +355,14 @@ export function stageVisualKey(actor) {
     appearanceTextures: summary.appearanceTextures.map(
       ({ group, textureId }) => [group, textureId],
     ),
+    faceTexture: summary.faceTexture
+      ? [
+          summary.faceTexture.model,
+          summary.faceTexture.faceIndex,
+          summary.faceTexture.textureId,
+          summary.faceTexture.url,
+        ]
+      : null,
     weaponAttachments: summary.visibleWeaponAttachments.map((entry) => [
       entry.slotIndex,
       entry.selectorModel,
@@ -422,11 +436,35 @@ function expectedTextureState(summary, assetState) {
   });
 }
 
+function expectedFaceTextureState(summary, assetState) {
+  const faceTexture = summary.faceTexture ?? null;
+  if (!faceTexture) return null;
+  if (!assetState || !Array.isArray(assetState.textures)) {
+    return {
+      ...faceTexture,
+      status: 'unobserved',
+      error: null,
+    };
+  }
+  const record = assetState.textures.find((candidate) => (
+    candidate?.kind === 'face'
+    && candidate?.url === faceTexture.url
+  )) ?? assetState.textures.find((candidate) => (
+    candidate?.url === faceTexture.url
+  )) ?? null;
+  return {
+    ...faceTexture,
+    status: record?.status ?? 'unobserved',
+    error: record?.error ?? null,
+  };
+}
+
 function assetsSettled(renderer, actor, summary, stats) {
   if (!stats) return false;
   if (finiteNumber(stats.total, 0) < 1) return false;
   if (finiteNumber(stats.loading, 0) > 0) return false;
   if (finiteNumber(stats.attachmentLoading, 0) > 0) return false;
+  if (finiteNumber(stats.faceLoading, 0) > 0) return false;
   if (
     finiteNumber(stats.real, 0) + finiteNumber(stats.fallback, 0)
     < 1
@@ -452,6 +490,13 @@ function assetsSettled(renderer, actor, summary, stats) {
     if (texture.status === 'pending' || texture.status === 'loading') {
       return false;
     }
+  }
+  const faceTexture = expectedFaceTextureState(summary, assetState);
+  if (
+    faceTexture
+    && (faceTexture.status === 'pending' || faceTexture.status === 'loading')
+  ) {
+    return false;
   }
   return true;
 }
@@ -569,6 +614,7 @@ export function createCharacterStage({
     const fetchAsset = (_id, url) => stageFetch(url);
     const instance = rendererFactory({
       canvas,
+      clientUnitScale: 1,
       fetchTerrainPatch: async (tileX, tileY) => {
         if (!terrainWorldId) {
           throw createStageError(
@@ -640,6 +686,14 @@ export function createCharacterStage({
     return expectedTextureState(activeAppearanceSummary, runtimeAssetState());
   }
 
+  function currentFaceTexture() {
+    if (!activeAppearanceSummary) return null;
+    return expectedFaceTextureState(
+      activeAppearanceSummary,
+      runtimeAssetState(),
+    );
+  }
+
   function currentWeaponAttachments() {
     if (!activeAppearanceSummary) return [];
     return expectedEquipmentState(
@@ -673,6 +727,7 @@ export function createCharacterStage({
   function getState() {
     const renderStats = currentRenderStats();
     const appearanceTextures = currentAppearanceTextures();
+    const faceTexture = currentFaceTexture();
     const weaponAttachments = currentWeaponAttachments();
     const metrics = currentMetrics();
     const actualCamera = currentCamera();
@@ -688,6 +743,9 @@ export function createCharacterStage({
     ).reduce((total, count) => total + finiteNumber(count, 0), 0)
       + Object.values(
         renderStats?.animationErrors ?? {},
+      ).reduce((total, count) => total + finiteNumber(count, 0), 0)
+      + Object.values(
+        renderStats?.faceTextureErrors ?? {},
       ).reduce((total, count) => total + finiteNumber(count, 0), 0);
     return {
       status: state.status,
@@ -711,6 +769,7 @@ export function createCharacterStage({
       character: clonePlain(state.character),
       appearanceSummary: clonePlain(activeAppearanceSummary),
       appearanceTextures,
+      faceTexture,
       weaponAttachments,
       terrainAvailable: state.terrainAvailable,
       camera: state.camera
@@ -755,6 +814,14 @@ export function createCharacterStage({
     writeCanvasDataset(canvas, 'stageAnimated', stats.animated ?? 0);
     writeCanvasDataset(canvas, 'stageAttachmentMeshes', stats.attachmentMeshes ?? 0);
     writeCanvasDataset(canvas, 'stageAttachmentLoading', stats.attachmentLoading ?? 0);
+    writeCanvasDataset(
+      canvas,
+      'stageFaceTexture',
+      snapshot.faceTexture?.url
+        ?? snapshot.appearanceSummary?.faceTexture?.url
+        ?? '',
+    );
+    writeCanvasDataset(canvas, 'stageFaceLoading', stats.faceLoading ?? 0);
     writeCanvasDataset(
       canvas,
       'stageVisibleGroups',
@@ -1348,6 +1415,7 @@ export function createCharacterStage({
       degraded: false,
       appearanceSummary: null,
       appearanceTextures: [],
+      faceTexture: null,
       weaponAttachments: [],
       canvas: currentMetrics(),
       camera: state.camera,

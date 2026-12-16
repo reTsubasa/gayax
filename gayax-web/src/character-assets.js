@@ -2,11 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  CHARACTER_FACE_MODEL_DEFINITIONS,
+  characterFaceTextureFileName,
+} from '../public/character-face-format.js';
+
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assetRoot = path.resolve(projectRoot, 'imports', 'gayax-character-assets');
 const modelRoot = path.resolve(assetRoot, 'models');
 const textureRoot = path.resolve(assetRoot, 'textures');
 const animationRoot = path.resolve(assetRoot, 'animations');
+const faceRoot = path.resolve(assetRoot, 'faces');
+const FACE_TEXTURE_FILES = new Set(
+  Object.values(CHARACTER_FACE_MODEL_DEFINITIONS).flatMap((definition) => (
+    definition.faces.map((faceIndex) => (
+      characterFaceTextureFileName(definition.faceBase + faceIndex)
+    ))
+  )),
+);
 const metadataPaths = [
   path.resolve(projectRoot, 'imports', 'gayax-character-assets.json'),
   path.resolve(projectRoot, 'imports', 'gayax-character-assets.manifest.json'),
@@ -86,6 +99,17 @@ export function getCharacterAssetTexture(fileName) {
   };
 }
 
+export function getCharacterAssetFaceTexture(fileName) {
+  const name = String(fileName ?? '').toLowerCase();
+  if (!FACE_TEXTURE_FILES.has(name)) return null;
+  const texture = existingFile(path.resolve(faceRoot, name), faceRoot);
+  if (!texture) return null;
+  return {
+    ...texture,
+    contentType: 'image/png',
+  };
+}
+
 export function getCharacterAssetAnimation(characterId) {
   const id = String(characterId ?? '').toLowerCase();
   if (!/^[pm]\d{4}$/.test(id)) return null;
@@ -107,6 +131,7 @@ export function characterAssetSummary() {
     status: metadata.status ?? 'ready',
     models: metadata.models ?? [],
     textures: metadata.textures ?? [],
+    faces: metadata.faces ?? null,
     counts: metadata.counts ?? {
       models: Array.isArray(metadata.models) ? metadata.models.length : 0,
       textures: Array.isArray(metadata.textures) ? metadata.textures.length : 0,

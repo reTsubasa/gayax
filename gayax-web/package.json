@@ -21,6 +21,7 @@
     "import:objects": "node scripts/import-gayax-objects.js",
     "import:client-map": "node scripts/import-gayax-client-map.js",
     "import:client-terrain": "node scripts/import-gayax-client-terrain.js",
+    "import:client-detail": "node scripts/import-gayax-client-detail.js",
     "import:content": "node scripts/import-gayax-content.js",
     "import:patrol-nodes": "node scripts/import-gayax-patrol-nodes.js",
     "extract:zoning-points": "node scripts/import-gayax-zoning-points.js --extract",

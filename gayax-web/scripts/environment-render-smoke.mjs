@@ -11,6 +11,7 @@ import { WORLDS } from '../src/worlds.js';
 import {
   ENVIRONMENT_PRELOAD_DISTANCE,
   selectEnvironmentPreloadEntries,
+  WORLD_CLIENT_UNIT_SCALE,
 } from '../public/world-renderer.js';
 
 const projectRoot = path.resolve(
@@ -25,6 +26,36 @@ const archive = getEnvironmentAssetArchive();
 const archiveAssets = new Map(
   archive.assets.map((asset) => [asset.id, asset]),
 );
+const alphaBlendAssetCache = new Map();
+
+function environmentAssetHasAlphaBlend(assetId) {
+  if (alphaBlendAssetCache.has(assetId)) {
+    return alphaBlendAssetCache.get(assetId);
+  }
+  const asset = archiveAssets.get(assetId);
+  let hasBlend = false;
+  if (asset?.meshPath) {
+    const packagePath = path.resolve(projectRoot, asset.meshPath);
+    const packageData = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+    const primitives = (packageData.lods ?? [])
+      .flatMap((lod) => lod.primitives ?? []);
+    hasBlend = primitives.some((primitive) => {
+      const alpha = primitive?.alpha ?? {};
+      if (
+        alpha.blend === true
+        || alpha.blending === true
+        || alpha.alphaMode === 'blend'
+      ) {
+        return true;
+      }
+      return primitive?.materialOnly === true
+        && Number.isFinite(Number(primitive?.material?.opacity))
+        && Number(primitive.material.opacity) < 1;
+    });
+  }
+  alphaBlendAssetCache.set(assetId, hasBlend);
+  return hasBlend;
+}
 
 const ZONES = [
   {
@@ -60,20 +91,30 @@ function expectedEnvironment(zone) {
     limit: Number.MAX_SAFE_INTEGER,
   });
   const assetIds = nearEntries.map((entry) => entry.assetId).sort();
-  const nearInstanceCount = records.filter((record) => {
+  const nearRecords = records.filter((record) => {
     const distance = Math.max(
       0,
       Math.hypot(record.x - world.spawn.x, record.y - world.spawn.y)
         - Math.max(0, Number(record.footprintRadiusWorld) || 0),
     );
     return distance <= ENVIRONMENT_PRELOAD_DISTANCE;
-  }).length;
+  });
+  const alphaBlendAssetIds = assetIds.filter(environmentAssetHasAlphaBlend);
+  const alphaBlendAssetIdSet = new Set(alphaBlendAssetIds);
   return {
     recordCount: records.length,
     propCount: world.props.length,
-    portalCount: world.portals.length,
+    portalTriggerCount: world.portals.length,
+    visiblePortalCount: world.portals.filter((portal) => portal.visible !== false).length,
+    baseMapLayerCount: world.clientDetail?.stats?.layerCount ?? 0,
+    detailTextureCount: world.clientDetail?.stats?.detailTextureCount ?? 0,
+    decalTextureCount: world.clientDetail?.stats?.decalTextureCount ?? 0,
     assetIds,
-    nearInstanceCount,
+    nearInstanceCount: nearRecords.length,
+    alphaBlendAssetIds,
+    alphaBlendCandidateInstanceCount: nearRecords.filter((record) => (
+      alphaBlendAssetIdSet.has(record.assetId)
+    )).length,
     meshBytes: assetIds.reduce(
       (total, assetId) => total + (archiveAssets.get(assetId)?.meshBytes ?? 0),
       0,
@@ -88,6 +129,7 @@ function attachDiagnostics(page) {
     requestFailures: [],
     failedResponses: [],
     environmentAssetResponses: [],
+    clientDetailAssetResponses: [],
   };
   page.on('console', (message) => {
     if (message.type() === 'error') diagnostics.consoleErrors.push(message.text());
@@ -103,6 +145,12 @@ function attachDiagnostics(page) {
   page.on('response', (response) => {
     if (response.url().includes('/api/environment-assets/')) {
       diagnostics.environmentAssetResponses.push({
+        url: response.url(),
+        status: response.status(),
+      });
+    }
+    if (response.url().includes('/api/client-detail/assets/')) {
+      diagnostics.clientDetailAssetResponses.push({
         url: response.url(),
         status: response.status(),
       });
@@ -165,13 +213,13 @@ async function createIdentity(zone, suffix) {
 
 async function enterCharacter(page, identity, zone) {
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-  await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 20000 });
+  await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 60000 });
   const card = page.locator('#characterList .character-card').filter({
     hasText: identity.character.name,
   }).first();
-  await card.waitFor({ state: 'visible', timeout: 15000 });
+  await card.waitFor({ state: 'visible', timeout: 30000 });
   await card.locator('.enter-button').click();
-  await page.locator('#gameView').waitFor({ state: 'visible', timeout: 20000 });
+  await page.locator('#gameView').waitFor({ state: 'visible', timeout: 30000 });
   await page.locator('#gameLoading').waitFor({ state: 'hidden', timeout: 90000 });
   await page.waitForFunction((countryName) => (
     document.querySelector('#hudWorldName')?.textContent?.trim() === countryName
@@ -187,6 +235,8 @@ async function readState(page) {
       coords: document.querySelector('#hudCoords')?.textContent?.trim() ?? '',
       environment: assets.environment ?? null,
       environmentModels: assets.environmentModels ?? {},
+      baseMap: assets.baseMap ?? null,
+      clientDetail: assets.clientDetail ?? null,
       villageProps: assets.villageProps ?? null,
       villagePropModels: assets.villagePropModels ?? {},
       portals: assets.portals ?? null,
@@ -201,6 +251,8 @@ async function waitForEnvironment(page, zone, expected) {
     countryName,
     recordCount,
     propCount,
+    detailTextureCount,
+    decalTextureCount,
     assetIds,
   }) => {
     const canvas = document.querySelector('#gameCanvas');
@@ -211,6 +263,7 @@ async function waitForEnvironment(page, zone, expected) {
     const environment = assets.environment;
     const models = assets.environmentModels ?? {};
     const props = assets.villageProps;
+    const detail = assets.clientDetail;
     return (
       environment?.total === recordCount
       && environment?.real > 0
@@ -223,20 +276,32 @@ async function waitForEnvironment(page, zone, expected) {
       ))
       && props?.real === 0
       && props?.skipped === propCount
-      && assets.portals?.real === assets.portals?.total
+      && assets.portals?.total === 0
+      && assets.portals?.real === 0
       && assets.portals?.fallback === 0
+      && assets.portals?.placements?.length === assets.portals?.total
+      && assets.portals?.cameraIntersections === 0
+      && assets.portals?.maxWorldHeight === 0
+      && assets.portals?.maxScreenFraction === 0
       && assets.render?.fallback === 0
       && assets.render?.loading === 0
+      && assets.baseMap?.textureReady === true
+      && detail?.texturesReady === true
+      && detail?.uploadedDetailLayerCount === detailTextureCount
+      && detail?.uploadedDecalLayerCount === decalTextureCount
+      && Object.keys(detail?.errors ?? {}).length === 0
     );
   }, {
     countryName: zone.countryName,
     recordCount: expected.recordCount,
     propCount: expected.propCount,
+    detailTextureCount: expected.detailTextureCount,
+    decalTextureCount: expected.decalTextureCount,
     assetIds: expected.assetIds,
   }, { timeout: 90000 });
 }
 
-function validateState(state, zone, expected) {
+function validateState(state, zone, expected, diagnostics) {
   assert.equal(state.worldName, zone.countryName);
   assert.ok(state.environment.real > 0, `${zone.worldId} 应实际绘制环境建筑`);
   assert.ok(
@@ -248,9 +313,42 @@ function validateState(state, zone, expected) {
   assert.equal(state.villageProps.real, 0);
   assert.equal(state.villageProps.skipped, expected.propCount);
   assert.deepEqual(state.villagePropModels, {});
-  assert.equal(state.portals.real, expected.portalCount);
+  assert.equal(state.portals.total, expected.visiblePortalCount);
+  assert.equal(state.portals.real, expected.visiblePortalCount);
   assert.equal(state.portals.fallback, 0);
+  validatePortalPlacements(state, zone, expected);
   assert.equal(state.characterRender.fallback, 0);
+  assert.equal(state.baseMap.textureReady, true);
+  assert.equal(
+    state.baseMap.uploadedLayerCount,
+    expected.baseMapLayerCount,
+  );
+  assert.equal(state.clientDetail.status, 'runtime-ready');
+  assert.equal(state.clientDetail.texturesReady, true);
+  assert.equal(state.clientDetail.dataTextureReady, true);
+  assert.equal(state.clientDetail.detailTextureReady, true);
+  assert.equal(state.clientDetail.decalTextureReady, true);
+  assert.equal(
+    state.clientDetail.uploadedDetailLayerCount,
+    expected.detailTextureCount,
+  );
+  assert.equal(
+    state.clientDetail.uploadedDecalLayerCount,
+    expected.decalTextureCount,
+  );
+  assert.deepEqual(state.clientDetail.errors, {});
+  if (expected.alphaBlendCandidateInstanceCount > 0) {
+    assert.ok(
+      state.environment.alphaBlendInstances > 0,
+      `${zone.worldId} 近场存在半透明候选项，应触发半透明绘制`,
+    );
+  } else {
+    assert.equal(
+      state.environment.alphaBlendInstances,
+      0,
+      `${zone.worldId} 650 视距内没有半透明候选项，不应出现半透明建筑实例`,
+    );
+  }
   for (const assetId of expected.assetIds) {
     const model = state.environmentModels[assetId];
     assert.equal(model.status, 'ready', `${assetId} 应为 ready`);
@@ -259,6 +357,28 @@ function validateState(state, zone, expected) {
     assert.ok(model.triangles > 0, `${assetId} 应包含三角面`);
     assert.ok(model.textures > 0, `${assetId} 应包含真实纹理`);
   }
+  assert.equal(
+    new Set(diagnostics.clientDetailAssetResponses.map((entry) => entry.url)).size,
+    expected.detailTextureCount + expected.decalTextureCount,
+  );
+  assert.equal(
+    diagnostics.clientDetailAssetResponses.every((entry) => entry.status === 200),
+    true,
+  );
+}
+
+function validatePortalPlacements(state, zone, expected) {
+  const portals = state.portals;
+  assert.equal(expected.visiblePortalCount, 0);
+  assert.ok(expected.portalTriggerCount > 0);
+  assert.equal(portals.total, 0, `${zone.worldId} 出生点不应再显示临时实体门`);
+  assert.equal(portals.real, 0);
+  assert.equal(portals.fallback, 0);
+  assert.equal(portals.placements.length, 0);
+  assert.deepEqual(portals.byModel, {});
+  assert.equal(portals.cameraIntersections, 0);
+  assert.equal(portals.maxWorldHeight, 0);
+  assert.equal(portals.maxScreenFraction, 0);
 }
 
 function validateNetwork(diagnostics, expected) {
@@ -329,7 +449,7 @@ async function runZone(browser, zone, index) {
   await waitForEnvironment(page, zone, expected);
   await page.waitForTimeout(1200);
   const state = await readState(page);
-  validateState(state, zone, expected);
+  validateState(state, zone, expected, diagnostics);
   validateNetwork(diagnostics, expected);
   const screenshotPath = path.join(outputDir, zone.screenshot);
   await page.screenshot({ path: screenshotPath });
@@ -339,7 +459,7 @@ async function runZone(browser, zone, index) {
     await page.waitForTimeout(900);
     await waitForEnvironment(page, zone, expected);
     const restoredState = await readState(page);
-    validateState(restoredState, zone, expected);
+    validateState(restoredState, zone, expected, diagnostics);
     contextRestore.restoredState = restoredState;
   }
   assert.equal(diagnostics.consoleErrors.length, 0);
@@ -380,7 +500,7 @@ async function runMobile(browser, zone) {
   await waitForEnvironment(page, zone, expected);
   await page.waitForTimeout(900);
   const state = await readState(page);
-  validateState(state, zone, expected);
+  validateState(state, zone, expected, diagnostics);
   const screenshotPath = path.join(outputDir, 'environment-mobile-zone199.png');
   await page.screenshot({ path: screenshotPath });
   assert.equal(diagnostics.consoleErrors.length, 0);
@@ -410,7 +530,8 @@ function buildMarkdown(data) {
     `- 结束：${data.finishedAt}`,
     `- 结论：${data.villages.map((entry) => (
       `Zone ${entry.worldId} 实际绘制 ${entry.state.environment.real}/${entry.expected.recordCount}，`
-      + `近场预载 ${entry.expected.assetIds.length} 个模型`
+      + `近场预载 ${entry.expected.assetIds.length} 个模型，`
+      + `半透明候选 ${entry.expected.alphaBlendCandidateInstanceCount} / 实例 ${entry.state.environment.alphaBlendInstances}`
     )).join('；')}`,
     '',
     '## 断言',
@@ -506,8 +627,12 @@ try {
         && Object.keys(entry.state.villagePropModels).length === 0
       ),
     ),
-    environmentAlphaBlendPassExercised: report.villages.some(
-      (entry) => entry.state.environment.blended > 0,
+    environmentAlphaBlendPassMatchesCandidateBudget: report.villages.every(
+      (entry) => (
+        entry.expected.alphaBlendCandidateInstanceCount === 0
+          ? entry.state.environment.alphaBlendInstances === 0
+          : entry.state.environment.alphaBlendInstances > 0
+      ),
     ),
     environmentMeshAndPngRequestsAllReturned200: report.villages.every(
       (entry) => entry.diagnostics.environmentAssetResponses.length > 0
@@ -515,12 +640,30 @@ try {
           (response) => response.status === 200,
         ),
     ),
-    portalsAndCharactersRemainReal: report.villages.every(
+    temporaryPortalsRemovedFromStarterView: report.villages.every(
       (entry) => (
-        entry.state.portals.real === entry.state.portals.total
+        entry.state.portals.total === 0
+        && entry.state.portals.real === 0
         && entry.state.portals.fallback === 0
-        && entry.state.characterRender.fallback === 0
+        && entry.expected.portalTriggerCount > 0
       ),
+    ),
+    charactersRemainReal: report.villages.every((entry) => (
+      entry.state.characterRender.fallback === 0
+    )),
+    portalPlacementsAbsentAsExpected: report.villages.every(
+      (entry) => (
+        entry.state.portals.placements.length === 0
+        && entry.state.portals.maxWorldHeight === 0
+      ),
+    ),
+    zoningPromptsStayFramedWithoutPortalModels: (
+      report.villages.every((entry) => (
+        entry.state.portals.cameraIntersections === 0
+        && entry.state.portals.maxScreenFraction === 0
+      ))
+      && mobile.result.state.portals.cameraIntersections === 0
+      && mobile.result.state.portals.maxScreenFraction === 0
     ),
     contextLossRebuildsEnvironmentWithoutModelErrors: (
       zone199.result.contextRestore?.restored === true

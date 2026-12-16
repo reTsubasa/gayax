@@ -13,7 +13,7 @@ export const config = {
   pendingSocketTtlMs: 5 * 1000,
   tickRate: 20,
   snapshotRate: 10,
-  moveSpeed: 220,
+  moveSpeed: 100,
   characterRadius: 18,
   npcInteractionRange: 180,
   mobInterestRadius: 800,

@@ -20,6 +20,8 @@ import {
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
 const MOB_DEATH_LINGER_MS = 2200;
+const ACTOR_INTERPOLATION_DELAY_MS = 120;
+const MAX_ACTOR_MOTION_SAMPLES = 6;
 const keyDirections = new Map([
   ['KeyW', 'forward'],
   ['ArrowUp', 'forward'],
@@ -129,6 +131,7 @@ const state = {
   worlds: [],
   characters: [],
   characterOptions: null,
+  characterOptionsPromise: null,
   characterAllocation: Object.fromEntries(
     characterStatDefinitions.map(({ key }) => [key, 0]),
   ),
@@ -139,6 +142,8 @@ const state = {
   characterPreviewStageRequestSeq: 0,
   selectedCharacterId: null,
   starterVillageManualSelection: false,
+  pendingDeleteCharacterId: null,
+  deleteInFlight: false,
   lobbyStage: null,
   lobbyStageRequestSeq: 0,
   enteringWorld: false,
@@ -185,6 +190,7 @@ const state = {
   pingSentAt: 0,
   animationFrame: null,
   lastFrameAt: 0,
+  snapshotIntervalMs: 100,
   lastMinimapAt: 0,
   lastAssetDiagnosticsAt: 0,
   minimapImage: null,
@@ -212,6 +218,7 @@ const state = {
 const views = {
   title: $('#titleView'),
   lobby: $('#lobbyView'),
+  create: $('#characterCreateView'),
   game: $('#gameView'),
 };
 
@@ -296,7 +303,7 @@ function updatePreviewStageVisuals(snapshot) {
   }
 }
 
-function ensureCharacterStages() {
+function ensureLobbyCharacterStage() {
   if (!state.lobbyStage) {
     state.lobbyStage = createCharacterStage({
       canvas: $('#lobbyStageCanvas'),
@@ -310,6 +317,9 @@ function ensureCharacterStages() {
       ),
     });
   }
+}
+
+function ensureCharacterPreviewStage() {
   if (!state.characterPreviewStage) {
     state.characterPreviewStage = createCharacterStage({
       canvas: $('#characterPreviewCanvas'),
@@ -344,6 +354,17 @@ function disposeCharacterStages() {
     }
     enterButton.disabled = true;
   }
+}
+
+function disposeLobbyCharacterStage() {
+  state.lobbyStageRequestSeq += 1;
+  if (!state.lobbyStage) return;
+  try {
+    state.lobbyStage.dispose();
+  } catch {
+    // Replacing or deleting a character must continue even if WebGL cleanup fails.
+  }
+  state.lobbyStage = null;
 }
 
 function resetPreviewStageCopy() {
@@ -475,21 +496,30 @@ async function logout() {
   }
   leaveWorld({ silent: true });
   disposeCharacterStages();
+  resetCharacterCreatorDraft();
   clearSession();
   state.worlds = [];
   state.characters = [];
   state.characterOptions = null;
+  state.characterOptionsPromise = null;
   state.characterPreview = null;
   state.characterPreviewSeq += 1;
   state.selectedCharacterId = null;
   state.starterVillageManualSelection = false;
+  state.pendingDeleteCharacterId = null;
+  state.deleteInFlight = false;
+  state.modalBusy = false;
   clearTimeout(state.characterPreviewTimer);
   state.characterPreviewTimer = null;
   state.selectedWorldId = null;
+  if ($('#deleteCharacterDialog')?.open) {
+    $('#deleteCharacterDialog').close();
+  }
   resetPreviewStageCopy();
   $('#lobbyStageName').textContent = '等待选择角色';
   $('#lobbyStageMeta').textContent = '真实装备贴图 · 骨骼待机动作 · 地形背景';
   $('#lobbyStageStatus').textContent = '选择角色后加载原版 3D 模型';
+  $('#characterName').value = '';
   showView('title');
   switchAuthTab('login');
 }
@@ -500,23 +530,17 @@ async function enterLobby() {
   state.enteringWorld = false;
   disposeCharacterStages();
   showView('lobby');
-  $('#accountName').textContent = state.user.displayName || state.user.username;
+  const displayName = state.user.displayName || state.user.username;
+  $('#accountName').textContent = displayName;
+  $('#characterCreateAccountName').textContent = displayName;
   $('#rosterStatus').textContent = '正在读取角色…';
   try {
-    const [worldsResult, charactersResult, optionsResult] = await Promise.all([
+    const [worldsResult, charactersResult] = await Promise.all([
       api('/api/worlds'),
       api('/api/characters'),
-      api('/api/character-options').catch((error) => ({ __error: error })),
     ]);
     state.worlds = worldsResult.worlds;
     state.characters = charactersResult.characters;
-    if (optionsResult?.__error) {
-      state.characterOptions = null;
-      showCharacterOptionsError(optionsResult.__error);
-    } else {
-      state.characterOptions = optionsResult;
-      populateCharacterCreator();
-    }
     const retainedCharacter = state.characters.find(
       (character) => character.id === state.selectedCharacterId,
     );
@@ -544,6 +568,70 @@ async function enterLobby() {
   }
 }
 
+async function openCharacterCreator() {
+  if (state.enteringWorld) return;
+  disposeLobbyCharacterStage();
+  showView('create');
+  window.scrollTo(0, 0);
+  const trigger = $('#openCharacterCreate');
+  setBusy(trigger, true, '正在读取档案…');
+  try {
+    if (!state.characterOptions) {
+      $('#characterOriginLore').textContent = '正在读取原版建角档案…';
+      const tokenAtRequest = state.token;
+      if (!state.characterOptionsPromise) {
+        const request = api('/api/character-options')
+          .then((options) => {
+            if (state.token === tokenAtRequest) {
+              state.characterOptions = options;
+            }
+            return options;
+          })
+          .finally(() => {
+            if (state.characterOptionsPromise === request) {
+              state.characterOptionsPromise = null;
+            }
+          });
+        state.characterOptionsPromise = request;
+      }
+      await state.characterOptionsPromise;
+    }
+    if (
+      document.body.dataset.view !== 'create'
+      || !state.characterOptions
+    ) {
+      return;
+    }
+    populateCharacterCreator();
+    requestAnimationFrame(() => {
+      state.characterPreviewStage?.resize();
+    });
+  } catch (error) {
+    if (document.body.dataset.view === 'create') {
+      showCharacterOptionsError(error);
+      showToast(error.message);
+    }
+  } finally {
+    setBusy(trigger, false);
+  }
+}
+
+function returnToLobbyFromCreate() {
+  if (state.modalBusy) return;
+  state.characterPreview = null;
+  state.characterPreviewSeq += 1;
+  clearTimeout(state.characterPreviewTimer);
+  state.characterPreviewTimer = null;
+  invalidatePreviewStage('分配完属性后加载真实角色模型');
+  resetPreviewStageCopy();
+  showView('lobby');
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => {
+    void activateSelectedLobbyCharacter();
+    $('#openCharacterCreate')?.focus();
+  });
+}
+
 function renderCharacters() {
   const rosterStatus = $('#rosterStatus');
   const list = $('#characterList');
@@ -563,7 +651,7 @@ function renderCharacters() {
     title.textContent = '账号下还没有角色';
     const copy = document.createElement('span');
     copy.textContent =
-      '请在下方创建冒险者并预览真实外观；出生地默认为种族所属国家的新手村，也可在三国新手村中显式选择。';
+      '点击上方“创建新角色”进入独立建角页面并预览真实外观；出生地默认为种族所属国家的新手村，也可在三国新手村中显式选择。';
     empty.append(title, copy);
     list.append(empty);
     return;
@@ -622,8 +710,106 @@ function renderCharacters() {
       selectRosterCharacter(character, { reloadStage: false });
       void enterWorld(character, button);
     });
-    card.append(selectButton, button);
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'delete-character-button';
+    deleteButton.textContent = '删除';
+    deleteButton.setAttribute('aria-label', `删除角色 ${character.name}`);
+    deleteButton.addEventListener('click', () => {
+      openDeleteCharacterDialog(character);
+    });
+    const actions = document.createElement('div');
+    actions.className = 'character-card-actions';
+    actions.append(button, deleteButton);
+    card.append(selectButton, actions);
     list.append(card);
+  }
+}
+
+function openDeleteCharacterDialog(character) {
+  if (!character || state.enteringWorld || state.deleteInFlight) return;
+  state.pendingDeleteCharacterId = character.id;
+  const world = state.worlds.find((item) => item.id === character.worldId);
+  const error = $('#deleteCharacterError');
+  error.textContent = '';
+  error.hidden = true;
+  $('#deleteCharacterName').textContent = `「${character.name}」`;
+  $('#deleteCharacterMeta').textContent = [
+    `Lv.${character.level}`,
+    [character.race?.name, character.class?.name].filter(Boolean).join(' '),
+    `Zone ${character.worldId}`,
+    world?.name,
+  ].filter(Boolean).join(' · ');
+  const dialog = $('#deleteCharacterDialog');
+  if (!dialog.open) dialog.showModal();
+  $('#cancelDeleteCharacter').focus();
+}
+
+function closeDeleteCharacterDialog() {
+  if (!state.deleteInFlight) {
+    state.pendingDeleteCharacterId = null;
+  }
+  const error = $('#deleteCharacterError');
+  if (error) {
+    error.textContent = '';
+    error.hidden = true;
+  }
+  const dialog = $('#deleteCharacterDialog');
+  if (dialog?.open) dialog.close();
+}
+
+async function deleteSelectedCharacter(event) {
+  event.preventDefault();
+  if (state.deleteInFlight) return;
+  const character = state.characters.find(
+    (item) => item.id === state.pendingDeleteCharacterId,
+  );
+  if (!character) {
+    closeDeleteCharacterDialog();
+    return;
+  }
+  const submit = $('#confirmDeleteCharacter');
+  const cancel = $('#cancelDeleteCharacter');
+  const errorBox = $('#deleteCharacterError');
+  errorBox.textContent = '';
+  errorBox.hidden = true;
+  state.deleteInFlight = true;
+  cancel.disabled = true;
+  setBusy(submit, true, '正在删除…');
+  try {
+    await api(`/api/characters/${character.id}`, { method: 'DELETE' });
+    const wasSelected = state.selectedCharacterId === character.id;
+    state.characters = state.characters.filter(
+      (item) => item.id !== character.id,
+    );
+    state.deleteInFlight = false;
+    closeDeleteCharacterDialog();
+    if (wasSelected) {
+      const nextCharacter = state.characters.find(
+        (item) => !isLegacyCharacter(item),
+      ) ?? state.characters[0] ?? null;
+      state.selectedCharacterId = nextCharacter?.id ?? null;
+      state.selectedWorldId = nextCharacter?.worldId
+        ?? state.worlds.find((world) => world.terrainReady)?.id
+        ?? state.worlds[0]?.id
+        ?? null;
+      disposeLobbyCharacterStage();
+    }
+    renderCharacters();
+    if (wasSelected) {
+      void activateSelectedLobbyCharacter();
+    }
+    showToast(`角色「${character.name}」已永久删除`);
+  } catch (error) {
+    const message = error.message || '删除角色失败，请稍后重试';
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    showToast(message);
+  } finally {
+    state.deleteInFlight = false;
+    cancel.disabled = false;
+    setBusy(submit, false);
+    if (!errorBox.hidden) submit.focus();
   }
 }
 
@@ -698,7 +884,7 @@ async function activateSelectedLobbyCharacter() {
     { status: 'loading' },
     '所选角色',
   );
-  ensureCharacterStages();
+  ensureLobbyCharacterStage();
   try {
     const stageData = await api(`/api/characters/${character.id}/stage`);
     if (requestId !== state.lobbyStageRequestSeq) return;
@@ -985,7 +1171,7 @@ function renderCharacterPreview(preview) {
 async function updateCharacterPreviewStage(preview, context, requestId) {
   if (requestId !== state.characterPreviewStageRequestSeq) return;
   if (!preview?.appearance || !preview?.stageWorld) return;
-  ensureCharacterStages();
+  ensureCharacterPreviewStage();
   updateCharacterPreviewCaption(context);
   const actor = {
     id: 'stage-preview',
@@ -1041,10 +1227,11 @@ function refreshCharacterAllocationState(schedulePreview) {
     state.characterPreviewSeq += 1;
     clearTimeout(state.characterPreviewTimer);
     state.characterPreviewTimer = null;
+    invalidatePreviewStage(
+      '属性点尚未分配完整；分配完成后刷新真实 3D 预览',
+    );
     $('#characterResourcesPreview').textContent = `请分配剩余 ${remaining} 点`;
     $('#characterLoadoutPreview').textContent = '点数完整后推演默认行装';
-    $('#characterPreviewStageStatus').textContent =
-      '属性点尚未分配完整；分配完成后刷新真实 3D 预览';
     updateCharacterSubmitState();
     return;
   }
@@ -1092,9 +1279,42 @@ async function refreshCharacterPreview() {
   updateCharacterSubmitState();
 }
 
+function resetCharacterCreatorDraft() {
+  state.characterPreview = null;
+  state.characterPreviewSeq += 1;
+  clearTimeout(state.characterPreviewTimer);
+  state.characterPreviewTimer = null;
+  state.starterVillageManualSelection = false;
+  $('#characterName').value = '';
+  for (const selector of [
+    '#characterRace',
+    '#characterClass',
+    '#characterGender',
+  ]) {
+    const select = $(selector);
+    if (select?.options.length) select.selectedIndex = 0;
+  }
+  const defaultRace = selectedCharacterOptions()?.race ?? null;
+  if (defaultRace) {
+    resetCharacterAllocation(defaultRace);
+  } else {
+    state.characterAllocation = Object.fromEntries(
+      characterStatDefinitions.map(({ key }) => [key, 0]),
+    );
+  }
+  const firstColor = $('#characterForm input[name="color"]');
+  if (firstColor) firstColor.checked = true;
+  invalidatePreviewStage('分配完属性后加载真实角色模型');
+  resetPreviewStageCopy();
+  $('#characterResourcesPreview').textContent = '—';
+  $('#characterLoadoutPreview').textContent = '—';
+  $('#characterFormMeta').textContent = '原版八族八职 · 三国新手村可选';
+}
+
 function populateCharacterCreator() {
   const options = state.characterOptions;
   if (!options) return;
+  $('#characterFormMeta').textContent = '原版八族八职 · 三国新手村可选';
   const previousRaceId = Number($('#characterRace').value);
   const raceId = fillCharacterSelect(
     $('#characterRace'),
@@ -1174,6 +1394,22 @@ $('#characterName').addEventListener('input', () => {
   updateCharacterPreviewCaption();
 });
 
+$('#openCharacterCreate').addEventListener('click', () => {
+  void openCharacterCreator();
+});
+$('#characterCreateBack').addEventListener('click', returnToLobbyFromCreate);
+$('#characterCreateBackTop').addEventListener('click', returnToLobbyFromCreate);
+$('#cancelDeleteCharacter').addEventListener('click', closeDeleteCharacterDialog);
+$('#deleteCharacterForm').addEventListener('submit', deleteSelectedCharacter);
+$('#deleteCharacterDialog').addEventListener('cancel', (event) => {
+  if (state.deleteInFlight) event.preventDefault();
+});
+$('#deleteCharacterDialog').addEventListener('close', () => {
+  if (!state.deleteInFlight) {
+    state.pendingDeleteCharacterId = null;
+  }
+});
+
 $('#lobbyStageRotateLeft').addEventListener('click', () => {
   state.lobbyStage?.orbitBy(-140, 0);
 });
@@ -1221,8 +1457,14 @@ $('#characterForm').addEventListener('submit', async (event) => {
   }
   const button = event.currentTarget.querySelector('button[type="submit"]');
   const color = event.currentTarget.querySelector('input[name="color"]:checked')?.value;
+  const returnButtons = [
+    $('#characterCreateBack'),
+    $('#characterCreateBackTop'),
+  ];
+  const requestToken = state.token;
   state.modalBusy = true;
   updateCharacterSubmitState();
+  for (const returnButton of returnButtons) returnButton.disabled = true;
   setBusy(button, true, '正在刻下姓名…');
   try {
     const result = await api('/api/characters', {
@@ -1237,18 +1479,30 @@ $('#characterForm').addEventListener('submit', async (event) => {
         statAllocation: { ...state.characterAllocation },
       },
     });
+    if (
+      !requestToken
+      || state.token !== requestToken
+      || !state.user
+    ) {
+      return;
+    }
     const starterVillage = result.character.origin?.starterVillage
       ?? selectedStarterVillage();
     state.selectedWorldId = result.character.worldId;
     state.selectedCharacterId = result.character.id;
     state.characters.push(result.character);
-    state.starterVillageManualSelection = false;
-    $('#characterName').value = '';
+    resetCharacterCreatorDraft();
     renderStarterVillageOptions({ resetToRecommended: true });
-    updateStarterVillageNote();
-    invalidatePreviewStage('新角色已创建，正在生成下一名角色的 3D 预览…');
-    updateCharacterPreviewCaption();
-    refreshCharacterAllocationState(true);
+    const resetContext = selectedCharacterOptions();
+    if (resetContext) {
+      renderCharacterAllocationInputs();
+      updateCharacterOriginLore(resetContext);
+      updateCharacterPreviewCaption(resetContext);
+      updateStarterVillageNote();
+      refreshCharacterAllocationState(false);
+    }
+    showView('lobby');
+    window.scrollTo(0, 0);
     renderCharacters();
     void activateSelectedLobbyCharacter();
     showToast(
@@ -1258,6 +1512,7 @@ $('#characterForm').addEventListener('submit', async (event) => {
     showToast(error.message);
   } finally {
     state.modalBusy = false;
+    for (const returnButton of returnButtons) returnButton.disabled = false;
     setBusy(button, false);
     updateCharacterSubmitState();
   }
@@ -1648,6 +1903,7 @@ function restoreAliveState({
       self.y = nextY;
       self.ry = nextY;
     }
+    resetActorMotion(self, performance.now());
   }
   hideDeathOverlay();
   clearMovement();
@@ -2820,6 +3076,111 @@ function actorSnapshot() {
   };
 }
 
+function actorMotionSample(actor, receivedAt) {
+  return {
+    at: receivedAt,
+    x: finiteNumberOrNull(actor?.x) ?? 0,
+    y: finiteNumberOrNull(actor?.y) ?? 0,
+  };
+}
+
+function resetActorMotion(
+  actor,
+  receivedAt,
+  intervalMs = state.snapshotIntervalMs,
+) {
+  if (!actor) return;
+  const sample = actorMotionSample(actor, receivedAt);
+  actor.rx = sample.x;
+  actor.ry = sample.y;
+  actor.motionSamples = [{
+    ...sample,
+    at: receivedAt - Math.max(16, intervalMs),
+  }];
+}
+
+function recordActorMotionSample(
+  actor,
+  incoming,
+  receivedAt,
+  intervalMs = state.snapshotIntervalMs,
+) {
+  if (!actor) return;
+  const sample = actorMotionSample(incoming, receivedAt);
+  const samples = Array.isArray(actor.motionSamples)
+    ? actor.motionSamples
+    : [];
+  const latest = samples[samples.length - 1] ?? null;
+  const jumpDistance = latest
+    ? Math.hypot(sample.x - latest.x, sample.y - latest.y)
+    : 0;
+  const jumpThreshold = Math.max(
+    180,
+    (Number(incoming?.moveSpeed) || 100) * 0.9,
+  );
+  if (!latest || jumpDistance > jumpThreshold) {
+    resetActorMotion(actor, receivedAt, intervalMs);
+    return;
+  }
+  const nextSamples = [...samples, sample];
+  while (nextSamples.length > MAX_ACTOR_MOTION_SAMPLES) {
+    nextSamples.shift();
+  }
+  actor.motionSamples = nextSamples;
+  if (!Number.isFinite(actor.rx)) actor.rx = sample.x;
+  if (!Number.isFinite(actor.ry)) actor.ry = sample.y;
+}
+
+function updateActorMotion(actor, timestamp) {
+  if (!actor) return;
+  const samples = actor.motionSamples;
+  if (!Array.isArray(samples) || samples.length === 0) {
+    actor.rx = finiteNumberOrNull(actor.x) ?? 0;
+    actor.ry = finiteNumberOrNull(actor.y) ?? 0;
+    return;
+  }
+  const renderAt = timestamp - Math.max(
+    ACTOR_INTERPOLATION_DELAY_MS,
+    state.snapshotIntervalMs * 1.2,
+  );
+  if (renderAt <= samples[0].at) {
+    actor.rx = samples[0].x;
+    actor.ry = samples[0].y;
+    return;
+  }
+  const latest = samples[samples.length - 1];
+  if (renderAt >= latest.at) {
+    actor.rx = latest.x;
+    actor.ry = latest.y;
+    return;
+  }
+  let left = samples[0];
+  let right = samples[1];
+  for (let index = 1; index < samples.length; index += 1) {
+    if (renderAt <= samples[index].at) {
+      left = samples[index - 1];
+      right = samples[index];
+      break;
+    }
+  }
+  const span = Math.max(1, right.at - left.at);
+  const ratio = Math.max(0, Math.min(1, (renderAt - left.at) / span));
+  actor.rx = left.x + (right.x - left.x) * ratio;
+  actor.ry = left.y + (right.y - left.y) * ratio;
+}
+
+function updateActorMotions(timestamp) {
+  for (const player of state.players.values()) {
+    updateActorMotion(player, timestamp);
+  }
+  for (const mob of state.mobs.values()) {
+    updateActorMotion(mob, timestamp);
+  }
+  for (const mob of state.dyingMobs.values()) {
+    updateActorMotion(mob, timestamp);
+  }
+}
+
 function triggerActorAnimation(actor, action) {
   if (!actor || !action) return;
   actor.animationAction = action;
@@ -2889,24 +3250,28 @@ async function startGameSession(payload) {
   state.questPendingKey = null;
   registerSkillNames(payload.player);
   ensurePlayerSkillNames(payload.player);
+  state.snapshotIntervalMs = Math.max(
+    16,
+    Math.round(1000 / Math.max(1, Number(payload.snapshotRate) || 10)),
+  );
   state.players.clear();
   for (const player of payload.players) {
-    state.players.set(player.id, {
+    const actor = {
       ...player,
       entityKind: 'player',
-      rx: player.x,
-      ry: player.y,
-    });
+    };
+    resetActorMotion(actor, performance.now());
+    state.players.set(player.id, actor);
   }
   state.mobs.clear();
   state.dyingMobs.clear();
   for (const mob of payload.mobs || []) {
-    state.mobs.set(mob.id, {
+    const actor = {
       ...mob,
       entityKind: 'mob',
-      rx: mob.x,
-      ry: mob.y,
-    });
+    };
+    resetActorMotion(actor, performance.now());
+    state.mobs.set(mob.id, actor);
   }
   state.selectedTarget = null;
   state.hoveredTarget = null;
@@ -2959,7 +3324,7 @@ async function startGameSession(payload) {
     ? `${starterNode.countryName} · ${starterNode.villageName}`
     : `探索 ${payload.world.name}`;
   $('#objectiveText').textContent = self
-    ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走近传送门按 F 或打开地图`
+    ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走入原版衔接区自动换图或打开路线规划`
     : '查看周围环境';
   $('#chatMessages').replaceChildren();
   appendChatMessage(
@@ -3070,11 +3435,19 @@ function showGameError(error) {
 }
 
 function applyWorldSnapshot(payload) {
+  const receivedAt = performance.now();
+  if (Number.isFinite(Number(payload.snapshotRate))) {
+    state.snapshotIntervalMs = Math.max(
+      16,
+      Math.round(1000 / Math.max(1, Number(payload.snapshotRate))),
+    );
+  }
   const seen = new Set();
   for (const incoming of payload.players || []) {
     seen.add(incoming.id);
     const existing = state.players.get(incoming.id);
     if (existing) {
+      recordActorMotionSample(existing, incoming, receivedAt);
       Object.assign(existing, incoming);
       if (incoming.dead === false && existing.animationAction === 'death') {
         clearActorAnimation(existing);
@@ -3084,12 +3457,13 @@ function applyWorldSnapshot(payload) {
         if (state.playerInfo) state.playerInfo.hp = 0;
       }
     } else {
-      state.players.set(incoming.id, {
+      const actor = {
         ...incoming,
         entityKind: 'player',
-        rx: incoming.x,
-        ry: incoming.y,
-      });
+      };
+      resetActorMotion(actor, receivedAt);
+      recordActorMotionSample(actor, incoming, receivedAt);
+      state.players.set(incoming.id, actor);
     }
   }
   for (const id of state.players.keys()) {
@@ -3101,17 +3475,19 @@ function applyWorldSnapshot(payload) {
     state.dyingMobs.delete(incoming.id);
     const existing = state.mobs.get(incoming.id);
     if (existing) {
+      recordActorMotionSample(existing, incoming, receivedAt);
       Object.assign(existing, incoming);
       if (incoming.dead === false && existing.animationAction === 'death') {
         clearActorAnimation(existing);
       }
     } else {
-      state.mobs.set(incoming.id, {
+      const actor = {
         ...incoming,
         entityKind: 'mob',
-        rx: incoming.x,
-        ry: incoming.y,
-      });
+      };
+      resetActorMotion(actor, receivedAt);
+      recordActorMotionSample(actor, incoming, receivedAt);
+      state.mobs.set(incoming.id, actor);
     }
   }
   for (const id of state.mobs.keys()) {
@@ -3178,7 +3554,7 @@ function updateHud() {
     ? `${state.travel.node.countryName}·${state.travel.node.villageName}`
     : state.world?.name || '探索';
   $('#objectiveText').textContent =
-    `${objectivePrefix} · ${Math.round(self.rx)}, ${Math.round(self.ry)} · 走近传送门按 F · 点击目标后按 1 攻击`;
+    `${objectivePrefix} · ${Math.round(self.rx)}, ${Math.round(self.ry)} · 走入原版衔接区自动换图 · 点击目标后按 1 攻击`;
   updateQuestHud();
   updateTravelRouteResume();
   if (state.selectedTarget) updateTargetPanel();
@@ -3232,37 +3608,24 @@ function updatePortalPrompt() {
   prompt.hidden = false;
   prompt.dataset.portalId = nearby.id;
   prompt.dataset.destinationWorld = nearby.destinationZoneId;
-  prompt.classList.toggle('is-derived', !nearby.exactAnchor);
-  $('#portalPromptSource').textContent = nearby.exactAnchor
-    ? `原版 Portal ${nearby.anchorPortalId} · ${nearby.modelAssetId}`
-    : `Web 临时门位 · ${nearby.modelAssetId}`;
-  $('#portalPromptName').textContent = `传送至 ${nearby.destinationName}`;
+  prompt.classList.remove('is-derived');
+  prompt.dataset.transitionMode = nearby.transitionMode;
+  $('#portalPromptSource').textContent = nearby.routeCombinedZoneMapping
+    ? '原版组合区成员边界'
+    : `原版 ZoningPoint · ZPID ${nearby.routeZpid}`;
+  $('#portalPromptName').textContent = `进入衔接区自动前往 ${nearby.destinationName}`;
   $('#portalPromptMeta').textContent = [
     edgeEvidenceLabel(nearby.routeSource),
     ...(nearby.routeTicketRequired
       ? [`票券 ${nearby.routeTicket.needItemId} ${nearby.routeTicket.item?.localizedName ?? ''}（暂未强制）`]
       : []),
-    `原版 ${nearby.modelAssetId} 模型（临时匹配）`,
     `Zone ${nearby.destinationZoneId}`,
-    `距离 ${Math.round(nearby.distance)} 格`,
+    `距离触发区 ${Math.round(nearby.distance)} 格`,
+    '走入后自动换图',
   ].join(' · ');
   const button = $('#portalTravelButton');
-  const now = Date.now();
-  const remaining = Math.max(0, state.travelReadyAt - now);
-  const busy = state.travelPendingId === nearby.destinationZoneId;
-  button.disabled = (
-    state.dead
-    || !state.gameReady
-    || busy
-    || remaining > 0
-    || state.travelPendingId !== null
-  );
-  button.dataset.portalId = nearby.id;
-  $('#portalTravelButtonText').textContent = busy
-    ? '正在开启传送阵…'
-    : remaining > 0
-      ? `传送阵稳定中 ${(remaining / 1000).toFixed(1)}s`
-      : `进入 · ${nearby.destinationName}`;
+  button.hidden = true;
+  button.disabled = true;
 }
 
 function clearPortalLabels() {
@@ -3276,6 +3639,7 @@ function updatePortalLabels() {
   if (!layer) return;
   const visibleIds = new Set();
   for (const portal of worldPortals()) {
+    if (portal.visible === false || portal.visibleInWorld === false) continue;
     const projected = state.renderer.projectPortal?.(portal.id);
     if (!projected?.visible || projected.distance > 1850) continue;
     if (
@@ -3319,7 +3683,7 @@ function updatePortalLabels() {
 }
 
 function publishCharacterAssetDiagnostics(timestamp) {
-  if (timestamp - state.lastAssetDiagnosticsAt < 100) return;
+  if (timestamp - state.lastAssetDiagnosticsAt < 200) return;
   const assets = state.renderer?.getCharacterAssetState?.();
   if (!assets) return;
   state.lastAssetDiagnosticsAt = timestamp;
@@ -3444,6 +3808,31 @@ function publishCharacterAssetDiagnostics(timestamp) {
       },
     ]),
   );
+  const scatterModels = Object.fromEntries(
+    (assets.scatterModels ?? []).map((model) => [
+      model.id,
+      {
+        status: model.status,
+        assetId: model.assetId,
+        requestUrl: model.requestUrl,
+        primitives: model.primitiveCount,
+        batches: model.batchCount,
+        drawableBatches: model.drawableBatchCount,
+        vertices: model.vertexCount,
+        triangles: model.triangleCount,
+        textures: model.textureCount,
+        materialColorBatches: model.materialColorBatchCount ?? 0,
+        materialColorPrimitives: model.materialColorPrimitiveCount ?? 0,
+        kind: model.kind ?? null,
+        recommendedScale: model.recommendedScale,
+        placementStatus: model.placementStatus,
+        source: model.source,
+        hasGpu: model.hasGpu,
+        error: model.error?.code ?? null,
+      },
+    ]),
+  );
+  const self = state.players.get(state.selfId) ?? null;
   $('#gameCanvas').dataset.characterAssets = JSON.stringify({
     models,
     animations,
@@ -3459,9 +3848,25 @@ function publishCharacterAssetDiagnostics(timestamp) {
     environmentModels,
     environment: assets.environment ?? null,
     vegetation: assets.vegetation ?? null,
+    scatterModels,
+    scatter: assets.scatter ?? null,
     baseMap: assets.baseMap ?? null,
+    clientDetail: assets.clientDetail ?? null,
     render: assets.render,
     camera: state.renderer.getCamera?.() ?? null,
+    movement: self ? {
+      speed: self.moveSpeed ?? null,
+      authoritativeX: self.x,
+      authoritativeY: self.y,
+      renderX: self.rx,
+      renderY: self.ry,
+      sampleCount: self.motionSamples?.length ?? 0,
+      snapshotIntervalMs: state.snapshotIntervalMs,
+      interpolationDelayMs: Math.max(
+        ACTOR_INTERPOLATION_DELAY_MS,
+        state.snapshotIntervalMs * 1.2,
+      ),
+    } : null,
   });
 }
 
@@ -3469,35 +3874,53 @@ function startGameLoop() {
   if (state.animationFrame) cancelAnimationFrame(state.animationFrame);
   const frame = (timestamp) => {
     if (!state.gameActive || !state.gameReady) return;
-    const dt = Math.min(0.05, Math.max(0, (timestamp - state.lastFrameAt) / 1000));
+    const frameWorkStartedAt = performance.now();
     state.lastFrameAt = timestamp;
-    const smoothing = 1 - Math.exp(-dt * 12);
-    for (const player of state.players.values()) {
-      player.rx += (player.x - player.rx) * smoothing;
-      player.ry += (player.y - player.ry) * smoothing;
-    }
-    for (const mob of state.mobs.values()) {
-      mob.rx += (mob.x - mob.rx) * smoothing;
-      mob.ry += (mob.y - mob.ry) * smoothing;
-    }
     for (const [id, mob] of state.dyingMobs) {
       if (timestamp >= mob.deathExpiresAt) {
         state.dyingMobs.delete(id);
-        continue;
       }
-      mob.rx += (mob.x - mob.rx) * smoothing;
-      mob.ry += (mob.y - mob.ry) * smoothing;
     }
+    updateActorMotions(timestamp);
+    const actorSnapshotStartedAt = performance.now();
+    const selfActor = state.players.get(state.selfId);
+    $('#gameCanvas').__gayaxMovementState = selfActor ? {
+      at: timestamp,
+      x: selfActor.rx,
+      y: selfActor.ry,
+      authoritativeX: selfActor.x,
+      authoritativeY: selfActor.y,
+      speed: selfActor.moveSpeed ?? null,
+      dirX: selfActor.dirX ?? 0,
+      dirY: selfActor.dirY ?? 0,
+    } : null;
     state.renderer.setActors(actorSnapshot());
+    const renderStartedAt = performance.now();
     state.renderer.render(timestamp);
+    $('#gameCanvas').__gayaxFrameTimings = state.renderer.getFrameTimings?.() ?? null;
+    const diagnosticsStartedAt = performance.now();
     publishCharacterAssetDiagnostics(timestamp);
+    const nameplatesStartedAt = performance.now();
     updateNameplates();
+    const portalLabelsStartedAt = performance.now();
     updatePortalLabels();
+    const hudStartedAt = performance.now();
     if (timestamp - state.lastMinimapAt > 120) {
       state.lastMinimapAt = timestamp;
       drawMinimap();
       updateHud();
     }
+    $('#gameCanvas').__gayaxLoopTimings = {
+      at: timestamp,
+      motionMs: Number((actorSnapshotStartedAt - frameWorkStartedAt).toFixed(2)),
+      snapshotMs: Number((renderStartedAt - actorSnapshotStartedAt).toFixed(2)),
+      renderMs: Number((diagnosticsStartedAt - renderStartedAt).toFixed(2)),
+      diagnosticsMs: Number((nameplatesStartedAt - diagnosticsStartedAt).toFixed(2)),
+      nameplatesMs: Number((portalLabelsStartedAt - nameplatesStartedAt).toFixed(2)),
+      portalLabelsMs: Number((hudStartedAt - portalLabelsStartedAt).toFixed(2)),
+      hudMs: Number((performance.now() - hudStartedAt).toFixed(2)),
+      totalMs: Number((performance.now() - frameWorkStartedAt).toFixed(2)),
+    };
     state.animationFrame = requestAnimationFrame(frame);
   };
   state.animationFrame = requestAnimationFrame(frame);
@@ -3619,18 +4042,6 @@ window.addEventListener('keydown', (event) => {
     );
     event.preventDefault();
     if (button && !button.disabled) button.click();
-    return;
-  }
-  if (
-    event.code === 'KeyF'
-    && state.gameActive
-    && state.gameReady
-    && !state.menuOpen
-    && !isTypingTarget(event.target)
-    && state.nearbyPortalId
-  ) {
-    event.preventDefault();
-    requestGateTravel(state.nearbyPortalId);
     return;
   }
   if (
@@ -4340,20 +4751,37 @@ function drawMinimap() {
     ctx.fill();
   }
   for (const portal of worldPortals()) {
-    const point = toMap({ rx: portal.x, ry: portal.y });
+    const boxes = Array.isArray(portal.triggerBoxes)
+      ? portal.triggerBoxes
+      : portal.triggerBox
+        ? [portal.triggerBox]
+        : [];
     const active = portal.id === state.nearbyPortalId;
-    ctx.strokeStyle = portal.exactAnchor
-      ? 'rgba(109, 232, 239, 0.96)'
-      : 'rgba(215, 165, 244, 0.96)';
-    ctx.fillStyle = portal.exactAnchor
-      ? 'rgba(109, 232, 239, 0.34)'
-      : 'rgba(215, 165, 244, 0.34)';
-    ctx.lineWidth = active ? 2.2 : 1.3;
+    const primaryBox = boxes[0];
+    const point = primaryBox
+      ? toMap({
+          rx: (primaryBox.min.x + primaryBox.max.x) / 2,
+          ry: (primaryBox.min.y + primaryBox.max.y) / 2,
+        })
+      : toMap({ rx: portal.x, ry: portal.y });
+    ctx.strokeStyle = 'rgba(109, 232, 239, 0.94)';
+    ctx.fillStyle = 'rgba(109, 232, 239, 0.28)';
+    ctx.lineWidth = active ? 2.2 : 1.2;
     ctx.beginPath();
-    ctx.arc(point.x, point.y, active ? 4.4 : 3.2, 0, Math.PI * 2);
+    ctx.arc(point.x, point.y, active ? 4.6 : 2.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     if (active) {
+      for (const box of boxes) {
+        const topLeft = toMap({ rx: box.min.x, ry: box.max.y });
+        const bottomRight = toMap({ rx: box.max.x, ry: box.min.y });
+        ctx.strokeRect(
+          topLeft.x,
+          topLeft.y,
+          Math.max(2, bottomRight.x - topLeft.x),
+          Math.max(2, bottomRight.y - topLeft.y),
+        );
+      }
       ctx.fillStyle = '#fff4d6';
       ctx.beginPath();
       ctx.arc(point.x, point.y, 1.5, 0, Math.PI * 2);
@@ -4896,41 +5324,6 @@ function requestTravel(worldId) {
   state.travelReadyAt = now + 1600;
   refreshTravelCooldownState();
 }
-
-function requestGateTravel(portalId) {
-  if (!state.gameActive || !state.gameReady || state.dead) return;
-  if (state.travelPendingId !== null) return;
-  const portal = worldPortals().find((entry) => entry.id === String(portalId));
-  if (!portal) {
-    showToast('这个实体传送门已经消失');
-    return;
-  }
-  const self = state.players.get(state.selfId);
-  const distance = self
-    ? Math.hypot(self.rx - portal.x, self.ry - portal.y)
-    : Number.POSITIVE_INFINITY;
-  if (distance > portal.interactionRadius) {
-    showToast('请走近传送门后再进入传送阵');
-    return;
-  }
-  const now = Date.now();
-  if (now < state.travelReadyAt) {
-    showToast('传送阵尚未稳定，请稍候');
-    return;
-  }
-  if (!sendEnvelope('world.gateTravel', { gateId: portal.id })) {
-    showToast('世界连接尚未就绪');
-    return;
-  }
-  state.travelPendingId = portal.destinationZoneId;
-  state.travelReadyAt = now + 1600;
-  updatePortalPrompt();
-  refreshTravelCooldownState();
-}
-
-$('#portalTravelButton')?.addEventListener('click', () => {
-  if (state.nearbyPortalId) requestGateTravel(state.nearbyPortalId);
-});
 
 function createTravelRouteSection(overview, currentNode, targetNode) {
   if (!overview || !currentNode || !targetNode) return null;

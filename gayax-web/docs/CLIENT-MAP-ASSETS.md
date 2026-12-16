@@ -11,9 +11,9 @@
 | `Resource/Zone/info.grs` | 39 个 `.tob` 经两层 GRS 解码得到 462,560 字节、14,455 条 32 字节记录；10/17 可玩 Zone 有 `.tob` | A-确认 |
 | `.tob` 32 字节布局 | type 0、1、2、3、4、6、7 已恢复 `type/id/flags` 与六个 f32 字段；type 10、100 仅保留头字段与原始字节 | A-确认 / 未定语义分区 |
 | `.tob` 像素投影 | 未验证；Web 不把 `clientWorldX/Y` 叠到 1024×1024 底图上 | 明确缺口 |
-| decal / lg 合成 | Zone 410 没有 decal/lg 条目，且尚未实现贴图合成 | 明确缺口 |
+| decal / lg 归档与合成 | `map_dds.grs` 的 76 decal、19 lg 已原样归档并完成 DXT1/DXT5 解码；Zone 410 没有 decal/lg 条目；现代底图 mosaic 已在 E54 接入 detail/decal 候选 A 混合，`lg` 仍未参与 | A-归档 / B-候选公式已运行 |
 
-本轮没有把原始底图宣称为最终完整地图，也没有更改 Zone 410 服务端 `tinfo` 碰撞权威。
+本项目没有把原始底图宣称为最终完整地图，也没有更改 Zone 410 服务端 `tinfo` 碰撞权威。当前 3D 世界的地表由真实底图 mosaic、source-zone `detailinfo`、detail/decal DDS 与 `lay` 宏格共同驱动；碰撞仍由服务端 `height + tinfo` 裁决。
 
 ## 1. 输入包与产物
 
@@ -127,7 +127,7 @@ raw=0400000054000000007f6548a09d02490400803a000000000000803fc4d5d844
 - DDS 头 124 字节、像素格式块 32 字节，1024×1024，FourCC `DXT1`，11 级 mipmap；
 - SHA-256 `98c9bb92ef34caabbc0632cbf2da8c5a68736323dcc657098d23de05015b3b88`。
 
-`map_dds.grs` 的 76 个 decal 与 19 个 lg 只覆盖 `100–104, 200–204, 300–304, 500–503`，不包含 400 系列；因此 Zone 410 没有可合成的 decal/lg 层。
+`map_dds.grs` 的 76 个 decal 与 19 个 lg 只覆盖 `100–104, 200–204, 300–304, 500–503`，不包含 400 系列；因此 Zone 410 没有 decal/lg 层。它们已由 `scripts/import-gayax-client-detail.js` 归档至 `imports/gayax-client/detail/decal/` 与 `lg/`，并与 30 区 `detailinfo`/detailmap/`lay` 一起验证；字段与双 UV、材质槽契约见 [DETAIL-LANDSCAPE-LAYERS.md](DETAIL-LANDSCAPE-LAYERS.md)。
 
 ## 4. Web 接入
 
@@ -135,10 +135,13 @@ raw=0400000054000000007f6548a09d02490400803a000000000000803fc4d5d844
 - `src/client-map.js`：加载地图元数据，输出公开摘要与白名单资源读取。
 - `GET /api/client-map`：返回包来源、格式证据、39 个 `.tob` 覆盖、Zone 410 PNG/DDS 元数据与 30 条记录。
 - `GET /api/client-map/assets/base410.png` / `.dds`：只按导入元数据白名单读取。
+- `GET /api/client-detail`：返回 30 Zone 的 `detailinfo`、detail/decal/lg 归档统计、双 UV、材质槽与候选混合契约。
+- `GET /api/client-detail/assets/detail/:id.dds` / `decal/:zone_channel.dds`：按白名单提供已归档 DXT1/DXT5 原始 DDS。
 - `GET /api/worlds`、`GET /api/worlds/:id/content`：附加 `clientMap` 摘要；有 `.tob` 但无底图的 Zone 标为 `tob-only`。
 - `GET /api/reference`：地图摘要新增 `withClientBaseMap`、`withClientTob`、`clientTobRecords`。
 - 大厅新增“原版地图底图与物件记录”区：展示原始 Zone 410 底图、PNG/DDS/`.tob` 统计、`Zone 410` 30 条记录表及可玩 Zone 的 `.tob` 覆盖表。
 - 世界卡片与系统资料库“地图”标签显示底图/`.tob` 状态；页面明确写出像素映射未验证。
+- `src/client-detail-format.js` 提供 detailinfo/lay 解析、双 UV、材质槽和 DXT1/DXT5 解码器；E54 已由 `src/client-detail.js`、`public/client-detail-runtime.js` 接入 `world-renderer.js`。每个世界把底图 mosaic 的来源旧区映射成最多 12 个 detail 图层，上传压缩纹理数组与整数数据纹理，并在片元着色器执行候选 A：base detail 乘法 + 按 `lay` 掩码逐通道混合 decal alpha。decal RGB、原版精确 `ColorOp/AlphaOp` 与 `lg` 光照用途仍未确认。
 
 ## 5. 复现与验证
 
@@ -146,11 +149,15 @@ raw=0400000054000000007f6548a09d02490400803a000000000000803fc4d5d844
 cd C:\Users\hyc\Documents\gayax\gayax-web
 node scripts/import-gayax-client-map.js
 node --test --test-reporter=spec test/client-map.test.js
+node --test --test-reporter=spec test/client-detail.test.js
+node --test --test-reporter=spec test/client-detail-runtime.test.js
 node --test --test-reporter=spec
 ```
 
 - 定向测试：3 项通过。
-- 当轮全量测试：38 项通过，0 失败；历史 E44 全量 Node 回归为 **42 个测试文件、220/220 通过**，技能分类轮为 **48 个测试文件、248/248 通过**，上一轮 **48 个测试文件、249/249 通过**。当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**（含 E49 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项）。
+- 地表细节归档与运行时定向测试：`client-detail` **11/11**、`client-detail-runtime` **2/2**。
+- E54 浏览器验证：建筑/地表 Chromium **13/13**，三村 `clientDetail` 分别上传 `49/77/83` 张 detail 与 `20/20/20` 张 decal，`status=runtime-ready`、`failedAssetCount=0`；植被/散布 Chromium **19/19**，出生点与 Zone 499 均无可见门模型。报告身份见 [DETAIL-LANDSCAPE-LAYERS.md](DETAIL-LANDSCAPE-LAYERS.md)。
+- E54 最终全量 Node 为 **388 tests / 387 pass / 1 fail / 0 skipped**（`duration_ms=302995.0656`）；唯一失败仍是外部 VMDK 描述符 `1887 B` 对 `1909 B` 的既有漂移。历史 E53 基线为 344 tests / 343 pass / 1 fail。
 - 浏览器冒烟：桌面 1440px 与移动端 390px 均无横向溢出，底图 `naturalWidth=1024`、无控制台错误；截图位于 `output/playwright/client-map.png`、`output/playwright/client-map-mobile.png`。
 
 ## 6. 尚未确认
@@ -159,4 +166,4 @@ node --test --test-reporter=spec
 - `.tob` 到 `TObjects/{trees,grass,building,objects,specials,group0..3,noconvert}/*.txt` 的 type/id→模型映射；`imports/gayax-tobjects.json` 已全量归档 28 个 GRS、757 NIF、1,911 PNG 与 2,160 DDS，并导出三村 25 个临时陈设实例（`TOBJECTS_JOIN_UNRESOLVED`）；这些 `web-replica-temporary` 实例已真实绘入 WebGL 并通过 `village-props` 11/11（9/8/8、无碰撞/阻挡），但 `.tob` type/id 到原版场景实例的映射与 `ObjectSpawn` join 仍未闭合；
 - `base410.png` 像素坐标与客户端世界坐标的 UV、翻转、grid 原点及相机投影；
 - `.tob` 实例是否、何时参与物件碰撞；当前不接入移动阻挡；
-- `g`、`lay`、`t` 到最终材质/模型的完整映射与 Zone 410 最终场景合成。
+- `g`、`lay`、`t` 到最终材质/模型的完整映射与 Zone 410 最终场景合成；`detailinfo`/detail/decal/lg/lay 数据与解码器已归档，候选 A 已进入 WebGL，但固定管线精确混合公式、decal RGB 参与方式与 `lg` 光照用途仍未确认。

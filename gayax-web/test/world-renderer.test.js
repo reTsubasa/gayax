@@ -5,6 +5,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  mat4LookAt,
+  mat4Multiply,
+  mat4Perspective,
+} from '../public/camera-math.js';
+import {
   buildTerrainPatch,
 } from '../src/terrain-patches.js';
 import {
@@ -35,23 +40,40 @@ import {
   buildPortalModelMatrix,
   buildPortalGeometry,
   buildTerrainPatchMesh,
+  canBatchStaticSceneEntry,
+  cameraYawFromSpawnHeading,
+  CHARACTER_ASSET_DRAW_DISTANCE,
+  CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS,
+  CHARACTER_ASSET_PRELOAD_DISTANCE,
+  CHARACTER_ASSET_PRELOAD_DISTANCE_CLIENT_UNITS,
   characterTextureDrawLayers,
   characterAnimationUrl,
+  characterAssetPreloadDistance,
+  characterAssetViewDistance,
   characterModelUrl,
   characterTextureUrl,
+  countSceneModelDrawCalls,
+  createDefaultCamera,
   createProxyHumanoidGeometry,
   DEFAULT_CAMERA,
+  ENVIRONMENT_DRAW_DISTANCE,
   environmentModelUrl,
+  ENVIRONMENT_PRELOAD_DISTANCE,
   environmentTextureUrl,
   fillActorPaletteData,
+  INTERIOR_SCENE_SELF_HIDE_DISTANCE,
+  INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS,
+  isWorldSphereInFrustum,
   orbitCameraAngles,
   PLAYER_DEFAULT_VISIBLE_GROUPS,
   pickProjectedActor,
+  portalWorldBoundsContainsPoint,
   portalModelUrl,
   portalTextureUrl,
   patchCoordFromWorld,
   resolveActorColor,
   resolveActorDynamicColors,
+  resolveActorFaceTexture,
   resolveActorFacing,
   resolveActorModel,
   resolveActorAppearanceTextures,
@@ -64,11 +86,26 @@ import {
   resolvePortalModelRenderState,
   resolvePortalPlacement,
   resolvePortalRenderData,
+  resolvePortalScreenFraction,
+  resolvePortalWorldBounds,
   resolvePlayerModelId,
   resolvePrimitiveAlpha,
+  requestMissingActorModels,
+  requestMissingEnvironmentModels,
+  SCATTER_DRAW_DISTANCE,
+  SCATTER_MAX_INSTANCES,
+  SCATTER_ON_DEMAND_LIMIT,
+  SCATTER_PRELOAD_DISTANCE,
+  SCATTER_PRELOAD_LIMIT,
+  SCENE_FOG_DISTANCE,
   selectEnvironmentPreloadEntries,
   textureAssetCacheKey,
   terrainLayout,
+  VEGETATION_GRASS_DRAW_DISTANCE,
+  VEGETATION_PRELOAD_DISTANCE,
+  VEGETATION_TREE_DRAW_DISTANCE,
+  WORLD_CLIENT_UNIT_SCALE,
+  WORLD_CLIENT_UNITS_PER_WORLD_UNIT,
   zoomCameraDistance,
 } from '../public/world-renderer.js';
 
@@ -196,6 +233,16 @@ test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与�
   assert.match(source, /gl\.texImage3D\(/);
   assert.match(source, /gl\.texSubImage3D\(/);
   assert.match(source, /mix\(proceduralLit, baseMapLit, baseMask\)/);
+  assert.match(source, /precision highp usampler2DArray;/);
+  assert.match(source, /uniform usampler2DArray uDetailInfo0;/);
+  assert.match(source, /uniform usampler2DArray uDetailInfo3;/);
+  assert.match(source, /uniform usampler2DArray uDetailMask;/);
+  assert.match(source, /uniform sampler2DArray uDetailTextures;/);
+  assert.match(source, /uniform sampler2DArray uDecalTextures;/);
+  assert.match(source, /gl\.compressedTexImage3D\(/);
+  assert.match(source, /gl\.uniform4iv\(/);
+  assert.match(source, /detailedBaseColor \*= baseDetail/);
+  assert.match(source, /clamp\(decal\.a, 0\.0, 1\.0\)/);
 });
 
 test('世界坐标到 G3TP 切片坐标在边界与区域末端保持稳定', () => {
@@ -439,12 +486,19 @@ test('屏幕拾取只在可见命中椭圆内选择，并优先较近的世界�
 });
 
 test('镜头拖动与滚轮缩放遵循约定方向并提供上下限', () => {
-  assert.equal(DEFAULT_CAMERA.distance, 680);
-  assert.equal(DEFAULT_CAMERA.heightOffset, 236);
+  assert.equal(WORLD_CLIENT_UNITS_PER_WORLD_UNIT, 20);
+  assert.equal(WORLD_CLIENT_UNIT_SCALE, 0.05);
+  assert.equal(DEFAULT_CAMERA.distance, 34);
+  assert.equal(DEFAULT_CAMERA.heightOffset, 11.8);
   assert.equal(DEFAULT_CAMERA.pitch, 0.19948);
-  assert.equal(DEFAULT_CAMERA.near, 3);
-  assert.equal(DEFAULT_CAMERA.far, 30000);
+  near(DEFAULT_CAMERA.near, 0.15);
+  assert.equal(DEFAULT_CAMERA.far, 1500);
   near(DEFAULT_CAMERA.fovY, (50.534 * Math.PI) / 180, 0.001);
+  const rawClientCamera = createDefaultCamera(1);
+  assert.equal(rawClientCamera.distance, 680);
+  assert.equal(rawClientCamera.heightOffset, 236);
+  assert.equal(rawClientCamera.near, 3);
+  assert.equal(rawClientCamera.far, 30000);
 
   const orbit = orbitCameraAngles(
     { yaw: 0.2, pitch: 0.4 },
@@ -462,12 +516,111 @@ test('镜头拖动与滚轮缩放遵循约定方向并提供上下限', () => {
     -Math.PI / 2,
   );
 
-  const farther = zoomCameraDistance(680, 100);
-  const closer = zoomCameraDistance(680, -100);
-  assert.ok(farther > 680);
-  assert.ok(closer < 680);
-  assert.equal(zoomCameraDistance(680, 10_000), 1500);
-  assert.equal(zoomCameraDistance(680, -10_000), 100);
+  const farther = zoomCameraDistance(34, 100);
+  const closer = zoomCameraDistance(34, -100);
+  assert.ok(farther > 34);
+  assert.ok(closer < 34);
+  assert.equal(zoomCameraDistance(34, 10_000), 75);
+  assert.equal(zoomCameraDistance(34, -10_000), 5);
+});
+
+test('世界相机把 heightOffset 作为注视高度，并固化为低俯角第三人称视角', () => {
+  const focusHeight = DEFAULT_CAMERA.heightOffset;
+  const eyeHeight =
+    focusHeight + Math.sin(DEFAULT_CAMERA.pitch) * DEFAULT_CAMERA.distance;
+  const horizontalDistance =
+    Math.cos(DEFAULT_CAMERA.pitch) * DEFAULT_CAMERA.distance;
+  const lookDownAngle = Math.atan2(
+    eyeHeight - focusHeight,
+    horizontalDistance,
+  );
+  near(focusHeight, 11.8);
+  near(eyeHeight, 18.532, 0.01);
+  near(lookDownAngle, DEFAULT_CAMERA.pitch);
+  near((lookDownAngle * 180) / Math.PI, 11.429, 0.01);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /const desiredTarget = \[[\s\S]*?elevation \+ camera\.heightOffset,[\s\S]*?selfLocation\.y,/,
+  );
+  assert.match(
+    rendererScript,
+    /const collision = resolveCameraOrbitCollision\(\{[\s\S]*?heightOffset: 0,/,
+  );
+});
+
+test('新手村相机与角色初始朝向使用 CreateLocID heading', () => {
+  const headings = new Map([
+    [44, -0.767944870877505],
+    [248, 1.9547687622336491],
+    [196, 2.8623399732707],
+  ]);
+  for (const [heading, expectedYaw] of headings) {
+    const yaw = cameraYawFromSpawnHeading(heading);
+    near(yaw, expectedYaw, 1e-12);
+    const headingRadians = (heading * Math.PI) / 180;
+    const expectedLook = [
+      Math.sin(headingRadians),
+      -Math.cos(headingRadians),
+    ];
+    const actualLook = [-Math.sin(yaw), -Math.cos(yaw)];
+    near(actualLook[0], expectedLook[0], 1e-12);
+    near(actualLook[1], expectedLook[1], 1e-12);
+    near(
+      resolveActorFacing({ dirX: 0, dirY: 0 }, yaw),
+      yaw,
+      1e-12,
+    );
+  }
+  assert.equal(cameraYawFromSpawnHeading(null), 0);
+  assert.equal(cameraYawFromSpawnHeading('invalid'), 0);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /spawnFacingYaw = cameraYawFromSpawnHeading\([\s\S]*?world\?\.spawnHeading/,
+  );
+  assert.match(
+    rendererScript,
+    /item\.kind === 'self' \? spawnFacingYaw : 0/,
+  );
+});
+
+test('近场资产使用覆盖出生区实例的世界视距，fog 与室内自遮挡保持单位一致', () => {
+  assert.equal(ENVIRONMENT_PRELOAD_DISTANCE, 500);
+  assert.equal(ENVIRONMENT_DRAW_DISTANCE, 650);
+  assert.equal(VEGETATION_PRELOAD_DISTANCE, 500);
+  assert.equal(VEGETATION_TREE_DRAW_DISTANCE, 650);
+  assert.equal(VEGETATION_GRASS_DRAW_DISTANCE, 500);
+  assert.equal(SCATTER_PRELOAD_DISTANCE, 500);
+  assert.equal(SCATTER_DRAW_DISTANCE, 650);
+  assert.equal(SCENE_FOG_DISTANCE, 2200);
+  assert.equal(INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS, 220);
+  assert.equal(INTERIOR_SCENE_SELF_HIDE_DISTANCE, 11);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /const sceneFogDistance = SCENE_FOG_DISTANCE;/,
+  );
+  assert.doesNotMatch(
+    rendererScript,
+    /SCENE_FOG_DISTANCE\s*\*\s*sceneClientUnitScale/,
+  );
+  assert.match(
+    rendererScript,
+    /distanceToEye\s*<\s*INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS\s*\*\s*sceneClientUnitScale/,
+  );
 });
 
 test('八族玩家按种族与性别映射真实模型，旧版档案不冒充种族模型', () => {
@@ -516,6 +669,104 @@ test('八族玩家按种族与性别映射真实模型，旧版档案不冒充�
   });
 });
 
+test('角色按世界视距与视锥裁剪，并按优先级去重触发缺失模型请求', () => {
+  assert.equal(CHARACTER_ASSET_PRELOAD_DISTANCE_CLIENT_UNITS, 2000);
+  assert.equal(CHARACTER_ASSET_PRELOAD_DISTANCE, 100);
+  assert.equal(CHARACTER_ASSET_DRAW_DISTANCE_CLIENT_UNITS, 10000);
+  assert.equal(CHARACTER_ASSET_DRAW_DISTANCE, 500);
+  assert.equal(characterAssetPreloadDistance(), 100);
+  assert.equal(characterAssetPreloadDistance(1), 2000);
+  assert.equal(characterAssetPreloadDistance(0), 100);
+  assert.equal(characterAssetViewDistance(), 500);
+  assert.equal(characterAssetViewDistance(1), 10000);
+  assert.equal(characterAssetViewDistance(0), 500);
+  assert.equal(characterAssetViewDistance(0.05, 2000), 100);
+
+  const viewProjection = mat4Multiply(
+    mat4Perspective(Math.PI / 2, 16 / 9, 0.15, 1500),
+    mat4LookAt([0, 10, 20], [0, 0, 0], [0, 1, 0]),
+  );
+  assert.equal(
+    isWorldSphereInFrustum(viewProjection, [0, 5, 0], 2),
+    true,
+  );
+  assert.equal(
+    isWorldSphereInFrustum(viewProjection, [0, 5, 30], 2),
+    false,
+  );
+  assert.equal(
+    isWorldSphereInFrustum(viewProjection, [200, 5, 0], 2),
+    false,
+  );
+  assert.equal(
+    isWorldSphereInFrustum(viewProjection, [8.5, 5, 0], 2),
+    true,
+    '包围球与视锥边缘相交时不能被过早剔除',
+  );
+  assert.equal(
+    isWorldSphereInFrustum(null, [0, 0, 0], 1),
+    true,
+    '缺少矩阵时保留保守路径',
+  );
+
+  const models = new Map();
+  const requests = [];
+  const items = [
+    { kind: 'mob', actor: { model: 7 }, distance: 10 },
+    { kind: 'mob', actor: { model: 7 }, distance: 5 },
+    { kind: 'self', actor: { raceId: 4, genderId: 1 }, distance: 30 },
+    { kind: 'player', actor: { raceId: 1, genderId: 1 }, distance: 2 },
+    { kind: 'mob', actor: { model: 0 }, distance: 1 },
+    { kind: 'mob', actor: { model: 1001 }, distance: 3 },
+  ];
+  const options = {
+    hasModel: (id) => models.has(id),
+    requestModel: (id) => {
+      requests.push(id);
+      models.set(id, { status: 'loading' });
+    },
+    limit: 10,
+  };
+  assert.deepEqual(
+    requestMissingActorModels(items, options),
+    ['p0010', 'p0001', 'm1001', 'p0007'],
+  );
+  assert.deepEqual(requests, ['p0010', 'p0001', 'm1001', 'p0007']);
+  assert.deepEqual(requestMissingActorModels(items, options), []);
+  assert.deepEqual(requests, ['p0010', 'p0001', 'm1001', 'p0007']);
+  assert.deepEqual(
+    requestMissingActorModels(
+      [
+        { kind: 'mob', actor: { model: 8 }, distance: 1 },
+        { kind: 'self', actor: { raceId: 2, genderId: 1 }, distance: 20 },
+      ],
+      { requestModel: () => {}, limit: 1 },
+    ),
+    ['p0004'],
+  );
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /const drawDistance = characterAssetViewDistance\(sceneClientUnitScale\);/,
+  );
+  assert.match(
+    rendererScript,
+    /distance = characterAssetPreloadDistance\(sceneClientUnitScale\)/,
+  );
+  assert.match(
+    rendererScript,
+    /!isMandatory && item\.distance > drawDistance[\s\S]*?!isWorldSphereInFrustum\(viewProjection, center, modelRadius\)/,
+  );
+  assert.match(
+    rendererScript,
+    /requestMissingActorModels\(drawCandidates, \{[\s\S]*?hasModel: \(id\) => characterModelCache\.has\(id\),[\s\S]*?requestModel: requestCharacterModel,/,
+  );
+});
+
 test('怪物按原始 model 编号选择 m/p 资源并支持缺失诊断', () => {
   assert.deepEqual(resolveActorModel({ model: 1001 }, 'mob'), {
     id: 'm1001',
@@ -545,6 +796,95 @@ test('怪物按原始 model 编号选择 m/p 资源并支持缺失诊断', () =>
   assert.throws(() => characterModelUrl('../evil'), /无效/);
   assert.throws(() => characterAnimationUrl('../evil'), /无效/);
   assert.throws(() => characterTextureUrl('../evil.png'), /无效/);
+});
+
+test('角色运行时脸部贴图选择按模型与脸号映射，并对非法脸号回退默认脸', () => {
+  const defaultMale = resolveActorFaceTexture(
+    { raceId: 1, genderId: 1 },
+    'self',
+  );
+  assert.equal(defaultMale.kind, 'face');
+  assert.equal(defaultMale.model, 1);
+  assert.equal(defaultMale.modelId, 'p0001');
+  assert.equal(defaultMale.characterId, 'p0001');
+  assert.equal(defaultMale.faceIndex, 0);
+  assert.equal(defaultMale.textureId, 256);
+  assert.equal(defaultMale.fileName, '0256.png');
+  assert.equal(defaultMale.url, '/api/character-assets/faces/0256.png');
+  assert.equal(
+    defaultMale.source,
+    'client-runtime-face-material-replacement',
+  );
+
+  const female = resolveActorFaceTexture(
+    { raceId: 3, genderId: 2, faceIndex: 2 },
+    'player',
+  );
+  assert.equal(female.modelId, 'p0008');
+  assert.equal(female.textureId, 370);
+  assert.equal(female.fileName, '0370.png');
+
+  const specialMale = resolveActorFaceTexture(
+    { raceId: 2, genderId: 1, faceStyle: 13 },
+    'self',
+  );
+  assert.equal(specialMale.modelId, 'p0004');
+  assert.equal(specialMale.faceIndex, 13);
+  assert.equal(specialMale.textureId, 317);
+  assert.equal(specialMale.fileName, '0317.png');
+
+  const specialFemale = resolveActorFaceTexture(
+    { raceId: 2, genderId: 2, appearance: { faceIndex: 15 } },
+    'self',
+  );
+  assert.equal(specialFemale.modelId, 'p0005');
+  assert.equal(specialFemale.textureId, 335);
+  assert.equal(specialFemale.fileName, '0335.png');
+
+  const invalidFallback = resolveActorFaceTexture(
+    { raceId: 1, genderId: 1, faceIndex: 13 },
+    'self',
+  );
+  assert.equal(invalidFallback.textureId, 256);
+  assert.equal(invalidFallback.faceIndex, 0);
+
+  const mobFace = resolveActorFaceTexture(
+    { model: 4, faceIndex: 15 },
+    'mob',
+  );
+  assert.equal(mobFace.modelId, 'p0004');
+  assert.equal(mobFace.textureId, 319);
+  assert.equal(
+    resolveActorFaceTexture({ model: 1060, faceIndex: 0 }, 'mob'),
+    null,
+  );
+  assert.equal(
+    resolveActorFaceTexture({ raceId: 99, genderId: 1 }, 'player'),
+    null,
+  );
+  assert.equal(
+    resolveActorFaceTexture(
+      { raceId: 7, genderId: 2, faceIndex: 2 },
+      'self',
+      '/custom/faces',
+    ).url,
+    '/custom/faces/0546.png',
+  );
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /if \(sub\.isFaceMaterial && faceTexture\) \{[\s\S]*?effectiveBaseTexture = ensureCharacterTextureGpu\([\s\S]*?if \(!effectiveBaseTexture\) continue;/,
+  );
+  assert.match(
+    rendererScript,
+    /const faceRequest = requestActorFaceTexture\(item\.actor, item\.kind\);/,
+  );
+  assert.match(rendererScript, /texture\.kind === 'face'/);
+  assert.match(rendererScript, /faceTextureErrors: \{\}/);
 });
 
 test('角色移动方向转为 Y 轴朝向，模型矩阵将脚尖对齐地面并保持前进轴一致', () => {
@@ -714,6 +1054,15 @@ test('真实原版玩家与怪物模型包可解码并生成纹理/UV 合批几�
       typeof sub.group === 'string' && typeof sub.name === 'string'
     ))
   )));
+  const dynamicSubPrimitives = dynamic.batches.flatMap(
+    (batch) => batch.subPrimitives,
+  );
+  const headSub = dynamicSubPrimitives.find((sub) => sub.group === 'Head');
+  const earsSub = dynamicSubPrimitives.find((sub) => sub.group === 'Ears');
+  assert.equal(headSub.isFaceMaterial, true);
+  assert.equal(headSub.sourceMaterialName, 'face');
+  assert.equal(earsSub.isFaceMaterial, false);
+  assert.equal(earsSub.sourceMaterialName, 'face');
   const defaultSelection = resolveActorVisibleGroups(
     { id: 'legacy', appearance: null },
     dynamic,
@@ -964,7 +1313,7 @@ test('3D 传送门网格、真实锚点与 Web 临时门配色可确定性生成
   assert.deepEqual(resolvePortalRenderData(null), []);
 });
 
-test('原版传送门模型 URL、选择、加载回退与临时放置矩阵可确定性解析', () => {
+test('原版传送门模型 URL、选择、加载回退与客户端单位归一化放置矩阵可确定性解析', () => {
   assert.equal(
     portalModelUrl('es_portal'),
     '/api/portal-assets/meshes/es_portal.json',
@@ -1014,13 +1363,31 @@ test('原版传送门模型 URL、选择、加载回退与临时放置矩阵可�
     size: [2400, 2381.358, 205.714],
   };
   const portal = { x: 1033, y: 12998, exactAnchor: true };
-  const placement = resolvePortalPlacement(portal, bounds, {
+  const runtimePlacement = {
     scale: 0.067,
     yawRadians: 0,
     placementSource: 'web-replica-temporary',
-  });
+  };
+  const rawClientPlacement = resolvePortalPlacement(
+    portal,
+    bounds,
+    runtimePlacement,
+    1,
+  );
+  assert.equal(rawClientPlacement.modelId, 'es_portal');
+  assert.equal(rawClientPlacement.sourceScale, 0.067);
+  assert.equal(rawClientPlacement.clientUnitScale, 1);
+  assert.equal(rawClientPlacement.scale, 0.067);
+
+  const placement = resolvePortalPlacement(
+    portal,
+    bounds,
+    runtimePlacement,
+  );
   assert.equal(placement.modelId, 'es_portal');
-  assert.equal(placement.scale, 0.067);
+  near(placement.sourceScale, 0.067);
+  assert.equal(placement.clientUnitScale, WORLD_CLIENT_UNIT_SCALE);
+  near(placement.scale, 0.067 * WORLD_CLIENT_UNIT_SCALE, 1e-12);
   assert.equal(placement.yawRadians, 0);
   near(placement.groundOffset, 92.817);
   assert.equal(placement.source, 'web-replica-temporary');
@@ -1028,19 +1395,108 @@ test('原版传送门模型 URL、选择、加载回退与临时放置矩阵可�
     portal,
     elevation: 17,
     bounds,
-    runtimePlacement: placement,
+    runtimePlacement,
   });
   assert.deepEqual(built.placement, placement);
   assert.equal(built.matrix.length, 16);
   near(built.matrix[12], 1033);
-  near(built.matrix[13], 17 + 92.817 * 0.067);
+  near(built.matrix[13], 17 + 92.817 * 0.00335, 1e-4);
   near(built.matrix[14], 12998);
-  near(built.matrix[5], 0.067);
+  near(built.matrix[5], 0.00335, 1e-7);
+
+  const rawClientBuilt = buildPortalModelMatrix({
+    portal,
+    elevation: 17,
+    bounds,
+    runtimePlacement,
+    clientUnitScale: 1,
+  });
+  near(rawClientBuilt.matrix[5], 0.067);
+  near(rawClientBuilt.matrix[13], 17 + 92.817 * 0.067, 1e-4);
+
+  const reusedBuilt = buildPortalModelMatrix({
+    portal,
+    elevation: 17,
+    bounds,
+    runtimePlacement: placement,
+  });
+  assert.deepEqual(reusedBuilt.placement, placement);
+  near(reusedBuilt.matrix[5], 0.00335, 1e-7);
+
+  const worldBounds = resolvePortalWorldBounds(
+    portal,
+    17,
+    bounds,
+    placement,
+  );
+  assert.deepEqual(worldBounds.center, [1033, 17 + 1190.679 * 0.00335, 12998]);
+  near(worldBounds.min[1], 17);
+  near(worldBounds.max[1], 17 + 2381.358 * 0.00335, 0.01);
+  near(worldBounds.size[0], 2401.831 * 0.00335, 0.01);
+  near(worldBounds.size[2], 205.714 * 0.00335, 0.001);
+  assert.equal(
+    portalWorldBoundsContainsPoint(worldBounds, [1033, 20, 12998]),
+    true,
+  );
+  assert.equal(
+    portalWorldBoundsContainsPoint(worldBounds, [1014.85, 18.54, 13059.57]),
+    false,
+  );
+
+  const cameraEye = [1014.85, 18.54, 13059.57];
+  const normalizedScreen = resolvePortalScreenFraction(
+    worldBounds,
+    cameraEye,
+    1.3962634015954636,
+    0.881984960780334,
+  );
+  assert.ok(normalizedScreen.maxFraction > 0);
+  assert.ok(normalizedScreen.maxFraction < 0.2);
+
+  const oversizedBounds = resolvePortalWorldBounds(
+    portal,
+    17,
+    bounds,
+    rawClientPlacement,
+  );
+  const oversizedScreen = resolvePortalScreenFraction(
+    oversizedBounds,
+    cameraEye,
+    1.3962634015954636,
+    0.881984960780334,
+  );
+  assert.ok(
+    oversizedScreen.maxFraction > 1,
+    '漏乘客户端单位归一化时，近景门会超过视口高度',
+  );
 
   const geDefaults = resolvePortalPlacement({ exactAnchor: false }, null, null);
-  assert.equal(geDefaults.scale, 0.05);
+  assert.equal(geDefaults.sourceScale, 0.05);
+  assert.equal(geDefaults.clientUnitScale, WORLD_CLIENT_UNIT_SCALE);
+  near(geDefaults.scale, 0.0025);
   near(geDefaults.yawRadians, Math.PI / 2);
   assert.equal(geDefaults.groundOffset, 0);
+
+  const geRawClient = resolvePortalPlacement(
+    { exactAnchor: false },
+    null,
+    null,
+    1,
+  );
+  near(geRawClient.scale, 0.05);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /buildPortalModelMatrix\(\{[\s\S]*?clientUnitScale: sceneClientUnitScale,/,
+  );
+  assert.match(
+    rendererScript,
+    /const model = buildActorModelMatrix\(\{[\s\S]*?scale: sceneClientUnitScale,/,
+  );
 });
 
 test('真实姿态可直接填充模型调色板，缺失 worldMatrices 时显式失败', () => {
@@ -1292,15 +1748,31 @@ test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊�
     2,
     '真实地形与 fallback 地形进入路径都必须等待最近环境建筑预载',
   );
-  assert.match(
-    rendererScript,
-    /drawTerrain\(frame\.eye, frame\.viewProjection\);\s*drawInteriorScene\(frame\.eye, frame\.viewProjection\);\s*drawEnvironment\(frame\.eye, frame\.viewProjection\);\s*drawVegetation\(frame\.eye, frame\.viewProjection\);\s*drawVillageProps\(frame\.eye, frame\.viewProjection\);/,
-    '真实环境建筑与植被应在地形/室内之后、临时陈设之前绘制',
+  const opaqueDrawOrder = [
+    ...rendererScript.matchAll(
+      /measure\('(terrain|interior|environment|vegetation|scatter|props)', \(\) => draw(?:Terrain|InteriorScene|Environment|Vegetation|Scatter|VillageProps)\(/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(
+    opaqueDrawOrder,
+    ['terrain', 'interior', 'environment', 'vegetation', 'scatter', 'props'],
+    '真实环境建筑、植被与散布物应在地形/室内之后、临时陈设之前绘制',
   );
-  assert.match(
-    rendererScript,
-    /drawInteriorSceneBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawEnvironmentBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVegetationBlendedPass\(frame\.eye, frame\.viewProjection\);\s*drawVillagePropBlendedPass\(frame\.eye, frame\.viewProjection\);/,
-    '建筑与植被透明批次应在独立透明阶段混合',
+  const blendedDrawOrder = [
+    ...rendererScript.matchAll(
+      /measure\('(interiorBlended|environmentBlended|vegetationBlended|scatterBlended|propsBlended)', \(\) => draw(?:InteriorScene|Environment|Vegetation|Scatter|VillageProp)BlendedPass\(/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(
+    blendedDrawOrder,
+    [
+      'interiorBlended',
+      'environmentBlended',
+      'vegetationBlended',
+      'scatterBlended',
+      'propsBlended',
+    ],
+    '建筑、植被与散布物透明批次应在独立透明阶段混合',
   );
   assert.match(gameScript, /environmentModelBasePath: ENVIRONMENT_MODEL_BASE_PATH/);
   assert.match(gameScript, /environmentTextureBasePath: ENVIRONMENT_TEXTURE_BASE_PATH/);
@@ -1311,5 +1783,151 @@ test('真实建筑渲染接线覆盖预载、绘制、临时陈设让位、诊�
   assert.match(
     gameScript,
     /environmentModels,[\s\S]*?environment: assets\.environment \?\? null,/,
+  );
+});
+
+test('真实散布物按需请求过滤失败模型，并接入独立预载、距离裁剪、预算与诊断', () => {
+  assert.ok(SCATTER_PRELOAD_DISTANCE > 90);
+  assert.ok(SCATTER_DRAW_DISTANCE >= SCATTER_PRELOAD_DISTANCE);
+  assert.ok(SCATTER_MAX_INSTANCES >= 480);
+  assert.ok(SCATTER_PRELOAD_LIMIT >= 24);
+  assert.ok(SCATTER_ON_DEMAND_LIMIT >= 1);
+
+  const models = new Map([['object-loaded', { status: 'loading' }]]);
+  const requested = [];
+  const candidates = [
+    { assetId: 'object-far', distance: 200 },
+    { assetId: 'object-near', distance: 40 },
+    { assetId: 'object-near', distance: 12 },
+    { assetId: 'object-failed', distance: 1 },
+    { assetId: 'object-loaded', distance: 2 },
+    { assetId: 'invalid/id', distance: 0 },
+  ];
+  const options = {
+    hasModel: (assetId) => models.has(assetId),
+    failedAssetIds: new Set(['object-failed']),
+    requestModel: (assetId) => {
+      requested.push(assetId);
+      models.set(assetId, { status: 'loading' });
+    },
+    limit: 2,
+  };
+  assert.deepEqual(
+    requestMissingEnvironmentModels(candidates, options),
+    ['object-near', 'object-far'],
+  );
+  assert.deepEqual(requested, ['object-near', 'object-far']);
+  assert.deepEqual(requestMissingEnvironmentModels(candidates, options), []);
+  assert.deepEqual(
+    requestMissingEnvironmentModels(
+      [
+        { assetId: 'object-z', distance: 5 },
+        { assetId: 'object-a', distance: 5 },
+      ],
+      { requestModel: () => {}, limit: 1 },
+    ),
+    ['object-a'],
+  );
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  for (const [label, pattern] of [
+    ['散布物预载', /function preloadScatterAssets\(/],
+    ['散布物独立预载距离', /distance = SCATTER_PRELOAD_DISTANCE/],
+    ['散布物失败模型过滤', /runtimeScatterFailedAssetIds\(\)[\s\S]*?scatterRecords\.filter/],
+    ['散布物不透明绘制', /function drawScatter\(cameraEye, viewProjection\)/],
+    ['散布物透明绘制', /function drawScatterBlendedPass\(/],
+    ['散布物距离裁剪', /drawDistanceFor: \(\) => SCATTER_DRAW_DISTANCE,[\s\S]*?maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT/],
+    ['散布物独立预算', /maxInstances: SCATTER_MAX_INSTANCES/],
+    ['散布物按需请求', /maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT/],
+    ['散布物失败原因统计', /skipReasons\['expected-model-failure'\]/],
+    ['散布物渲染循环预载', /preloadVegetationAssets\(\);\s*preloadScatterAssets\(\);/],
+    ['散布物状态诊断', /function scatterAssetState\(\)/],
+    ['散布物状态进入角色诊断', /scatterModels: scatterState\.models,[\s\S]*?scatter: scatterState\.render,/],
+    ['散布物不冒充旋转权威', /rotationAuthoritative: false/],
+    ['散布物保留未决 flags', /nonzeroFlagRecordCount:/],
+    ['散布物独立诊断接口', /getScatterAssetState: scatterAssetState/],
+    ['散布物复用环境模型缓存', /function preloadScatterAssets[\s\S]*?requestEnvironmentModel\(assetId\)/],
+    ['散布物上下文丢失清理透明批次', /pendingVegetationBlendedEntries = \[\];\s*pendingScatterBlendedEntries = \[\];/],
+  ]) {
+    assert.match(rendererScript, pattern, label);
+  }
+  assert.equal(
+    (rendererScript.match(/preloadScatterAssets\(\{ awaitLoads: true \}\)/g)
+      ?? []).length,
+    2,
+    '真实地形与 fallback 地形进入路径都必须等待散布物预载',
+  );
+  assert.match(
+    gameScript,
+    /const scatterModels = Object\.fromEntries\([\s\S]*?assets\.scatterModels/,
+  );
+  assert.match(
+    gameScript,
+    /scatterModels,[\s\S]*?scatter: assets\.scatter \?\? null,/,
+  );
+});
+
+test('静态环境整批绘制仅统计 batch，角色覆盖与动画路径仍按子网格统计', () => {
+  const batches = [
+    {
+      indexCount: 90,
+      subPrimitives: [{ indexCount: 30 }, { indexCount: 60 }],
+    },
+    {
+      indexCount: 150,
+      subPrimitives: [
+        { indexCount: 50 },
+        { indexCount: 50 },
+        { indexCount: 50 },
+      ],
+    },
+  ];
+  const staticEntry = {
+    staticBatchDraw: true,
+    gpu: { batches },
+    visibleGroups: null,
+    appearanceTextures: null,
+    appearanceColors: null,
+    paletteTexture: null,
+  };
+  assert.equal(canBatchStaticSceneEntry(staticEntry), true);
+  assert.equal(countSceneModelDrawCalls([staticEntry]), 2);
+
+  for (const override of [
+    { staticBatchDraw: false },
+    { visibleGroups: new Set(['Body']) },
+    { appearanceTextures: new Map() },
+    { appearanceColors: new Map() },
+    { paletteTexture: {} },
+  ]) {
+    const entry = { ...staticEntry, ...override };
+    assert.equal(canBatchStaticSceneEntry(entry), false);
+    assert.equal(countSceneModelDrawCalls([entry]), 5);
+  }
+
+  assert.equal(countSceneModelDrawCalls([, { gpu: {} }]), 0);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /candidates\.push\(\{[\s\S]*?staticBatchDraw: true,[\s\S]*?distanceToEye,/,
+  );
+  assert.match(
+    rendererScript,
+    /const staticBatchDraw = canBatchStaticSceneEntry\(entry\);/,
+  );
+  assert.match(
+    rendererScript,
+    /if \(staticBatchDraw\) \{[\s\S]*?gl\.uniform1f\(uniforms\.uSkinned, 0\);[\s\S]*?batch\.materialOnly[\s\S]*?gl\.drawElements\(\s*gl\.TRIANGLES,\s*batch\.indexCount,\s*gl\.UNSIGNED_SHORT,\s*0,\s*\);\s*continue;/,
   );
 });

@@ -10,6 +10,7 @@ import {
   parseNif,
   transformPoint,
 } from './nif-format.js';
+import { createClientTransformMatrix } from './environment-layout.js';
 
 export const ENVIRONMENT_MESH_PACKAGE_FORMAT = 'gayax-environment-mesh-v1';
 export const ENVIRONMENT_MESH_CATEGORY = 'environment';
@@ -17,6 +18,7 @@ export const ENVIRONMENT_MESH_GROUP = 'environment';
 export const ENVIRONMENT_TEXTURE_URL_BASE = '/api/environment-assets/textures';
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const ENVIRONMENT_WORLD_SCALE = 1 / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
+export const NIF_AV_OBJECT_CULLED_FLAG = 0x0001;
 export const ENVIRONMENT_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiTriStrips',
   'NiTriStripsData',
@@ -73,12 +75,29 @@ function transformNormal(normalMatrix, x, y, z) {
     normalMatrix[3] * x + normalMatrix[4] * y + normalMatrix[5] * z;
   const worldZ =
     normalMatrix[6] * x + normalMatrix[7] * y + normalMatrix[8] * z;
-  const converted = [worldX, worldZ, -worldY];
+  const converted = [worldX, worldZ, worldY];
   const length = Math.hypot(converted[0], converted[1], converted[2]);
   if (!Number.isFinite(length) || length < 1e-8) {
     return [0, 1, 0];
   }
   return converted.map((value) => value / length);
+}
+
+function determinant3(matrix) {
+  const a = matrix[0];
+  const b = matrix[1];
+  const c = matrix[2];
+  const d = matrix[4];
+  const e = matrix[5];
+  const f = matrix[6];
+  const g = matrix[8];
+  const h = matrix[9];
+  const i = matrix[10];
+  return (
+    a * (e * i - f * h)
+    - b * (d * i - f * g)
+    + c * (d * h - e * g)
+  );
 }
 
 function computeBounds(positions) {
@@ -191,7 +210,7 @@ function buildGeometry(geometry, worldMatrix, uvSetIndex) {
     ]);
     positions[outputOffset3] = point[0];
     positions[outputOffset3 + 1] = point[2];
-    positions[outputOffset3 + 2] = -point[1];
+    positions[outputOffset3 + 2] = point[1];
     const normal = geometry.hasNormals
       ? transformNormal(
         normalMatrix,
@@ -210,6 +229,13 @@ function buildGeometry(geometry, worldMatrix, uvSetIndex) {
   }
   for (let index = 0; index < keptTriangles.length; index += 1) {
     indices[index] = sourceToOutput[keptTriangles[index]];
+  }
+  if (determinant3(worldMatrix) > 0) {
+    for (let triangle = 0; triangle < indices.length; triangle += 3) {
+      const swapped = indices[triangle + 1];
+      indices[triangle + 1] = indices[triangle + 2];
+      indices[triangle + 2] = swapped;
+    }
   }
   return {
     positions,
@@ -239,6 +265,36 @@ function resolveShapeTextureFile(shape) {
   if (base?.pngFileName) return base;
   for (const slot of shape.textureInfo?.slots ?? []) {
     if (slot?.file?.pngFileName) return slot.file;
+  }
+  return null;
+}
+
+function isCollisionBranchName(name) {
+  const normalized = String(name ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+  const tokens = normalized.split(/[_\s-]+/).filter(Boolean);
+  if (tokens.some((token) => /^(?:ncol|ncollision|nocollsion|nocollision)\d*$/i.test(token))) {
+    return false;
+  }
+  return tokens.some(
+    (token) => (
+      /^col\d*$/i.test(token)
+      || /^coll(?:ision|sion|ison|siion|isoin)[a-z0-9]*$/i.test(token)
+    ),
+  );
+}
+
+export function classifyEnvironmentShapeCollision(shape) {
+  if (
+    (Number(shape?.flags ?? 0) & NIF_AV_OBJECT_CULLED_FLAG)
+    !== 0
+  ) {
+    return 'ni-av-object-culled-flag';
+  }
+  if (
+    (shape?.ancestorNames ?? []).some((name) => isCollisionBranchName(name))
+  ) {
+    return 'collision-branch-name';
   }
   return null;
 }
@@ -281,29 +337,14 @@ function componentTransformMatrix(component) {
   if (Array.isArray(component.matrix) && component.matrix.length === 16) {
     return component.matrix.map(Number);
   }
-  const x = Number(component.x ?? 0);
-  const y = Number(component.y ?? 0);
-  const z = Number(component.z ?? 0);
-  const yaw = Number(component.yaw ?? 0);
-  const scale = Number(component.scale ?? 1);
-  if (
-    !Number.isFinite(x)
-    || !Number.isFinite(y)
-    || !Number.isFinite(z)
-    || !Number.isFinite(yaw)
-    || !Number.isFinite(scale)
-    || scale <= 0
-  ) {
-    throw new RangeError('环境组件变换含无效数值');
-  }
-  const cosine = Math.cos(yaw) * scale;
-  const sine = Math.sin(yaw) * scale;
-  return [
-    cosine, -sine, 0, x,
-    sine, cosine, 0, y,
-    0, 0, scale, z,
-    0, 0, 0, 1,
-  ];
+  return createClientTransformMatrix({
+    x: Number(component.x ?? 0),
+    y: Number(component.y ?? 0),
+    z: Number(component.z ?? 0),
+    yaw: Number(component.yaw ?? 0),
+    scale: Number(component.scale ?? 1),
+    flags: component.flags ?? component.raw?.flags ?? 0,
+  });
 }
 
 export function buildEnvironmentMeshPackage({
@@ -319,7 +360,7 @@ export function buildEnvironmentMeshPackage({
   footprintRadius = null,
   normalizationPolicy = 'preserve-xz-bottom-y',
   lodPolicy = 'first',
-  includeUntexturedMaterials = false,
+  includeUntexturedMaterials = true,
   resolveTexture,
 }) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(assetId ?? ''))) {
@@ -338,6 +379,11 @@ export function buildEnvironmentMeshPackage({
   const sourceShapes = [];
   const componentResults = [];
   const failedComponents = [];
+  let skippedCollisionShapes = 0;
+  const skippedCollisionReasons = {
+    'ni-av-object-culled-flag': 0,
+    'collision-branch-name': 0,
+  };
   let skippedUntexturedShapes = 0;
   let skippedEmptyShapes = 0;
   let materialColoredShapes = 0;
@@ -358,6 +404,8 @@ export function buildEnvironmentMeshPackage({
       materialCount: materials.length,
       sourceShapeCount: sourceShapes.length,
       textureDescriptors: new Map(textureDescriptors),
+      skippedCollisionShapes,
+      skippedCollisionReasons: { ...skippedCollisionReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       materialColoredShapes,
@@ -389,6 +437,12 @@ export function buildEnvironmentMeshPackage({
         const lod = selectedLods[lodIndex];
         for (const shape of lod.shapes) {
           sourceShapeCount += 1;
+          const collisionReason = classifyEnvironmentShapeCollision(shape);
+          if (collisionReason) {
+            skippedCollisionShapes += 1;
+            skippedCollisionReasons[collisionReason] += 1;
+            continue;
+          }
           const textureFile = resolveShapeTextureFile(shape);
           const materialColor = !textureFile
             ? resolveMaterialColor(shape.material)
@@ -526,6 +580,10 @@ export function buildEnvironmentMeshPackage({
       for (const [fileName, texture] of snapshot.textureDescriptors) {
         textureDescriptors.set(fileName, texture);
       }
+      skippedCollisionShapes = snapshot.skippedCollisionShapes;
+      for (const reason of Object.keys(skippedCollisionReasons)) {
+        skippedCollisionReasons[reason] = snapshot.skippedCollisionReasons[reason];
+      }
       skippedUntexturedShapes = snapshot.skippedUntexturedShapes;
       skippedEmptyShapes = snapshot.skippedEmptyShapes;
       materialColoredShapes = snapshot.materialColoredShapes;
@@ -638,14 +696,17 @@ export function buildEnvironmentMeshPackage({
       sourceShapes: sourceShapeCount,
       texturedShapes: primitives.filter((primitive) => primitive.texture).length,
       materialColoredShapes,
+      skippedCollisionShapes,
+      skippedCollisionReasons: { ...skippedCollisionReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
     },
     coordinateSystem: {
       source: 'nif-z-up-right-handed',
       target: 'webgl-y-up-right-handed',
-      transform: '(x, y, z) -> (x, z, -y)',
-      determinant: 1,
+      transform: '(x, y, z) -> (x, z, y)',
+      determinant: -1,
+      winding: 'reversed-to-compensate-reflection',
       clientUnitsPerWorldUnit: ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT,
       worldScale: ENVIRONMENT_WORLD_SCALE,
       normalization: {
@@ -665,6 +726,8 @@ export function buildEnvironmentMeshPackage({
       sourceNodeName: firstSourceNodeName,
       sourceShapeCount: sourceShapeCount,
       primitiveCount: primitives.length,
+      skippedCollisionShapes,
+      skippedCollisionReasons: { ...skippedCollisionReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       bounds,
@@ -687,6 +750,8 @@ export function buildEnvironmentMeshPackage({
       materialColorTriangles: primitives
         .filter((primitive) => primitive.materialOnly)
         .reduce((total, primitive) => total + primitive.triangleCount, 0),
+      skippedCollisionShapes,
+      skippedCollisionReasons: { ...skippedCollisionReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       textureCount: textures.length,
@@ -704,11 +769,12 @@ export function buildEnvironmentMeshPackage({
     },
     limitations: [
       includeUntexturedMaterials
-        ? '带贴图子网格使用客户端 PNG；无贴图且具有 NiMaterialProperty 的真实几何使用材质色渲染，缺失材质或解析失败 NIF 均显式记入来源元数据。'
-        : '仅使用 NIF 贴图槽引用的客户端 PNG；无贴图子网格与解析失败 NIF 均显式跳过并记入来源元数据。',
+        ? '带贴图子网格使用客户端 PNG；可见且不位于 collision 分支、具有 NiMaterialProperty 的真实几何使用材质色渲染，缺失材质或解析失败 NIF 均显式记入来源元数据。'
+        : '仅使用 NIF 贴图槽引用的客户端 PNG；无贴图可见子网格与解析失败 NIF 均显式跳过并记入来源元数据。',
+      'NiAVObject flags 位 0x0001 与 collision/collsion/_col 分支视为碰撞或占位代理并显式跳过；nocollision/ncol/_ncol 等非碰撞分支的可见材质色几何予以保留。',
       '原始客户端世界单位按已确认的 20:1 映射换算为服务端世界单位，不采用临时陈设推荐缩放。',
       normalizationPolicy === 'preserve-xz-bottom-y'
-        ? '组合建筑保留 GOB 根原点与组件 XZ 相对布局，仅将整体最低点归零到 Y=0。'
+        ? '组合建筑保留 GOB group 实例原点与各兄弟组件 XZ 相对布局，仅将整体最低点归零到 Y=0。'
         : '单体建筑在 WebGL 坐标下绕 XZ 居中并将最低点归零；组件相对布局不适用单体模型。',
       'TOB flags 非零记录保留在布局归档中并标记变换近似/未决；原始服务端 ObjectSpawn 仍独立归档，不与静态建筑混同。',
     ],

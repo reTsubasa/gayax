@@ -227,8 +227,8 @@ test('two browser-equivalent clients see each other, move, chat and reconnect at
       baseHp: 400,
       hp: 400,
       maxHp: 400,
-      // Mob 50067 原表 ac=400；无防御技能 15 时当前 AC 直接等于基础 AC，不再乘旧 0.05 临时缩放。
-      armor: 400,
+      // Mob 50067 原表 ac=400；原版 0.05 缩放后当前 AC 为 20。
+      armor: 20,
       attackRange: 50,
       attackDelayMs: 2000,
       patrolPathId: 0,

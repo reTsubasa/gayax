@@ -7,6 +7,7 @@ import { getMobCombatStats } from './gameplay-engine.js';
 import {
   evadeMobAi,
   initializeMobAiState,
+  isLowLevelPassiveMob,
   stepMobAi,
 } from './mob-ai.js';
 import {
@@ -428,6 +429,7 @@ export class ZoneMobRuntime {
       linkMobHelpTriggers: 0,
       linkMobHelpSwitches: 0,
       linkMobHelpHateOnly: 0,
+      linkMobHelpPassiveSkipped: 0,
       spawnLayoutMode: this.strictSpawnLayout
         ? MOB_SPAWN_LAYOUT_MODE_STRICT
         : MOB_SPAWN_LAYOUT_MODE_RELAXED,
@@ -930,6 +932,7 @@ export class ZoneMobRuntime {
           statusFlags: hasTarget ? (member.aiFlags ?? 0) : 0,
           hates: Array.isArray(member.hates) ? member.hates : [],
           eligible: !member.hasNpcRoles && member.aiState !== 'evade',
+          passive: !hasTarget && isLowLevelPassiveMob(member),
         };
       }),
     });
@@ -972,12 +975,14 @@ export class ZoneMobRuntime {
     this.stats.linkMobHelpTriggers += 1;
     this.stats.linkMobHelpSwitches += switched;
     this.stats.linkMobHelpHateOnly += hateOnly;
+    this.stats.linkMobHelpPassiveSkipped += plan.passiveSkipped ?? 0;
     return {
       triggered: true,
       slotLimit: plan.slotLimit,
       totalMembers: plan.totalMembers,
       overflowCount: plan.overflowCount,
       distanceCheckApplied: plan.distanceCheckApplied,
+      passiveSkipped: plan.passiveSkipped ?? 0,
       slotOrder: 'web-active-entity-order',
       assignments: plan.assignments.map(({ slot, memberId, action }) => ({
         slot,
@@ -1227,6 +1232,11 @@ export class ZoneMobRuntime {
     }
     for (const entity of this.listAggroEntities()) {
       candidates.set(entity.id, entity);
+    }
+    for (const entity of this.activeById.values()) {
+      if (entity.aiState === 'evade') {
+        candidates.set(entity.id, entity);
+      }
     }
     const actions = [];
     for (const entity of candidates.values()) {

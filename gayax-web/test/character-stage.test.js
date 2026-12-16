@@ -8,6 +8,7 @@ import {
   prepareStageWorld,
   STAGE_ACTOR_ID,
   STAGE_CAMERA_FACING_DIRECTION,
+  STAGE_PORTRAIT_CAMERA,
   stageAppearanceSummary,
   stageVisualKey,
 } from '../public/character-stage.js';
@@ -198,6 +199,7 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
   let pendingAssets = false;
   let pendingRenders = 0;
   let rendererOptions = null;
+  let faceStatusOverride = null;
   let camera = {
     yaw: 0,
     pitch: 0.19948,
@@ -242,6 +244,13 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
     const summary = stageAppearanceSummary(activeActor);
     const modelId = resolveActorModel(activeActor, 'self').id;
     const status = ready ? 'ready' : 'loading';
+    const faceStatus = faceStatusOverride ?? status;
+    const faceError = faceStatus === 'error'
+      ? {
+          code: 'CHARACTER_FACE_TEXTURE_NOT_FOUND',
+          message: '脸部纹理 0368.png 读取失败 (404)',
+        }
+      : null;
     assetState = {
       models: modelId
         ? [{ id: modelId, status, error: null }]
@@ -250,7 +259,17 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
         url: entry.url,
         status,
         error: null,
-      })),
+      })).concat(
+        summary.faceTexture
+          ? [{
+              kind: 'face',
+              fileName: summary.faceTexture.fileName,
+              url: summary.faceTexture.url,
+              status: faceStatus,
+              error: faceError,
+            }]
+          : [],
+      ),
       equipmentMeshes: summary.visibleWeaponAttachments.map((entry) => ({
         modelId: String(entry.selectorModel).padStart(4, '0'),
         textureId: String(entry.selectorTexture).padStart(4, '0'),
@@ -274,6 +293,12 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
           attachmentLoading: 0,
           attachmentErrors: {},
           attachmentBones: {},
+          faceActors: summary.faceTexture ? 1 : 0,
+          faceTextures: faceStatus === 'ready' ? 1 : 0,
+          faceLoading: faceStatus === 'loading' || faceStatus === 'pending' ? 1 : 0,
+          faceTextureErrors: faceStatus === 'error'
+            ? { [faceError.code]: 1 }
+            : {},
           dynamicColorActors: 1,
           dynamicColorGroups: 1,
           selfHiddenForCamera: 0,
@@ -292,6 +317,12 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
           attachmentLoading: attachmentCount,
           attachmentErrors: {},
           attachmentBones: {},
+          faceActors: summary.faceTexture ? 1 : 0,
+          faceTextures: faceStatus === 'ready' ? 1 : 0,
+          faceLoading: faceStatus === 'loading' || faceStatus === 'pending' ? 1 : 0,
+          faceTextureErrors: faceStatus === 'error'
+            ? { [faceError.code]: 1 }
+            : {},
           dynamicColorActors: 0,
           dynamicColorGroups: 0,
           selfHiddenForCamera: 0,
@@ -404,6 +435,10 @@ function createFakeRendererHarness({ deferredEnter = false } = {}) {
     getOptions() {
       return rendererOptions;
     },
+    setFaceStatus(status) {
+      faceStatusOverride = status;
+      refreshAssets(true);
+    },
     resolveEnter(index) {
       queuedEnters[index]?.resolve();
     },
@@ -422,8 +457,8 @@ test('portrait camera adapts to viewport aspect and clamps overrides', () => {
   assert.ok(Math.abs(wide.distance - portraitCameraForViewport(1600, 900).distance) < 1e-9);
   assert.ok(Math.abs(wide.distance - highResolutionSameAspect.distance) < 1e-9);
   assert.equal(wide.yaw, 0);
-  assert.equal(wide.heightOffset, 50);
-  assert.ok(wide.pitch > 0 && wide.pitch < 0.1);
+  assert.equal(wide.heightOffset, 112);
+  assert.equal(wide.pitch, STAGE_PORTRAIT_CAMERA.pitch);
 
   const overridden = portraitCameraForViewport(960, 720, {
     yaw: 0.75,
@@ -446,6 +481,7 @@ test('portrait world keeps real terrain and removes obstructing scene layers', (
     obstacles: [{ x: 5, y: 6 }],
     environmentScene: { records: [{ id: 'tree' }] },
     vegetationScene: { records: [{ id: 'grass' }] },
+    scatterScene: { records: [{ id: 'crate' }] },
     interiorScene: { id: 101 },
   });
   const prepared = prepareStageWorld(source);
@@ -458,6 +494,8 @@ test('portrait world keeps real terrain and removes obstructing scene layers', (
   assert.deepEqual(prepared.obstacles, []);
   assert.equal(prepared.environmentScene, null);
   assert.equal(prepared.vegetationScene, null);
+  assert.equal(prepared.scatterScene, null);
+  assert.equal(prepared.scatterSceneCount, 0);
   assert.equal(prepared.interiorScene, null);
   assert.equal(prepared.portalCount, 0);
   assert.equal(prepared.propCount, 0);
@@ -465,6 +503,7 @@ test('portrait world keeps real terrain and removes obstructing scene layers', (
   assert.equal(source.props.length, 1);
   assert.equal(source.environmentScene.records.length, 1);
   assert.equal(source.vegetationScene.records.length, 1);
+  assert.equal(source.scatterScene.records.length, 1);
   assert.equal(source.interiorScene.id, 101);
 });
 
@@ -521,6 +560,13 @@ test('stage actor and appearance helpers keep real model, texture and weapon dat
   const summary = stageAppearanceSummary(actor);
   assert.deepEqual(summary.visibleGroups, ['Hair01', 'Head']);
   assert.deepEqual(summary.textureIds, [4, 8, 105]);
+  assert.equal(summary.faceTexture.modelId, 'p0008');
+  assert.equal(summary.faceTexture.textureId, 368);
+  assert.equal(summary.faceTexture.fileName, '0368.png');
+  assert.equal(
+    summary.faceTexture.url,
+    '/api/character-assets/faces/0368.png',
+  );
   assert.deepEqual(
     summary.appearanceTextures.map((entry) => entry.url),
     [
@@ -546,6 +592,12 @@ test('stage actor and appearance helpers keep real model, texture and weapon dat
     world: createWorld(),
   });
   assert.notEqual(stageVisualKey(changedActor), initialKey);
+  const changedFaceActor = buildStageActor({
+    character: createCharacter({ faceIndex: 2 }),
+    appearance,
+    world: createWorld(),
+  });
+  assert.notEqual(stageVisualKey(changedFaceActor), initialKey);
 });
 
 test('character stage shows real assets, authenticates fetches and cleans up', async () => {
@@ -592,6 +644,7 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
       'props',
       'environmentScene',
       'vegetationScene',
+      'scatterScene',
       'interiorScene',
       'obstacles',
     ],
@@ -606,6 +659,8 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
   assert.equal(shown.renderStats.attachmentMeshes, 1);
   assert.equal(shown.appearanceTextures.length, 2);
   assert.ok(shown.appearanceTextures.every((entry) => entry.status === 'ready'));
+  assert.equal(shown.faceTexture.status, 'ready');
+  assert.equal(shown.faceTexture.textureId, 368);
   assert.equal(shown.weaponAttachments[0].status, 'ready');
   assert.equal(shown.weaponAttachments[0].targetBoneName, 'Dummy_weapon_r');
 
@@ -617,6 +672,11 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
   assert.equal(canvas.dataset.stageReal, '1');
   assert.equal(canvas.dataset.stageFallback, '0');
   assert.equal(canvas.dataset.stageAttachmentMeshes, '1');
+  assert.equal(
+    canvas.dataset.stageFaceTexture,
+    '/api/character-assets/faces/0368.png',
+  );
+  assert.equal(canvas.dataset.stageFaceLoading, '0');
   assert.equal(canvas.dataset.stageVisibleGroups, 'Hair01,Head');
   assert.equal(canvas.dataset.stageTextureIds, '4,8,105');
   assert.equal(canvas.dataset.stageTextureStates, 'ready:2');
@@ -658,6 +718,68 @@ test('character stage shows real assets, authenticates fetches and cleans up', a
     }),
     (error) => error.code === 'CHARACTER_STAGE_DISPOSED',
   );
+});
+
+test('character stage waits for the real face texture and degrades explicitly on failure', async () => {
+  const canvas = createFakeCanvas();
+  const scheduler = createFrameScheduler();
+  const harness = createFakeRendererHarness();
+  harness.setFaceStatus('loading');
+  let waits = 0;
+  const loadingStage = createCharacterStage({
+    canvas,
+    token: 'face-token',
+    fetchImpl: async () => ({ ok: true, status: 200 }),
+    rendererFactory: harness.factory,
+    requestFrame: scheduler.request,
+    cancelFrame: scheduler.cancel,
+    wait: async () => {
+      waits += 1;
+      harness.setFaceStatus('ready');
+    },
+    assetPollMs: 1,
+  });
+  const ready = await loadingStage.show({
+    world: createWorld(),
+    character: createCharacter(),
+    appearance: createAppearance(),
+  });
+  assert.ok(waits >= 1);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.faceTexture.status, 'ready');
+  assert.equal(ready.renderStats.faceTextures, 1);
+  assert.equal(ready.renderStats.faceLoading, 0);
+  loadingStage.dispose();
+
+  const failedCanvas = createFakeCanvas();
+  const failedHarness = createFakeRendererHarness();
+  failedHarness.setFaceStatus('error');
+  const failedStage = createCharacterStage({
+    canvas: failedCanvas,
+    token: 'face-error-token',
+    fetchImpl: async () => ({ ok: true, status: 200 }),
+    rendererFactory: failedHarness.factory,
+    requestFrame: scheduler.request,
+    cancelFrame: scheduler.cancel,
+    wait: async () => {},
+  });
+  const degraded = await failedStage.show({
+    world: createWorld(),
+    character: createCharacter(),
+    appearance: createAppearance(),
+  });
+  assert.equal(degraded.status, 'ready');
+  assert.equal(degraded.ready, true);
+  assert.equal(degraded.degraded, true);
+  assert.equal(degraded.faceTexture.status, 'error');
+  assert.equal(degraded.faceTexture.error.code, 'CHARACTER_FACE_TEXTURE_NOT_FOUND');
+  assert.equal(
+    degraded.renderStats.faceTextureErrors.CHARACTER_FACE_TEXTURE_NOT_FOUND,
+    1,
+  );
+  assert.equal(failedCanvas.dataset.stageDegraded, 'true');
+  assert.equal(failedCanvas.dataset.stageFaceTexture, '/api/character-assets/faces/0368.png');
+  failedStage.dispose();
 });
 
 test('character stage updates same-world appearance without resetting user view', async () => {

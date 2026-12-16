@@ -9,7 +9,12 @@ import { fileURLToPath } from 'node:url';
 import {
   decodeCharacterModelPackage,
 } from '../public/character-mesh-format.js';
-import { buildCharacterModelRenderData } from '../public/world-renderer.js';
+import {
+  buildCharacterModelRenderData,
+  resolvePortalPlacement,
+  resolvePortalWorldBounds,
+  WORLD_CLIENT_UNIT_SCALE,
+} from '../public/world-renderer.js';
 import {
   NIF_OBSERVED_BLOCK_TYPES,
   parseNif,
@@ -270,6 +275,43 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
   assertNear(geMetadata.bounds.size[0], 1268.14856, 0.001);
   assertNear(geMetadata.bounds.size[1], 3566.70618, 0.001);
   assertNear(geMetadata.bounds.size[2], 4906.69434, 0.001);
+
+  assert.equal(WORLD_CLIENT_UNIT_SCALE, 0.05);
+  const esPlacement = resolvePortalPlacement(
+    { exactAnchor: true },
+    esMetadata.bounds,
+    esMetadata.runtimePlacement,
+  );
+  assert.equal(esPlacement.sourceScale, 0.067);
+  assert.equal(esPlacement.clientUnitScale, WORLD_CLIENT_UNIT_SCALE);
+  assertNear(esPlacement.scale, 0.00335, 1e-9);
+  const esWorldBounds = resolvePortalWorldBounds(
+    { x: 0, y: 0 },
+    0,
+    esMetadata.bounds,
+    esPlacement,
+  );
+  assertNear(esWorldBounds.size[1], 7.977536, 0.01);
+  assertNear(esWorldBounds.max[1] - esWorldBounds.min[1], 7.977536, 0.01);
+  assertNear(esWorldBounds.min[1], 0, 1e-6);
+
+  const gePlacement = resolvePortalPlacement(
+    { exactAnchor: false },
+    geMetadata.bounds,
+    geMetadata.runtimePlacement,
+  );
+  assert.equal(gePlacement.sourceScale, 0.05);
+  assert.equal(gePlacement.clientUnitScale, WORLD_CLIENT_UNIT_SCALE);
+  assertNear(gePlacement.scale, 0.0025, 1e-9);
+  const geWorldBounds = resolvePortalWorldBounds(
+    { x: 0, y: 0 },
+    0,
+    geMetadata.bounds,
+    gePlacement,
+  );
+  assertNear(geWorldBounds.size[1], 8.916765, 0.01);
+  assertNear(geWorldBounds.max[1] - geWorldBounds.min[1], 8.916765, 0.01);
+  assertNear(geWorldBounds.min[1], 0, 1e-6);
 
   assert.equal(metadata.textures.length, 4);
   assert.deepEqual(

@@ -314,7 +314,7 @@ test('世界渲染器把室内遮挡限制在表现层并避免近距自身模�
     path.join(projectRoot, 'public', 'world-renderer.js'),
     'utf8',
   );
-  assert.match(rendererScript, /INTERIOR_SCENE_SELF_HIDE_DISTANCE = 220/);
+  assert.match(rendererScript, /INTERIOR_SCENE_SELF_HIDE_DISTANCE = 11/);
   assert.match(rendererScript, /selfHiddenForCamera/);
   assert.match(
     rendererScript,

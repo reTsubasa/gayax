@@ -286,6 +286,8 @@ function createStarterVillage(spec) {
       y: spawn.y,
       z: createLocation.z,
     },
+    spawnHeading: createLocation.heading,
+    spawnHeadingSource: 'legacy-create-location-heading',
     portalCoordinates,
     spawnSource: 'legacy-create-location-world-coordinate-projection',
     portalSource: 'legacy-portal-world-coordinate-projection',

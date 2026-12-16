@@ -10,7 +10,7 @@
 | `w` | 每块 65×65 小端 `uint16`，8,450 字节；可按 Zone 缺失 | 辅助高度表面；双线性查询并减 10,000 |
 | `f` | 每块 65×65 小端 `uint16`，8,450 字节，按区块有存在标志 | 存在时作为辅助高度来源；缺失或查询返回 -10000 时回退 `w` |
 | `t` | 每块 64×64 字节，4,096 字节 | 属性位字段网格；保留原始字节并提供已见位域查询 |
-| `lay` | 每块 64 字节，仅使用每字节低四位 | 64 个 8×8 宏单元，每单元 4 个独立布尔通道 |
+| `lay` | 每块 64 字节，仅使用每字节低四位 | 64 个 8×8 宏单元 × 4 通道，与 `detailinfo`/decal/detail 层连接已恢复 |
 | `grass` | 每块 128×128 字节，16,384 字节 | 稀疏放置记录表，输出世界坐标与 `code` |
 
 这些结论不把 `t`、`lay`、`w` 或 `f` 映射成未经验证的贴图、材质、水体或楼层。`grass.code` 已确认是当前图集 profile 的 0 起始区域索引，但不把它扩写成植物学名称。
@@ -47,6 +47,8 @@ SHA-256 5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a
 ### `lay` 已确认结构
 
 `FUN_0057fbd0` 将每字节低四位展开成 4 个布尔值，高四位完全忽略。每块因此有 8×8 宏单元 × 4 通道 = 256 项；`FUN_0057fd30` 用通道索引条件性加入渲染组件。当前实现保留原始字节，并只从低四位生成 4 通道派生数组与预览。
+
+`lay` 的进一步消费者证据已闭合到 `detailinfo`、detail map 与 decal：`rowIndex = x + y*10`，宏格索引为 `(tileY>>3) + (tileX>>3)*8`，只有该通道 `detailId !== 0` 且掩码位为 1 时才启用阶段；30 个 Zone 共 3,000 个区块的细节层归档、双 UV、wrapper、材质槽与 DXT1/DXT5 解码见 [DETAIL-LANDSCAPE-LAYERS.md](DETAIL-LANDSCAPE-LAYERS.md)。`lay` 的原始字节仍是唯一权威来源，不从预览反推。
 
 ### `grass` 已确认格式
 
@@ -202,6 +204,7 @@ Zone 410 不生成 `w.raw`。97 个 grass 块保留 10×10 的存在范围并解
 ## Web 接入
 
 - `scripts/import-gayax-client-terrain.js` 提供可复用的 `buildClientTerrainZone`，默认重建 Zone 100、410 的全部原始块、索引、统计、清单与派生预览；`--zone` 可指定一个或多个 Zone。
+- `scripts/import-gayax-client-detail.js` 重建 30 个 Zone 的 `detailinfo`、detail/decal/lg DDS、`lay` 原始归档与 11 张 DDS 解码校样；`src/client-detail-format.js` 提供严格解析、掩码解析、双 UV、材质槽和 DXT1/DXT5 解码器。E54 已通过 `src/client-detail.js`、`public/client-detail-runtime.js` 与 `public/world-renderer.js` 将 detail/decal 候选 A 接入现代底图 mosaic 的 WebGL2 地形材质。
 - `src/client-terrain-format.js` 提供 `t` 位域查询、`lay` 低四位展开、`grass` 条件解析与坐标换算、图集配置解析/code 区域选择、辅助表面双线性采样和回退选择。
 - `src/client-world-alignment.js` 校验客户端/服务端网格与统一尺度，逐顶点比较高度并对照 `t bit7` 与服务端 `tinfo 0x80`；只有通过校验才生成 Zone 410 对齐结果。
 - `GET /api/client-terrain` 返回 `zones` 与 `samples`。
@@ -216,7 +219,7 @@ Zone 410 不生成 `w.raw`。97 个 grass 块保留 10×10 的存在范围并解
 
 ## 验证
 
-当轮回归：38 项通过，0 失败；历史 E44 全量 Node 回归为 **42 个测试文件、220/220 通过**，技能分类轮为 **48 个测试文件、248/248 通过**，上一轮 **48 个测试文件、249/249 通过**。当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**（含 E49 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项）。
+当轮回归：38 项通过，0 失败；历史 E44 **42 文件 220/220**、技能分类轮 **48 文件 248/248**、E49 **51 文件 274/274**、E52 **339/338/1**、E53 **344/343/1** 均作历史。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` VMDK 描述符 `1887 B ≠ 1909 B`。
 
 覆盖：
 
@@ -232,11 +235,14 @@ Zone 410 不生成 `w.raw`。97 个 grass 块保留 10×10 的存在范围并解
 - Zone 410 的 97 个 grass 块、209,129 条记录、无 `w.raw` 约束及 `/api/worlds`、`/api/worlds/:id/content` 对齐接入。
 - `/api/client-terrain` 返回新增统计、样例与预览。
 - `base410.png/dds` 头部与哈希、39 个 `.tob` 两层解码、type 0–7 字段、type 10/100 原始字节保留、`/api/client-map` 与白名单资源端点。
+- `client-detail-format.js` 严格 `detailinfo`/`lay` 解析、双 UV、wrapper、紧凑材质槽、DXT1/DXT5 全模式解码及真实 30 Zone detail/decal 归档闭包。
+- `client-detail-runtime.test.js` 覆盖世界底图 mosaic 到来源区 detail 图层的映射、整数纹理数据打包与真实 DDS 压缩纹理数组。
+- E54 建筑/地表 Chromium **13/13** 验证三村分别上传并渲染 49/77/83 张 detail 与 20/20/20 张 decal，`failedAssetCount=0`；植被/散布 Chromium **19/19** 同时验证真实地表、建筑、植被与散布物，出生点零可见门模型。
 
 ## 尚未完成
 
 - `g` 条目的固定长度和客户调用尚未定位到可靠加载入口，不导入或推测用途。
 - `grass.code` 对应图集区域的植物通俗名称、profile 选择规则、两个 flags 的完整含义、`t` 三位字段和 `w/f` 的水体或楼层用途尚未恢复。
 - Zone 410 已完成客户端地形与服务端 `ZoneData` 坐标对齐；其余可玩 Zone 与数字 Zone 包尚未逐区建立直接网格对应。客户端 `h` 尚未替换浏览器 Canvas 的最终贴图/模型渲染，服务端 `tinfo` 仍是碰撞权威。
-- `base410.png` 仅作为原始底图展示；像素 UV/翻转/grid 映射未验证，`.tob` 尚未叠点或接入物件碰撞，decal/lg 与 `g/lay/t` 最终材质合成尚未实现。`TObjects` 资源已全量归档，三村 25 个临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11；但 `.tob` 的 `type/id → TObjects/Object` 映射、`ObjectSpawn` join 与原版场景布局仍未闭合，陈设也不参与碰撞或移动阻挡。
+- `base410.png` 仍作为原始底图展示，像素 UV/翻转/grid 映射未验证，`.tob` 尚未叠点或接入物件碰撞。30 个 Zone 的 detailinfo/detail/decal/lg/lay 原始数据已归档，双 UV、材质槽与 DXT1/DXT5 解码通过测试；候选 A 已进入可玩世界底图 mosaic 的 WebGL2 片元着色器并通过浏览器视觉/诊断验收。固定管线精确 `ColorOp/AlphaOp`、decal RGB 参与方式与 `lg` 用途仍未确认，`g/lay/t` 到最终原版物件的完整映射也未闭合。`TObjects` 资源已全量归档，三村 25 个临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11；但 `.tob` 的 `type/id → TObjects/Object` 映射、`ObjectSpawn` join 与原版场景布局仍未闭合，陈设也不参与碰撞或移动阻挡。
 - 其余数字 Zone 包的区块完整性、大小写前缀和重复坐标尚未批量导入。

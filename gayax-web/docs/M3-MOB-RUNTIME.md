@@ -4,7 +4,7 @@
 
 本轮已把可玩 Zone 的 NPC 刷点从“保守静态存在态”升级为有逆向依据的刷怪运行时：普通组按 `Weight` 累计单选，LinkMob 组全量生成，成员死亡后按 `respawnSeconds` 计时，整组清空后重生。初始快照共 **15,621** 个活动实体，覆盖 16 个有 NPC 刷点的可玩 Zone。
 
-以上是 M3-M 当时的刷点基线。后续 M4–M7 与 E49 已接入真实 NIF/PNG 外观、玩家攻击/击杀/掉落/经验升级、整组死亡重生、真实 NPC 身份/台词、Goods 商店买卖与临时三杀任务，并从只读 VMDK 恢复 `PatrolNode`，接入真实路径巡逻、主动索敌/追击/攻击（当前为 hybrid）、玩家受击、死亡锁操作与安全复活；E49 已接入 MET 精确范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽受击求援与仇恨/接敌标记清理。截至当前仍未闭合的是 `checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链/16 Art 槽位、原版 LinkMob 槽序、怪物技能、动态阻挡、地形落点修正、事件触发链、对象/物品刷点，以及银行/强化/公会等其余服务 NPC 业务。
+以上是 M3-M 当时的刷点基线。后续 M4–M7、E49 与 E54 已接入真实 NIF/PNG 外观、玩家攻击/击杀/掉落/经验升级、整组死亡重生、真实 NPC 身份/台词、Goods 商店买卖与临时三杀任务，并从只读 VMDK 恢复 `PatrolNode`，接入真实路径巡逻、hybrid 索敌/追击/攻击、玩家受击、死亡锁操作与安全复活；E49 已接入 MET 精确范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽受击求援与仇恨/接敌标记清理；E54 使用 `lowLevelPassiveThreshold=20`，未交战 Lv.<20 不主动索敌、不响应 LinkMob 求援，受击后仍正常反击，并恢复 Mob 手攻 `×0.08`、AC `×0.05` 缩放。当前仍未闭合的是 `checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链/16 Art 槽位、原版 LinkMob 槽序、怪物技能、动态阻挡、地形落点修正、事件触发链、对象/物品刷点，以及银行/强化/公会等其余服务 NPC 业务。
 
 ## 逆向证据
 
@@ -71,11 +71,11 @@ LinkMob 仅存在于 Zone 199（58 组、153 成员）与 Zone 499（40 组、16
 
 - `/api/reference` 的 `maps` 与 `monsters` 暴露 `spawnableNpcGroups=15,406`、`weightedNpcGroups=15,308`、`linkMobGroups=98`、`linkMobEntities=313`、`materializedMobs=15,621`、`materializedWithNpcRoles=541`、`materializedWithoutNpcRoles=15,080`。
 - 地图卡逐区显示初始实体、带职能数与加权/LinkMob 组数；Mob 搜索显示“可生成候选组”。
-- HUD 与悬停显示活动刷点数量、加权/LinkMob 类型、落点模式、重生秒数与服务 NPC 职能；当前已接入真实外观模型、玩家战斗、`PatrolNode` 巡逻与 hybrid 主动仇恨追击（E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 8 槽求援），并明确标注其余精确 AI 分支、怪物技能与动态阻挡仍未闭合。工作台另增 NPC / 商店 / 任务证据归档，展示 541 个带职责实体与 `QuesterID 1–10`。
+- HUD 与悬停显示活动刷点数量、加权/LinkMob 类型、落点模式、重生秒数与服务 NPC 职能；当前已接入真实外观模型、玩家战斗、`PatrolNode` 巡逻与 hybrid 索敌/仇恨追击（Lv.<20 未交战时保持被动、受击后正常反击；E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 8 槽求援；E54 手攻 `×0.08`、AC `×0.05`），并明确标注其余精确 AI 分支、怪物技能与动态阻挡仍未闭合。工作台另增 NPC / 商店 / 任务证据归档，展示 541 个带职责实体与 `QuesterID 1–10`。
 
 ## 验证
 
-M3-M 当时 `node --test --test-reporter=spec` 为 **46 项通过、0 失败**；历史 E44 全量为 **42 个测试文件、220/220 通过**，技能分类轮为 **48 个测试文件、248/248 通过**，上一轮 **48 个测试文件、249/249 通过**，上述 46 项持续包含在其中。当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**（含 E49 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项）。
+M3-M 当时 `node --test --test-reporter=spec` 为 **46 项通过、0 失败**；历史 E44 **42/220**、技能分类轮 **48/248**、E49 **51/274**、E52 **339/338/1**、E53 **344/343/1** 均作历史，上述 46 项持续包含在其中。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` VMDK 描述符 `1887 B ≠ 1909 B`；E54 增加 `lowLevelPassiveThreshold=20`、未交战低级 LinkMob 跳过与手攻 `0.08`/AC `0.05` 缩放。
 
 新增或重写覆盖：
 

@@ -34,6 +34,7 @@ export const MOB_AI_RULES = Object.freeze({
   wanderPauseMs: 2500,
   maxStepSeconds: 0.25,
   exactMetScaling: true,
+  lowLevelPassiveThreshold: 20,
 });
 
 function clamp(value, min, max) {
@@ -49,6 +50,27 @@ function finiteNumber(value) {
   if (value === null || value === undefined || value === '') return null;
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : null;
+}
+
+export function resolveMobLevel(entity) {
+  if (!entity || typeof entity !== 'object') return null;
+  const selectedLevel = finiteNumber(entity.selectedLevel);
+  if (selectedLevel !== null) return selectedLevel;
+  const directLevel = finiteNumber(entity.level);
+  if (directLevel !== null) return directLevel;
+  const minimum = finiteNumber(entity.level?.min);
+  const maximum = finiteNumber(entity.level?.max);
+  if (minimum !== null && maximum !== null) {
+    return Math.max(minimum, maximum);
+  }
+  return maximum ?? minimum;
+}
+
+export function isLowLevelPassiveMob(entity, rules = MOB_AI_RULES) {
+  const threshold = finiteNumber(rules?.lowLevelPassiveThreshold);
+  if (threshold === null || threshold <= 0) return false;
+  const level = resolveMobLevel(entity);
+  return level !== null && level < threshold;
 }
 
 function round(value, places = 6) {
@@ -408,6 +430,7 @@ function isEligibleTarget(target, entity, context) {
 
 function selectTarget(entity, profile, players, context) {
   if (profile.aggroRadius <= 0) return null;
+  if (isLowLevelPassiveMob(entity, context.rules)) return null;
   let selected = null;
   let selectedDistance = Infinity;
   for (const player of players) {

@@ -96,6 +96,8 @@ test('规则诊断明确标记临时公式与原版证据', () => {
   assert.equal(GAMEPLAY_RULES.temporary.originalDropFormulaKnown, undefined);
   assert.match(GAMEPLAY_RULES.temporary.defenseFactorFormula, /0\.013/);
   assert.match(GAMEPLAY_RULES.temporary.killExperience, /0\.05/);
+  assert.equal(GAMEPLAY_RULES.temporary.mobAttackScale, 0.08);
+  assert.equal(GAMEPLAY_RULES.temporary.mobArmorScale, 0.05);
   assert.equal(GAMEPLAY_RULES.temporary.playerLevelCap, 100);
   assert.ok(GAMEPLAY_RULES.skillEffects[20]);
   assert.ok(GAMEPLAY_RULES.skillEffects[26]);
@@ -1126,21 +1128,27 @@ test('骑士默认物理技能 19 可直接映射并造成伤害', () => {
   assert.equal(result.mpAfter, 46);
 });
 
-test('Mob 战斗数值按原版 get_npc_damage 与防御技能公式计算', () => {
+test('Mob 战斗数值按 get_npc_damage 公式并应用 0.08 手攻与 0.05 AC 缩放', () => {
   const snake = getMobCombatStats(10577, () => 0);
   assert.equal(snake.mobId, 10577);
   assert.equal(snake.name, '绿纹蛇');
   assert.equal(snake.selectedLevel, 1);
   assert.equal(snake.maxHp, 100);
-  assert.equal(snake.attackMin, 98);
-  assert.equal(snake.attackMax, 106);
-  assert.equal(snake.baseAC, 100);
+  assert.equal(snake.attackMin, 8);
+  assert.equal(snake.attackMax, 8);
+  assert.equal(snake.baseAC, 5);
   assert.equal(snake.defenseSkill, 0);
-  assert.equal(snake.armor, 100);
+  assert.equal(snake.armor, 5);
   assert.equal(snake.attackDelayMs, 1760);
   assert.equal(snake.gold, 80);
   assert.equal(snake.drops.length, 8);
   assert.equal(snake.drops[0].itemId, 10788);
+  assert.deepEqual(snake.raw.handDamage, { min: 92, max: 102 });
+  assert.deepEqual(snake.diagnostics.combatScaling, {
+    handDamage: 0.08,
+    armor: 0.05,
+    effectiveHandDamage: { min: 7.36, max: 8.16 },
+  });
   assert.equal(snake.diagnostics.statBonus.strength, 100);
   assert.equal(snake.diagnostics.statBonus.dexterity, 110);
   assert.equal(snake.diagnostics.statBonus.strRangeMaxDamage, 104);
@@ -1154,7 +1162,7 @@ test('Mob 战斗数值按原版 get_npc_damage 与防御技能公式计算', () 
   assert.equal(anomalous.diagnostics.clampedAnomalies.nonPositiveHp, true);
 });
 
-test('NPC 伤害按武器、等级与 STR/DEX 表加成计算，防御技能进入当前 AC', () => {
+test('NPC 伤害按缩放手攻、武器等级与 STR/DEX 加成计算，防御技能进入当前 AC', () => {
   const stats = getMobCombatStats({
     id: 990001,
     name: '公式测试怪',
@@ -1173,20 +1181,91 @@ test('NPC 伤害按武器、等级与 STR/DEX 表加成计算，防御技能进�
   }, () => 0);
 
   assert.equal(stats.selectedLevel, 5);
-  assert.equal(stats.attackMin, 322);
-  assert.equal(stats.attackMax, 907);
+  assert.equal(stats.attackMin, 35);
+  assert.equal(stats.attackMax, 96);
   assert.deepEqual(stats.raw.weaponDamage, { min: 100, max: 250 });
   assert.deepEqual(stats.raw.handDamage, { min: 300, max: 700 });
-  assert.equal(stats.baseAC, 500);
+  assert.deepEqual(stats.diagnostics.combatScaling.effectiveHandDamage, {
+    min: 24,
+    max: 56,
+  });
+  assert.equal(stats.baseAC, 25);
   assert.equal(stats.defenseSkill, 10);
-  assert.equal(stats.armor, 550);
-  assert.equal(stats.ac, 550);
+  assert.equal(stats.armor, 75);
+  assert.equal(stats.ac, 75);
   assert.deepEqual(stats.diagnostics.statBonus, {
     strength: 200,
     dexterity: 100,
     strRangeMaxDamage: 126,
     dexRangeMinDamage: 104,
   });
+});
+
+test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充足生存窗口', () => {
+  const { character, inventory } = createOriginalCharacter({
+    raceId: 1,
+    classId: 1,
+    gender: 1,
+    statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
+  });
+  const player = getCharacterCombatStats({ character, inventory });
+  const ant = getMobCombatStats(20025, () => 0);
+  assert.equal(player.maxHp, 218);
+  assert.deepEqual(
+    [player.attackMin, player.attackMax, player.armor],
+    [23, 30, 17],
+  );
+  assert.deepEqual([ant.attackMin, ant.attackMax, ant.armor], [8, 8, 5]);
+
+  let targetHp = ant.maxHp;
+  let playerAttacks = 0;
+  while (targetHp > 0 && playerAttacks < 10) {
+    const now = playerAttacks * 1000 + 1;
+    const result = resolveBasicAttack({
+      attacker: {
+        ...player,
+        x: 0,
+        y: 0,
+        lastAttackAt: null,
+      },
+      target: {
+        ...ant,
+        x: 40,
+        y: 0,
+        hp: targetHp,
+        hostile: true,
+        attackable: true,
+      },
+      now,
+      random: () => 0.5,
+    });
+    assert.equal(result.hit, true);
+    assert.ok(result.damage > 0);
+    targetHp = result.targetHpAfter;
+    playerAttacks += 1;
+  }
+  assert.equal(targetHp, 0);
+  assert.ok(playerAttacks <= 5, `应至多 5 次击杀，实际 ${playerAttacks} 次`);
+
+  const mobHit = resolveBasicAttack({
+    attacker: { ...ant, x: 0, y: 0 },
+    target: {
+      ...player,
+      x: 40,
+      y: 0,
+      hp: player.maxHp,
+      hostile: true,
+      attackable: true,
+    },
+    now: 1000,
+    random: () => 0.5,
+  });
+  assert.equal(mobHit.hit, true);
+  assert.ok(mobHit.damage > 0 && mobHit.damage <= 10);
+  assert.ok(
+    Math.ceil(player.maxHp / mobHit.damage) >= 20,
+    `Lv.1 怪单次伤害 ${mobHit.damage} 不应形成瞬间击杀`,
+  );
 });
 
 test('威胁关系使用原版阵营关系，城镇 NPC 不可攻击', () => {

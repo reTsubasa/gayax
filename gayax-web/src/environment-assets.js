@@ -21,6 +21,7 @@ const archiveRoot = path.join(
 );
 
 export const ENVIRONMENT_ASSET_SCHEMA = 1;
+export const SCATTER_SCENE_SCHEMA = 1;
 export const ENVIRONMENT_ZONE_IDS = Object.freeze([
   '199',
   '299',
@@ -59,8 +60,13 @@ function emptyArchive(status = 'unavailable') {
       modernZones: 0,
       modernBuildingRecordsInBounds: 0,
       modernBuildingRecordsOutOfBounds: 0,
+      scatterMappedRecords: 0,
+      scatterOutOfBoundsRecords: 0,
+      scatterUnresolvedReferences: 0,
+      type10UnresolvedRecords: 0,
       assets: 0,
       modelAssets: 0,
+      scatterAssets: 0,
       groupAssets: 0,
       vegetationAssets: 0,
       textures: 0,
@@ -70,6 +76,40 @@ function emptyArchive(status = 'unavailable') {
     packages: [],
     layoutsByZone: {},
     outOfBoundsRecords: [],
+    scatter: {
+      schema: SCATTER_SCENE_SCHEMA,
+      status: 'unavailable',
+      source: 'client-tob-type3-type4-original-layout',
+      placementStatus: {
+        originalLayoutRecovered: false,
+        collisionApplied: false,
+        elevationAuthoritative: false,
+        rotationAuthoritative: false,
+      },
+      coordinateSystem: {},
+      summary: {
+        modernZones: 0,
+        mappedRecordCount: 0,
+        outOfBoundsRecordCount: 0,
+        unresolvedReferenceCount: 0,
+      },
+      layoutsByZone: {},
+      outOfBoundsRecords: [],
+      unresolvedReferences: [],
+      referencedModelAssetIds: [],
+      boundaries: {},
+    },
+    unresolvedType10: {
+      schema: 1,
+      status: 'unavailable',
+      renderable: false,
+      recordCount: 0,
+      modernSourceRecordCount: 0,
+      nonModernSourceRecordCount: 0,
+      bySourceZone: {},
+      records: [],
+      boundaries: {},
+    },
     models: [],
     groups: [],
     vegetation: {
@@ -92,6 +132,7 @@ function emptyArchive(status = 'unavailable') {
     textures: [],
     failures: {
       unresolvedReferences: [],
+      scatterUnresolvedReferences: [],
       vegetationUnresolvedReferences: [],
       gobFailures: [],
       meshFailures: [],
@@ -162,7 +203,7 @@ function safeArchivePath(relativePath) {
 }
 
 function modelSummary(model) {
-  return {
+  const summary = {
     assetId: model.assetId,
     type: model.type,
     kind: model.kind,
@@ -175,6 +216,14 @@ function modelSummary(model) {
     packageKey: model.packageKey,
     texturePackageKey: model.texturePackageKey,
   };
+  if (Array.isArray(model.usage)) {
+    summary.usage = [...model.usage];
+    summary.scatterReferenceCount = model.scatterReferenceCount ?? 0;
+    summary.scatterReferenceTypeCounts = {
+      ...(model.scatterReferenceTypeCounts ?? {}),
+    };
+  }
+  return summary;
 }
 
 function assetSummary(asset) {
@@ -214,6 +263,56 @@ export function environmentAssetSummary() {
     packages: archive.packages ?? [],
     layoutsByZone: archive.layoutsByZone ?? {},
     outOfBoundsRecords: archive.outOfBoundsRecords ?? [],
+    scatter: {
+      schema: archive.scatter?.schema ?? SCATTER_SCENE_SCHEMA,
+      status: archive.scatter?.status ?? 'unavailable',
+      source:
+        archive.scatter?.source ?? 'client-tob-type3-type4-original-layout',
+      placementStatus: archive.scatter?.placementStatus ?? {
+        originalLayoutRecovered: false,
+        collisionApplied: false,
+        elevationAuthoritative: false,
+        rotationAuthoritative: false,
+      },
+      coordinateSystem: archive.scatter?.coordinateSystem ?? {},
+      summary: archive.scatter?.summary ?? {
+        modernZones: 0,
+        mappedRecordCount: 0,
+        outOfBoundsRecordCount: 0,
+        unresolvedReferenceCount: 0,
+      },
+      layoutsByZone: archive.scatter?.layoutsByZone ?? {},
+      outOfBoundsRecords: (
+        archive.scatter?.outOfBoundsRecords ?? []
+      ).map((record) => ({ ...record })),
+      unresolvedReferences: (
+        archive.scatter?.unresolvedReferences ?? []
+      ).map((record) => ({ ...record })),
+      referencedModelAssetIds: [
+        ...(archive.scatter?.referencedModelAssetIds ?? []),
+      ],
+      referencedModelTypes: {
+        ...(archive.scatter?.referencedModelTypes ?? {}),
+      },
+      boundaries: archive.scatter?.boundaries ?? {},
+    },
+    unresolvedType10: {
+      schema: archive.unresolvedType10?.schema ?? 1,
+      status: archive.unresolvedType10?.status ?? 'unavailable',
+      renderable: archive.unresolvedType10?.renderable ?? false,
+      recordCount: archive.unresolvedType10?.recordCount ?? 0,
+      modernSourceRecordCount:
+        archive.unresolvedType10?.modernSourceRecordCount ?? 0,
+      nonModernSourceRecordCount:
+        archive.unresolvedType10?.nonModernSourceRecordCount ?? 0,
+      bySourceZone: {
+        ...(archive.unresolvedType10?.bySourceZone ?? {}),
+      },
+      records: (archive.unresolvedType10?.records ?? []).map(
+        (record) => ({ ...record }),
+      ),
+      boundaries: archive.unresolvedType10?.boundaries ?? {},
+    },
     models: (archive.models ?? []).map(modelSummary),
     vegetation: {
       schema: archive.vegetation?.schema ?? 1,
@@ -267,6 +366,7 @@ export function environmentAssetSummary() {
     textures: (archive.textures ?? []).map((texture) => ({ ...texture })),
     failures: archive.failures ?? {
       unresolvedReferences: [],
+      scatterUnresolvedReferences: [],
       vegetationUnresolvedReferences: [],
       gobFailures: [],
       meshFailures: [],
@@ -462,6 +562,143 @@ export function getVegetationSceneLayout(zoneId) {
       (record) => ({ ...record }),
     ),
     records,
+  };
+  sceneLayoutCache.set(cacheKey, scene);
+  return scene;
+}
+
+export function getScatterZoneLayout(zoneId) {
+  const normalized = String(zoneId ?? '').trim().toLowerCase();
+  if (!ZONE_ID_SET.has(normalized)) return null;
+  return (
+    getEnvironmentAssetArchive().scatter?.layoutsByZone?.[normalized]
+    ?? null
+  );
+}
+
+function scatterSceneRecord(record) {
+  const coordinate = record.coordinate ?? {};
+  const transform = record.derivedTransform ?? {};
+  return {
+    instanceId: record.instanceId,
+    kind: record.kind,
+    assetId: record.assetId ?? null,
+    sourceZoneId: record.sourceZoneId,
+    sourceFile: record.sourceFile ?? null,
+    recordIndex: record.recordIndex,
+    type: record.type,
+    typeLabel: record.typeLabel,
+    id: record.id,
+    flags: record.flags ?? 0,
+    flagsLowByte: record.flagsLowByte ?? ((record.flags ?? 0) & 0xff),
+    flagsHighBitSet:
+      record.flagsHighBitSet ?? (((record.flags ?? 0) & 0x8000) !== 0),
+    flagsStatus: record.flagsStatus
+      ?? ((record.flags ?? 0) === 0
+        ? 'zero'
+        : 'nonzero-preserved-rotation-branch-unresolved'),
+    rotationBranchStatus: 'unresolved',
+    rotationBranch: record.rotationBranch
+      ? { ...record.rotationBranch }
+      : {
+          status: 'unresolved',
+          flagsLowByte: (record.flags ?? 0) & 0xff,
+          flagsHighBitSet: ((record.flags ?? 0) & 0x8000) !== 0,
+          appliedYawSource: 'transformA-inferred',
+          branchSemantics: 'unresolved',
+        },
+    status: record.status,
+    inModernBounds: record.inModernBounds ?? true,
+    referenceStatus: record.referenceStatus ?? 'resolved',
+    x: coordinate.modernLocalX ?? null,
+    y: coordinate.modernLocalY ?? null,
+    elevationWorld: coordinate.elevationWorld ?? null,
+    yawRadians: transform.yawRadians ?? 0,
+    scale: transform.scale ?? 1,
+    footprintRadiusWorld: transform.footprintRadiusWorld ?? null,
+    footprintRadiusSource: transform.footprintRadiusClient ?? null,
+    sourceBoundExtentClient: transform.sourceBoundExtentClient ?? null,
+    boundExtentStatus: transform.boundExtentStatus ?? null,
+    modelAssetId: record.model?.assetId ?? record.assetId ?? null,
+    placementStatus: {
+      collisionApplied: false,
+      elevationAuthoritative: false,
+    },
+    raw: { ...(record.raw ?? {}) },
+  };
+}
+
+export function getScatterSceneLayout(zoneId) {
+  const normalized = String(zoneId ?? '').trim().toLowerCase();
+  if (!ZONE_ID_SET.has(normalized)) return null;
+  const cacheKey = `scatter:${normalized}`;
+  if (sceneLayoutCache.has(cacheKey)) return sceneLayoutCache.get(cacheKey);
+  const archive = getEnvironmentAssetArchive();
+  const layout = archive.scatter?.layoutsByZone?.[normalized] ?? null;
+  if (!layout) return null;
+  const records = (layout.records ?? []).map(scatterSceneRecord);
+  const unresolvedRecords = (layout.unresolvedRecords ?? []).map(
+    scatterSceneRecord,
+  );
+  const outOfBoundsRecords = (layout.outOfBoundsRecords ?? []).map(
+    scatterSceneRecord,
+  );
+  const failureIds = new Set(
+    (archive.failures?.meshFailures ?? []).map((failure) => failure.assetId),
+  );
+  const failedAssetIds = new Set();
+  let failedMeshInstanceCount = 0;
+  for (const record of records) {
+    if (!failureIds.has(record.assetId)) continue;
+    failedAssetIds.add(record.assetId);
+    failedMeshInstanceCount += 1;
+  }
+  const scatterPlacement = archive.scatter?.placementStatus ?? {};
+  const scene = {
+    schema: archive.scatter?.schema ?? SCATTER_SCENE_SCHEMA,
+    sceneKind: 'scatter',
+    zoneId: layout.zoneId,
+    label: layout.label,
+    bounds: layout.bounds,
+    sourceZoneIds: layout.sourceZoneIds,
+    sourceZones: layout.sourceZones,
+    source:
+      archive.scatter?.source ?? 'client-tob-type3-type4-original-layout',
+    placementStatus: {
+      ...scatterPlacement,
+      originalLayoutRecovered: true,
+      collisionApplied: false,
+      elevationAuthoritative: false,
+      rotationAuthoritative: false,
+    },
+    coordinateSystem:
+      archive.scatter?.coordinateSystem ?? archive.coordinateSystem ?? {},
+    boundaries: archive.scatter?.boundaries ?? {},
+    summary: {
+      instanceCount: records.length,
+      objectInstanceCount: records.filter(
+        (record) => record.kind === 'scatter-object',
+      ).length,
+      specialInstanceCount: records.filter(
+        (record) => record.kind === 'scatter-special',
+      ).length,
+      uniqueAssetCount: new Set(
+        records.map((record) => record.assetId),
+      ).size,
+      sourceZoneCount: layout.sourceZoneIds?.length ?? 0,
+      outOfBoundsRecordCount: outOfBoundsRecords.length,
+      unresolvedRecordCount: unresolvedRecords.length,
+      nonzeroFlagRecordCount: layout.nonzeroFlagRecordCount ?? 0,
+      rotationBranchUnresolvedCount:
+        records.length + unresolvedRecords.length + outOfBoundsRecords.length,
+      failedMeshAssetCount: failedAssetIds.size,
+      failedMeshInstanceCount,
+      drawableInstanceCount: records.length - failedMeshInstanceCount,
+    },
+    failedAssetIds: [...failedAssetIds].sort(),
+    records,
+    unresolvedRecords,
+    outOfBoundsRecords,
   };
   sceneLayoutCache.set(cacheKey, scene);
   return scene;

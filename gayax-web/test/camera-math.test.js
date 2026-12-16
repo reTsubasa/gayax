@@ -21,6 +21,17 @@ import {
   resolveCameraOrbitCollision,
   worldToGl,
 } from '../public/camera-math.js';
+import {
+  cameraYawFromSpawnHeading,
+  createDefaultCamera,
+  resolvePortalRenderData,
+  resolvePortalPlacement,
+  resolvePortalScreenFraction,
+  resolvePortalWorldBounds,
+  WORLD_CLIENT_UNIT_SCALE,
+} from '../public/world-renderer.js';
+import { getPortalAssetManifest } from '../src/portal-assets.js';
+import { WORLDS } from '../src/worlds.js';
 
 function near(actual, expected, epsilon = 1e-5) {
   assert.ok(
@@ -205,4 +216,63 @@ test('第三人称相机从目标上方高度偏移点向期望机位做地形�
   near(blocked.distance, 200, 0.5);
   near(blocked.eye[2], 200, 0.5);
   near(blocked.eye[1], 348, 0.5);
+});
+
+test('三村出生构图不显示临时实体门且原版传送门模型尺度仍按世界单位归一', () => {
+  const metadata = getPortalAssetManifest();
+  const modelByName = new Map(
+    metadata.models.map((model) => [model.id, model]),
+  );
+  const camera = createDefaultCamera(WORLD_CLIENT_UNIT_SCALE);
+  assert.equal(camera.distance, 34);
+
+  for (const worldId of ['199', '299', '399']) {
+    const world = WORLDS.get(worldId);
+    assert.ok(world, `Zone ${worldId} 必须存在`);
+    const yaw = cameraYawFromSpawnHeading(world.spawnHeading);
+    const target = [world.spawn.x, camera.heightOffset, world.spawn.y];
+    const collision = resolveCameraOrbitCollision({
+      target,
+      yaw,
+      pitch: camera.pitch,
+      distance: camera.distance,
+      heightOffset: 0,
+      safetyMargin: camera.collisionSafetyMargin,
+      minimumDistance: camera.near,
+      sampleHeight: () => 0,
+    });
+    assert.equal(collision.collided, false);
+    near(collision.distance, camera.distance);
+    assert.equal(collision.eye.length, 3);
+
+    assert.equal(resolvePortalRenderData(world).length, 0);
+    for (const portal of world.portals) {
+      assert.equal(portal.visible, false);
+    }
+  }
+
+  const esModel = modelByName.get('es_portal');
+  const exactPortal = { x: 1033, y: 12998, exactAnchor: true };
+  const legacyPlacement = resolvePortalPlacement(
+    exactPortal,
+    esModel.bounds,
+    esModel.runtimePlacement,
+    1,
+  );
+  const legacyBounds = resolvePortalWorldBounds(
+    exactPortal,
+    0,
+    esModel.bounds,
+    legacyPlacement,
+  );
+  const legacyFraction = resolvePortalScreenFraction(
+    legacyBounds,
+    [1014.85, 18.54, 13059.57],
+    camera.fovHorizontal,
+    camera.fovY,
+  );
+  assert.ok(
+    legacyFraction.maxFraction > 1,
+    '客户端原始尺度直接用于世界坐标时会超过视口高度',
+  );
 });

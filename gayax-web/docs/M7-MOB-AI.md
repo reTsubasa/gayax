@@ -4,13 +4,16 @@
 
 本轮从原只读稀疏 VMDK/ext3 中恢复 `PatrolNode.{frm,MYD,MYI}` 并归档到 `imports/gayax-patrol-nodes.json`，把可玩刷点从“主动 AI 尚未恢复”推进到“真实路径优先巡逻 + 基础主动索敌/追击/攻击 + 玩家受击/死亡/安全复活”。随后通过 Ghidra 反编译与原始 x86 反汇编复核，恢复了原版 `zoned` 的精确心跳、仇恨、求援、LinkMob、wimpy/flee 与职业施法槽位行为。E49 已把这些规则拆到 `src/mob-ai-exact.js`，并将 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援接入 `src/mob-runtime.js`；六态状态机仍是 Web 编排层，完整 `zoned` 心跳、按最大仇恨重选目标、求援事件队列与施法模板尚未接入，整体继续保留 `MOB_AI_SOURCE = "web-replica-temporary"` 的 hybrid AI 标记。
 
+**E54 当前状态（2026-12-16）**：`MOB_AI_RULES.lowLevelPassiveThreshold = 20`，`level < 20` 的怪物不主动索敌，也不响应未交战 LinkMob 求援；`level >= 20` 维持主动索敌。低级怪物受击后仍建立仇恨、追击并正常反击；被攻击的 LinkMob 成员仍会正常求援，只跳过未交战的低等级被动成员，并计入 `passiveSkipped / linkMobHelpPassiveSkipped`。Mob 手攻恢复 `×0.08`、AC 恢复 `×0.05` 缩放，显示面板与服务端真实反击伤害一致。该低等级被动阈值属于 `web-replica-temporary` 运行时规则，不是从 `zoned` 恢复出的原版条件。
+
 - `PatrolNode` 归档共 **1,829 节点 / 229 路径 / 20 Zone**，产物 340,605 字节，SHA-256 `5d169385b358a570737026154224a99116ecb56d8d9b698f3aa09c3f7f117efc`。
 - 当前 `gayax-content.json` 中 190 个非零 `patrolPathId` 刷点覆盖 184 个唯一路径键，**190/190 命中、0 未命中**；45 条旧路径未被当前可玩刷点引用。
 - 有路径刷点优先按 `Serial` 顺序与 `WaitTime` 移动，包括 `guarding` 带路径刷点；无路径且 `positionType=randomwalk` 时才围绕出生点 64 单位临时游荡。
 - 服务端 20 Hz tick 权威驱动索敌、追击、攻击、脱战回巢；玩家受击同步 HP，生命归零后锁操作，3 秒自动/到期手动在当前地图安全出生点满资源复活，并获得 2.5 秒保护。
 - E49 接入部分为 MET 精确缩放 `raw aggro/chase`、受击/自动索敌初始 10 点仇恨、60 tick 衰减、LinkMob 受击求援，以及跨图/断线/死亡/重生的仇恨与接敌标记清理；`checkNpcAggro2` 运行时映射、`findMaxHateTarget` 重选目标、普通 `npc_shout_help`/`do_event_help` 事件队列、wimpy/flee、MET 施法概率与 16 Art 槽位仍是纯函数或知识证据。
-- Chromium 本轮已复跑 M7 **9/9**；新拓扑八份基线报告合计 **83/83**：工作台归档 **12/12**（49 项 Zone 档案）、三国新手村 `tri-village` 复跑 **7/7**（出生偏差 `0.002/0.000/0.000`、1/2/3 跳 599 路线）、三村陈设 `village-props` **11/11**、实体门复跑 **7/7**、门模型 **9/9**、技能证据 **12/12**、主线修复复跑 **9/9**、M5 全流程 **16/16**；M5 已按 2026-12-16 E49 复跑为当前基线。
-- 当前 Node 口径：历史 E44 为 **42 文件、220/220**，技能分类轮 **48 文件、248/248**，上一轮 **48 文件、249/249**；当前最终全量为 **51 个测试文件、274/274 通过、0 失败、0 跳过**，包含新增 `mob-ai-exact` 14 项与 `mob-ai-runtime-exact` 6 项。传送定向 5 文件 **21/21**，技能证据分类 6 文件 **35/35**，外观/武器 6 文件 **30/30**。
+- E54 Chromium 临时探针验证了 Lv.1 被动与受击反击：Lv.1 蚂蚁 2.6 秒内不主动攻击、玩家未损血；玩家命中后反击 2 次、每次 8 点；4 击击杀，命中序列 `26/26/26/22`；玩家 HP `218→202`；奖励 `5 XP / 80 金`；其他低级怪未参战，`SERVER_ERRORS=[]`。该探针为临时验证且已清理，不是归档的正式浏览器报告。
+- E49 的 M7 Chromium **9/9** 与“新拓扑八份基线报告合计 83/83”保留为 E54 前历史快照：工作台归档 **12/12**、三国新手村 `tri-village` **7/7**、三村陈设 `village-props` **11/11**、旧实体门 `portal-gates` **7/7**、门模型 **9/9**、技能证据 **12/12**、主线修复 **9/9**、M5 全流程 **16/16**；其中旧 9/9 的 Lv.1 主动接敌假设不代表 E54 当前行为。
+- 当前 Node 定向口径：`mob-ai-exact` **14/14**、`mob-ai-runtime-exact` **7/7**、`mob-ai` **14/14**、`mob-ai-integration` **3/3**、`gameplay-engine` **29/29**，战斗/传送定向合计 **86/86**；E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍为既有 `zoning-points.test.js:106` 的 VMDK 描述符 `1887 B ≠ 1909 B`；历史 E49 全量 **51 个测试文件、274/274 通过、0 失败、0 跳过**不代表 E54 结果。
 
 ## 1. 原版证据与归档
 
@@ -60,7 +63,7 @@ Zone 199 共 4 条路径 / 38 节点；例如路径 `1992867` 为 4 节点、等
 
 `idle / patrol / wander / chase / attack / evade`。
 
-有服务职责（`hasNpcRoles`）的实体永不主动索敌、追击或沿路径移动。固定与雕像实体不移动，但攻击距离内仍可由受击后的仇恨驱动反击。每步 `dt` 截限 250 ms，攻击冷却来自实体原 `attackDelayMs`。
+有服务职责（`hasNpcRoles`）的实体永不主动索敌、追击或沿路径移动。固定与雕像实体不移动，但攻击距离内仍可由受击后的仇恨驱动反击。E54 起 `level < 20` 的怪物为低等级被动：不主动索敌，也不响应未交战 LinkMob 求援；玩家先命中后仍建立仇恨、追击并反击。每步 `dt` 截限 250 ms，攻击冷却来自实体原 `attackDelayMs`。
 
 `src/mob-ai-exact.js` 是与 E39 函数一一对应的纯函数与证据层；`src/mob-ai.js` 保留六态编排，`src/mob-runtime.js` 负责把已确认分支接入权威运行时。`hates`、`aiFlags`、`runtimeFlags` 与 `helpSuppressionCount` 只在服务端实体上保存，不进入 `publicMobEntity()` 快照。
 
@@ -68,22 +71,25 @@ Zone 199 共 4 条路径 / 38 节点；例如路径 `1992867` 为 4 节点、等
 | --- | --- | --- | --- |
 | 路径巡逻 | `PatrolNode` 1,829 行；路径优先证据 | 节点按 `Serial`、遵守 `WaitTime`，端点往返 | 路径数据原版；往返/移动为 `web-replica-temporary` |
 | 无路径游荡 | `positionType=randomwalk` | 出生点 64 单位内确定性临时目标，到达停 2.5 秒 | `web-replica-temporary` |
-| 主动索敌 | `Mob.stats.met`、`Mob.aggroRange` | 有 MET 与 raw 范围时用 `(100 + 1.5 × MET) × raw / 100`；缺失/null 时回退截限 30–300；`0` 保持被动；仍锁最近合格目标 | 范围缩放 E39；目标选择与阵营资格接线为 Web 兼容 |
+| 低等级被动 | E54 运行时规则 | `MOB_AI_RULES.lowLevelPassiveThreshold=20`；`level < 20` 不主动索敌、不响应未交战 LinkMob 求援，`level >= 20` 主动；受击后仍建立仇恨、追击与反击 | `web-replica-temporary` |
+| 主动索敌 | `Mob.stats.met`、`Mob.aggroRange` | 先过阵营/保护/安全区/等级资格；`level >= 20` 且有 MET 与 raw 范围时用 `(100 + 1.5 × MET) × raw / 100`；缺失/null 时回退截限 30–300；`0` 保持被动；仍锁最近合格目标 | 范围缩放 E39；目标选择、等级门控与阵营资格接线为 Web 兼容 |
 | 目标资格 | 原阵营关系、存活、保护期、三村安全区 | 排除死亡/保护期/安全区/友好目标 | 敌对性原版；安全区与保护期为临时 |
 | 追击与领地 | `chaseRange`、`territoryRadius` | 有 MET 与 raw 范围时精确缩放 chase；缺失时回退 60–900；领地默认 300 并约束离巢半径 | chase 缩放 E39；领地约束为 `web-replica-temporary` |
 | 移动速度 | `Mob.runSpeed` | 截限 60–180；回巢 1.15 倍 | `web-replica-temporary` |
 | 脱战 | `evade` | 目标超追击/领地范围、进安全区、死亡或断线时回巢；抵巢回满血 | `web-replica-temporary` |
 | 安全区 | 三个 `starterVillage.spawn` | 半径 150 内不主动索敌，已锁定目标进入即脱战 | `web-replica-temporary` |
 | 仇恨与衰减 | E39 初始 10 点、60 tick 衰减 | 命中/自动索敌建立仇恨，重复零增量不累加；每 60 次 `stepAi` 衰减；修正项暂用 `web-replica-temporary-neutral-100x1` | E39 公式；修正项与目标选择为兼容规则 |
-| LinkMob 求援 | E39 8 槽、无距离检查 | 仅 LinkMob 组，按当前活跃成员顺序取前 8；空闲成员切目标，已战斗成员只补仇恨；跳过 NPC 职责与 evade 成员 | 8 槽/无距离/已战斗行为 E39；槽顺序为 Web 兼容 |
+| LinkMob 求援 | E39 8 槽、无距离检查 | 仅 LinkMob 组，按当前活跃成员顺序取前 8；空闲成员切目标，已战斗成员只补仇恨；跳过 NPC 职责、evade 与未交战低等级被动成员，并累计 `passiveSkipped / linkMobHelpPassiveSkipped` | 8 槽/无距离/已战斗行为 E39；槽顺序与低等级被动跳过为 Web 兼容 |
+| 手攻与 AC 缩放 | Mob 原始手攻/AC 与 E54 运行时恢复 | 手攻 `×0.08`、AC `×0.05`；面板与服务端真实结算使用同一缩放，Lv.1 蚂蚁反击 8 点/次 | `web-replica-temporary` |
 
 `src/mob-runtime.js` 向实体增加 `homeX/homeY/homeZ`、巡逻节点、`patrolPathId`、`aiState`、`aggroTargetId`、`hates`、精确元数据与朝向状态，并提供 `stepAi()`、`moveEntity()`、`recordHateAgainst()`、`applyLinkMobHelpTrigger()`、`decayHateEntities()`、`clearAggroForPlayer()` 与 `listAggroEntities()`。AI 候选只覆盖玩家 1,000 单位内及当前已有仇恨的实体，移动继续使用服务端碰撞函数。
 
 ### 2.2 权威攻击、仇恨与随机流
 
-- `GameHub` 在每个 20 Hz tick 调用 `stepRuntimeMobs()`，把攻击意图交回 `handleMobAttack()`；服务端重新校验存活、同区、攻击距离与冷却，再以真实 Mob 手攻缩放结算伤害和 5% 落空。
+- `GameHub` 在每个 20 Hz tick 调用 `stepRuntimeMobs()`，把攻击意图交回 `handleMobAttack()`；服务端重新校验存活、同区、攻击距离与冷却，再以 `×0.08` 后的 Mob 手攻与 `×0.05` 后的 AC 结算真实伤害和 5% 落空。显示面板与反击伤害共用缩放，避免“面板可见但实际打不动/伤害不一致”。
 - 玩家击中 Mob 时，若目标尚无仇恨则创建 10 点初始仇恨；已有目标不因零增量变化。已有当前目标的怪物被另一玩家攻击时只补该玩家仇恨，不立即切换当前目标；无目标或自动索敌时才切入 `chase`。
-- LinkMob 受击会触发固定 8 槽、无距离检查的组内求援：空闲成员切目标并进入交战，已战斗成员只补仇恨且不换目标；带 NPC 职责、`evade` 或不存在的成员跳过。当前前 8 槽顺序明确采用 Web 活跃实体顺序，不能冒充原版槽位顺序。
+- E54 起 `level < 20` 的未交战怪物不会主动索敌，也不会响应未交战 LinkMob 求援；但它们受击后仍会建立 10 点初始仇恨、进入 `chase` 并按权威冷却攻击。Lv.20 起保持主动索敌。
+- LinkMob 受击会触发固定 8 槽、无距离检查的组内求援：被攻击成员仍会正常求援；空闲的合格成员切目标并进入交战，已战斗成员只补仇恨且不换目标；带 NPC 职责、`evade`、未交战低等级被动或不存在的成员跳过，并分别累计 `passiveSkipped / linkMobHelpPassiveSkipped`。当前前 8 槽顺序明确采用 Web 活跃实体顺序，不能冒充原版槽位顺序。
 - 每次 `stepAi()` 递增运行时 `aiTick`，每 60 次调用执行仇恨衰减；缺失/null MET 时跳过并计数。因 `get_hate_hv_mod_final` 字段尚未闭合，运行时以 `MOB_HATE_DECAY_MODIFIER_MODE = "web-replica-temporary-neutral-100x1"`（`statusMod=100, finalMod=1`）显式兼容，不伪装成完整原版修正。
 - 当前六态状态机仍锁定首个目标；`hates` 与 60 tick 衰减已记录，但尚未由 `find_max_hate_hv` 驱动重新选目标。
 - Mob 命中玩家时广播 `combat.event` 并同步 `player.updated`。
@@ -102,7 +108,7 @@ Zone 199 共 4 条路径 / 38 节点；例如路径 `1992867` 为 4 节点、等
 
 ### 2.4 `zoned` 精确 AI 逆向证据（E39 原版行为与 E49 接入边界）
 
-目标二进制为 `%TEMP%\gayax-re\server\home\game\newworld\zoned\zoned`，SHA-256 `37296c8cca2659b821607ff8293a7076452fb4670a8bccf2fd1dc242847519bb`。以下结论来自 Ghidra 反编译、原始 x86 指令与调用者扫描。E49 已把可安全映射的规则放入 `src/mob-ai-exact.js` 并接入 MET 范围缩放、初始/重复仇恨、60 tick 衰减与 LinkMob 求援；其余章节仍是原版证据或纯函数，不代表已在六态运行时生效。
+目标二进制为 `%TEMP%\gayax-re\server\home\game\newworld\zoned\zoned`，SHA-256 `37296c8cca2659b821607ff8293a7076452fb4670a8bccf2fd1dc242847519bb`。以下结论来自 Ghidra 反编译、原始 x86 指令与调用者扫描。E49 已把可安全映射的规则放入 `src/mob-ai-exact.js` 并接入 MET 范围缩放、初始/重复仇恨、60 tick 衰减与 LinkMob 求援；E54 的低等级被动门控与手攻/AC 数值缩放是 Web 运行时补全，不属于本节原版证据；其余章节仍是原版证据或纯函数，不代表已在六态运行时生效。
 
 #### 心跳顺序、战斗节点与仇恨衰减
 
@@ -199,15 +205,17 @@ return value > faction ? value : 0
 
 - `test/patrol-nodes.test.js`：4 项，覆盖 VMDK 重复提取与三文件哈希、190 引用全部命中、Zone 199 路径内容/顺序、查询隔离。
 - `test/mob-ai-exact.test.js`：14 项，覆盖 E39 常量、截断、`checkNpcAggro2`、初始/重复仇恨、衰减字段误写缺陷、`findMaxHateTarget` 距离缺陷、LinkMob/求援事件、治疗窗口、wimpy、施法概率与 Art 槽位。
-- `test/mob-ai-runtime-exact.test.js`：6 项，覆盖 MET 范围浏览器/运行时边界、重复与多 attacker 仇恨、LinkMob 空闲切换/已战斗仅补仇恨/NPC 跳过、60 tick 衰减及兼容修正、非当前目标仇恨清理、死亡/重生状态清理。
-- `test/mob-ai.test.js`：13 项，覆盖状态初始化、参数归一化、安全区、索敌资格、路径优先、等待、游荡、追击、领地、脱战、固定/雕像与 NPC 保护。
+- `test/mob-ai-runtime-exact.test.js`：**7 项**，覆盖 MET 范围浏览器/运行时边界、重复与多 attacker 仇恨、LinkMob 空闲切换/已战斗仅补仇恨/NPC 与低级被动跳过、60 tick 衰减及兼容修正、非当前目标仇恨清理、死亡/重生状态清理。
+- `test/mob-ai.test.js`：**14 项**，覆盖状态初始化、参数归一化、低等级被动阈值（`level < 20` 不主动、Lv.20 主动）、安全区、索敌资格、路径优先、等待、游荡、追击、领地、脱战、固定/雕像与 NPC 保护。
 - `test/mob-ai-integration.test.js`：3 项，覆盖主动攻击/玩家死亡/自动复活、安全区脱战回巢、真实 Zone 199 路径优先巡逻；`test/gameplay-teleport-integration.test.js` 第 4 项另从新手村沿当前 18 边/36 门逐站访问全部 17 图，并验证跨图死亡回到当前地图安全出生点。
-- 全量 `node --test --test-reporter=spec`：历史 E44 为 **42 个测试文件、220/220**，技能分类轮 **48 个测试文件、248/248**，上一轮 **48 个测试文件、249/249**；E49 当前最终全量 Node 回归为 **51 个测试文件、274/274 通过、0 失败、0 跳过**。
+- `test/gameplay-engine.test.js`：**29 项**，覆盖 Mob 手攻 `0.08` / AC `0.05` 缩放的显示和真实结算一致性等规则。
+- E54 战斗与传送定向 **86/86**；`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` 外部 VMDK 描述符 `1887 B ≠ 1909 B`；历史 E49 的 **51 个测试文件、274/274** 不得代替当前结果。
 
 ### 4.2 Chromium 端到端
 
-- `output/playwright/m7-mob-ai-report.json` / `.md`：E49 复跑 **9/9 断言通过**（89,167 B / SHA-256 `921a480b1e11716e9fb31a58ea733211e3012e7cfdfbc547d6e113d243ca2925`；MD 981 B / `a7150fa5a341f5838d64eb99058427bd2478377eafab8dde408eb9e5b25c1fae`）。
-- 目标为 Zone 199 的真实路径怪 `#mob:1990417`（`Mob #10565`、SpawnGroup/PatrolPath `1992867`、4 节点）。实测其主动攻击造成 6 伤害、玩家 HP `16 → 10`、追击移动目标、再次命中致死、死亡遮罩与移动锁生效、3 秒后自动复活到 `218/218` 并回到出生点、Mob 仇恨清空且无死亡后位移。
+- E54 临时 Chromium 探针（临时脚本与运行数据已清理，不是归档报告）：Zone 199 Lv.1 蚂蚁在 2.6 秒观察窗内未主动攻击且玩家未损血；玩家命中后它反击 2 次、每次 8 点；4 击击杀，命中序列 `26/26/26/22`；玩家 HP `218→202`；奖励 `5 XP / 80 金`；其他低级怪未参战，`SERVER_ERRORS=[]`。
+- `output/playwright/m7-mob-ai-report.json` / `.md`：E49 复跑 **9/9 断言通过**（89,167 B / SHA-256 `921a480b1e11716e9fb31a58ea733211e3012e7cfdfbc547d6e113d243ca2925`；MD 981 B / `a7150fa5a341f5838d64eb99058427bd2478377eafab8dde408eb9e5b25c1fae`）。该报告属于 E54 前历史假设，当时 Lv.1 会自动接敌，不能作为 E54 当前“20 级以下不主动攻击”的证据。
+- 历史报告目标为 Zone 199 的真实路径怪 `#mob:1990417`（`Mob #10565`、SpawnGroup/PatrolPath `1992867`、4 节点）。当时实测其主动攻击造成 6 伤害、玩家 HP `16 → 10`、追击移动目标、再次命中致死、死亡遮罩与移动锁生效、3 秒后自动复活到 `218/218` 并回到出生点、Mob 仇恨清空且无死亡后位移；这些结果仅说明受击/死亡/复活链，不外推到 E54 低级被动行为。
 - 为把流程压到约 10 秒，验收将测试角色 HP 调为 16、`mobRandom` 固定 0.5；报告 `testSetup` 已显式记录，不把该加速值当作游戏默认值。
 - 四张截图：`m7-player-hit.png`、`m7-mob-chase.png`、`m7-player-death.png`、`m7-player-respawn.png`。
 - 本轮新拓扑工作台与三国逐村 Chromium 分别为 **12/12**（`workbench-npc-archive-report.json`，130,651 B / SHA-256 `293205da495da1383d5784a2a6dda542d30d5ce4be88bb3c908845467709a7fa`）与复跑 **7/7**（`tri-village-report.json`，86,246 B / SHA-256 `61BBEFC51D480D1E784AA886761C07DAFED1A5014B6C4ADB0E623FE7D07C0E03`；MD 1,362 B / SHA-256 `1A3F9C4E7DCE987BAED88E8386A993FC82AB50FDC9D7D23742D977EA7DF1579B`），覆盖 17 区地图卡 PatrolNode、全部 49 项 Zone 档案、18 边/36 门、Zone 199 六邻居、票券/组合区说明及三村到 599 的 1/2/3 跳路线；三村当次分别渲染 77/77、59/59、77/77 真实贴图模型（44/62/57 张纹理，`fallback=0`）。
@@ -216,7 +224,7 @@ return value > faction ? value : 0
 - 本轮新拓扑门模型 `portal-models-report.json` 为 **9/9**、实体门复跑 `portal-gates-report.json` 为 **7/7**（497,201 B / SHA-256 `DAD5CC42648D48DA7D8FF3CD2A38E7A8B6BFCA162097A0D7E6378F01ADA4AD83`；MD 614 B / SHA-256 `F0C5C9AFF1C974D4CBDAF40A65988D8AA5ECCAC48108057136D3FEB830F8AE6F`）；当前拓扑为 17 节点/18 边/36 门，6 个 Portal 锚点门用 `es_portal`、30 个 Web 实体门位用 `ge_portal`，Zone 199 6/6、Zone 120 返回门 1/1、Zone 499 4/4 均为真实模型，模型 JSON 404 时 4 门回退并记录 `PORTAL_MODEL_NOT_FOUND`，Node 已逐门遍历。该证据只证明静态模型、贴图、交互与回退，不代表 UV/动画控制器、精确碰撞/动态阻挡或 `do_event_teleport` 事件链已恢复。
 - E49 复跑 M5 全流程 `m5-full-loop-report.json` 为 **16/16 断言全 true**（`2026-12-16T01:01:09.507Z` 至 `2026-12-16T01:06:12.93Z`，角色 `巡境507`）：桌面 5 次攻击全部命中（25/23/26/20/6）并击败红尾蜘蛛（`Mob #10586`），经验 +36、金币 +80、掉落 `腐烂头装饰带` 并升至 Lv.3（1→2→3，余 4 XP、3 技能点）；学习 `双手攻击`（技能点 3→2）后施放消耗 7 MP（58→51），对另一只红尾蜘蛛造成 37 伤害；`旅行者盾` 卸装/重装使护甲 17→16→17、武器伤害 23-30→15-20→23-30。为避开其他主动怪，验收脚本采用 `exact-meter-radius-grid-a-star` 隔离选怪（警戒半径 110、score 1249.49、standDistance 95、stanceClearance 160.8、routeClearance 128.5、routeLength 709.9、gridStep 15，A* 绕行），该策略仅属浏览器验收脚本，不改游戏运行时 AI。Zone 199 初始 77/77 真实模型、44 张纹理；199→499→299 切图均在即时快照就绪：Zone 499 为 3/3 真实模型、11 张纹理、`loading=0`、`fallback=0`；Zone 299 为 58/58 真实模型、62 张纹理、`loading=0`、`fallback=0`；重连 Zone 299 稳定在 `18611.5, 8133.4`（坐标差 0）且为 59/59 真实模型、63 张纹理，保留 3 已学技能、6 件装备与 Lv.3/4 XP/80 金/2 技能点；移动端 Zone 299 为 59/59 真实模型、63 张纹理、`fallback=0`，390×844 无横向溢出、地图抽屉 17 节点可达、触控选中水蜥蜴。
 
-以下为新拓扑交付报告与输入快照清单。报告未单独保存数值 `exitCode`；8 份基线报告均全断言为 `true`、无脚本异常，合计 **83/83** 断言通过；其中 `tri-village`、`portal-gates`、`main-port-fixed` 与 M5 均已按 2026-12-16 E49 复跑更新。M5 的 `error=null`、`productIssues=[]`、`serverErrors=[]`；`main-port-fixed-report.json` 未单列 `serverErrors` 字段，但桌面/移动端网络错误数组均为空，其余 7 份均为 `serverErrors=[]`。主流程浏览器/网络/服务端错误均为 0；`portal-models` 与 `village-props` 的 404/回退分支为测试主动注入的预期诊断，不是产品异常。复跑耗时随环境负载浮动，以下表大小与 SHA-256 为当前证据：
+以下为 E49 新拓扑交付报告与输入快照历史清单，不代表 E54 的自动触发区、13/13 建筑/地表与 19/19 植被/散布现状。报告未单独保存数值 `exitCode`；8 份基线报告均全断言为 `true`、无脚本异常，合计 **83/83** 断言通过；其中 `tri-village`、`portal-gates`、`main-port-fixed` 与 M5 在 E49 时更新。M5 的 `error=null`、`productIssues=[]`、`serverErrors=[]`；`main-port-fixed-report.json` 未单列 `serverErrors` 字段，但桌面/移动端网络错误数组均为空，其余 7 份均为 `serverErrors=[]`。历史主流程浏览器/网络/服务端错误均为 0；`portal-models` 与 `village-props` 的 404/回退分支为测试主动注入的预期诊断，不是产品异常。以下表大小与 SHA-256 固定为 E49 历史身份，当前 E54 报告见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md) 与 [M5-MAPS-COMBAT-LOOP.md](M5-MAPS-COMBAT-LOOP.md)：
 
 | 产物 | 退出/结果 | 断言 | serverErrors | 大小 | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
@@ -238,7 +246,7 @@ return value > faction ? value : 0
 | `imports/gayax-patrol-nodes.json` | 输入快照 | — | — | 340,605 B | `5d169385b358a570737026154224a99116ecb56d8d9b698f3aa09c3f7f117efc` |
 | `imports/gayax-zoning-points.json` | 输入快照 | — | — | 236,956 B | `16f9288ef32fb57d72e38c953ad607f6bd20d3e3d9e4632d2ed07699d4545dcc` |
 
-独立基线：`m6-npc-shop-quest-report.json` 历史 11/11、753,968 B / `6c75b049091baa9b694b3070ca11877f2ab58cc55379df3994d74920c131806c`；`m7-mob-ai-report.json` 已按 E49 复跑更新为 9/9、89,167 B / `921a480b1e11716e9fb31a58ea733211e3012e7cfdfbc547d6e113d243ca2925`。修改代码或重新运行浏览器脚本会更新时间戳与报告哈希；交付时必须重新计算，不复用旧哈希。
+独立基线：`m6-npc-shop-quest-report.json` 历史 11/11、753,968 B / `6c75b049091baa9b694b3070ca11877f2ab58cc55379df3994d74920c131806c`；`m7-mob-ai-report.json` 的 E49 9/9（89,167 B / `921a480b1e11716e9fb31a58ea733211e3012e7cfdfbc547d6e113d243ca2925`）同样保留为 E54 前历史证据。修改代码或重新运行浏览器脚本会更新时间戳与报告哈希；交付时必须重新计算，不复用旧哈希。
 
 ## 5. 明确未完成
 
@@ -249,3 +257,4 @@ return value > faction ? value : 0
 5. 怪物技能、`battle_pattern_bone_dragon.txt` 缺失行为、原版尸体/掉落触发链与事件 `EventID != 0`。
 6. `ti_node +2` 动态阻挡、`relocate_spawn_on_tinfo` 落点修正、水体/地形 Z 规则。
 7. 原版精确命中、伤害、掉落、经验、死亡惩罚与升级公式；现有补全继续由 `GAMEPLAY_RULES.temporary` 与 `MOB_AI_RULES` 隔离。
+8. E54 的 `lowLevelPassiveThreshold=20`、低级 LinkMob 跳过与 Mob 手攻/AC 缩放均为当前 Web 规则；原版是否另有等级差或具体玩家等级门控，尚需继续从 `zoned` 与运行日志取证。

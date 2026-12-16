@@ -1529,6 +1529,7 @@ export function collectSceneLods(parsed) {
     shapeList,
     visited,
     inheritedPropertyRefs = [],
+    ancestorNames = [],
   ) => {
     if (nodeRef === NIF_NULL_REF) return;
     if (visited.has(nodeRef)) {
@@ -1543,6 +1544,8 @@ export function collectSceneLods(parsed) {
     }
     const localMatrix = nifTransformToMatrix4(block);
     const worldMatrix = composeMatrix4(parentMatrix, localMatrix);
+    const nodeName = block.name || block.type;
+    const nodePath = [...ancestorNames, nodeName];
     const effectivePropertyRefs = [
       ...(block.propertyRefs ?? []),
       ...inheritedPropertyRefs,
@@ -1553,6 +1556,8 @@ export function collectSceneLods(parsed) {
         worldMatrix,
         effectivePropertyRefs,
         inheritedPropertyRefs,
+        nodePath,
+        ancestorNames,
       });
       return;
     }
@@ -1565,6 +1570,7 @@ export function collectSceneLods(parsed) {
         shapeList,
         nextVisited,
         effectivePropertyRefs,
+        nodePath,
       );
     }
   };
@@ -1586,6 +1592,7 @@ export function collectSceneLods(parsed) {
         shapeList,
         new Set([root.index]),
         root.propertyRefs ?? [],
+        [root.name || root.type],
       );
       lods.push({
         index: levelIndex,
@@ -1651,6 +1658,8 @@ export function collectSceneLods(parsed) {
         blockIndex: shape.index,
         name: shape.name,
         flags: shape.flags,
+        nodePath: shapeEntry.nodePath ?? [],
+        ancestorNames: shapeEntry.ancestorNames ?? [],
         worldMatrix: shapeEntry.worldMatrix,
         propertyRefs: shape.propertyRefs,
         effectivePropertyRefs,

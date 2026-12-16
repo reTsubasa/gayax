@@ -33,6 +33,7 @@ import {
 import {
   convertDdsToPng,
   encodePngRgba,
+  pngHasVisiblePixels,
 } from '../scripts/import-gayax-character-assets.js';
 import { buildCharacterModelRenderData } from '../public/world-renderer.js';
 
@@ -902,4 +903,170 @@ test('DDS DXT5 回退转换生成有效 PNG 并拒绝不支持或截断输入', 
   unsupported.write('DXT1', 84, 'ascii');
   assert.throws(() => convertDdsToPng(unsupported), /暂不支持/);
   assert.throws(() => convertDdsToPng(rawDds.subarray(0, 200)), /DXT5 数据被截断/);
+});
+
+test('角色脸部 39 张贴图归档、0546 DDS 回退与 Head 槽位标记均可追溯', () => {
+  const metadata = readJson(metadataPath);
+  const manifest = readJson(manifestPath);
+  const expectedSummary = {
+    models: 11,
+    textures: 39,
+    pngEntries: 38,
+    derivedFromDds: 1,
+    ddsFallbackTextures: [
+      {
+        id: '0546',
+        reason: 'png-entry-fully-transparent',
+        transparentPng: '/0546.png',
+        sourceDds: '/0546.dds',
+        output: 'imports/gayax-character-assets/faces/0546.png',
+      },
+    ],
+  };
+  assert.deepEqual(metadata.faces.summary, expectedSummary);
+  assert.deepEqual(manifest.faces.summary, expectedSummary);
+  assert.equal(metadata.faces.mapping.formula, 'faceTextureId = 256 + (model - 1) * 16 + face');
+  assert.equal(metadata.faces.mapping.materialShapeName, 'Head');
+  assert.equal(metadata.evidence.faceReplacement.source, 'client-runtime-face-material-replacement');
+  assert.deepEqual(metadata.evidence.faceReplacement.resourcePackages, [
+    'Resource/textures_png.grs',
+    'Resource/textures_dds.grs',
+  ]);
+  assert.equal(metadata.faces.models.length, 11);
+  assert.equal(metadata.faces.textures.length, 39);
+  assert.equal(manifest.faces.inputs.length, 40);
+
+  for (const [packageKey, packageRecord] of Object.entries(metadata.faces.packages)) {
+    const packagePath = path.join(clientDir, packageRecord.path);
+    const packageBytes = fs.readFileSync(packagePath);
+    assert.equal(packageBytes.length, packageRecord.bytes, packageKey);
+    assert.equal(sha256(packageBytes), packageRecord.sha256, packageKey);
+  }
+  for (const input of manifest.faces.inputs) {
+    const inputBytes = fs.readFileSync(path.join(projectRoot, input.output));
+    assert.equal(inputBytes.length, input.decodedBytes, input.entryName);
+    assert.equal(sha256(inputBytes), input.sha256, input.entryName);
+  }
+
+  const faceDirectory = path.join(archiveRoot, 'faces');
+  assert.equal(fs.readdirSync(faceDirectory).length, 39);
+  for (const face of metadata.faces.textures) {
+    const data = fs.readFileSync(path.join(projectRoot, face.path));
+    assert.equal(data.length, face.bytes, face.fileName);
+    assert.equal(sha256(data), face.sha256, face.fileName);
+    assert.equal(face.url, `/api/character-assets/faces/${face.fileName}`);
+    assert.equal(face.width, 128);
+    assert.equal(face.height, 128);
+    const header = parsePngHeader(data, face.fileName);
+    assert.equal(header.width, 128);
+    assert.equal(header.height, 128);
+    assert.equal(header.bitDepth, face.bitDepth);
+    assert.equal(header.colorType, face.colorType);
+  }
+
+  const face546 = manifest.faces.textures.find((face) => face.id === '0546');
+  assert.equal(face546.model, 19);
+  assert.equal(face546.faceIndex, 2);
+  assert.equal(face546.derivedFromDds, true);
+  assert.equal(face546.bytes, 17258);
+  assert.equal(
+    face546.sha256,
+    'd887dd05675dc779f0b5d6c193b647460653b5fc3da5fb76df8fb04cba73c6c2',
+  );
+  assert.equal(
+    face546.sourcePath,
+    'imports/gayax-character-assets/source/faces/dds/0546.dds',
+  );
+  const transparentPng546 = fs.readFileSync(
+    path.join(
+      archiveRoot,
+      'source',
+      'faces',
+      'png',
+      '0546.png',
+    ),
+  );
+  const sourceDds546 = fs.readFileSync(
+    path.join(projectRoot, face546.sourcePath),
+  );
+  const outputPng546 = fs.readFileSync(path.join(projectRoot, face546.path));
+  assert.equal(pngHasVisiblePixels(transparentPng546), false);
+  assert.equal(pngHasVisiblePixels(outputPng546), true);
+  assert.equal(sha256(sourceDds546), face546.sourceDdsSha256);
+  assert.equal(sha256(transparentPng546), face546.transparentPngSha256);
+
+  for (const mapping of metadata.faces.models) {
+    assert.equal(
+      mapping.faceBase,
+      256 + (mapping.model - 1) * 16,
+      `model ${mapping.model}`,
+    );
+    assert.equal(mapping.textures.length, mapping.faceIndices.length);
+    for (const variant of ['hq', 'mq']) {
+      const model = readJson(
+        path.join(archiveRoot, 'models', `${mapping.characterId}-${variant}.json`),
+      );
+      const heads = model.lods.flatMap((lod) => (
+        lod.primitives.filter((primitive) => primitive.name === 'Head')
+      ));
+      assert.equal(heads.length, model.lods.length);
+      for (const head of heads) {
+        assert.equal(head.group, 'Head');
+        assert.equal(head.shapeName, 'Head');
+        assert.equal(
+          head.sourceMaterialName,
+          head.material.sourceMaterialName,
+        );
+        assert.equal(head.textureId, `${mapping.characterId}_03`);
+      }
+    }
+  }
+
+  const expectedSourceMaterialNames = [
+    ['p0001-hq', 'Head', 'face'],
+    ['p0001-mq', 'Ears', 'face'],
+    ['p0008-mq', 'Head', 'face1'],
+    ['p0016-hq', 'Head', 'framingoo #8'],
+    ['p0019-hq', 'Head', '17 - Default'],
+    ['p0023-mq', 'Head', 'long'],
+  ];
+  for (const [assetId, group, materialName] of expectedSourceMaterialNames) {
+    const model = readJson(path.join(archiveRoot, 'models', `${assetId}.json`));
+    assert.equal(
+      model.lods[0].primitives.find((primitive) => primitive.name === group)
+        .sourceMaterialName,
+      materialName,
+      `${assetId} ${group}`,
+    );
+  }
+
+  for (const assetId of ['p0001-hq', 'p0016-hq', 'p0019-hq']) {
+    const model = readJson(path.join(archiveRoot, 'models', `${assetId}.json`));
+    const renderData = buildCharacterModelRenderData(
+      decodeCharacterModelPackage(model),
+      { includeAllPrimitives: true },
+    );
+    const subPrimitives = renderData.batches.flatMap((batch) => batch.subPrimitives);
+    const headSubs = subPrimitives.filter((sub) => sub.group === 'Head');
+    const earSubs = subPrimitives.filter((sub) => sub.group === 'Ears');
+    assert.ok(headSubs.length > 0, assetId);
+    assert.ok(headSubs.every((sub) => sub.isFaceMaterial === true));
+    assert.ok(earSubs.every((sub) => sub.isFaceMaterial === false));
+  }
+
+  const p0001 = readJson(path.join(archiveRoot, 'models', 'p0001-hq.json'));
+  const p0001RenderData = buildCharacterModelRenderData(
+    decodeCharacterModelPackage(p0001),
+    { includeAllPrimitives: true },
+  );
+  const p0001Head = p0001RenderData.batches
+    .flatMap((batch) => batch.subPrimitives)
+    .find((sub) => sub.group === 'Head');
+  const p0001Ears = p0001RenderData.batches
+    .flatMap((batch) => batch.subPrimitives)
+    .find((sub) => sub.group === 'Ears');
+  assert.equal(p0001Head.sourceMaterialName, 'face');
+  assert.equal(p0001Head.isFaceMaterial, true);
+  assert.equal(p0001Ears.sourceMaterialName, 'face');
+  assert.equal(p0001Ears.isFaceMaterial, false);
 });

@@ -215,7 +215,7 @@ test('植被布局锁定六区真实树草计数、type7 映射回退与四条�
   );
 });
 
-test('统一归档闭合 86 个植被模型、405 个材质色子网格与真实 alpha 统计', () => {
+test('统一归档闭合 86 个植被可见模型，剔除 APP_CULLED 碰撞代理并保留 alpha 统计', () => {
   const archive = getEnvironmentAssetArchive();
   const layout = buildVegetationLayout();
   const summary = environmentAssetSummary();
@@ -289,47 +289,37 @@ test('统一归档闭合 86 个植被模型、405 个材质色子网格与真实
     {
       alphaTest: 1562,
       alphaBlend: 38,
-      materialOnly: 405,
+      materialOnly: 0,
       textured: 1755,
-      materialTriangles: 19880,
+      materialTriangles: 0,
     },
   );
 
   const ggot6 = getEnvironmentMeshPackage('grass-ggot-6');
   assert.equal(ggot6.summary.sourceShapes, 9);
-  assert.equal(ggot6.summary.outputShapes, 9);
-  assert.equal(ggot6.summary.materialColoredShapes, 7);
+  assert.equal(ggot6.summary.outputShapes, 2);
+  assert.equal(ggot6.summary.skippedCollisionShapes, 7);
+  assert.equal(ggot6.summary.materialColoredShapes, 0);
   assert.equal(ggot6.summary.textureCount, 1);
-  assert.equal(ggot6.summary.materialColorTriangles, 814);
+  assert.equal(ggot6.summary.materialColorTriangles, 0);
   const renderData = buildCharacterModelRenderData(
     decodeCharacterModelPackage(ggot6),
     { includeAllPrimitives: true },
   );
-  assert.equal(renderData.primitiveCount, 9);
-  assert.equal(renderData.materialOnlyPrimitiveCount, 7);
-  assert.equal(renderData.materialOnlyBatchCount, 3);
+  assert.equal(renderData.primitiveCount, 2);
+  assert.equal(renderData.materialOnlyPrimitiveCount, 0);
+  assert.equal(renderData.materialOnlyBatchCount, 0);
   assert.equal(renderData.textures.length, 1);
   assert.deepEqual(
-    renderData.batches
-      .filter((batch) => batch.materialOnly)
-      .map((batch) => batch.materialColor),
-    [
-      [0.10196079313755035, 0.6941176652908325, 0.5803921818733215],
-      [0.1098039299249649, 0.1098039299249649, 0.6941176652908325],
-      [0.5882353186607361, 0.5882353186607361, 0.5882353186607361],
-    ],
-  );
-  assert.equal(
-    renderData.batches
-      .filter((batch) => batch.materialOnly)
-      .every((batch) => batch.texture.kind === 'material-color'),
-    true,
+    renderData.batches.filter((batch) => batch.materialOnly),
+    [],
   );
 
   const treeB11 = getEnvironmentMeshPackage('tree-b11');
-  assert.equal(treeB11.summary.materialColoredShapes, 4);
-  assert.equal(treeB11.summary.materialColorTriangles, 50);
-  assert.equal(treeB11.summary.outputShapes, 10);
+  assert.equal(treeB11.summary.materialColoredShapes, 0);
+  assert.equal(treeB11.summary.materialColorTriangles, 0);
+  assert.equal(treeB11.summary.skippedCollisionShapes, 4);
+  assert.equal(treeB11.summary.outputShapes, 6);
   assert.equal(
     layout.referencedModelAssetIds.includes('tree-b11'),
     true,
@@ -424,8 +414,9 @@ test('植被布局 API 提供白名单布局并沿用统一网格与 PNG 接口'
     );
     assert.equal(ggot6.status, 200);
     const mesh = await ggot6.json();
-    assert.equal(mesh.summary.materialColoredShapes, 7);
-    assert.equal(mesh.lods[0].primitives.length, 9);
+    assert.equal(mesh.summary.materialColoredShapes, 0);
+    assert.equal(mesh.summary.skippedCollisionShapes, 7);
+    assert.equal(mesh.lods[0].primitives.length, 2);
 
     const texture = await fetch(
       `${baseUrl}/api/environment-assets/textures/ggot_6_00.png`,

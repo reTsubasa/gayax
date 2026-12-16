@@ -19,13 +19,17 @@ import {
   terrainTileIndex,
 } from '../src/terrain-format.js';
 import {
+  COMBINED_ZONE_TRANSITION_POSITION_SOURCE,
   PORTAL_GATE_MODEL_SELECTION_SOURCE,
   PORTAL_GATE_INTERACTION_RADIUS,
   PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
   PORTAL_GATE_VISUAL_SOURCE,
+  ZONING_TRANSITION_POSITION_SOURCE,
   WORLDS,
   canOccupy,
   findNearbyWorldPortal,
+  findWorldTransitionAt,
+  findWorldTransitionCrossed,
   getWorldPortal,
   publicWorld,
 } from '../src/worlds.js';
@@ -128,6 +132,60 @@ function directedGateKey(fromZoneId, toZoneId) {
   return `${fromZoneId}->${toZoneId}`;
 }
 
+function triggerBoxesFor(portal) {
+  return Array.isArray(portal.triggerBoxes)
+    ? portal.triggerBoxes
+    : portal.triggerBox
+      ? [portal.triggerBox]
+      : [];
+}
+
+function boxCenter(box) {
+  return {
+    x: (box.min.x + box.max.x) / 2,
+    y: (box.min.y + box.max.y) / 2,
+  };
+}
+
+function findOpenPointInTrigger(world, portal, radius = 18) {
+  for (const box of triggerBoxesFor(portal)) {
+    for (let xStep = 0; xStep <= 12; xStep += 1) {
+      for (let yStep = 0; yStep <= 12; yStep += 1) {
+        const x = box.min.x + ((box.max.x - box.min.x) * xStep) / 12;
+        const y = box.min.y + ((box.max.y - box.min.y) * yStep) / 12;
+        if (canOccupy(world, x, y, radius)) {
+          return { x, y };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function findOpenMovementIntoTrigger(world, portal) {
+  const directions = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (const box of triggerBoxesFor(portal)) {
+    for (let xStep = 1; xStep <= 15; xStep += 1) {
+      for (let yStep = 1; yStep <= 15; yStep += 1) {
+        const x = box.min.x + ((box.max.x - box.min.x) * xStep) / 16;
+        const y = box.min.y + ((box.max.y - box.min.y) * yStep) / 16;
+        if (!canOccupy(world, x, y, 18)) continue;
+        for (const [dx, dy] of directions) {
+          if (canOccupy(world, x + dx * 5, y + dy * 5, 18)) {
+            return { x, y, dx, dy };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function collectDirectedGates() {
   const directedGates = [];
   for (const zoneId of GAYAX_PLAYABLE_ZONE_IDS) {
@@ -152,11 +210,17 @@ function isOpenTerrainTile(terrain, tinfo, x, y) {
 function assertSpawnCanReachAllGates(world) {
   assert.ok(canOccupy(world, world.spawn.x, world.spawn.y, 26));
   for (const gate of world.portals) {
-    assert.ok(gate.x >= 0 && gate.x <= world.width);
-    assert.ok(gate.y >= 0 && gate.y <= world.height);
+    assert.equal(gate.visible, false, `${world.id} ${gate.id} 不应生成 3D 门模型`);
+    const boxes = triggerBoxesFor(gate);
+    assert.ok(boxes.length > 0, `Zone ${world.id} 的 ${gate.id} 必须有触发矩形`);
+    for (const box of boxes) {
+      assert.ok(box.min.x >= 0 && box.max.x <= world.width);
+      assert.ok(box.min.y >= 0 && box.max.y <= world.height);
+      assert.ok(box.min.x <= box.max.x && box.min.y <= box.max.y);
+    }
     assert.ok(
-      canOccupy(world, gate.x, gate.y, 26),
-      `Zone ${world.id} 的 ${gate.id} 必须支持角色接近`,
+      findOpenPointInTrigger(world, gate),
+      `Zone ${world.id} 的 ${gate.id} 至少应包含一个可通行落点`,
     );
   }
   if (!world.terrain) {
@@ -173,14 +237,24 @@ function assertSpawnCanReachAllGates(world) {
   );
 
   const targetTiles = new Map();
+  const targetIds = new Set();
   for (const gate of world.portals) {
-    const tile = terrainTileIndex(terrain, gate.x, gate.y);
-    assert.ok(tile, `Zone ${world.id} 的 ${gate.id} 应落在地形内`);
-    assert.ok(
-      isOpenTerrainTile(terrain, tinfo, tile.x, tile.y),
-      `Zone ${world.id} 的 ${gate.id} 所在地形格应可通行`,
-    );
-    targetTiles.set(tile.offset, gate.id);
+    for (const box of triggerBoxesFor(gate)) {
+      for (let xStep = 0; xStep <= 16; xStep += 1) {
+        for (let yStep = 0; yStep <= 16; yStep += 1) {
+          const x = box.min.x + ((box.max.x - box.min.x) * xStep) / 16;
+          const y = box.min.y + ((box.max.y - box.min.y) * yStep) / 16;
+          const tile = terrainTileIndex(terrain, x, y);
+          if (!tile || !isOpenTerrainTile(terrain, tinfo, tile.x, tile.y)) {
+            continue;
+          }
+          targetIds.add(gate.id);
+          const ids = targetTiles.get(tile.offset) ?? new Set();
+          ids.add(gate.id);
+          targetTiles.set(tile.offset, ids);
+        }
+      }
+    }
   }
 
   const visited = new Uint8Array(terrain.width * terrain.height);
@@ -191,11 +265,14 @@ function assertSpawnCanReachAllGates(world) {
   queue[tail] = start.offset;
   tail += 1;
   const reachedTargets = new Set();
-  if (targetTiles.has(start.offset)) {
-    reachedTargets.add(start.offset);
-  }
+  const markTargets = (offset) => {
+    for (const id of targetTiles.get(offset) ?? []) {
+      reachedTargets.add(id);
+    }
+  };
+  markTargets(start.offset);
 
-  while (head < tail && reachedTargets.size < targetTiles.size) {
+  while (head < tail && reachedTargets.size < targetIds.size) {
     const current = queue[head];
     head += 1;
     const x = current % terrain.width;
@@ -213,16 +290,14 @@ function assertSpawnCanReachAllGates(world) {
       visited[next] = 1;
       queue[tail] = next;
       tail += 1;
-      if (targetTiles.has(next)) {
-        reachedTargets.add(next);
-      }
-      if (reachedTargets.size === targetTiles.size) break;
+      markTargets(next);
+      if (reachedTargets.size === targetIds.size) break;
     }
   }
 
   assert.equal(
     reachedTargets.size,
-    targetTiles.size,
+    targetIds.size,
     `Zone ${world.id} 存在与出生点不连通的传送门`,
   );
 }
@@ -249,9 +324,8 @@ function buildDirectedGateCircuit(startZoneId) {
   return circuit.reverse();
 }
 
-test('17 个可玩 Zone 的实体门与相邻路线一一对应并保留真实 Portal 锚点证据', () => {
+test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时实体门', () => {
   let realAnchorCount = 0;
-  let derivedGateCount = 0;
   for (const zoneId of GAYAX_PLAYABLE_ZONE_IDS) {
     const world = WORLDS.get(zoneId);
     const node = getTravelNode(zoneId);
@@ -285,6 +359,37 @@ test('17 个可玩 Zone 的实体门与相邻路线一一对应并保留真实 P
       );
       assert.deepEqual(portal.routeRuntimePolicy, neighbor.edge.runtimePolicy);
       assert.equal(portal.interactionRadius, PORTAL_GATE_INTERACTION_RADIUS);
+      assert.equal(portal.visible, false);
+      assert.equal(portal.visibleInWorld, false);
+      assert.equal(portal.portalAnchorUsedForTransition, false);
+      assert.equal(
+        portal.transitionMode,
+        neighbor.edge.combinedZoneMapping
+          ? 'combined-zone-membership'
+          : 'zoning-point-trigger',
+      );
+      assert.equal(
+        portal.positionSource,
+        neighbor.edge.combinedZoneMapping
+          ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
+          : ZONING_TRANSITION_POSITION_SOURCE,
+      );
+      assert.equal(
+        portal.triggerBoxSource,
+        neighbor.edge.combinedZoneMapping
+          ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
+          : ZONING_TRANSITION_POSITION_SOURCE,
+      );
+      const boxes = triggerBoxesFor(portal);
+      assert.ok(boxes.length >= 1);
+      for (const box of boxes) {
+        assert.ok(box.min.x >= 0 && box.max.x <= zone.server.bounds.width);
+        assert.ok(box.min.y >= 0 && box.max.y <= zone.server.bounds.height);
+        assert.ok(box.min.x <= box.max.x && box.min.y <= box.max.y);
+      }
+      const center = boxCenter(boxes[0]);
+      assert.ok(Math.abs(portal.x - center.x) < 1e-3);
+      assert.ok(Math.abs(portal.y - center.y) < 1e-3);
       assert.equal(portal.visualSource, PORTAL_GATE_VISUAL_SOURCE);
       assert.equal(portal.visualSource, 'client-noconvert-static-model');
       assert.equal(
@@ -304,18 +409,12 @@ test('17 个可玩 Zone 的实体门与相邻路线一一对应并保留真实 P
       assert.equal(portal.modelVisualSource, 'client-noconvert-static-model');
       assert.equal(portal.animationStatus, 'static-only');
       assert.equal(portal.originalJoinStatus, 'not-evidenced');
-      assert.ok(portal.x >= 0 && portal.x <= zone.server.bounds.width);
-      assert.ok(portal.y >= 0 && portal.y <= zone.server.bounds.height);
-      assert.ok(canOccupy(world, portal.x, portal.y, 10));
       if (portal.exactAnchor) {
         realAnchorCount += 1;
         assert.equal(portal.anchorPortalId, node.portalId);
-        assert.equal(portal.positionSource, node.portalSource);
         assert.deepEqual(portal.anchorPortalCoordinates, node.portalCoordinates);
       } else {
-        derivedGateCount += 1;
         assert.equal(portal.anchorPortalId, null);
-        assert.equal(portal.positionSource, 'web-replica-temporary');
       }
     }
     assert.equal(
@@ -324,65 +423,48 @@ test('17 个可玩 Zone 的实体门与相邻路线一一对应并保留真实 P
     );
   }
   assert.equal(realAnchorCount, 6);
-  assert.ok(derivedGateCount > 0);
   const allGates = collectDirectedGates();
   assert.equal(allGates.filter(({ gate }) => gate.modelAssetId === 'es_portal').length, 6);
   assert.equal(allGates.filter(({ gate }) => gate.modelAssetId === 'ge_portal').length, 30);
+  assert.equal(allGates.filter(({ gate }) => gate.visible).length, 0);
   assert.equal(getWorldPortal(WORLDS.get('199'), 'gate-zone-120').exactAnchor, true);
   const nation299Gate = getWorldPortal(WORLDS.get('199'), 'gate-zone-299');
   assert.equal(nation299Gate.exactAnchor, false);
   assert.equal(nation299Gate.routeZpid, 43);
   assert.equal(nation299Gate.routeTicketRequired, false);
+  assert.equal(nation299Gate.triggerBox.min.x, 9645.5);
+  assert.equal(nation299Gate.triggerBox.max.x, 9692.5);
   const island599Gate = getWorldPortal(WORLDS.get('199'), 'gate-zone-599');
   assert.equal(island599Gate.routeZpid, 112);
   assert.equal(island599Gate.routeTicketRequired, true);
   assert.equal(island599Gate.routeTicket.needItemId, 2031);
   assert.equal(
-    findNearbyWorldPortal(WORLDS.get('199'), 1038, 13035.6).destinationZoneId,
-    '120',
+    findWorldTransitionAt(WORLDS.get('199'), 9650, 8035)?.destinationZoneId,
+    '299',
   );
-  for (const [zoneId, destinationZoneId] of [
-    ['199', '120'],
-    ['299', '220'],
-    ['399', '320'],
-  ]) {
+  assert.equal(
+    findWorldTransitionCrossed(WORLDS.get('199'), 9600, 8035, 9660, 8035)
+      ?.portal.destinationZoneId,
+    '299',
+  );
+  const clipped120Trigger = getWorldPortal(WORLDS.get('120'), 'gate-zone-199');
+  assert.equal(clipped120Trigger.triggerBox.min.y, 0);
+  assert.equal(clipped120Trigger.triggerBox.max.y, 104);
+  for (const zoneId of ['199', '299', '399']) {
     const world = WORLDS.get(zoneId);
-    const node = getTravelNode(zoneId);
-    const firstAnchorGate = world.portals.find(
-      (portal) => portal.exactAnchor,
-    );
-    const spawnDistance = Math.hypot(
-      world.spawn.x - firstAnchorGate.x,
-      world.spawn.y - firstAnchorGate.y,
-    );
-    assert.equal(node.starterVillage, true);
-    assert.equal(firstAnchorGate.exactAnchor, true);
-    assert.equal(firstAnchorGate.destinationZoneId, destinationZoneId);
     assert.equal(
-      firstAnchorGate.interactionRadius,
-      PORTAL_GATE_INTERACTION_RADIUS,
-    );
-    assert.ok(
-      spawnDistance <= PORTAL_GATE_INTERACTION_RADIUS,
-      `Zone ${zoneId} 出生于首个原版锚点门 ${spawnDistance} 格，超过 135 格交互半径`,
+      findNearbyWorldPortal(world, world.spawn.x, world.spawn.y),
+      null,
+      `Zone ${zoneId} 出生点附近不应再堆叠临时传送门`,
     );
     assert.equal(
-      findNearbyWorldPortal(world, world.spawn.x, world.spawn.y)?.id,
-      firstAnchorGate.id,
+      findWorldTransitionAt(world, world.spawn.x, world.spawn.y),
+      null,
     );
   }
-  const testGate = getWorldPortal(WORLDS.get('199'), 'gate-zone-121');
-  assert.equal(
-    findNearbyWorldPortal(
-      WORLDS.get('199'),
-      testGate.x + PORTAL_GATE_INTERACTION_RADIUS + 1,
-      testGate.y,
-    ),
-    null,
-  );
 });
 
-test('17 图 36 个实体门覆盖全部有向边并均可从出生点到达', () => {
+test('17 图 36 个原版衔接区域覆盖全部有向边且保留可达区域', () => {
   const directedGates = collectDirectedGates();
   assert.equal(directedGates.length, 36);
   assert.equal(new Set(directedGates.map(({ edgeKey }) => edgeKey)).size, 36);
@@ -391,15 +473,246 @@ test('17 图 36 个实体门覆盖全部有向边并均可从出生点到达', (
     6,
   );
   assert.equal(
-    directedGates.filter(({ gate }) => !gate.exactAnchor).length,
-    30,
+    directedGates.filter(({ gate }) => gate.visible).length,
+    0,
   );
   for (const zoneId of GAYAX_PLAYABLE_ZONE_IDS) {
     assertSpawnCanReachAllGates(WORLDS.get(zoneId));
   }
 });
 
-test('真实 WebSocket 沿 36 个有向门遍历全部 17 图并返回起始地图', async () => {
+test('真实 WebSocket 走入 ZoningPoint 触发区后自动换图并应用原版 delta', async () => {
+  let currentNow = 1_800_550_000_000;
+  const app = createApplication({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    logger: { error() {} },
+    now: () => currentNow,
+    random: () => 0.5,
+    mobAiEnabled: false,
+  });
+  const address = await app.listen(0, '127.0.0.1');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const websocketUrl = `ws://127.0.0.1:${address.port}/ws`;
+  let socket;
+  try {
+    const registration = await request(baseUrl, '/api/register', {
+      method: 'POST',
+      body: {
+        username: 'zoning_trigger_walker',
+        displayName: '边界触发测试',
+        password: 'test-password-123',
+      },
+    });
+    assert.equal(registration.status, 201);
+    const token = registration.data.token;
+    const created = await request(baseUrl, '/api/characters', {
+      method: 'POST',
+      token,
+      body: {
+        name: '越境旅人',
+        color: '#65d6c4',
+        raceId: 1,
+        classId: 1,
+        genderId: 1,
+        statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
+        starterVillageId: 'gerania-图本萨',
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const ticket = await request(baseUrl, '/api/tickets', {
+      method: 'POST',
+      token,
+      body: { characterId: created.data.character.id },
+    });
+    assert.equal(ticket.status, 201);
+    socket = new SocketClient(websocketUrl, ticket.data.ticket);
+    const ready = await socket.ready;
+    assert.equal(ready.payload.world.id, '199');
+    const connection = activeConnection(app, created.data.character.id);
+    const gate = connection.runtime.world.portals.find(
+      (portal) => portal.destinationZoneId === '299',
+    );
+    assert.equal(gate.visible, false);
+    const entry = findOpenMovementIntoTrigger(connection.runtime.world, gate);
+    assert.ok(entry, 'Zone 199→299 触发区应存在可走入位置');
+    connection.entity.x = entry.x;
+    connection.entity.y = entry.y;
+    socket.discard('travel.arrived');
+    socket.send('input.move', {
+      seq: 1,
+      dx: entry.dx,
+      dy: entry.dy,
+    });
+    const arrived = await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '299',
+      5_000,
+    );
+    assert.equal(arrived.payload.world.id, '299');
+    const sourceNode = getTravelNode('199');
+    const targetNode = getTravelNode('299');
+    const direction = getTravelNeighbors('199').find(
+      (neighbor) => neighbor.id === '299',
+    ).direction;
+    assert.equal(direction.id, '199->299');
+    assert.equal(direction.zpid, 43);
+    const expectedX = (
+      sourceNode.bounds.minX
+      + entry.x
+      + direction.delta.dx
+      - targetNode.bounds.minX
+    );
+    const expectedY = (
+      sourceNode.bounds.minY
+      + entry.y
+      + direction.delta.dy
+      - targetNode.bounds.minY
+    );
+    assert.ok(
+      Math.hypot(connection.entity.x - expectedX, connection.entity.y - expectedY)
+        <= 120,
+      '自动换图落点应由触发位置加原版 delta 得到并仅做碰撞安全校正',
+    );
+    assert.equal(
+      findWorldTransitionAt(
+        connection.runtime.world,
+        connection.entity.x,
+        connection.entity.y,
+      ),
+      null,
+      '到达点不应落入目标地图的另一个触发区',
+    );
+    assert.equal(
+      socket.queue.filter((message) => message.type === 'error').length,
+      0,
+    );
+  } finally {
+    await socket?.close();
+    await delay(20);
+    await app.close();
+  }
+});
+
+test('组合区 499 与 410 通过成员矩形自动进入并在边界离开', async () => {
+  assert.equal(
+    findWorldTransitionAt(WORLDS.get('499'), 12500, 14500)?.destinationZoneId,
+    '410',
+  );
+  assert.equal(findWorldTransitionAt(WORLDS.get('499'), 5000, 5000), null);
+  assert.equal(
+    findWorldTransitionAt(WORLDS.get('410'), 10, 2500)?.destinationZoneId,
+    '499',
+  );
+  assert.equal(findWorldTransitionAt(WORLDS.get('410'), 2500, 2500), null);
+
+  let currentNow = 1_800_575_000_000;
+  const app = createApplication({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    logger: { error() {} },
+    now: () => currentNow,
+    random: () => 0.5,
+    mobAiEnabled: false,
+  });
+  const address = await app.listen(0, '127.0.0.1');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const websocketUrl = `ws://127.0.0.1:${address.port}/ws`;
+  let socket;
+  try {
+    const registration = await request(baseUrl, '/api/register', {
+      method: 'POST',
+      body: {
+        username: 'combined_zone_walker',
+        displayName: '组合区测试',
+        password: 'test-password-123',
+      },
+    });
+    assert.equal(registration.status, 201);
+    const token = registration.data.token;
+    const created = await request(baseUrl, '/api/characters', {
+      method: 'POST',
+      token,
+      body: {
+        name: '自由城旅人',
+        color: '#65d6c4',
+        raceId: 1,
+        classId: 1,
+        genderId: 1,
+        statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
+        starterVillageId: 'gerania-图本萨',
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const ticket = await request(baseUrl, '/api/tickets', {
+      method: 'POST',
+      token,
+      body: { characterId: created.data.character.id },
+    });
+    assert.equal(ticket.status, 201);
+    socket = new SocketClient(websocketUrl, ticket.data.ticket);
+    await socket.ready;
+    socket.discard('travel.arrived');
+    socket.send('world.travel', { worldId: '499' });
+    await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '499',
+      5_000,
+    );
+    const connection = activeConnection(app, created.data.character.id);
+
+    currentNow += 2_000;
+    const enterGate = WORLDS.get('499').portals.find(
+      (portal) => portal.destinationZoneId === '410',
+    );
+    const enter = findOpenMovementIntoTrigger(connection.runtime.world, enterGate);
+    assert.ok(enter);
+    connection.entity.x = enter.x;
+    connection.entity.y = enter.y;
+    socket.discard('travel.arrived');
+    socket.send('input.move', { seq: 1, dx: enter.dx, dy: enter.dy });
+    const entered = await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '410',
+      5_000,
+    );
+    assert.equal(entered.payload.world.id, '410');
+
+    currentNow += 2_000;
+    const exitGate = WORLDS.get('410').portals.find(
+      (portal) => portal.destinationZoneId === '499',
+    );
+    const exit = findOpenMovementIntoTrigger(connection.runtime.world, exitGate);
+    assert.ok(exit);
+    connection.entity.x = exit.x;
+    connection.entity.y = exit.y;
+    socket.discard('travel.arrived');
+    socket.send('input.move', { seq: 2, dx: exit.dx, dy: exit.dy });
+    const left = await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '499',
+      5_000,
+    );
+    assert.equal(left.payload.world.id, '499');
+    assert.equal(
+      findWorldTransitionAt(
+        WORLDS.get('499'),
+        connection.entity.x,
+        connection.entity.y,
+      ),
+      null,
+      '从 410 离开后应落在 499 的 410 成员矩形之外',
+    );
+  } finally {
+    await socket?.close();
+    await delay(20);
+    await app.close();
+  }
+});
+
+test('兼容门协议沿 36 个有向门遍历全部 17 图并返回起始地图', async () => {
   let currentNow = 1_800_600_000_000;
   const app = createApplication({
     dbPath: ':memory:',
@@ -583,6 +896,10 @@ test('实体门协议只允许当前地图相邻门，服务端强制距离、�
     const missing = await socket.waitFor('error');
     assert.equal(missing.payload.code, 'TRAVEL_GATE_NOT_FOUND');
 
+    const connection = activeConnection(app, character.id);
+    const firstGate = getWorldPortal(connection.runtime.world, 'gate-zone-120');
+    connection.entity.x = firstGate.x;
+    connection.entity.y = firstGate.y;
     socket.discard('travel.arrived');
     socket.send('world.gateTravel', {
       gateId: 'gate-zone-120',
@@ -592,7 +909,6 @@ test('实体门协议只允许当前地图相邻门，服务端强制距离、�
     assert.equal(arrived.payload.world.id, '120');
     assert.equal(arrived.payload.travel.node.id, '120');
 
-    const connection = activeConnection(app, character.id);
     assert.equal(connection.runtime.world.id, '120');
     const gate = getWorldPortal(connection.runtime.world, 'gate-zone-199');
     connection.entity.x = gate.x;

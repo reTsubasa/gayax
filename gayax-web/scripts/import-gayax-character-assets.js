@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 
 import {
   CHARACTER_MESH_COORDINATE_SYSTEM,
@@ -11,6 +11,16 @@ import {
   CHARACTER_MESH_PACKAGE_SCHEMA,
   encodePrimitiveBuffers,
 } from '../public/character-mesh-format.js';
+import {
+  CHARACTER_FACE_BASE_TEXTURE_ID,
+  CHARACTER_FACE_MAPPING_FORMULA,
+  CHARACTER_FACE_MATERIAL_SHAPE_NAME,
+  CHARACTER_FACE_MODEL_DEFINITIONS,
+  CHARACTER_FACE_RUNTIME_SOURCE,
+  CHARACTER_FACE_TEXTURE_BASE_PATH,
+  CHARACTER_FACE_TEXTURE_STRIDE,
+  characterFaceTextureFileName,
+} from '../public/character-face-format.js';
 import { parseDdsHeader, parsePngHeader } from '../src/client-map-format.js';
 import {
   NIF_OBSERVED_BLOCK_TYPES,
@@ -47,6 +57,9 @@ const archiveRoot = path.join(
 const sourceRoot = path.join(archiveRoot, 'source');
 const textureRoot = path.join(archiveRoot, 'textures');
 const modelRoot = path.join(archiveRoot, 'models');
+const faceRoot = path.join(archiveRoot, 'faces');
+const faceSourcePngRoot = path.join(sourceRoot, 'faces', 'png');
+const faceSourceDdsRoot = path.join(sourceRoot, 'faces', 'dds');
 const PACKAGE_SPECS = [
   {
     key: 'playerPng',
@@ -95,6 +108,18 @@ const PACKAGE_SPECS = [
     category: 'mob',
     variant: 'standard',
     sourceDir: 'nif/mob',
+  },
+];
+const FACE_PACKAGE_SPECS = [
+  {
+    key: 'texturesPng',
+    relativePath: 'Resource/textures_png.grs',
+    kind: 'png',
+  },
+  {
+    key: 'texturesDds',
+    relativePath: 'Resource/textures_dds.grs',
+    kind: 'dds',
   },
 ];
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -343,6 +368,322 @@ export function convertDdsToPng(buffer, label = 'DDS') {
   return {
     header,
     png: encodePngRgba(header.width, header.height, pixels),
+  };
+}
+
+export function pngHasVisiblePixels(buffer, label = 'PNG') {
+  const header = parsePngHeader(buffer, label);
+  if (header.colorType !== 4 && header.colorType !== 6) {
+    return true;
+  }
+  if (header.bitDepth !== 8 || header.interlace !== 0) {
+    return true;
+  }
+  const idatChunks = [];
+  let offset = PNG_SIGNATURE.length;
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT') {
+      idatChunks.push(buffer.subarray(offset + 8, offset + 8 + length));
+    }
+    offset += 12 + length;
+    if (type === 'IEND') break;
+  }
+  if (idatChunks.length === 0) {
+    throw new Error(`${label} 缺少 IDAT 数据`);
+  }
+  const inflated = inflateSync(Buffer.concat(idatChunks));
+  const bytesPerPixel = header.colorType === 6 ? 4 : 2;
+  const stride = header.width * bytesPerPixel;
+  if (inflated.length < (stride + 1) * header.height) {
+    throw new Error(`${label} 的 Alpha 扫描数据不完整`);
+  }
+  let previous = Buffer.alloc(stride);
+  for (let row = 0; row < header.height; row += 1) {
+    const sourceOffset = row * (stride + 1);
+    const filter = inflated[sourceOffset];
+    const source = inflated.subarray(sourceOffset + 1, sourceOffset + 1 + stride);
+    const current = Buffer.alloc(stride);
+    for (let column = 0; column < stride; column += 1) {
+      const left = column >= bytesPerPixel ? current[column - bytesPerPixel] : 0;
+      const above = previous[column];
+      const upperLeft = column >= bytesPerPixel
+        ? previous[column - bytesPerPixel]
+        : 0;
+      let predictor = 0;
+      if (filter === 1) predictor = left;
+      else if (filter === 2) predictor = above;
+      else if (filter === 3) predictor = Math.floor((left + above) / 2);
+      else if (filter === 4) {
+        const estimate = left + above - upperLeft;
+        const distanceLeft = Math.abs(estimate - left);
+        const distanceAbove = Math.abs(estimate - above);
+        const distanceUpperLeft = Math.abs(estimate - upperLeft);
+        predictor = distanceLeft <= distanceAbove && distanceLeft <= distanceUpperLeft
+          ? left
+          : distanceAbove <= distanceUpperLeft
+            ? above
+            : upperLeft;
+      } else if (filter !== 0) {
+        throw new Error(`${label} 含不支持的 PNG 行过滤类型 ${filter}`);
+      }
+      current[column] = (source[column] + predictor) & 0xff;
+    }
+    for (let column = 0; column < header.width; column += 1) {
+      if (current[column * bytesPerPixel + bytesPerPixel - 1] > 0) {
+        return true;
+      }
+    }
+    previous = current;
+  }
+  return false;
+}
+
+function faceTexturePayload(face) {
+  return {
+    id: face.id,
+    textureId: face.textureId,
+    model: face.model,
+    characterId: face.characterId,
+    faceIndex: face.faceIndex,
+    faceBase: face.faceBase,
+    fileName: face.fileName,
+    path: face.path,
+    url: face.url,
+    width: face.width,
+    height: face.height,
+    bitDepth: face.bitDepth,
+    colorType: face.colorType,
+    bytes: face.bytes,
+    sha256: face.sha256,
+    sourcePackage: face.sourcePackage,
+    entryName: face.entryName,
+    derivedFromDds: face.derivedFromDds,
+    ...(face.sourceDdsSha256
+      ? {
+          sourceDdsSha256: face.sourceDdsSha256,
+          fallbackReason: face.fallbackReason,
+          transparentPngEntryName: face.transparentPngEntryName,
+          transparentPngSha256: face.transparentPngSha256,
+        }
+      : {}),
+  };
+}
+
+function importCharacterFaceAssets({ clientDir, keyStream }) {
+  const targetTextureIds = new Set(
+    Object.values(CHARACTER_FACE_MODEL_DEFINITIONS).flatMap((definition) => (
+      definition.faces.map((faceIndex) => definition.faceBase + faceIndex)
+    )),
+  );
+  const packages = {};
+  const faceInputs = [];
+  const pngEntries = new Map();
+  const ddsEntries = new Map();
+
+  for (const spec of FACE_PACKAGE_SPECS) {
+    const packagePath = path.join(clientDir, spec.relativePath);
+    if (!fs.existsSync(packagePath)) {
+      throw new Error(`缺少角色脸部贴图包：${packagePath}`);
+    }
+    const { buffer, index } = readGrsFile(packagePath);
+    packages[spec.key] = {
+      path: spec.relativePath,
+      bytes: buffer.length,
+      sha256: sha256(buffer),
+      entryCount: index.entries.length,
+    };
+    const extension = spec.kind;
+    for (const entry of index.entries) {
+      const fileName = path.basename(entry.name).toLowerCase();
+      const match = new RegExp(`^(\\d{4})\\.${extension}$`).exec(fileName);
+      if (!match || !targetTextureIds.has(Number(match[1]))) continue;
+      if (pngEntries.has(fileName) || ddsEntries.has(fileName)) {
+        throw new Error(`重复脸部贴图条目：${entry.name}`);
+      }
+      const decoded = decodeGrsResource(buffer, index, entry, keyStream);
+      const record = { spec, entry, decoded };
+      if (spec.kind === 'png') pngEntries.set(fileName, record);
+      else ddsEntries.set(fileName, record);
+    }
+  }
+
+  const textures = [];
+  const modelMappings = [];
+  const modelEntries = Object.entries(CHARACTER_FACE_MODEL_DEFINITIONS)
+    .map(([model, definition]) => [Number(model), definition])
+    .sort(([left], [right]) => left - right);
+  for (const [model, definition] of modelEntries) {
+    const expectedBase = CHARACTER_FACE_BASE_TEXTURE_ID
+      + (model - 1) * CHARACTER_FACE_TEXTURE_STRIDE;
+    if (definition.faceBase !== expectedBase) {
+      throw new Error(
+        `模型 ${model} 的脸部基址 ${definition.faceBase} 不符合公式 ${expectedBase}`,
+      );
+    }
+    const mappedTextures = [];
+    for (const faceIndex of definition.faces) {
+      const textureId = definition.faceBase + faceIndex;
+      const id = String(textureId).padStart(4, '0');
+      const fileName = characterFaceTextureFileName(textureId);
+      const pngRecord = pngEntries.get(fileName);
+      if (!pngRecord) {
+        throw new Error(`缺少脸部 PNG：${fileName}`);
+      }
+      const rawPngPath = path.join(faceSourcePngRoot, fileName);
+      fs.mkdirSync(path.dirname(rawPngPath), { recursive: true });
+      fs.writeFileSync(rawPngPath, pngRecord.decoded);
+      faceInputs.push(inputRecord(
+        pngRecord.spec.relativePath,
+        pngRecord.entry,
+        rawPngPath,
+        pngRecord.decoded,
+      ));
+
+      const pngVisible = pngHasVisiblePixels(pngRecord.decoded, pngRecord.entry.name);
+      let outputBuffer = pngRecord.decoded;
+      let sourcePath = rawPngPath;
+      let sourcePackage = pngRecord.spec.relativePath;
+      let entryName = pngRecord.entry.name;
+      let derivedFromDds = false;
+      let sourceDdsSha256 = null;
+      let fallbackReason = null;
+      let transparentPngEntryName = null;
+      let transparentPngSha256 = null;
+      if (!pngVisible) {
+        const ddsFileName = `${id}.dds`;
+        const ddsRecord = ddsEntries.get(ddsFileName);
+        if (!ddsRecord) {
+          throw new Error(
+            `脸部 PNG ${fileName} 全透明，且缺少回退 DDS：${ddsFileName}`,
+          );
+        }
+        const rawDdsPath = path.join(faceSourceDdsRoot, ddsFileName);
+        fs.mkdirSync(path.dirname(rawDdsPath), { recursive: true });
+        fs.writeFileSync(rawDdsPath, ddsRecord.decoded);
+        faceInputs.push(inputRecord(
+          ddsRecord.spec.relativePath,
+          ddsRecord.entry,
+          rawDdsPath,
+          ddsRecord.decoded,
+        ));
+        const converted = convertDdsToPng(ddsRecord.decoded, ddsRecord.entry.name);
+        if (!pngHasVisiblePixels(converted.png, `${ddsRecord.entry.name} 派生 PNG`)) {
+          throw new Error(`脸部 DDS 回退仍为全透明：${ddsRecord.entry.name}`);
+        }
+        outputBuffer = converted.png;
+        sourcePath = rawDdsPath;
+        sourcePackage = ddsRecord.spec.relativePath;
+        entryName = ddsRecord.entry.name;
+        derivedFromDds = true;
+        sourceDdsSha256 = sha256(ddsRecord.decoded);
+        fallbackReason = 'png-entry-fully-transparent';
+        transparentPngEntryName = pngRecord.entry.name;
+        transparentPngSha256 = sha256(pngRecord.decoded);
+      }
+
+      const outputPath = path.join(faceRoot, fileName);
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, outputBuffer);
+      const header = parsePngHeader(outputBuffer, `${fileName} 输出`);
+      const face = {
+        id,
+        textureId,
+        model,
+        characterId: definition.characterId,
+        faceIndex,
+        faceBase: definition.faceBase,
+        fileName,
+        path: relativeProjectPath(outputPath),
+        url: `${CHARACTER_FACE_TEXTURE_BASE_PATH}/${fileName}`,
+        width: header.width,
+        height: header.height,
+        bitDepth: header.bitDepth,
+        colorType: header.colorType,
+        bytes: outputBuffer.length,
+        sha256: sha256(outputBuffer),
+        sourcePath: relativeProjectPath(sourcePath),
+        sourcePackage,
+        entryName,
+        derivedFromDds,
+        header,
+        ...(derivedFromDds
+          ? {
+              sourceDdsSha256,
+              fallbackReason,
+              transparentPngEntryName,
+              transparentPngSha256,
+            }
+          : {}),
+      };
+      textures.push(face);
+      mappedTextures.push({
+        face: faceIndex,
+        textureId,
+        id,
+        fileName,
+        url: face.url,
+        derivedFromDds,
+      });
+    }
+    modelMappings.push({
+      model,
+      characterId: definition.characterId,
+      faceBase: definition.faceBase,
+      faceIndices: [...definition.faces],
+      textures: mappedTextures,
+    });
+  }
+
+  textures.sort((left, right) => left.textureId - right.textureId);
+  const facePayloads = textures.map(faceTexturePayload);
+  const fallbackTextures = textures
+    .filter((texture) => texture.derivedFromDds)
+    .map((texture) => ({
+      id: texture.id,
+      reason: texture.fallbackReason,
+      transparentPng: texture.transparentPngEntryName,
+      sourceDds: texture.entryName,
+      output: texture.path,
+    }));
+  const mapping = {
+    source: CHARACTER_FACE_RUNTIME_SOURCE,
+    formula: CHARACTER_FACE_MAPPING_FORMULA,
+    baseTextureId: CHARACTER_FACE_BASE_TEXTURE_ID,
+    stride: CHARACTER_FACE_TEXTURE_STRIDE,
+    materialShapeName: CHARACTER_FACE_MATERIAL_SHAPE_NAME,
+    runtimeReplacement:
+      '原客户端运行时用全局脸部图替换模型头部材质的 base 纹理；源头部柱面 UV 保持不变。',
+  };
+  const metadata = {
+    schema: 1,
+    source: 'client-textures-face-assets',
+    mapping,
+    summary: {
+      models: modelMappings.length,
+      textures: facePayloads.length,
+      pngEntries: facePayloads.length - fallbackTextures.length,
+      derivedFromDds: fallbackTextures.length,
+      ddsFallbackTextures: fallbackTextures,
+    },
+    packages,
+    models: modelMappings,
+    textures: facePayloads,
+  };
+  return {
+    metadata,
+    manifest: {
+      ...metadata,
+      textures: facePayloads.map((face) => ({
+        ...face,
+        sourcePath: textures.find((entry) => entry.id === face.id).sourcePath,
+      })),
+      inputs: faceInputs.sort((left, right) => (
+        left.package.localeCompare(right.package)
+        || left.entryName.toLowerCase().localeCompare(right.entryName.toLowerCase())
+      )),
+    },
   };
 }
 
@@ -600,6 +941,7 @@ function buildGeometry(geometry, worldMatrix, uvSetIndex) {
 function normalizeMaterial(shape) {
   if (!shape.material) return null;
   return {
+    sourceMaterialName: shape.material.name ?? null,
     flags: shape.material.flags,
     ambient: shape.material.ambient,
     diffuse: shape.material.diffuse,
@@ -740,6 +1082,7 @@ function convertParsedModel({
       const normalizedMaterial = normalizeMaterial(shape);
       const materialWithoutId = {
         name: shape.name || primitiveId,
+        sourceMaterialName: normalizedMaterial?.sourceMaterialName ?? null,
         textureId: texture.id,
         flags: normalizedMaterial?.flags ?? 0,
         ambient: normalizedMaterial?.ambient ?? [0, 0, 0],
@@ -774,6 +1117,7 @@ function convertParsedModel({
         name: shape.name || primitiveId,
         shapeBlockIndex: shape.blockIndex,
         shapeName: shape.name,
+        sourceMaterialName: normalizedMaterial?.sourceMaterialName ?? null,
         materialId: material.id,
         textureId: texture.id,
         material,
@@ -1053,6 +1397,7 @@ export function importCharacterAssets(options = {}) {
     }
   }
 
+  const faceAssets = importCharacterFaceAssets({ clientDir, keyStream });
   textures.sort((left, right) => left.fileName.localeCompare(right.fileName));
   ddsAssets.sort((left, right) => left.fileName.localeCompare(right.fileName));
   parsedNifs.sort((left, right) => {
@@ -1273,6 +1618,18 @@ export function importCharacterAssets(options = {}) {
             png: texture.path,
           })),
       },
+      faceReplacement: {
+        source: CHARACTER_FACE_RUNTIME_SOURCE,
+        formula: CHARACTER_FACE_MAPPING_FORMULA,
+        materialShapeName: CHARACTER_FACE_MATERIAL_SHAPE_NAME,
+        resourcePackages: [
+          'Resource/textures_png.grs',
+          'Resource/textures_dds.grs',
+        ],
+        runtimePolicy:
+          '仅替换模型 Head primitive 的 base 贴图；Ears、身体与头发继续使用模型自身 atlas，源柱面 UV 不修改。',
+        ddsFallbackTextures: faceAssets.metadata.summary.ddsFallbackTextures,
+      },
       staticPoseBoundary:
         '模型为绑定姿态；NiSkinInstance/NiSkinData/NiSkinPartition 与 KF 动画仅归档/记录，未烘焙骨骼动画',
       playerAdventurerPreset: {
@@ -1297,6 +1654,7 @@ export function importCharacterAssets(options = {}) {
     },
     characters,
     models,
+    faces: faceAssets.metadata,
     textures: textures.map((texture) => ({
       ...texturePayload(texture),
       sourcePath: texture.sourcePath,
@@ -1367,6 +1725,7 @@ export function importCharacterAssets(options = {}) {
         height: texture.height,
       })),
     models: modelOutputs,
+    faces: faceAssets.manifest,
     inputs: inputs.sort((left, right) => (
       left.package.localeCompare(right.package)
       || left.entryName.toLowerCase().localeCompare(right.entryName.toLowerCase())
@@ -1392,6 +1751,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (summary.missingBaseTextures.length > 0) {
     console.log(`仍缺失 ${summary.missingBaseTextures.length} 个基础纹理引用`);
   }
+  console.log(
+    `已导入 ${metadata.faces.summary.textures} 张专用脸部贴图`
+      + `（${metadata.faces.summary.models} 个模型映射，`
+      + `${metadata.faces.summary.derivedFromDds} 张 DDS 回退）`,
+  );
   console.log(
     `清单已写入 ${manifest.output}（${manifest.outputBytes} 字节，${manifest.outputSha256}）`,
   );

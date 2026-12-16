@@ -4,36 +4,44 @@
 > 范围：17 个可玩 Zone、服务端地图数据、客户端地图/地形资源、4,350 条 Mob 定义、SpawnGroup / NPCSpawn 关联、`zoned` 符号证据与已知未知边界。  
 > 原则：只报告可直接从文件、数据库导出、资源包或 ELF 符号/字符串验证的事实；没有运行时验证或函数级反编译证据的公式与语义，一律列为未知。
 
-> 状态段按时间倒序排列：以下 **R-031 真实植被接入** 为最新当前状态；其后的 E52/E51 段保留历史基线，其中旧建筑数字与“植被尚未接入”不代表当前实现。
+> 状态段按时间倒序排列：以下 **E54 地表层/环境/传送/低级被动/移动与删角** 为最新当前状态；其后的 R-031、E52、E51、E49 段保留历史基线，旧建筑/植被数字、36 个可见实体门、旧 Lv.1 主动攻击假设均不代表当前实现。
 
-> **当前实现状态同步（2026-12-16，R-031 真实植被接入）**：此前“植被尚未接入”的表述已由本轮替代。默认 `UseRealTree=false` 经典路径已进入统一环境归档与 WebGL2：5,460 条原始经典树中 4 条 `type0 id=41–44` 越出 `trees.txt` 保持 unresolved，可渲染树 **5,456**（合法 `type0` 1,968 + `type7` 3,488；`type7` 按 `ftol(transformB)` 首匹配得到 3,409 映射与 79 回退 `id=0, scale=1`），草 **193**。六区树/草为 `199=1593/14`、`299=1072/104`、`399=842/75`、`410=9/0`、`499=1812/0`、`599=128/0`。统一归档 `imports/gayax-environment.json` 为 **40,231,720 B / SHA-256 `1080330493efd9f8fc9f7add6b52cd67cb156342c1f2cd10da7ae431bf061e63`**，包含 **364 个资产（278 建筑 + 86 植被）、727 张 PNG、7,211 个子网格、405 个真实材质色子网格、593,983 顶点、432,642 三角**。`world.vegetationScene`、`/api/environment-assets/vegetation-layouts/<zone>.json` 与建筑/植被独立预载绘制已接通，真实材质色使用共享 1×1 白纹理，不发送伪 PNG 请求；3D 舞台清空植被以保持 `terrain-only`。Chromium 植被三区验收 **12/12**：199/299/499 绘制 `106/56/10`，材质色 `106/54/10`，draw calls `1902/1760/1000`，299 同屏含 36 树/20 草，模型缓存单次请求、Zone 499 预算无饥饿、上下文恢复、移动端与错误均通过；JSON 371,206 B / SHA-256 `cff4bd71a017cd0870b7c285664c3ed77486c80623a1177f1fc4bf8358b5f142`。定向 Node `vegetation-assets + character-stage + environment-assets + world-renderer` **39/39**；当前建筑报告复跑 **10/10**（199/299/399 绘制 `62/29/18`；JSON 529,742 B / `afffe685...c5ac19`）。边界：仅默认经典 `type0/1/7`，`SPT/SpeedTree`、268 DDS 映射、`type3/4/6/10`、碰撞、动画与阴影未完成；仍不得称为六区全景 1:1。
+> **当前实现状态同步（2026-12-16，E54）**：原客户端地表 `detailinfo`、detail/decal DDS 与 `lay` 掩码已通过 `src/client-detail.js`、`public/client-detail-runtime.js` 与 `public/world-renderer.js` 接入 WebGL2。现代底图 mosaic 按来源旧区执行 `base × base detail`，再用 `lay` 掩码与 decal-alpha 混合 4 个启用层；30 Zone 的 3,000 行 detailinfo、268 张 detail（137 引用）、76 张 decal、19 张 lg 与 3,000 个 lay 区块均已归档。候选 A 已实际运行并由 Chromium 验证三村 detail/decal 全部上传，但精确 `ColorOp/AlphaOp`、decal RGB、`lg` 用途与逐像素原版复刻仍未确认。统一环境归档 `imports/gayax-environment.json` 已扩充为 **58,650,757 B / SHA-256 `744bab458c208d179688642dbe5ccbc1da12f34f7068ab93ec61f29251788f6d`**，含 **607 个网格资产、1,208 张 PNG、11,150 子网格、1,012,996 顶点、691,519 三角**；6,126 条可映射散布实例中 6,028 条可绘制，5,649 条经典植被实例（5,456 树 + 193 草）。E54 Chromium：建筑/地表 **13/13**（199/299/399 建筑实绘 `55/13/10`），植被/散布 **19/19**（植被实绘 `29/11/13/2`、散布物 `211/163/163/1`）；近场可实绘不等于六区全景 1:1，`SPT/SpeedTree`、268 DDS、type6/10、旋转分支、碰撞、动画与阴影仍未闭合。
 >
-> **当前实现状态同步（2026-12-16，第二十九轮 E52）**：下文保留首轮审计与各轮历史记录；涉及“当前 Web”时以本段及后续最新同步为准。原客户端以专用测试账号 `gayaxweb01` 实跑登录、选服、三页建角、创建 `aegis` 并进入兰蒂；旧服务端仅经 SSH CLI 只读查日志/数据库，未操作虚拟机 GUI。建角第 3 页提供图本萨/维奥瓦/兰蒂三村，支持种族推荐与显式改选；本次动态只证实 `301→399`，旧 `101/201/301 → 199/299/399` 批量映射与 `CreateLocID 1/3/5` 投影仍为 `B-inferred`。Web `starterVillageId` 已改为可选：未传按种族 `Realm` 推荐，显式传入可覆盖三国任一村，拒绝 `worldId`/客户端坐标/非法村，实际选择持久化到 `initial_state_json.origin`。`/` 登录后进入统一角色名册与 3D 舞台，`POST /api/character-preview` 提供真实 3D 预览与 `stageWorld`，`GET /api/characters/:id/stage` 鉴权/隔离归属返回 `{ character, appearance, world }`；重登恢复最后世界/坐标并保留 `origin`，大厅不再展示 17 图目录。`/workbench` 保持数据归档而非玩家大厅。E52 最终验收已完成服务端定向 **16/16**、扩展后端回归 **29/29**、`character-stage` **8/8**、`character-stage + world-renderer + weapon-attachments` **34/34**、修复后前端/渲染定向 **44/44**；最终全量 Node（`--test-concurrency=2`，`duration_ms=155236.3944`）为 **339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败 `zoning-points.test.js:106` 期望 `1909 B` 而外部 VMDK 描述符已有 `1887 B` 漂移，本轮未主动修改 VMDK。E51 的 **61 文件 327/327** 为前一完整基线；新版 `client-entry-flow` Chromium 在两处交互缺陷修复后复跑，最终 **14/14**（脚本 mtime `2026-12-16 14:31:00`、报告完成 `2026-12-16 14:38:13`；JSON 10,630 B / `0F76EC7C...E895B9DA`，MD 1,441 B / `3C4165D6...FBB0C6BD`；新增 `createdCharacterResetsManualStarterAndRefreshesPreview` 与 `duplicateEntryClickOpensOnlyOneTicket`，大厅 `1407/4221`、预览 `1343/2829`、背景 `0`，错误均 0）。详见 [M10-LOGIN-LOBBY-CREATION.md](../M10-LOGIN-LOBBY-CREATION.md)。
+> **E54 传送**：36 个方向全部改为不可见触发区（`visible=false` / `visibleInWorld=false`），不再生成出生点临时实体门。34 个直接 `ZoningPoint` 方向以移动线段穿越 `triggerBox` 自动换图，按 `source.bounds.min + hitPoint + delta - target.bounds.min` 投影并在 24..720 内搜索避开触发区的安全落点；`499↔410` 使用 499 成员矩形与 410 周边 220 单位边界带作为 Web 近似。地图抽屉仍按相邻边 `world.travel` 逐站换图，`world.gateTravel` 仅作兼容协议；`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**，三村与 Zone 499 可见门模型均为 0。旧 E49 的 6 `es_portal` + 30 `ge_portal`、135 格 `F` 交互与 `portal-gates` **7/7** 报告降为历史快照。
 >
-> **E51 历史实现状态同步（2026-12-16，第二十八轮）**：下文保留首轮审计发现的原始数据与证据边界；涉及“当前 Web”时以本段为准。统一内容快照仍为 **schema v6、31,018,491 字节、SHA-256 `f5c63665ceb3ff5c00c33d6fd2f1f7a713285ca40ef20adb6a84c7565ba84b3e`**；传送拓扑另使用 `imports/gayax-zoning-points.json`（110 原始行 / 17 字段；236,956 字节，SHA-256 `16f9288ef32fb57d72e38c953ad607f6bd20d3e3d9e4632d2ed07699d4545dcc`）。当轮测试口径：**全量 Node 61 个测试文件、327/327 通过、0 失败、0 跳过**（旧 51/274 基线过时）；真实环境定向 25/25 + 14/14，三村近场 Chromium 10/10。第二十八轮新增：真实环境建筑 renderer 接线（199/299/399 绘制 62/30/18，临时陈设让位）、植被 `type0/1/7` 审计（5,456 默认经典树、193 草，尚未接入）、Mob #649 手持长剑与 5 件真实掉落探针（全量 1,314 中 334 可生成 Web 附件）、多 Zone/传送/密度审计（34 直接门 0 触发盒、7 到达矩形，重叠 29,750→18,303）。完整环境边界见 [ENVIRONMENT-LAYOUT.md](../ENVIRONMENT-LAYOUT.md)。
+> **E54 Mob 与账号/角色**：`MOB_AI_RULES.lowLevelPassiveThreshold=20`，Lv.<20 不主动索敌、不响应未交战 LinkMob 求援，Lv.20 起主动；受击后仍建立仇恨、追击与攻击，被攻击 LinkMob 成员正常求援且跳过未交战低级被动成员。Mob 手攻恢复 `×0.08`、AC 恢复 `×0.05`，显示面板与服务端真实伤害一致。临时 Chromium 探针实测 Lv.1 蚂蚁 2.6 秒不主动攻击、命中后反击 2 次各 8 点、4 击击杀（`26/26/26/22`）、玩家 HP `218→202`、奖励 `5 XP / 80 金`、其他低级怪未参战，`SERVER_ERRORS=[]`；该临时探针已清理，旧 M7 9/9 不证明当前 Lv.1 主动攻击。脸部贴图按 `textureId = 256 + (model - 1) * 16 + face` 映射 11 个模型/39 张脸页并仅替换 `Head` 槽；角色删除支持 `DELETE /api/characters/:id`、归属校验、在线 `409 CHARACTER_ONLINE` 与离线级联删除；移动恢复 `50/70/84/100` HP 跑速表、20 Hz 权威积分与 120 ms 插值，`client-entry-flow` **17/17** 实测平均 `100.36` 单位/秒。
 >
-> Web 已接入 17 图/18 边/36 门全连通传送、三个 `CreateLocID 1/3/5` 投影新手村（图本萨/维奥瓦/兰蒂 → Zone 199/299/399；E52 起 `starterVillageId` 可选，按种族推荐并允许显式覆盖，拒绝 `worldId`/客户端坐标/非法村并保留 `origin`）、106 个原版模型包与 158 张真实 PNG、95 个 KF 动画束/2,176 个 KF/1,191 个蒙皮 primitive、玩家普攻/技能学习施放/装备/掉落/经验升级、NPCSay 中文台词、Goods 商店买卖和一条明确标为 `web-replica-temporary` 的三杀试炼任务。M7 从只读 VMDK 归档 `PatrolNode` **1,829 节点 / 229 路径 / 20 Zone**，190 个非零 `patrolPathId` 刷点全部命中；Web 接入真实路径优先巡逻、hybrid 主动索敌/追击/攻击、受击、死亡锁操作与安全复活。E49 已将 MET 精确范围缩放、10 点初始仇恨、每 60 次 `stepAi` 衰减、LinkMob 固定 8 槽受击求援及仇恨/接敌标记清理接入 `src/mob-runtime.js`，六态编排仍标 `MOB_AI_SOURCE = "web-replica-temporary"`。M8 接入真实蒙皮与核心 KF 动作，历史 Chromium 9/9、隐藏角色前后变化 261,373/360,000 像素（72.6%）。M9 导入 248 个 Item NIF/112 张 PNG，接入装备驱动 32 槽 lookcode、互斥 primitive 轮廓与装备 PNG；E44 接入武器/盾牌 NIF 骨架挂接；非零颜色索引使用 GPU 乘法近似。外观定向 Node 6 文件 30/30。
+> **E54 测试**：最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有 `zoning-points.test.js:106` 的外部 VMDK 描述符 `1887 B ≠ 1909 B`；三个旧契约断言修正后定向 **15/15**。战斗/传送定向 **86/86**；真实 WebSocket 入场证实角色 `123123` 为 Lv.100、HP `8826/8826`、MP `93/93`、Zone 199 已加载 73 个 Mob。
 >
-> 地图传送当前为 **17 节点、18 条无向边、36 个有向实体门**：17 条边直接来自原 `ZoningPoint`（110 原始行 / 17 条活跃子图双向边 / 34 条有向记录），第 18 条 `499↔410` 来自原组合区 499 的子区成员映射（不是直接 ZoningPoint 行），`webDerivedEdges=0`。已删除旧错误边 `199↔131` 与无证据边 `410↔599`，新增 `121↔131`、`199↔299`、`299↔399`、`199↔599`。三村到 599 路线为 `199→599`（1 跳）、`299→199→599`（2 跳）、`399→299→199→599`（3 跳）；`199→599` 需票券 2031 `[票]赤色沙漠之岛`，`599→199` 需 2030 `[票]荷雷森港口`（`needItemType=2/disappear`），但当前 Web 临时放行且不强制/不扣除。6 个原版 Portal 锚点门使用 `es_portal`，30 个 Web 实体门位使用 `ge_portal`（Zone 199 为 1+5）；模型 JSON 404 时回退程序化门并记录 `PORTAL_MODEL_NOT_FOUND`。支持 135 格内 `F`/按钮 `world.gateTravel` 与地图抽屉 `world.travel`。本轮新拓扑 Chromium `portal-models` **9/9**、`portal-gates` **7/7**，Node 已沿 36 门逐门遍历回起点。实体门位/精确触发时点仍是 Web 实现，UV/动画控制器、精确碰撞/动态阻挡及 `do_event_teleport` 事件链尚未恢复；`el_portal`、`portal_1`、`ge_fire02` 等其余门户资源尚未接入。
+> **R-031 历史实现状态同步（2026-12-16，E54 前）**：此前“植被尚未接入”的表述已由 R-031 替代，当时统一环境归档为 **40,231,720 B / SHA-256 `1080330493efd9f8fc9f7add6b52cd67cb156342c1f2cd10da7ae431bf061e63`**，包含 **364 个资产（278 建筑 + 86 植被）、727 张 PNG、7,211 个子网格、405 个真实材质色子网格、593,983 顶点、432,642 三角**；E54 已将其扩充为 607 网格 / 1,208 PNG。默认 `UseRealTree=false` 经典路径的 5,456 树（`type0` 1,968 + `type7` 3,488，其中 3,409 映射、79 回退）、193 草与 4 条 unresolved 保持有效；当时建筑 Chromium **10/10**（`62/29/18`）、植被 **12/12**（`106/56/10`）均为 E54 前历史报告，旧 `world.vegetationScene` 说明已由当前 `environmentScene / scatterScene / vegetationScene / clientDetail` 扩展。
+>
+> **E52 历史实现状态同步（2026-12-16，第二十九轮）**：下文保留首轮审计与各轮历史记录；E52 当时 `client-entry-flow` 为 **14/14**、全量 **339 tests / 338 pass / 1 fail**，`starterVillageId` 可选推荐/显式覆盖与 3D 名册/舞台/预览已落地。`CreateLocID` 三村投影仍为 `B-inferred`，原客户端动态只证实 `301→399`。
+>
+> **E51 历史实现状态同步（2026-12-16，第二十八轮）**：下文保留首轮审计发现的原始数据与证据边界；涉及 E51 当时 Web 状态时以本段为准。统一内容快照仍为 **schema v6、31,018,491 字节、SHA-256 `f5c63665ceb3ff5c00c33d6fd2f1f7a713285ca40ef20adb6a84c7565ba84b3e`**；传送拓扑另使用 `imports/gayax-zoning-points.json`（110 原始行 / 17 字段；236,956 字节，SHA-256 `16f9288ef32fb57d72e38c953ad607f6bd20d3e3d9e4632d2ed07699d4545dcc`）。当轮测试口径：**全量 Node 61 个测试文件、327/327 通过、0 失败、0 跳过**（旧 51/274 基线过时）；真实环境定向 25/25 + 14/14，三村近场 Chromium 10/10。第二十八轮新增：真实环境建筑 renderer 接线（199/299/399 绘制 62/30/18，临时陈设让位）、植被 `type0/1/7` 审计（5,456 默认经典树、193 草，尚未接入）、Mob #649 手持长剑与 5 件真实掉落探针（全量 1,314 中 334 可生成 Web 附件）、多 Zone/传送/密度审计（34 直接门 0 触发盒、7 到达矩形，重叠 29,750→18,303）。完整环境边界见 [ENVIRONMENT-LAYOUT.md](../ENVIRONMENT-LAYOUT.md)。
+>
+> **E49 历史实现状态同步（2026-12-16，E54 前）**：当时 Web 已接入 17 图/18 边/36 门全连通传送、三个 `CreateLocID 1/3/5` 投影新手村（图本萨/维奥瓦/兰蒂 → Zone 199/299/399）、106 个原版模型包与 158 张真实 PNG、95 个 KF 动画束/2,176 个 KF/1,191 个蒙皮 primitive、玩家普攻/技能学习施放/装备/掉落/经验升级、NPCSay 中文台词、Goods 商店买卖和临时三杀试炼任务。`PatrolNode` 1,829 节点/229 路径/20 Zone 与 190 个非零路径引用全部命中；M7 真实路径优先巡逻、hybrid 索敌/追击/攻击、受击、死亡锁与安全复活、E49 MET 范围缩放/10 点初始仇恨/60 tick 衰减/LinkMob 8 槽求援已落地，M8 蒙皮与核心 KF、M9/E44 装备外观与武器挂接也已落地。以上为 E54 前基线，不包含当前低级被动、手攻/AC 缩放、自动触发区与 detail/decal 渲染。
+>
+> **E49 历史传送实现（已由 E54 取代）**：当时为 **17 节点、18 条无向边、36 个有向实体门**；17 条边来自 `ZoningPoint`（110 原始行 / 34 有向记录），第 18 条 `499↔410` 来自组合区 499 子区成员映射，`webDerivedEdges=0`。三村到 599 为 1/2/3 跳，`199↔599` 票券条件已归档但暂不强制/扣除。当时 6 个原版 Portal 锚点门使用 `es_portal`、30 个 Web 门位使用 `ge_portal`，`F`/按钮在 135 格内发送 `world.gateTravel`；`portal-models` **9/9** 与 `portal-gates` **7/7** 均只作 E54 前历史快照。当前已改为 36 方向不可见触发区自动换图与零可见门模型，见顶部 E54 状态。
 >
 > `TObjects` 已全量只读归档：`imports/gayax-tobjects.json` 覆盖 28 个 GRS、5,029 个条目、757 NIF、1,911 PNG、2,160 DDS、139 SPT、14 TXT、48 GOB，`TOBJECTS_JOIN_UNRESOLVED`；据此导出 14 个共享陈设资产、4 个源包、35 张 PNG、89 个带贴图子网格、6,135 顶点、5,475 三角（444 个无基础槽贴图子网格跳过），形成三村 25 个 `web-replica-temporary` 临时实例（Zone 199/299/399 为 9/8/8，`collisionApplied=false`、`blocksMovement=false`）。三村陈设已真实绘入 WebGL 并通过本轮新拓扑 `village-props` **11/11**（`status=passed`）：Zone 199/299/399 渲染 8/7/7 个模型，实例命中 9/9、8/8、8/8，实体门 6/6、6/6、5/5，全部 `hasGpu=true`，资产网格/PNG 请求 200；正常/降级 720×450 差分 44.53% 像素差≥12、33.13% 差≥28、平均通道差 28.00；404 时 Zone 199 9/9 安全跳过并记 `VILLAGE_PROP_MESH_NOT_FOUND`，上下文丢失 1307 ms 重建，移动端 9/9。该渲染不代表原版布局，装备 `look_model/look_texture → TObjects` join 与原版场景摆放仍未恢复。
 >
 > 技能方面，65 条 Skill 全有 `skillRuntime`；42 条原表开放记录为 23 主动 + 13 被动 + 3 系谱 + 1 未确认 `62` + 2 系统专用 `79/80`，可学习 40；23 个显式主动映射仍为 `web-replica-temporary`，被动与未闭合项不默认施加或猜测伤害，不可施放技能稳定返回 `SKILL_EFFECT_UNRESOLVED`。技能证据分类定向 6 文件 **35/35**、技能 UI Chromium **12/12**。
 >
-> 关键边界：仅 Zone 410 完成客户端地形对齐；18 条边均有服务端证据（17 条 ZoningPoint + 1 条组合区映射），但 `199↔599` 票券暂未强制/扣除，实体门位与触发时点仍是 Web 实现；49 条客户端 Zone 中仅 17 条活跃可玩，29 条旧版拆分并入现代大区、420 仅服务端自由市场、1/107 为名称占位。Mob AI 当前为 hybrid：E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽求援与状态清理，`checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法概率/16 Art 槽位、怪物技能与动态阻挡尚未闭合；E44 仍保留 `weapon_ammo`、不支持模型 `135/189/294/305/307` 与非武器 key 槽，`TObjects` 装备 join、基础预设最终应用与 NPC 外观仍待完成；非零颜色索引 GPU 乘法近似已上线，原版精确混合仍标 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`；原版精确战斗/掉落/技能效果公式、`Merchant` 表、`NewQuest/NewQuestStep` 数据与完整任务链仍未恢复。新拓扑 `tri-village` **7/7**、`village-props` **11/11**、工作台归档 **12/12**、门模型 **9/9**、实体门 **7/7**、技能证据 **12/12**、主线修复 **9/9**、M5 全流程 **16/16**（E49 现行复跑）合计 **83/83** 断言；E49 已另行复跑 M7 Chromium **9/9**。主流程浏览器/网络/服务端错误均为 0，`portal-models` 与 `village-props` 的 404/回退分支为测试主动注入的预期诊断。
+> 关键边界（E54）：仅 Zone 410 完成客户端地形对齐；18 条边均有服务端证据（17 条 `ZoningPoint` + 1 条组合区映射），但 `199↔599` 票券暂未强制/扣除，`499↔410` 的成员矩形/220 单位边界带仍是 Web 近似，独立 `do_event_teleport` 事件链、精确碰撞/动态阻挡与跨重连冷却持久化未恢复；49 条客户端 Zone 中仅 17 条活跃可玩，29 条旧版拆分并入现代大区、420 仅服务端自由市场、1/107 为名称占位。Mob AI 为 hybrid：E54 加入 Lv.<20 被动、LinkMob 低级被动跳过、手攻 `0.08` / AC `0.05` 缩放；`checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法概率/16 Art 槽位、怪物技能与动态阻挡尚未闭合。装备方面仍保留 `weapon_ammo`、不支持模型 `135/189/294/305/307` 与非武器 key 槽，`TObjects` 装备 join、基础预设最终应用与 NPC 外观仍待完成；非零颜色索引 GPU 乘法近似已上线，原版精确混合仍标 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`；原版精确战斗/掉落/技能效果公式、`Merchant` 表、`NewQuest/NewQuestStep` 数据与完整任务链仍未恢复。E54 验收为 `client-entry-flow` **17/17**、建筑/地表 **13/13**、植被/散布 **19/19**、`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**；E49 的 `tri-village`、`village-props`、工作台、门模型/实体门、技能证据、主线修复、M5 全流程与 M7 9/9 报告仅作历史基线。
 
 ## 0. 结论摘要
 
 - **可玩 Zone：17 个**。数据层共导入 16,629 个 SpawnGroup：`SPAWN_NPC` 15,428、`SPAWN_OBJECT` 1,174、`SPAWN_ITEM` 27；共 56,549 条 NPCSpawn 关联，引用 2,728 个不同 Mob。
 - **NPC 刷怪运行时已恢复并上线**：15,308 个普通 NPC 组按累计 `Weight` 单选 1 名，98 个 LinkMob 组忽略权重全量生成 313 名成员，可生成组共 15,406 个、初始活动实体 **15,621** 个（541 个带原表职能、15,080 个未标）；支持圆内拒绝采样落点、死亡后秒级 `respawnSeconds` 计时与整组重生、6 秒刷新检查。原“静态单候选/单引用可解析”口径 **3,944** 仍可作数据量参考，但不再是当前 Web 规则；1,174 个 OBJECT 组和 27 个 ITEM 组仍缺 ObjectSpawn/ItemSpawn 定义。
 - **真实服务端地形**：原始提取中 13/17 个可玩 Zone 有完整的 `height + tinfo`，2 个只有 `height`，2 个两者都无。本轮审计发现修复前 Web 仅导入 11 个、遗漏源提取中已有且尺寸正确的 **321、322**；该缺口现已修复（复制 `height+tinfo` 并重建地形），当前 Web 为 **13 个 Zone、24,442,765 高度采样、14,713,287 禁止格**，`gayax-terrain.json` 为 231,287 字节，SHA-256 `2e98c232b7212b1ec258ce617fc534da347d964fa6dec3a0feb193731a064cdd`。
-- **客户端地图资源**：`Resource/Zone/*.grs`、`map_png.grs` 与 `map_dds.grs` 的可玩交集都只有 **Zone 410（自由城市 妮塔）**。410 的客户端地形已与服务端对齐；原版 `base410.png`（1024×1024 RGB）与 `base410.dds`（DXT1/11 mips）已导入并接入大厅原始展示。`info.grs` 的 39 个 `.tob` 已两层解码为 462,560 字节、14,455 条 32 字节记录，覆盖 10/17 个可玩 Zone；type 0–7 布局已恢复，type 10/100 仅保留原始字节。底图像素映射、decal/lg 合成与 `.tob` 叠点**未验证且未执行**。
-- **三国新手村与传送网已上线**：CHM `map/beihai.html`、`other/equip.html`、`map/richu.html` 确认图本萨、维奥瓦、兰蒂三村身份；结合 `CreateLocID 1/3/5`、旧 Zone 101/201/301 与 Portal 10101/20101/30101，投影至 Zone 199/299/399。原服务端 `ZoningPoint` 110 条记录恢复 17 条活跃子图双向边 / 34 条有向记录；Web 图由 17 条直接边与 1 条 `499↔410` 组合区子区映射组成，共 17 节点、18 边、36 门，`webDerivedEdges=0`。已删除 `199↔131` 与 `410↔599`，新增 `121↔131`、`199↔299`、`299↔399`、`199↔599`；三村到 599 最短路线为 1/2/3 跳。`199→599` 需票券 2031 `[票]赤色沙漠之岛`，反向需 2030 `[票]荷雷森港口`（`needItemType=2/disappear`）；当前临时放行且不扣除。6 个原版 Portal 锚点门使用 `es_portal`、30 个 Web 实体门位使用 `ge_portal`；404 回退与 135 格交互、邻接/冷却/落点/持久化保持。Node 已覆盖 36 门遍历；UV/动画控制器、门附近精确原版碰撞/动态阻挡与 `do_event_teleport` 事件链尚未接入。
+- **客户端地图资源**：`Resource/Zone/*.grs`、`map_png.grs` 与 `map_dds.grs` 的可玩交集只有 **Zone 410（自由城市 妮塔）**；410 客户端地形已与服务端对齐，`base410.png` 与 `base410.dds` 已导入。`info.grs` 的 39 个 `.tob` 为 462,560 字节、14,455 条记录，覆盖 10/17 可玩 Zone，type 0–7 已解析、10/100 保留原字节。30 个数字 Zone 的 detailinfo/detail/decal/lg/lay 已统一归档，E54 把 detail/decal 候选 A 接入现代底图 mosaic 的 WebGL2 地表；但底图像素映射、`.tob` 叠点、精确固定管线混合与 `lg` 用途仍未确认，不能称逐像素原版复刻。
+- **三国新手村与传送网已上线**：CHM 确认图本萨、维奥瓦、兰蒂三村身份；结合 `CreateLocID 1/3/5`、旧 Zone 101/201/301 与 Portal 10101/20101/30101 投影至 Zone 199/299/399。`ZoningPoint` 110 条记录恢复 17 条活跃子图双向边/34 有向记录；Web 图为 17 节点、18 边、36 方向，`webDerivedEdges=0`。三村到 599 为 1/2/3 跳，`199→599` 需 2031、反向需 2030，当前临时放行且不扣除。E54 中 36 个方向均为不可见触发区，穿越 `triggerBox` 后按命中点 + 原版 `delta` 自动换图并避开触发区落点；`499↔410` 为 499 成员矩形/410 周边 220 单位带的 Web 近似。出生点与三村零可见门模型，旧静态门与 135 格 `F` 交互仅作历史。
 - **Mob 定义：4,350 条**，规范化输出 44 个字段，源 `Mob.MYD` 每行 1,990 字节、共 124 个原始列。等级 1–200，等级下限 100–119 有 2,243 条，120 级出现明显尖峰（2,031 条 `level.max=120`）。
-- **原版模型、贴图与骨骼动画已接入**：7 个角色资源 GRS 已解码为 106 NIF、156 PNG、163 DDS，生成 95 个角色/怪物模型（11 个玩家 HQ/MQ 共 22 包 + 84 个怪物）、106 个绑定姿态输入模型包、202 LOD、1,213 材质 primitive、255,127 顶点、273,947 三角形与 158 张可服务 PNG；另有 95 个动画束、2,176 个 KF、90,056 条轨道、174,688 个数据块、1,191 个蒙皮 primitive、22 个刚性挂件、253,918 个蒙皮顶点与 590 个核心动作入口。Mob 定义引用的 95 种模型均存在，活动刷点引用的 85 种模型零缺失。WebGL2 已按种族/性别与 Mob `model` 编号绘制真实网格、贴图和核心 KF 蒙皮动作；`m1100` 源 NIF 无外部纹理网格，仍为显式空包。M9 已额外导入 248 个 Item NIF/112 张装备 PNG，接入装备驱动 32 槽 lookcode、互斥 primitive 轮廓与装备 PNG；E44 已将 `weapon_L`/`weapon_R`/`weapon_2hand`/`weapon_range` 的真实 `item.grs` NIF 经 GPU 静态网格与角色姿态骨骼矩阵挂接（`web-replica-temporary` / `B-inferred`）；动态颜色方面，非零颜色索引已接入 WebGL 片元着色器乘法近似（`web-replica-temporary` / `gpu-multiply-approximation`），原版 replace/multiply/diffuse 精确混合、索引 0 清除语义与材质参数组合仍标 `DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`。`TObjects` 已全量归档并导出陈设资产，三村 25 个临时实例已真实绘入 WebGL 并通过 `village-props` 11/11（不参与碰撞/阻挡），但装备 `look_model/look_texture → TObjects` join 与 `ObjectSpawn` join 未闭合；`weapon_ammo`、不支持模型 `135/189/294/305/307`、非武器 key 槽（`ITEM_KEY_ATTACHMENT_NOT_RENDERED`）、基础预设最终应用与 NPC 外观覆盖仍未完成。
+- **原版模型、贴图与骨骼动画已接入**：7 个角色资源 GRS 已解码为 106 NIF、156 PNG、163 DDS，生成 95 个角色/怪物模型、106 个绑定姿态输入模型包、202 LOD、1,213 材质 primitive、255,127 顶点、273,947 三角形与 158 张可服务 PNG；另有 95 个动画束、2,176 个 KF、90,056 条轨道、174,688 个数据块、1,191 个蒙皮 primitive、22 个刚性挂件、253,918 个蒙皮顶点与 590 个核心动作入口。Mob 定义引用的 95 种模型均存在，活动刷点引用的 85 种模型零缺失。E54 增加 11 个玩家模型/39 张脸页映射并仅替换 `Head` 材质。M9 已额外导入 248 个 Item NIF/112 张装备 PNG，接入 32 槽 lookcode、互斥 primitive 轮廓、装备 PNG、武器/盾牌 NIF 骨架挂接与 GPU 乘法近似染色；精确颜色混合仍未闭合。真实环境已扩充到 607 网格/1,208 PNG（建筑、散布物、经典植被），E54 建筑/地表 **13/13**、植被/散布 **19/19**；三村 25 个临时陈设降为回退层，有真实环境时让位。`TObjects` 装备 join、`.tob` 布局、`SPT/268 DDS`、type6/10、旋转分支、碰撞与 `ObjectSpawn` 原版布置仍未恢复。
 - **当前内容快照**：`gayax-content.json` 为 **schemaVersion 6、31,018,491 字节、SHA-256 `f5c63665ceb3ff5c00c33d6fd2f1f7a713285ca40ef20adb6a84c7565ba84b3e`**；在既有地图/Mob/Spawn 数据之外增加 NPCSay 中文映射与商店/任务证据边界，本报告的地图/怪物计数不变。
 - 已验证的异常/边界包括：唯一负 HP `Mob 52046 Hippolyte (hp=-1)`；29 条负 `runSpeed`、312 条负 `delay`；唯一失效掉落引用 `Mob 50320 阿格尔德 slot 6 -> itemId 5288`；10 条“艾卡龙”定义引用未找到的 `battle_pattern_bone_dragon.txt`。
-- `zoned` ELF 中已函数级恢复普通组权重单选、LinkMob 全量生成、`lastRefresh` 秒级重生条件、6 秒检查节拍与圆内拒绝采样落点，以及商店容量/价格公式结构与任务步骤输入结构。M7 又从 `PatrolNode.{frm,MYD,MYI}` 恢复完整路径数据，并在 `spawn_get_new_goal_point` 证据下实现真实巡逻优先；后续 Ghidra/x86 还恢复了 `heartbeat`/`battle_list`、`check_npc_aggro2`、`find_max_hate_hv`、`do_event_help`、LinkMob 8 槽、`npc_shout_help/yell`、wimpy/flee、Templar 治疗窗口、MET 施法概率与 16 个 Art 槽位。Web 已用原版 Mob/Item/Skill/阵营/成长表字段驱动玩家攻击、技能学习施放、装备、真实掉落、经验升级、hybrid Mob AI、NPC 买卖/临时任务闭环；E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽受击求援及状态清理，其余精确分支仍为纯函数/知识证据，未恢复部分全部标为 `web-replica-temporary`。**原版精确伤害/命中/掉落/击杀经验/技能效果公式、怪物技能、`tinfo` 落点修正与动态阻挡仍未恢复。**
+- `zoned` ELF 中已函数级恢复普通组权重单选、LinkMob 全量生成、`lastRefresh` 秒级重生条件、6 秒检查节拍与圆内拒绝采样落点，以及商店容量/价格公式结构与任务步骤输入结构。M7 从 `PatrolNode` 恢复完整路径数据并实现真实巡逻优先；Ghidra/x86 还恢复了 `heartbeat`/`battle_list`、`check_npc_aggro2`、`find_max_hate_hv`、`do_event_help`、LinkMob 8 槽、`npc_shout_help/yell`、wimpy/flee、Templar 治疗窗口、MET 施法概率与 16 个 Art 槽位。Web 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽求援及状态清理；E54 另加 `level < 20` 低级被动、低级 LinkMob 跳过、手攻 `0.08` / AC `0.05` 缩放，均显式标为 `web-replica-temporary`。**原版精确伤害/命中/掉落/击杀经验/技能效果公式、怪物技能、`tinfo` 落点修正与动态阻挡仍未恢复。**
 
 ---
 
@@ -137,7 +145,7 @@
 | 22001 | 220 阿曼德城堡 | 阿曼德城 | -2513, 9066, 257 | 1487, 3566 | 5 / 15 |
 | 32001 | 320 斐罗城堡 | 浮梅罗城 | 27312, 27968, 362 | 2312, 2968 | 5 / 15 |
 
-其余 14 个可玩 Zone 没有已导入的 Portal 记录。Portal 触发条件、目标跳转字段与调用逻辑不在本次静态证据范围内。
+其余 14 个可玩 Zone 没有已导入的 Portal 记录。`Portal` 表本身仍只提供目的地名称与落点，不能单独给出边或触发条件；跨图边与触发区由下方 `ZoningPoint` 与组合区映射恢复。
 
 ### 2.3.1 `ZoningPoint` 全图拓扑、票券与组合区 499↔410
 
@@ -148,8 +156,9 @@
 | 原始证据 | `imports/gayax-server/mysql/NewWorld/ZoningPoint.{frm,MYD,MYI}`、`ZoningPoint.provenance.json`；提取器 `scripts/import-gayax-zoning-points.js`、通用 VMDK 稀疏读取接口 `extractVmdkFiles()` |
 | 原始记录 | 110 行、63 字节/行、17 字段；`imports/gayax-zoning-points.json` 236,956 B / SHA-256 `16f9288ef32fb57d72e38c953ad607f6bd20d3e3d9e4632d2ed07699d4545dcc` |
 | 直接边 | 17 条 `server-zoning-point` 无向边 / 34 个方向；每方向含 `zpid`、`triggerBox`、`delta`、`ticket` |
-| 组合区映射 | 1 条 `499↔410`：`is_combined_zone 0x080e6d34` 判断 `zoneId % 100 > 0x59`；`get_player_split_zoneid 0x080e6d84` 依坐标返回 410；`adjust_current_zone_location 0x08072d34` 与 `_97 0x08072e40` 在无地点名时调用。它不是直接 `ZoningPoint` 行，而是 Web 独立世界实例间的显式成员门 |
-| 活跃图 | 17 节点、18 条无向边、36 个有向门；`zoningPointEdges=17`、`combinedZoneMappingEdges=1`、`webDerivedEdges=0` |
+| 组合区映射 | 1 条 `499↔410`：`is_combined_zone 0x080e6d34` 判断 `zoneId % 100 > 0x59`；`get_player_split_zoneid 0x080e6d84` 依坐标返回 410；`adjust_current_zone_location 0x08072d34` 与 `_97 0x08072e40` 在无地点名时调用。它不是直接 `ZoningPoint` 行；Web 以 499 成员矩形与 410 周边 220 单位边界带近似 |
+| 活跃图 | 17 节点、18 条无向边、36 个有向方向；`zoningPointEdges=17`、`combinedZoneMappingEdges=1`、`webDerivedEdges=0` |
+| 触发区与自动换图 | 34 个直接方向使用原版 `triggerBox`；20 Hz 移动线段检测穿越，按 `source.bounds.min + hitPoint + delta - target.bounds.min` 投影，并在 24..720 内搜索避开触发区的 `canOccupy` 安全落点。36 个方向全部 `visible=false` / `visibleInWorld=false`，不生成可见门模型；`499↔410` 为成员矩形/220 单位带的 Web 近似。`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4** |
 | 新增真实边 | `121↔131`、`199↔299`、`299↔399`、`199↔599` |
 | 删除错误边 | `199↔131`（旧错误）、`410↔599`（无证据） |
 | 票券 | `199→599` ZPID 112 需物品 2031 `[票]赤色沙漠之岛`；`599→199` ZPID 111 需物品 2030 `[票]荷雷森港口`；`needItemType=2/disappear`。Web 当前策略 `web-replica-temporary-allow-without-enforcing-or-consuming`，仅展示/归档，不强制、不扣除 |
@@ -207,7 +216,7 @@
 | `Zone/detail.grs` | 185,075 | `46e242657160949230427b4d218d814ff73bc7ad7f145704ff63904fd256db9e` | 3 | 通用环境资源，非可玩地图 | 已显式资源层二次解码为 `env.txt`、`high.dds`、`high.png` |
 | `Resource/Zone/{id}.grs` | 30 个文件，范围 2,123,079–9,915,619 | 按文件各异（见 manifest/实测） | `100–104, 200–204, 300–304, 400–410, 500–503` | 仅 `410` 可玩 | 410 已导入派生地形；其余无交集或未完整导入 |
 | `Zone/map_png.grs` | 51,799,414 | `c6ccd66b9a96e60d8b887404c92a1d95812c6297628d4b02df1b325a7efbfbc1` | 30 | 30 个 `/base{id}.png`；可玩仅 `410` | `/base410.png` 已资源层解码、入库并在大厅原始展示 |
-| `Zone/map_dds.grs` | 140,533,142 | `852c93b1e38d7e2b42b0c32881ada33a699b176f41a0627fad6fee554271f4c2` | 125 | 30 base + 76 decal + 19 lg；可玩仅 `410` | `/base410.dds` 已解码入库；410 无 decal/lg，尚未做贴图合成 |
+| `Zone/map_dds.grs` | 140,533,142 | `852c93b1e38d7e2b42b0c32881ada33a699b176f41a0627fad6fee554271f4c2` | 125 | 30 base + 76 decal + 19 lg；可玩仅 `410` | `/base410.dds` 已解码入库；76 decal + 19 lg 已归档解码，19 区 decal 候选 A 已进入 Modern mosaic 的 WebGL2 地表；410 自身无 decal/lg |
 
 ### 3.2 `info.grs` 的 `.tob` 解码与覆盖
 
@@ -236,19 +245,19 @@ Zone 410 的 `/z410.tob` 为 960 字节、30 条记录，type 分布 `0×9、3×
 - `detail.grs` 资源层解码后：
   - `/env.txt` 4,853 字节，是天空/雾/环境光等环境配置文本，不是地形或地图；
   - `/high.dds` 256×256、DXT3、9 级 mipmap；`/high.png` 256×256、8-bit RGB。
-- `map_dds.grs` 的 76 个 decal 与 19 个 lg 只覆盖 `100–104, 200–204, 300–304, 500–503`，不包含 400 系列；因此 Zone 410 除 base 外没有 decal/lg 条目。
-- Web 已把 `base410.png` 作为原始底图展示在“原版地图底图与物件记录”区，并同步 `/api/client-map`、`/api/worlds`、`/api/worlds/410/content` 与 `/api/reference`；显示 PNG/DDS/`.tob` 哈希、维度、类型统计与 Zone 410 30 条记录表。
-- 底图目前只做**原始展示**：尚未把 `clientWorldX/Y` 投影到 1024×1024 像素，原因包括图像 UV 原点、轴方向/翻转与 grid 偏移缺少像素级互证；也未合成 `decal`/`lg`、`g`/`lay`/`t` 材质或最终模型。
+- `map_dds.grs` 的 76 个 decal 与 19 个 lg 只覆盖 `100–104, 200–204, 300–304, 500–503`，不包含 400 系列；因此 Zone 410 除 base 外没有 decal/lg 条目。19 区的 decal 与 30 区 detailinfo/detailmap/lay 已由 `scripts/import-gayax-client-detail.js` 统一归档，DXT1/DXT5 解码与层启用闭包见 [DETAIL-LANDSCAPE-LAYERS.md](../DETAIL-LANDSCAPE-LAYERS.md)。
+- Web 把 `base410.png` 作为原始底图展示在数据工作台，并同步 `/api/client-map`、`/api/worlds`、`/api/worlds/410/content` 与 `/api/reference`；显示 PNG/DDS/`.tob` 哈希、维度、类型统计与 Zone 410 30 条记录表。
+- 底图原始展示与 3D 地表层是两条口径：`base410.png` 仍未把 `clientWorldX/Y` 投影到 1024×1024 像素；可玩世界的现代底图 mosaic 已由 E54 接入 19 个来源旧区的 detail/decal 候选 A。30 区 detailinfo/detail/decal/lg/lay 原始纹理、双 UV、材质槽与 DXT 解码器均已归档，但固定管线精确 `ColorOp/AlphaOp`、decal RGB、`lg` 用途和最终 `g/lay/t` 材质或模型仍未确认。
 - 页面同时展示 13 个服务端高度/禁行派生预览、410 的客户端高度/碰撞派生摘要和 grass 样例；碰撞继续由服务端 `tinfo` 裁决。
 
-### 3.4 其他 Zone 辅助包（存在但未恢复）
+### 3.4 其他 Zone 辅助包（部分已恢复）
 
-以下资源也位于 `Resource/Zone/`，静态扫描确认存在，但当前没有解码、绘制或语义报告，不能算作可展示地图资源：
+以下资源也位于 `Resource/Zone/`。`detailinfo` 与 `detailmap` 已恢复为地表细节层并完成归档，其余包尚未解码，仍不能算作完整可展示地图：
 
 | 资源包 | 字节 | 条目数 | 观察 |
 | --- | ---: | ---: | --- |
-| `detailinfo_dds.grs` | 64,166 | 30 | 名称形如 `100.txt`…`503.txt`；可玩交集含 `410`；未解码 |
-| `detailmap_dds.grs` | 46,884,014 | 268 | `/100.dds`…`/509.dds`；条目名与 12 个可玩 Zone 编号相交；语义未证实 |
+| `detailinfo_dds.grs` | 64,166 | 30 | `/100.txt`…`/503.txt` 已严格解析为每区 100 行 × 5 个 detail ID，共 3,000 行 |
+| `detailmap_dds.grs` | 46,884,014 | 268 | 512×512 DXT1 / 10 mips 已解码归档，引用 137 张、未引用 131 张；语义为 detail 层 |
 | `etc.grs` | 93,685,772 | 66 | 含 NIF/RAW；条目名与 9 个可玩 Zone 相交；未解码 |
 | `etc_dds.grs` | 11,148,360 | 229 | 与 9 个可玩 Zone 相交；未解码 |
 | `etc_png.grs` | 7,032,078 | 220 | 与 9 个可玩 Zone 相交；未解码 |
@@ -262,12 +271,13 @@ Zone 410 的 `/z410.tob` 为 960 字节、30 条记录，type 分布 `0×9、3×
 | --- | --- | --- |
 | 服务端 `height` 高程与 `tinfo` 禁行派生预览 | 可展示 13 个已导入 Zone | 本轮审计发现 321、322 漏导并已修复；220、320 缺 tinfo；120、520 无源 |
 | Zone 410 客户端 `h/t/lay/grass` 派生数据 | 可展示摘要/grass 样例 | 高度/禁行对齐已定量；部分字段语义未定 |
-| `base410.png` / `base410.dds` 真实底图 | 已导入并展示原始 PNG | 1024×1024 RGB PNG / DXT1 11 mips；尚未做像素映射、decal/lg 或最终场景合成 |
-| NPC 刷点运行时 | 当前 Web 生成 15,621 个初始实体并支持重生、真实贴图模型、核心 KF 骨骼动画、玩家攻击/掉落/经验、hybrid Mob AI 与 NPC 交互 | 15,308 加权组 + 98 LinkMob 组/313 成员；541 带原表职能、15,080 未标；含 PatrolNode 巡逻、MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 8 槽求援，尚未接入按最大仇恨重选/普通求援事件队列/wimpy/flee/怪物技能/动态阻挡 |
+| `base410.png` / `base410.dds` 真实底图 | 已导入并展示原始 PNG | 1024×1024 RGB PNG / DXT1 11 mips；尚未做像素映射或最终场景合成；其他来源旧区的 detail/decal 候选 A 已进入 3D 地表 |
+| 30 Zone detailinfo/detail/decal/lg/lay 地表层 | 已统一归档、解析、DDS 解码并接入候选 A | 3,000 行、268 detail（137 引用）、76 decal、19 lg、3,000 个 `lay`；双 UV、wrapper、槽位与掩码公式已确认，E54 Chromium 三村 detail/decal 全量上传且 `failedAssetCount=0`；精确 `ColorOp/AlphaOp`、decal RGB 与 `lg` 用途仍未确认 |
+| NPC 刷点运行时 | 当前 Web 生成 15,621 个初始实体并支持重生、真实贴图模型、核心 KF 骨骼动画、玩家攻击/掉落/经验、hybrid Mob AI 与 NPC 交互 | 15,308 加权组 + 98 LinkMob 组/313 成员；541 带原表职能、15,080 未标；含 PatrolNode、MET 范围缩放、初始仇恨/衰减、LinkMob 求援、Lv.<20 被动与手攻 `0.08`/AC `0.05` 缩放；尚未接入按最大仇恨重选/普通求援事件队列/wimpy/flee/怪物技能/动态阻挡 |
 | `Zone/info` 的 `.tob` | 39 个已两层解码并入库 | 14,455 条记录，10/17 可玩覆盖；type 0–7 布局已恢复，10/100 仅原始字节；尚未叠到底图或接入碰撞 |
-| `g` 条目、`lay` 材质含义、`f/w` 回退规则 | 未恢复 | Zone 410 `g` 100 项未解释；不能猜贴图或楼层 |
+| `g` 条目、`lay` 最终混合语义 | 部分恢复 | Zone 410 `g` 100 项未解释；`w/f` 回退已确认，`lay` 低四位宏格及与 detailinfo/decal/detail 的连接已恢复，精确 `ColorOp/AlphaOp` 与 `lg` 用途仍待视觉/二进制确认 |
 | 其余 16 个可玩 Zone 的客户端地形 | 未恢复 | 原始数字 Zone GRS 无对应 ID；只存在 `.tob` 或候选辅助包，均不能替代 |
-| Mob 模型网格、动画、客户端物件资源与装备外观 | 模型网格、PNG 贴图、骨骼蒙皮、核心 KF 动作与 M9/E44 部分装备外观已接入；客户端 `TObjects` 全量归档并导出临时陈设；真实 TOB/GOB 建筑与默认经典植被已接入独立近场 WebGL pass（建筑 10/10、植被 12/12）；服务端 Object 定义仍缺 | 106 个原版模型包与 158 张 PNG 已映射到八族/性别和 Mob `model`；M9/E44 已接入 32 槽 lookcode、互斥 primitive 轮廓、装备 PNG、武器/盾牌骨架挂接与 GPU 乘法近似；Mob #649 手持武器与 5 件掉落实证通过，其他非 primitive humanoid 与未支持 NIF 仍未覆盖；`weapon_ammo`、不支持模型、非武器 key 槽、`TObjects` 装备 join、基础预设最终应用、7 类外动作、`.tob type/id → Object` 映射、`type3/4/6/10` 散布物、SPT/268 DDS、碰撞与 `ObjectSpawn` 原版布置仍未恢复 |
+| Mob 模型网格、动画、客户端物件资源与装备外观 | 模型网格、PNG 贴图、骨骼蒙皮、核心 KF 动作、脸部贴图与 M9/E44 部分装备外观已接入；统一环境归档 607 网格/1,208 PNG 驱动真实建筑、6,028 可绘制散布物与 5,649 经典植被；E54 建筑/地表 13/13、植被/散布 19/19；服务端 Object 定义仍缺 | 106 个原版模型包与 158 张 PNG 已映射到八族/性别和 Mob `model`，11 模型/39 张脸页仅替换 `Head` 材质；M9/E44 已接入装备轮廓/PNG/武器盾牌挂接与 GPU 乘法近似；`weapon_ammo`、不支持模型、非武器 key 槽、`TObjects` 装备 join、基础预设、7 类外动作、`.tob type/id → Object`、散布物旋转分支、SPT/268 DDS、场景碰撞与 `ObjectSpawn` 原版布置仍未恢复 |
 
 ---
 
@@ -548,13 +558,13 @@ Zone 410 的 `/z410.tob` 为 960 字节、30 条记录，type 分布 `0×9、3×
 | 数据中可玩的 Zone | 17 | `playableZoneIds` 与 `zones.txt` 交集 |
 | 当前 Web 有服务端真实地形预览的 Zone | 13 | 原审计 321、322 漏导已修复；220、320 缺 tinfo；120、520 无源 |
 | 有客户端地形并可和服务端对齐的 Zone | 1（410） | 其余 16 个无对应客户端数字 Zone GRS |
-| 已接入原始真实底图的 Zone | 1（410） | `base410.png` 原始展示；`base410.dds` 同源入库；像素对齐、decal/lg 与 `.tob` 叠点未验证 |
+| 已接入原始真实底图的 Zone | 1（410） | `base410.png` 原始展示；`base410.dds` 同源入库；19 区 decal 与 30 区 detail/lay 已归档并将候选 A 接入 3D 地表；像素对齐、精确管线与 `.tob` 叠点未验证 |
 | 已解码 `.tob` 可玩 Zone / 记录 | 10 / 1,213 | 全部 39 个 `.tob` 共 14,455 条；type 10/100 仅保留原始字节 |
-| 可玩传送点（原 `Portal` 表）与 3D 门 | 3 条直接表记录 / 17 节点中 6 个有 Portal 锚点 / 36 个有向实体门 | 120/220/320 各 1，三国投影节点继承旧 Portal 锚点；其余节点无锚点。Web 为 17 节点/18 边逐站传送网：17 条来自 `ZoningPoint`，`499↔410` 为组合区子区映射，`webDerivedEdges=0`；`199↔599` 票券条件已归档但暂不强制/扣除。6 个锚点门用 `es_portal`、30 个 Web 实体门位用 `ge_portal`，404 回退并记 `PORTAL_MODEL_NOT_FOUND`；Node 逐门遍历 36 门。UV/动画控制器、精确碰撞/动态阻挡与 `do_event_teleport` 未恢复 |
+| 可玩传送点（原 `Portal` 表）与传送方向 | 3 条直接表记录 / 17 节点中 6 个有 Portal 锚点 / 36 个不可见触发方向 | 120/220/320 各 1，三国投影节点继承旧 Portal 锚点；Web 为 17 节点/18 边传送网：17 条来自 `ZoningPoint`，`499↔410` 为组合区子区映射，`webDerivedEdges=0`；`199↔599` 票券条件已归档但暂不强制/扣除。34 个直接方向使用原版 `triggerBox` 自动换图，36 方向 `visible=false`；`499↔410` 为成员矩形/220 单位带的 Web 近似。旧 `es_portal/ge_portal` 实体门仅作历史；独立 `do_event_teleport`、动画控制器与动态阻挡未恢复 |
 | 已知怪物名称/定义 | 4,350 条定义，4,348 条名称表记录 | 两表不完全重合；显示名均非空 |
 | 被刷点引用的不同怪物 | 2,728 | 另有 1,622 个定义未被任何可玩刷点引用 |
 | 静态单 Mob 候选 NPC 组 | 2,770 | 历史数据口径，仅用于与早期审计对照 |
-| 当前 Web 初始活动 Mob | 15,621 | 15,308 普通组 + 98 LinkMob 组/313 成员；541 带职能、15,080 未标；支持重生、真实贴图与核心骨骼动画、玩家攻击/掉落/经验、hybrid Mob AI 与 NPC 交互；E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 8 槽求援，不含按最大仇恨重选/普通求援事件队列/wimpy/flee/怪物技能/动态阻挡 |
+| 当前 Web 初始活动 Mob | 15,621 | 15,308 普通组 + 98 LinkMob 组/313 成员；541 带职能、15,080 未标；支持重生、真实贴图与核心骨骼动画、攻击/掉落/经验、hybrid Mob AI 与 NPC 交互；含 MET 范围缩放、初始仇恨/衰减、LinkMob 8 槽、Lv.<20 被动、手攻 `0.08`/AC `0.05` 缩放，不含按最大仇恨重选/普通求援事件队列/wimpy/flee/怪物技能/动态阻挡 |
 | 单引用 OBJECT 组 | 1,174 | 缺 Object 定义，不能渲染/生成对象 |
 | 单候选/单引用合计 | 3,944 | 历史静态候选合计，不代表当前运行实体数 |
 | NPC 刷怪运行时可生成组 / 初始实体 | 15,406 / 15,621 | 加权单选、LinkMob 全量、圆内落点与秒级重生已恢复 |
@@ -566,15 +576,15 @@ Zone 410 的 `/z410.tob` 为 960 字节、30 条记录，type 分布 `0×9、3×
 | 对象 | 数量/覆盖 | 主要缺口 |
 | --- | --- | --- |
 | Playable Zone | 17 | 原审计 321、322 服务端完整地形漏导已修复；220、320 仅 height，120、520 无源 |
-| SpawnGroup | 16,629（NPC 15,428 / OBJ 1,174 / ITEM 27） | NPC 权重选择/LinkMob/重生、`PatrolNode` 路径巡逻与 hybrid Mob AI 已接入；E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 8 槽求援，其余精确 AI 分支未闭合；缺对象与 ItemSpawn 数据、怪物技能与动态阻挡 |
+| SpawnGroup | 16,629（NPC 15,428 / OBJ 1,174 / ITEM 27） | NPC 权重选择/LinkMob/重生、`PatrolNode` 路径巡逻与 hybrid Mob AI 已接入；含 MET 范围缩放、初始仇恨/衰减、LinkMob 8 槽、Lv.<20 被动与手攻/AC 缩放，其余精确 AI 分支未闭合；缺对象与 ItemSpawn 数据、怪物技能与动态阻挡 |
 | NPCSpawn 关联 | 56,549 | 197 个组有重复 MobID；3 个 NPC 组被 ObjectSpawn 引用 |
-| LinkMob | 98 组 / 313 成员（Zone 199: 58/153；499: 40/160） | 全量生成、chief/跟随落点、整组重生与 E49 8 槽受击求援（无距离检查、空闲切换、已战斗仅补仇恨、跳过 NPC 职责/evade）已接入；当前槽序为 Web 活跃实体顺序，原版槽序与其他传播链未闭合 |
+| LinkMob | 98 组 / 313 成员（Zone 199: 58/153；499: 40/160） | 全量生成、chief/跟随落点、整组重生与 8 槽受击求援（无距离检查、空闲切换、已战斗仅补仇恨、跳过 NPC 职责/evade/未交战低级被动）已接入；当前槽序为 Web 活跃实体顺序，原版槽序与其他传播链未闭合 |
 | 当前 Web 初始活动实体 | 15,621（541 带职能 / 15,080 未标） | 15,308 普通组 + 98 LinkMob 组；512 空间桶动态增删、800 兴趣裁剪 |
 | 服务端 `height+tinfo` | 源 13 / 当前 Web 13 | 321、322 漏导已修复；220、320 仅 height；120、520 无 |
 | PatrolNode | 1,829 节点 / 229 路径 / 20 Zone；190 引用刷点 190/190 命中 | 三源文件哈希固定；真实路径优先巡逻，端点往返/脱战半径/安全区为 Web 临时规则 |
-| 内容快照与配套归档 | schemaVersion 6；31,018,491 字节；SHA-256 `f5c63665…ba84b3e`；ZoningPoint 110 行；TObjects 28 GRS/5,029 条；统一环境归档 40,231,720 字节 | 配套归档含 `gayax-zoning-points.json`（17 边/34 方向 + 票券）、36 门模型、`gayax-tobjects.json` 与 `gayax-environment.json`（364 模型/727 PNG；含 278 建筑与 86 经典植被）；三村临时陈设作为回退层，有真实 `environmentScene` 时让位。E51 的 **61 文件 327/327** 为前一完整基线；E52 全量 Node（`--test-concurrency=2`，`duration_ms=155236.3944`）为 **339 tests / 338 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败 `zoning-points.test.js:106` 因外部 VMDK 描述符 `1887 B` 漂移（期望 `1909 B`），未主动修改 VMDK。R-031 定向 Node **39/39**、建筑 Chromium **10/10**、植被 Chromium **12/12**；主入口 `client-entry-flow` E52 最终 **14/14** 作为登录/舞台历史报告保留。多 Zone 审计确认 34 直接门 0/34 triggerBox、7/34 到达平移矩形，三村 800 半径 78/58/75 实体，全量重叠 29,750→18,303 |
-| 客户端 Zone GRS | 30 个原始包 / 1 个可玩（410） | 410 的 `g`、`lay` 语义未完整恢复；base410 原始展示已接入，最终场景未合成 |
-| `map_png` / `map_dds` | 30 / 125 项；可玩仅 410 | 其他可玩 Zone 无同编号底图；410 导入 PNG+DDS，未做像素投影/decal/lg 合成 |
+| 内容快照与配套归档 | schemaVersion 6；31,018,491 字节；SHA-256 `f5c63665…ba84b3e`；ZoningPoint 110 行；TObjects 28 GRS/5,029 条；统一环境归档 58,650,757 字节 / `744bab45…1788f6d` | 配套归档含 `gayax-zoning-points.json`（17 边/34 方向 + 票券）、`gayax-tobjects.json`、`gayax-environment.json`（607 模型/1,208 PNG；239 单体+242 散布+40 GOB+86 植被）及 client-detail；三村临时陈设仅回退，正常场景由真实环境替代。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是 `zoning-points.test.js:106` 外部 VMDK 描述符 `1887 B ≠ 1909 B`；E54 建筑/地表 **13/13**、植被/散布 **19/19**、`client-entry-flow` **17/17**。E51 327/327、E52 339/338/1、E53 344/343/1 均为历史。多 Zone 历史审计曾确认 34 直接门 0/34 triggerBox、7/34 到达平移矩形，E54 已改触发区和命中点+delta 投影；三村 800 半径 78/58/75 实体与全量重叠 29,750→18,303 仍作密度证据 |
+| 客户端 Zone GRS | 30 个原始包 / 1 个可玩（410） | 30 区 `lay` 宏格与 `detailinfo`/detail/decal 已配对归档；E54 候选 A 进入 3D 地表；410 的 `g` 未恢复；base410 原始展示已接入 |
+| `map_png` / `map_dds` | 30 / 125 项；可玩仅 410 | 其他可玩 Zone 无同编号底图；410 导入 PNG+DDS；`map_dds` 的 76 decal + 19 lg 已归档，decal 已进入候选 A，精确混合与像素投影未做 |
 | `.tob` | 39 原始 / 10 可玩；14,455 / 1,213 条记录 | type 0–7 布局恢复，10/100 原样保留；7 个可玩 Zone 缺条目；未叠点或接入碰撞 |
 | Mob 定义 | 4,350；44 个规范化字段 | 95 种 `model` 均映射到真实模型/贴图，M8 已接入核心 KF 与骨骼蒙皮；M9/E44 已接入装备轮廓/PNG、`weapon_L`/`weapon_R`/`weapon_2hand`/`weapon_range` 骨架挂接与非零颜色索引 GPU 乘法近似；`weapon_ammo`、不支持模型、非武器 key 附件、原版精确混合（`DYNAMIC_COLOR_EXACT_BLEND_UNRESOLVED`）、基础预设与 NPC 外观仍未闭合；原版精确战斗/经验/掉落公式仍未恢复 |
 | 掉落定义 | 4,183 Mob / 28,928 行 / 3,145 Item | 概率尺度与随机算法未知；1 条失效引用 |
@@ -646,6 +656,16 @@ node --test --test-reporter=spec test/client-map.test.js
 
 期望：39 个 `.tob`、14,455 条记录、462,560 字节；Zone 410 `base410.png` 1,239,069 字节、1024×1024 RGB，`base410.dds` 699,192 字节、DXT1/11 mips；3 项定向测试通过。详细证据与产物哈希见 [CLIENT-MAP-ASSETS.md](../CLIENT-MAP-ASSETS.md)。
 
+### 8.5.1 重建地表 detail/decal/lay 归档
+
+```powershell
+cd gayax-web
+npm run import:client-detail
+node --test --test-reporter=spec test/client-detail.test.js
+```
+
+期望：30 个 Zone detailinfo（3,000 行）、268 张 detail DDS（137 张被引用）、76 张 decal DDS、19 张 lg DDS 与 3,000 个 `lay` 区块；`client-detail` 11 项 + E54 `client-detail-runtime` 2 项定向测试通过，浏览器建筑/地表 **13/13**、植被/散布 **19/19**。字段、双 UV、材质槽、候选 A 与证据边界见 [DETAIL-LANDSCAPE-LAYERS.md](../DETAIL-LANDSCAPE-LAYERS.md)。
+
 ### 8.6 核对 15,621 个初始活动实体与重生运行时
 
 ```powershell
@@ -689,8 +709,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\Users\hyc\AppData\Local\Temp\gay
 ## 9. 审计结论与后续优先级
 
 1. **导入一致性修复已落地**：本轮审计发现的 321、322 漏导已修复，4 个 raw 已复制并重建 `gayax-terrain.json`；当前为 13 区、24,442,765 高度采样、14,713,287 禁止格，输出 231,287 字节、SHA-256 `2e98c232b7212b1ec258ce617fc534da347d964fa6dec3a0feb193731a064cdd`。后续保持回归校验，并继续明确 220、320 仅 height、120、520 无源。
-2. **真实地图原始展示已落地**：Zone 410 的 `base410.png/dds` 已导入并在大厅展示，39 个 `.tob` 已解码为 14,455 条记录；客户端 `TObjects` 已全量归档，三村 25 个 `web-replica-temporary` 临时陈设已真实绘入 WebGL 并通过 `village-props` 11/11（9/8/8；`TOBJECTS_JOIN_UNRESOLVED`、`collisionApplied=false`、`blocksMovement=false`）。下一步需恢复 type 10/100、`.tob`/`ObjectSpawn → TObjects/Object` 映射与像素级 UV/轴方向验证，再决定叠点、碰撞及 `g/lay/t/decal/lg` 合成，当前不宣称完整地图还原。
+2. **真实地图地表层已进入 WebGL**：Zone 410 的 `base410.png/dds` 与 39 个 `.tob` 保持归档/原始展示；30 个数字 Zone 的 detailinfo/detail/decal/lg/lay 已统一归档，解析/DXT 解码与材质槽契约通过 11 项，E54 将 detail/decal 候选 A 接入现代底图 mosaic 并通过 `client-detail-runtime` 2 项、建筑/地表 **13/13** 与植被/散布 **19/19**。统一环境归档 607 网格/1,208 PNG 驱动真实建筑、6,028 可绘制散布物与 5,649 经典植被；三村 25 个 `web-replica-temporary` 临时陈设已降为回退层。下一步仍需恢复 `.tob` type 10/100、`type6/10`、散布旋转分支、`.tob`/`ObjectSpawn → TObjects/Object` 映射与像素级 UV/轴方向验证，并确认固定管线精确 `ColorOp/AlphaOp`、decal RGB、`lg` 用途、碰撞与全景布局；当前不宣称完整或逐像素原版地图还原。
 3. **NPC 刷怪运行时已落地**：15,308 个普通组按累计权重单选 1 名，98 个 LinkMob 组全量生成 313 名成员，共 15,621 个初始实体（541 带原表职能、15,080 未标）；圆内落点、秒级死亡计时与整组重生、6 秒刷新检查及 512 空间桶动态增删进入 Web 与测试。对象组（1,174）与 ITEM 组（27）仍等待 Object/ItemSpawn 定义。
 4. **已关闭与仍存数据缺口**：105/106 原版角色/怪物模型包可渲染（`m1100` 为空模型），95 种 `model` 映射全部闭合；客户端 `TObjects` 已全量归档并导出陈设资产，三村 25 个临时陈设已完成 WebGL 渲染验收（`village-props` 11/11，无碰撞/阻挡）。仍缺 `battle_pattern_bone_dragon.txt`、服务端 Object/ItemSpawn/MoneySpawn、`.tob` type 10/100 与 `.tob`/`ObjectSpawn → TObjects/Object` 实例映射及原版场景布局。服务 NPC 的 `NPCSay`/`Goods` 已接入，但 `Merchant`、`NewQuest/NewQuestStep` 行数据仍缺失。
-5. **继续函数级公式与接线工作**：`PatrolNode` 巡逻与 hybrid Mob AI 已落地，E49 已接入 MET 范围缩放、10 点初始仇恨、60 tick 衰减、LinkMob 8 槽求援及状态清理；剩余优先顺序为接入 `checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链与 16 Art 槽位、`get_hate_hv_mod_final` 全字段 -> `relocate_spawn_on_tinfo`/动态阻挡与水体高度 -> 怪物技能 -> 原版精确战斗/技能/掉落/经验公式 -> 物件/物品刷点与完整 NPC/任务业务。
+5. **继续函数级公式与接线工作**：`PatrolNode` 巡逻与 hybrid Mob AI 已落地，E49 已接入 MET 范围缩放、初始仇恨/衰减、LinkMob 8 槽与状态清理；E54 增加 Lv.<20 被动、低级 LinkMob 跳过、手攻 `0.08` / AC `0.05` 缩放与脸部贴图、自动触发区、移动插值。剩余优先顺序为接入 `checkNpcAggro2` 运行时映射、按最大仇恨重选目标、普通求援事件队列、wimpy/flee、MET 施法链与 16 Art 槽位、`get_hate_hv_mod_final` 全字段 -> `relocate_spawn_on_tinfo`/动态阻挡与水体高度 -> 怪物技能 -> 原版精确战斗/技能/掉落/经验公式 -> 物件/物品刷点与完整 NPC/任务业务。
 

@@ -103,4 +103,4 @@ node scripts/import-gayax-village-props.js
 node --test --test-reporter=spec test/village-props.test.js
 ```
 
-定向测试覆盖：清单与哈希闭包、全部网格 primitive/索引/法线/UV 解码、真实 GRS 独立复算样本、临时根重复导入逐字节一致、三村布局的地形/出生点/传送门/重叠约束、运行时 URL 与矩阵契约、白名单 API 和路径穿越拒绝。当前全量 Node 为 **61 个测试文件、327/327 通过、0 失败、0 跳过**（旧 51/274 基线过时）；历史陈设浏览器验收 **11/11** 保留为回退/上下文/降级证据。真实建筑替代验收见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
+定向测试覆盖：清单与哈希闭包、全部网格 primitive/索引/法线/UV 解码、真实 GRS 独立复算样本、临时根重复导入逐字节一致、三村布局的地形/出生点/传送门/重叠约束、运行时 URL 与矩阵契约、白名单 API 和路径穿越拒绝。E54 最终全量 Node（`--test-concurrency=2`，`duration_ms=302995.0656`）为 **388 tests / 387 pass / 1 fail / 0 cancelled / 0 skipped**（唯一失败为既有 VMDK 描述符漂移）；历史陈设浏览器验收 **11/11** 仅保留为回退/上下文/降级证据。当前正常场景由 607 网格/1,208 PNG 的统一环境归档替代，E54 建筑/地表 **13/13**、植被/散布 **19/19**，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。

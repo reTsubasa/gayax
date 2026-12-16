@@ -36,6 +36,10 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameHtml, /id="characterStarterVillage"/);
     assert.match(gameHtml, /id="lobbyStageCanvas"/);
     assert.match(gameHtml, /id="characterPreviewCanvas"/);
+    assert.match(gameHtml, /id="characterCreateView"/);
+    assert.match(gameHtml, /id="openCharacterCreate"/);
+    assert.match(gameHtml, /id="characterCreateBack"/);
+    assert.match(gameHtml, /id="deleteCharacterDialog"/);
     assert.match(gameHtml, /id="lobbyStageEnter"/);
     assert.match(gameHtml, /id="hudMpText"/);
     assert.match(gameHtml, /id="hudSpText"/);
@@ -44,7 +48,8 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameHtml, /id="portalLabelLayer"/);
     assert.match(gameHtml, /id="portalPrompt"/);
     assert.match(gameHtml, /id="portalTravelButton"/);
-    assert.match(gameHtml, /实体传送阵/);
+    assert.match(gameHtml, /原版区域衔接/);
+    assert.match(gameHtml, /走入触发区自动换图/);
     assert.match(gameHtml, /id="deathOverlay"/);
     assert.match(gameHtml, /id="deathOverlayCard"[\s\S]*?role="dialog"/);
     assert.match(gameHtml, /id="deathCause"/);
@@ -180,6 +185,10 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /import \{ createCharacterStage \} from '\.\/character-stage\.js'/);
     assert.match(gameScript, /function activateSelectedLobbyCharacter\(\)/);
     assert.match(gameScript, /\/api\/characters\/\$\{character\.id\}\/stage/);
+    assert.match(gameScript, /function openCharacterCreator\(\)/);
+    assert.match(gameScript, /function returnToLobbyFromCreate\(\)/);
+    assert.match(gameScript, /function deleteSelectedCharacter\(event\)/);
+    assert.match(gameScript, /method: 'DELETE'/);
     assert.match(gameScript, /function updateCharacterPreviewStage\(/);
     assert.match(gameScript, /进入旧版档案/);
     assert.match(gameScript, /function updateRosterSelectionUi\(\)/);
@@ -195,7 +204,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     );
     assert.match(
       gameScript,
-      /renderStarterVillageOptions\(\{ resetToRecommended: true \}\);\s*updateStarterVillageNote\(\);\s*invalidatePreviewStage\('新角色已创建[\s\S]*?refreshCharacterAllocationState\(true\);/,
+      /renderStarterVillageOptions\(\{ resetToRecommended: true \}\);[\s\S]*?showView\('lobby'\);\s*window\.scrollTo\(0, 0\);\s*renderCharacters\(\);\s*void activateSelectedLobbyCharacter\(\);/,
     );
     assert.match(gameScript, /disposeCharacterStages\(\);\s*showView\('game'\);/);
     assert.match(gameScript, /function selectActorTarget\(actor\)/);
@@ -220,14 +229,15 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       gameScript,
       /function skillEffectFor\(skillId\)[\s\S]*?kind: 'damage'/,
     );
-    assert.match(gameScript, /sendEnvelope\('world\.gateTravel', \{ gateId: portal\.id \}\)/);
+    assert.doesNotMatch(gameScript, /sendEnvelope\('world\.gateTravel'/);
     assert.match(
       gameScript,
       /state\.world = payload\.world;[\s\S]*?if \(payload\.world\?\.id\) state\.selectedWorldId = String\(payload\.world\.id\);/,
     );
     assert.match(gameScript, /function updatePortalPrompt\(/);
     assert.match(gameScript, /function updatePortalLabels\(/);
-    assert.match(gameScript, /event\.code === 'KeyF'/);
+    assert.doesNotMatch(gameScript, /event\.code === 'KeyF'/);
+    assert.match(gameScript, /进入衔接区自动前往 \$\{nearby\.destinationName\}/);
     assert.match(gameScript, /payload\.goldDelta \?\? payload\.earned \?\? 0/);
     assert.match(gameScript, /if \(merchant && quester\) return '交易 \/ 任务 \/ 对话';/);
     assert.match(gameScript, /if \(merchant\) return '交易 \/ 对话';/);

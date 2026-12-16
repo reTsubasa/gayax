@@ -209,13 +209,43 @@ function createHarness({
   };
 }
 
-test('Mob 主动索敌并攻击玩家，死亡后锁操作、自动安全点满血复活', () => {
-  const harness = createHarness({ initialHp: 120, maxHp: 200 });
-  const { mob, entity, connection, messages, savedStates, hub, runtime, tick } = harness;
+test('Lv.1 Mob 不主动索敌，受击后反击玩家，玩家死亡后锁操作并自动满血复活', () => {
+  const harness = createHarness({ initialHp: 10, maxHp: 200 });
+  const {
+    mob,
+    entity,
+    connection,
+    messages,
+    savedStates,
+    hub,
+    runtime,
+    mobRuntime,
+    tick,
+    now,
+  } = harness;
   assert.equal(mob.mobId, 10565);
+  assert.equal(mob.selectedLevel, 1);
   assert.equal(mob.aggroRange, 50);
   assert.equal(mob.runSpeed, 80);
+  assert.deepEqual([mob.attackMin, mob.attackMax, mob.armor], [8, 8, 5]);
 
+  tick(50);
+  assert.equal(mob.aggroTargetId, null);
+  assert.ok(['idle', 'wander'].includes(mob.aiState));
+  assert.equal(
+    messages.some((message) => (
+      message.type === 'combat.event'
+      && message.payload.attackerId === mob.id
+    )),
+    false,
+    'Lv.1 Mob 不应在未受击时主动攻击',
+  );
+
+  const hit = mobRuntime.damageEntity(mob.id, 10, now(), entity.id);
+  assert.equal(hit.ok, true);
+  assert.equal(mob.aggroTargetId, entity.id);
+  assert.equal(mob.aiState, 'chase');
+  assert.ok(mob.hates.some((node) => node.targetId === entity.id));
   tick(50);
   const firstAttack = messages.find((message) => (
     message.type === 'combat.event'
@@ -224,8 +254,8 @@ test('Mob 主动索敌并攻击玩家，死亡后锁操作、自动安全点满�
   assert.ok(firstAttack, '应收到 Mob 作为攻击者的 combat.event');
   assert.equal(firstAttack.payload.targetId, entity.id);
   assert.equal(firstAttack.payload.hit, true);
-  assert.equal(firstAttack.payload.damage, 100);
-  assert.equal(firstAttack.payload.targetHp, 20);
+  assert.equal(firstAttack.payload.damage, 8);
+  assert.equal(firstAttack.payload.targetHp, 2);
   assert.ok(entity.hp > 0, '首次受击后应存活以保留后续追击与次击链路');
   assert.equal(entity.hp, firstAttack.payload.targetHp);
   assert.equal(mob.aiState, 'attack');
@@ -285,15 +315,20 @@ test('Mob 主动索敌并攻击玩家，死亡后锁操作、自动安全点满�
 
 test('Mob 进入追击后，目标进入新手村安全区会脱战回巢并恢复生命', () => {
   const harness = createHarness({ playerX: 345, playerY: 250 });
-  const { mob, tick, setPosition } = harness;
+  const { mob, mobRuntime, entity, tick, setPosition, now } = harness;
+  tick(50);
+  assert.equal(mob.aggroTargetId, null);
+
   mob.attackRange = 28;
   mob.hp = 40;
+  mobRuntime.damageEntity(mob.id, 1, now(), entity.id);
+  assert.equal(mob.hp, 39);
   tick(50);
   assert.equal(mob.aiState, 'chase');
   assert.equal(mob.aggroTargetId, harness.entity.id);
   assert.ok(mob.x > 300, 'Mob 应向玩家方向移动');
   assert.ok(mob.dirX > 0);
-  assert.equal(mob.hp, 40);
+  assert.equal(mob.hp, 39);
 
   setPosition(500, 500);
   mob.x = 340;

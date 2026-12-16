@@ -46,6 +46,10 @@ import {
   resolveMerchantOffer,
 } from './npc-gameplay.js';
 import {
+  PLAYER_MOVE_SPEED_SOURCE,
+  resolvePlayerMoveSpeed,
+} from './movement.js';
+import {
   getStarterVillages,
   getTravelNeighbors,
   getTravelNode,
@@ -54,6 +58,8 @@ import {
 import {
   WORLDS,
   canOccupy,
+  findWorldTransitionAt,
+  findWorldTransitionCrossed,
   getWorldPortal,
   moveWithCollision,
   publicWorld,
@@ -83,8 +89,13 @@ function normalizeChatText(value) {
     .trim();
 }
 
-function findSafeArrivalPoint(world, x, y, radius) {
-  if (canOccupy(world, x, y, radius)) {
+function findSafeArrivalPoint(world, x, y, radius, { avoidTransitions = false } = {}) {
+  const isAvailable = (candidateX, candidateY) => (
+    canOccupy(world, candidateX, candidateY, radius)
+    && (!avoidTransitions
+      || !findWorldTransitionAt(world, candidateX, candidateY))
+  );
+  if (isAvailable(x, y)) {
     return { x, y };
   }
   for (let ring = 24; ring <= 720; ring += 24) {
@@ -93,12 +104,27 @@ function findSafeArrivalPoint(world, x, y, radius) {
       const angle = (index / steps) * Math.PI * 2;
       const candidateX = x + Math.cos(angle) * ring;
       const candidateY = y + Math.sin(angle) * ring;
-      if (canOccupy(world, candidateX, candidateY, radius)) {
+      if (isAvailable(candidateX, candidateY)) {
         return { x: candidateX, y: candidateY };
       }
     }
   }
   return { x: world.spawn.x, y: world.spawn.y };
+}
+
+function projectedTransitionArrival(sourceWorld, targetWorld, direction, hitPoint) {
+  const source = sourceWorld?.travelNode;
+  const target = targetWorld?.travelNode;
+  if (!source || !target || !direction || !hitPoint) {
+    return null;
+  }
+  const delta = direction.delta ?? {};
+  const dx = Number(delta.dx) || 0;
+  const dy = Number(delta.dy) || 0;
+  return {
+    x: source.bounds.minX + hitPoint.x + dx - target.bounds.minX,
+    y: source.bounds.minY + hitPoint.y + dy - target.bounds.minY,
+  };
 }
 
 function publicEntity(entity) {
@@ -122,6 +148,7 @@ function publicEntity(entity) {
     xp: entity.xp ?? 0,
     gold: entity.gold ?? 0,
     skillPoints: entity.skillPoints ?? 0,
+    moveSpeed: round(entity.moveSpeed ?? 100),
     dirX: round(entity.dirX),
     dirY: round(entity.dirY),
     dead: Boolean(entity.dead),
@@ -232,6 +259,24 @@ export class GameHub {
 
   onlineCount(worldId) {
     return this.runtimes.get(worldId)?.entities.size ?? 0;
+  }
+
+  isCharacterOnline(characterId) {
+    const id = Number(characterId);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return false;
+    }
+    for (const connection of this.connections) {
+      if (connection.state === 'active' && connection.entity?.id === id) {
+        return true;
+      }
+    }
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.entities.has(id)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   ensureMobRuntime(runtime) {
@@ -361,6 +406,10 @@ export class GameHub {
       },
       quests: this.questSummaries(connection),
       gameplayRules: getGameplayRules(),
+      movementRules: {
+        source: PLAYER_MOVE_SPEED_SOURCE,
+        moveSpeed: this.moveSpeedForEntity(entity),
+      },
       tick: runtime.tick,
       tickRate: this.config.tickRate,
       snapshotRate: this.config.snapshotRate,
@@ -616,6 +665,10 @@ export class GameHub {
         maxSp,
         xp: character.xp,
         gold: character.gold,
+        moveSpeed: this.moveSpeedForEntity({
+          hp: Math.max(0, Math.min(maxHp, character.hp)),
+          maxHp,
+        }),
         skillPoints: character.skillPoints ?? 0,
         learnedSkills: character.learnedSkills ?? [],
         lastAttackAt: null,
@@ -701,6 +754,14 @@ export class GameHub {
     this.send(connection, 'input.ack', {
       inputSeq: payload.seq,
       tick: connection.runtime.tick,
+    });
+  }
+
+  moveSpeedForEntity(entity) {
+    return resolvePlayerMoveSpeed({
+      hp: entity?.hp,
+      maxHp: entity?.maxHp,
+      baseSpeed: this.config.moveSpeed,
     });
   }
 
@@ -1749,16 +1810,23 @@ export class GameHub {
     this.handleTravel(
       connection,
       { worldId: gate.destinationZoneId },
-      { gate },
+      {
+        gate,
+        hitPoint: { x: connection.entity.x, y: connection.entity.y },
+      },
     );
   }
 
-  handleTravel(connection, payload, { gate = null } = {}) {
+  handleTravel(
+    connection,
+    payload,
+    { gate = null, automatic = false, hitPoint = null } = {},
+  ) {
     if (!this.requireAlive(connection)) {
       return;
     }
     const now = this.now();
-    if (gate) {
+    if (gate && !automatic) {
       if (
         gate.zoneId !== connection.runtime.world.id
         || !getWorldPortal(connection.runtime.world, gate.id)
@@ -1783,7 +1851,9 @@ export class GameHub {
       connection.lastTravelAt !== null
       && now - connection.lastTravelAt < 1500
     ) {
-      this.sendError(connection, 'TRAVEL_COOLDOWN', '传送阵尚未稳定，请稍后再试');
+      if (!automatic) {
+        this.sendError(connection, 'TRAVEL_COOLDOWN', '传送尚未稳定，请稍后再试');
+      }
       return;
     }
     const currentZoneId = connection.runtime.world.id;
@@ -1800,11 +1870,23 @@ export class GameHub {
       this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
       return;
     }
+    const projectedArrival = projectedTransitionArrival(
+      connection.runtime.world,
+      destinationRuntime.world,
+      validation.direction,
+      hitPoint,
+    );
+    const requestedArrival = projectedArrival
+      && Number.isFinite(projectedArrival.x)
+      && Number.isFinite(projectedArrival.y)
+      ? projectedArrival
+      : validation.to.arrival;
     const arrival = findSafeArrivalPoint(
       destinationRuntime.world,
-      validation.to.arrival.x,
-      validation.to.arrival.y,
+      requestedArrival.x,
+      requestedArrival.y,
       this.config.characterRadius,
+      { avoidTransitions: true },
     );
     if (!this.persistConnection(connection)) {
       this.sendError(connection, 'TRAVEL_FAILED', '当前位置保存失败，无法传送');
@@ -2165,9 +2247,20 @@ export class GameHub {
       Math.round(this.config.tickRate / this.config.snapshotRate),
     );
     const persistEvery = this.config.tickRate * 5;
+    const activeConnectionsByEntityId = new Map();
+    for (const connection of this.connections) {
+      if (
+        connection.state === 'active'
+        && connection.entity
+        && connection.runtime
+      ) {
+        activeConnectionsByEntityId.set(connection.entity.id, connection);
+      }
+    }
 
     for (const runtime of this.runtimes.values()) {
       runtime.tick += 1;
+      const automaticTransitions = [];
       for (const connection of this.connections) {
         if (
           connection.state !== 'active'
@@ -2188,10 +2281,13 @@ export class GameHub {
         }
       }
       for (const entity of runtime.entities.values()) {
+        entity.moveSpeed = this.moveSpeedForEntity(entity);
         if (entity.dead || (entity.dirX === 0 && entity.dirY === 0)) {
           continue;
         }
-        const distance = this.config.moveSpeed * dt;
+        const previousX = entity.x;
+        const previousY = entity.y;
+        const distance = entity.moveSpeed * dt;
         const next = moveWithCollision(
           runtime.world,
           entity.x,
@@ -2202,6 +2298,41 @@ export class GameHub {
         );
         entity.x = next.x;
         entity.y = next.y;
+        if (next.x !== previousX || next.y !== previousY) {
+          const crossed = findWorldTransitionCrossed(
+            runtime.world,
+            previousX,
+            previousY,
+            next.x,
+            next.y,
+          );
+          const connection = activeConnectionsByEntityId.get(entity.id);
+          if (
+            crossed
+            && connection?.runtime === runtime
+            && !this.isConnectionDead(connection)
+          ) {
+            automaticTransitions.push({ connection, crossed });
+          }
+        }
+      }
+      for (const { connection, crossed } of automaticTransitions) {
+        if (
+          connection.state !== 'active'
+          || connection.runtime !== runtime
+          || this.isConnectionDead(connection)
+        ) {
+          continue;
+        }
+        this.handleTravel(
+          connection,
+          { worldId: crossed.portal.destinationZoneId },
+          {
+            gate: crossed.portal,
+            automatic: true,
+            hitPoint: { x: crossed.x, y: crossed.y },
+          },
+        );
       }
 
       this.stepRuntimeMobs(runtime, {
@@ -2237,6 +2368,8 @@ export class GameHub {
       this.send(connection, 'world.snapshot', {
         tick: runtime.tick,
         serverTime,
+        tickRate: this.config.tickRate,
+        snapshotRate: this.config.snapshotRate,
         players,
         mobs: this.visibleMobs(runtime, connection.entity),
       });

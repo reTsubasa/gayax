@@ -13,6 +13,10 @@ import {
 } from './client-terrain.js';
 import { clientMapSummary } from './client-map.js';
 import {
+  clientDetailWorldLayout,
+  summarizeClientDetailLayout,
+} from './client-detail.js';
+import {
   getTerrain,
   isTerrainForbidden,
   publicTerrain,
@@ -27,6 +31,7 @@ import {
 } from './etc-zone-assets.js';
 import {
   getEnvironmentSceneLayout,
+  getScatterSceneLayout,
   getVegetationSceneLayout,
 } from './environment-assets.js';
 
@@ -87,10 +92,15 @@ const STARTER_VILLAGE_BY_ZONE = new Map(
 
 export const PORTAL_GATE_INTERACTION_RADIUS = 135;
 export const PORTAL_GATE_POSITION_SOURCE = 'web-replica-temporary';
+export const ZONING_TRANSITION_POSITION_SOURCE =
+  'server-zoning-point-trigger-box-projection';
+export const COMBINED_ZONE_TRANSITION_POSITION_SOURCE =
+  'server-combined-zone-split-mapping';
 export const PORTAL_GATE_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_GATE_VISUAL_SOURCE = 'client-noconvert-static-model';
 export const PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
+export const COMBINED_ZONE_EXIT_BAND = 220;
 export const INTERIOR_SCENE_PRESENTATION_SOURCE =
   'web-replica-presentation-fit';
 export const INTERIOR_SCENE_PRECISION = 'B-inferred/presentation-only';
@@ -299,57 +309,63 @@ function roundCoordinate(value) {
   return Math.round(value * 1000) / 1000;
 }
 
-function portalCandidateIsOpen(world, point, occupied, { allowAnchor = false } = {}) {
-  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
-  const margin = allowAnchor ? 8 : 34;
-  if (
-    point.x < margin
-    || point.y < margin
-    || point.x > world.width - margin
-    || point.y > world.height - margin
-  ) {
-    return false;
-  }
-  if (!allowAnchor && !canOccupy(world, point.x, point.y, 26)) {
-    return false;
-  }
-  for (const other of occupied) {
-    if (Math.hypot(point.x - other.x, point.y - other.y) < 155) {
-      return false;
-    }
-  }
-  return true;
+function roundTriggerBox(box) {
+  return {
+    min: {
+      x: roundCoordinate(box.min.x),
+      y: roundCoordinate(box.min.y),
+    },
+    max: {
+      x: roundCoordinate(box.max.x),
+      y: roundCoordinate(box.max.y),
+    },
+  };
 }
 
-function findPortalGatePosition(
-  world,
-  origin,
-  index,
-  occupied,
-  { preferred = null, allowAnchor = false } = {},
-) {
-  if (preferred && portalCandidateIsOpen(world, preferred, occupied, { allowAnchor })) {
-    return { ...preferred, exactAnchor: allowAnchor };
-  }
-  const angleOffset = -Math.PI / 2 + index * 0.73;
-  for (const radius of [185, 235, 290, 350, 420, 500, 620]) {
-    for (let step = 0; step < 18; step += 1) {
-      const direction = step % 2 === 0 ? 1 : -1;
-      const angle = angleOffset + direction * Math.ceil(step / 2) * (Math.PI / 9);
-      const candidate = {
-        x: roundCoordinate(origin.x + Math.cos(angle) * radius),
-        y: roundCoordinate(origin.y + Math.sin(angle) * radius),
-      };
-      if (portalCandidateIsOpen(world, candidate, occupied)) {
-        return { ...candidate, exactAnchor: false };
-      }
-    }
-  }
-  return {
-    x: roundCoordinate(world.spawn.x),
-    y: roundCoordinate(world.spawn.y),
-    exactAnchor: false,
+function projectTriggerBox(world, sourceBounds, rawBox, { clampToWorld = true } = {}) {
+  const minX = rawBox.min.x - sourceBounds.minX;
+  const minY = rawBox.min.y - sourceBounds.minY;
+  const maxX = rawBox.max.x - sourceBounds.minX;
+  const maxY = rawBox.max.y - sourceBounds.minY;
+  const box = {
+    min: {
+      x: clampToWorld ? Math.max(0, minX) : minX,
+      y: clampToWorld ? Math.max(0, minY) : minY,
+    },
+    max: {
+      x: clampToWorld ? Math.min(world.width, maxX) : maxX,
+      y: clampToWorld ? Math.min(world.height, maxY) : maxY,
+    },
   };
+  if (box.min.x > box.max.x || box.min.y > box.max.y) {
+    return null;
+  }
+  return roundTriggerBox(box);
+}
+
+function triggerBoxCenter(box) {
+  return {
+    x: roundCoordinate((box.min.x + box.max.x) / 2),
+    y: roundCoordinate((box.min.y + box.max.y) / 2),
+  };
+}
+
+function combinedZoneExitBoxes(world, band = COMBINED_ZONE_EXIT_BAND) {
+  const width = world.width;
+  const height = world.height;
+  return [
+    { min: { x: 0, y: 0 }, max: { x: band, y: height } },
+    { min: { x: width - band, y: 0 }, max: { x: width, y: height } },
+    { min: { x: 0, y: 0 }, max: { x: width, y: band } },
+    { min: { x: 0, y: height - band }, max: { x: width, y: height } },
+  ].map(roundTriggerBox);
+}
+
+function combinedZoneEntryBox(world, sourceBounds, membershipBox) {
+  return projectTriggerBox(world, sourceBounds, {
+    min: { x: membershipBox.min.x, y: membershipBox.min.y },
+    max: { x: membershipBox.max.x, y: membershipBox.max.y },
+  });
 }
 
 function buildPortalGates(world) {
@@ -369,27 +385,36 @@ function buildPortalGates(world) {
         y: roundCoordinate(node.portalCoordinates.y),
       }
     : null;
-  const anchorOrigin = anchor ?? {
-    x: roundCoordinate(world.spawn.x),
-    y: roundCoordinate(world.spawn.y),
-  };
-  const occupied = [];
   return neighbors.map((neighbor, index) => {
     const isPreferredAnchorNeighbor = preferredAnchorDestinationId
       ? neighbor.id === preferredAnchorDestinationId
       : index === 0;
-    const preferred = isPreferredAnchorNeighbor ? anchor : null;
-    const position = findPortalGatePosition(
-      world,
-      isPreferredAnchorNeighbor ? anchorOrigin : (anchor ?? anchorOrigin),
-      index,
-      occupied,
-      { preferred, allowAnchor: Boolean(preferred) },
-    );
-    occupied.push(position);
-    const usesRealAnchor = Boolean(preferred)
-      && position.x === preferred.x
-      && position.y === preferred.y;
+    const usesRealAnchor = Boolean(isPreferredAnchorNeighbor && anchor);
+    const combinedZoneMapping = Boolean(neighbor.edge.combinedZoneMapping);
+    let triggerBoxes;
+    if (combinedZoneMapping) {
+      if (world.id === '499') {
+        const entryBox = combinedZoneEntryBox(
+          world,
+          node.bounds,
+          neighbor.direction.membershipBox,
+        );
+        triggerBoxes = entryBox ? [entryBox] : [];
+      } else {
+        triggerBoxes = combinedZoneExitBoxes(world);
+      }
+    } else {
+      const projected = projectTriggerBox(
+        world,
+        node.bounds,
+        neighbor.direction.triggerBox,
+      );
+      triggerBoxes = projected ? [projected] : [];
+    }
+    if (triggerBoxes.length === 0) {
+      throw new Error(`Zone ${world.id} 到 Zone ${neighbor.id} 缺少有效触发区域`);
+    }
+    const position = triggerBoxCenter(triggerBoxes[0]);
     const modelAssetId = usesRealAnchor ? 'es_portal' : 'ge_portal';
     return {
       id: `gate-zone-${neighbor.id}`,
@@ -409,15 +434,30 @@ function buildPortalGates(world) {
       routeRuntimePolicy: neighbor.edge.runtimePolicy,
       x: position.x,
       y: position.y,
+      visible: false,
+      visibleInWorld: false,
+      transitionMode: combinedZoneMapping
+        ? 'combined-zone-membership'
+        : 'zoning-point-trigger',
+      triggerBox: triggerBoxes[0],
+      triggerBoxes,
+      triggerBoxSource: combinedZoneMapping
+        ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
+        : ZONING_TRANSITION_POSITION_SOURCE,
+      triggerBoxWorld: combinedZoneMapping
+        ? structuredClone(neighbor.direction.membershipBox)
+        : structuredClone(neighbor.direction.triggerBox),
+      delta: structuredClone(neighbor.direction.delta),
       interactionRadius: PORTAL_GATE_INTERACTION_RADIUS,
-      preferredAnchor: Boolean(preferred),
+      preferredAnchor: usesRealAnchor,
       exactAnchor: usesRealAnchor,
       anchorPortalId: usesRealAnchor ? node.portalId : null,
       anchorPortalCoordinates: usesRealAnchor ? anchor : null,
       anchorPortalSource: usesRealAnchor ? node.portalSource : null,
-      positionSource: usesRealAnchor
-        ? node.portalSource
-        : PORTAL_GATE_POSITION_SOURCE,
+      portalAnchorUsedForTransition: false,
+      positionSource: combinedZoneMapping
+        ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
+        : ZONING_TRANSITION_POSITION_SOURCE,
       visualSource: PORTAL_GATE_VISUAL_SOURCE,
       proceduralFallbackVisualSource:
         PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
@@ -432,6 +472,110 @@ function buildPortalGates(world) {
       originalJoinStatus: 'not-evidenced',
     };
   });
+}
+
+function pointInsideTriggerBox(box, x, y) {
+  return (
+    x >= box.min.x
+    && x <= box.max.x
+    && y >= box.min.y
+    && y <= box.max.y
+  );
+}
+
+function segmentIntersectsTriggerBox(x0, y0, x1, y1, box) {
+  let tMin = 0;
+  let tMax = 1;
+  const axes = [
+    [x0, x1, box.min.x, box.max.x],
+    [y0, y1, box.min.y, box.max.y],
+  ];
+  for (const [start, end, minimum, maximum] of axes) {
+    const delta = end - start;
+    if (Math.abs(delta) < 1e-9) {
+      if (start < minimum || start > maximum) {
+        return null;
+      }
+      continue;
+    }
+    let near = (minimum - start) / delta;
+    let far = (maximum - start) / delta;
+    if (near > far) {
+      [near, far] = [far, near];
+    }
+    tMin = Math.max(tMin, near);
+    tMax = Math.min(tMax, far);
+    if (tMin > tMax) {
+      return null;
+    }
+  }
+  return tMin;
+}
+
+export function findWorldTransitionAt(world, x, y) {
+  if (!world?.portals?.length || !Number.isFinite(x) || !Number.isFinite(y)) {
+    return null;
+  }
+  for (const portal of world.portals) {
+    const boxes = Array.isArray(portal.triggerBoxes)
+      ? portal.triggerBoxes
+      : portal.triggerBox
+        ? [portal.triggerBox]
+        : [];
+    if (boxes.some((box) => pointInsideTriggerBox(box, x, y))) {
+      return structuredClone(portal);
+    }
+  }
+  return null;
+}
+
+export function findWorldTransitionCrossed(world, x0, y0, x1, y1) {
+  if (
+    !world?.portals?.length
+    || ![x0, y0, x1, y1].every(Number.isFinite)
+  ) {
+    return null;
+  }
+  let best = null;
+  for (const portal of world.portals) {
+    const boxes = Array.isArray(portal.triggerBoxes)
+      ? portal.triggerBoxes
+      : portal.triggerBox
+        ? [portal.triggerBox]
+        : [];
+    for (const box of boxes) {
+      const offset = segmentIntersectsTriggerBox(x0, y0, x1, y1, box);
+      if (offset !== null && (!best || offset < best.offset)) {
+        best = {
+          portal,
+          offset,
+          x: roundCoordinate(x0 + (x1 - x0) * offset),
+          y: roundCoordinate(y0 + (y1 - y0) * offset),
+        };
+      }
+    }
+  }
+  return best
+    ? {
+        portal: structuredClone(best.portal),
+        x: best.x,
+        y: best.y,
+      }
+    : null;
+}
+
+function distanceToTriggerBox(x, y, box) {
+  const dx = x < box.min.x
+    ? box.min.x - x
+    : x > box.max.x
+      ? x - box.max.x
+      : 0;
+  const dy = y < box.min.y
+    ? box.min.y - y
+    : y > box.max.y
+      ? y - box.max.y
+      : 0;
+  return Math.hypot(dx, dy);
 }
 
 function buildWorld(zone) {
@@ -449,6 +593,8 @@ function buildWorld(zone) {
   const spawn = starterVillage
     ? { x: starterVillage.spawn.x, y: starterVillage.spawn.y }
     : { x: serverOrigin.localX, y: serverOrigin.localY };
+  const clientMap = clientMapSummary(zone.id);
+  const clientDetail = clientDetailWorldLayout(clientMap?.baseMapLayers);
   const world = {
     id: zone.id,
     name: zone.name,
@@ -456,6 +602,8 @@ function buildWorld(zone) {
     width,
     height,
     spawn,
+    spawnHeading: starterVillage?.spawnHeading ?? null,
+    spawnHeadingSource: starterVillage?.spawnHeadingSource ?? null,
     spawnSource: starterVillage
       ? starterVillage.spawnSource
       : 'server-zonedata:origin',
@@ -475,7 +623,8 @@ function buildWorld(zone) {
     },
     terrain: getTerrain(zone.id),
     clientTerrain: getAlignedClientTerrain(zone.id),
-    clientMap: clientMapSummary(zone.id),
+    clientMap,
+    clientDetail,
   };
   world.interiorScene = buildInteriorScene(zone, world);
   world.portals = buildPortalGates(world);
@@ -483,6 +632,7 @@ function buildWorld(zone) {
   world.propSummary = starterVillagePropPlacementSummary(world);
   world.environmentScene = getEnvironmentSceneLayout(zone.id);
   world.vegetationScene = getVegetationSceneLayout(zone.id);
+  world.scatterScene = getScatterSceneLayout(zone.id);
   return world;
 }
 
@@ -501,6 +651,8 @@ export function publicWorld(world) {
     width: world.width,
     height: world.height,
     spawn: world.spawn,
+    spawnHeading: world.spawnHeading,
+    spawnHeadingSource: world.spawnHeadingSource,
     spawnSource: world.spawnSource,
     starterVillage: world.starterVillage,
     travelNode: world.travelNode,
@@ -520,10 +672,13 @@ export function publicWorld(world) {
     environmentSceneCount: world.environmentScene ? 1 : 0,
     vegetationScene: world.vegetationScene,
     vegetationSceneCount: world.vegetationScene ? 1 : 0,
+    scatterScene: world.scatterScene,
+    scatterSceneCount: world.scatterScene ? 1 : 0,
     original: world.original,
     terrain: publicTerrain(world.terrain),
     clientTerrain: clientTerrainAlignmentSummary(world.clientTerrain),
     clientMap: world.clientMap,
+    clientDetail: world.clientDetail,
   };
 }
 
@@ -533,6 +688,9 @@ export function worldSummary(world) {
     name: world.name,
     tagline: world.tagline,
     capacity: 64,
+    spawn: world.spawn,
+    spawnHeading: world.spawnHeading,
+    spawnHeadingSource: world.spawnHeadingSource,
     starterVillage: world.starterVillage,
     travelNode: world.travelNode,
     theme: {
@@ -579,6 +737,15 @@ export function worldSummary(world) {
           placementStatus: world.vegetationScene.placementStatus,
         }
       : null,
+    scatterScene: world.scatterScene
+      ? {
+          zoneId: world.scatterScene.zoneId,
+          bounds: world.scatterScene.bounds,
+          sourceZoneIds: world.scatterScene.sourceZoneIds,
+          summary: world.scatterScene.summary,
+          placementStatus: world.scatterScene.placementStatus,
+        }
+      : null,
     terrainDimensions: world.terrain
       ? {
           mapWidth: world.terrain.mapWidth,
@@ -591,6 +758,7 @@ export function worldSummary(world) {
       : null,
     clientTerrain: clientTerrainAlignmentSummary(world.clientTerrain),
     clientMap: world.clientMap,
+    clientDetail: summarizeClientDetailLayout(world.clientDetail),
   };
 }
 
@@ -627,7 +795,14 @@ export function findNearbyWorldPortal(world, x, y) {
   let nearest = null;
   let nearestDistance = Number.POSITIVE_INFINITY;
   for (const portal of world.portals) {
-    const distance = Math.hypot(x - portal.x, y - portal.y);
+    const boxes = Array.isArray(portal.triggerBoxes)
+      ? portal.triggerBoxes
+      : portal.triggerBox
+        ? [portal.triggerBox]
+        : [];
+    const distance = boxes.length > 0
+      ? Math.min(...boxes.map((box) => distanceToTriggerBox(x, y, box)))
+      : Math.hypot(x - portal.x, y - portal.y);
     if (
       distance <= portal.interactionRadius
       && distance < nearestDistance

@@ -60,6 +60,23 @@ test('角色资源清单与默认模型接口返回真实原版包', async () =>
     assert.match(manifest.evidence.staticPoseBoundary, /绑定姿态/);
     assert.equal(manifest.models.length, 106);
     assert.equal(manifest.textures.length, 158);
+    assert.deepEqual(manifest.faces.summary, {
+      models: 11,
+      textures: 39,
+      pngEntries: 38,
+      derivedFromDds: 1,
+      ddsFallbackTextures: [
+        {
+          id: '0546',
+          reason: 'png-entry-fully-transparent',
+          transparentPng: '/0546.png',
+          sourceDds: '/0546.dds',
+          output: 'imports/gayax-character-assets/faces/0546.png',
+        },
+      ],
+    });
+    assert.equal(manifest.faces.models.length, 11);
+    assert.equal(manifest.faces.textures.length, 39);
 
     const manifestHead = await fetch(`${baseUrl}/api/character-assets/manifest`, {
       method: 'HEAD',
@@ -195,6 +212,32 @@ test('角色资源 PNG 接口返回原版纹理与 DDS 派生贴图', async () =
       assert.equal(Number(head.headers.get('content-length')), bytes.length);
       assert.equal((await head.arrayBuffer()).byteLength, 0);
     }
+    for (const faceName of ['0256.png', '0546.png']) {
+      const response = await fetch(
+        `${baseUrl}/api/character-assets/faces/${faceName}`,
+      );
+      assert.equal(response.status, 200, faceName);
+      assert.equal(response.headers.get('content-type'), 'image/png');
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=3600');
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(Number(response.headers.get('content-length')), bytes.length);
+      assert.deepEqual(
+        [...bytes.subarray(0, 8)],
+        [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      );
+      if (faceName === '0546.png') {
+        assert.equal(bytes.length, 17258);
+      }
+
+      const head = await fetch(
+        `${baseUrl}/api/character-assets/faces/${faceName}`,
+        { method: 'HEAD' },
+      );
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('content-type'), 'image/png');
+      assert.equal(Number(head.headers.get('content-length')), bytes.length);
+      assert.equal((await head.arrayBuffer()).byteLength, 0);
+    }
   } finally {
     await app.close();
   }
@@ -214,6 +257,8 @@ test('角色资源接口拒绝不存在资源与路径穿越请求', async () =>
       '/api/character-assets/models/p0001-zz.json',
       '/api/character-assets/textures/p9999_00.png',
       '/api/character-assets/textures/p0001_00.webp',
+      '/api/character-assets/faces/9999.png',
+      '/api/character-assets/faces/0256.webp',
       '/api/character-assets/animations/p9999.json',
     ]) {
       const response = await fetch(`${baseUrl}${route}`);
@@ -223,6 +268,9 @@ test('角色资源接口拒绝不存在资源与路径穿越请求', async () =>
       if (route.startsWith('/api/character-assets/animations/')) {
         assert.equal(payload.error.code, 'CHARACTER_ANIMATION_NOT_FOUND');
       }
+      if (/^\/api\/character-assets\/faces\/\d{4}\.png$/.test(route)) {
+        assert.equal(payload.error.code, 'CHARACTER_FACE_TEXTURE_NOT_FOUND');
+      }
     }
 
     for (const rawPath of [
@@ -231,6 +279,9 @@ test('角色资源接口拒绝不存在资源与路径穿越请求', async () =>
       '/api/character-assets/models/%2e%2e%2fpackage.json',
       '/api/character-assets/textures/..%2F..%2Fgayax-character-assets.json',
       '/api/character-assets/textures/%2e%2e%5cpackage.json',
+      '/api/character-assets/faces/..%2F..%2Fgayax-character-assets.json',
+      '/api/character-assets/faces/%2e%2e%5cpackage.json',
+      '/api/character-assets/faces/0256.png%00',
       '/api/character-assets/models/p0001.json%00',
       '/api/character-assets/animations/../package.json',
       '/api/character-assets/animations/..%2F..%2Fpackage.json',

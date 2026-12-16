@@ -376,6 +376,11 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.equal(alignedWorld.clientTerrain.heightComparison.exactCount, 404694);
     assert.equal(alignedWorld.clientTerrain.grass.records, 209129);
     assert.equal(
+      alignedWorld.clientDetail.stats.archivedLayerCount,
+      1,
+    );
+    assert.equal(alignedWorld.clientDetail.evidenceLevel, 'B-inferred-runtime-candidate');
+    assert.equal(
       worldsResponse.data.worlds.find((world) => world.id === '199').clientTerrain,
       null,
     );
@@ -468,6 +473,65 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     const atlasBytes = Buffer.from(await atlasResponse.arrayBuffer());
     assert.deepEqual(atlasBytes.subarray(0, 8), Buffer.from('89504e470d0a1a0a', 'hex'));
     assert.equal(atlasBytes.length, 292020);
+
+    const clientDetailResponse = await request(
+      baseUrl,
+      '/api/client-detail',
+      { token },
+    );
+    assert.equal(clientDetailResponse.status, 200);
+    assert.equal(clientDetailResponse.data.inventory.detailTextures.count, 268);
+    assert.equal(clientDetailResponse.data.inventory.decalTextures.count, 76);
+    assert.equal(clientDetailResponse.data.zones.length, 30);
+    assert.equal(clientDetailResponse.data.zones[0].chunkCount, 100);
+
+    const detailAssetId = clientDetailResponse.data.inventory.detailTextures.ids[0];
+    const detailAssetResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/detail/${detailAssetId}.dds`,
+    );
+    assert.equal(detailAssetResponse.status, 200);
+    assert.equal(
+      detailAssetResponse.headers.get('content-type'),
+      'image/vnd-ms.dds',
+    );
+    const detailAssetBytes = Buffer.from(
+      await detailAssetResponse.arrayBuffer(),
+    );
+    assert.equal(detailAssetBytes.subarray(0, 4).toString('ascii'), 'DDS ');
+    assert.equal(detailAssetBytes.length, 174904);
+
+    const detailHeadResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/detail/${detailAssetId}.dds`,
+      { method: 'HEAD' },
+    );
+    assert.equal(detailHeadResponse.status, 200);
+    assert.equal(
+      Number(detailHeadResponse.headers.get('content-length')),
+      174904,
+    );
+    assert.equal((await detailHeadResponse.arrayBuffer()).byteLength, 0);
+
+    const decalAssetResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/decal/decal101_1.dds`,
+    );
+    assert.equal(decalAssetResponse.status, 200);
+    assert.equal(
+      decalAssetResponse.headers.get('content-type'),
+      'image/vnd-ms.dds',
+    );
+    assert.equal(
+      (await decalAssetResponse.arrayBuffer()).byteLength,
+      1398256,
+    );
+
+    const missingDetailResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/decal/decal999_1.dds`,
+    );
+    assert.equal(missingDetailResponse.status, 404);
+    assert.equal(
+      (await missingDetailResponse.json()).error.code,
+      'DETAIL_ASSET_NOT_FOUND',
+    );
 
     app.database.addInventoryItems(
       character.id,

@@ -178,10 +178,15 @@
               <p class="panel-kicker">CHARACTER SELECT</p>
               <h1 id="characterHeading">选择角色</h1>
             </div>
-            <span id="rosterStatus" class="selected-world">正在读取角色…</span>
+            <div class="roster-header-actions">
+              <span id="rosterStatus" class="selected-world">正在读取角色…</span>
+              <button id="openCharacterCreate" class="gold-button roster-create-button" type="button">
+                创建新角色
+              </button>
+            </div>
           </div>
           <p class="hall-guide">
-            选择已有角色会展示真实 3D 模型、装备与上次下线位置；创建新角色可预览外观，并在三国新手村中确定出生地。
+            选择已有角色会展示真实 3D 模型、装备与上次下线位置；进入独立建角页面可预览外观，并在三国新手村中确定出生地。
           </p>
           <div class="lobby-workspace">
             <section class="lobby-stage-frame" aria-label="角色 3D 展示舞台">
@@ -216,17 +221,52 @@
             <section class="roster-column" aria-label="角色名册">
               <div class="roster-column-heading">
                 <span>我的冒险者</span>
-                <small>点击角色卡切换舞台，按钮直接进入上次位置</small>
+                <small>点击角色卡切换舞台，或进入上次位置；角色可在此删除</small>
               </div>
               <div id="characterList" class="character-list" aria-live="polite"></div>
             </section>
           </div>
+        </section>
+      </div>
+    </main>
 
-          <form id="characterForm" class="character-form">
-            <div class="form-title">
-              <h3>创建冒险者</h3>
-              <span id="characterFormMeta">原版八族八职 · 三国新手村可选</span>
-            </div>
+    <main id="characterCreateView" class="view lobby-view character-create-view" hidden>
+      <div class="lobby-backdrop" aria-hidden="true"></div>
+      <header class="lobby-bar character-create-bar">
+        <div class="brand-lockup">
+          <span class="sigil" aria-hidden="true">G</span>
+          <div>
+            <strong>GAYAX ONLINE</strong>
+            <small>创建角色</small>
+          </div>
+        </div>
+        <nav class="lobby-account" aria-label="建角页面操作">
+          <span id="characterCreateAccountName">冒险者</span>
+          <button id="characterCreateBack" class="quiet-button" type="button">
+            ← 返回角色选择
+          </button>
+        </nav>
+      </header>
+
+      <div class="character-create-shell">
+        <div class="character-create-heading">
+          <div>
+            <p class="panel-kicker">CREATE ADVENTURER</p>
+            <h1>创建新角色</h1>
+            <p>
+              在独立建角页面选择种族、职业与三国新手村；右侧 3D 预览实时展示真实模型、装备与出生地形。
+            </p>
+          </div>
+          <button id="characterCreateBackTop" class="quiet-button" type="button">
+            ← 返回角色选择
+          </button>
+        </div>
+
+        <form id="characterForm" class="character-form">
+          <div class="form-title">
+            <h3>角色档案与出生地</h3>
+            <span id="characterFormMeta">原版八族八职 · 三国新手村可选</span>
+          </div>
             <div class="character-builder-grid">
               <section
                 id="characterPreviewStage"
@@ -341,7 +381,6 @@
               </div>
             </div>
           </form>
-        </section>
       </div>
     </main>
 
@@ -460,15 +499,14 @@
       <div id="portalPrompt" class="portal-prompt" hidden>
         <div class="portal-prompt-copy">
           <span class="portal-prompt-kicker">
-            实体传送阵 ·
-            <span id="portalPromptSource">Web 临时门位</span>
+            原版区域衔接 ·
+            <span id="portalPromptSource">ZoningPoint</span>
           </span>
-          <strong id="portalPromptName">目标传送门</strong>
-          <small id="portalPromptMeta">走近后按 F 进入</small>
+          <strong id="portalPromptName">进入区域后自动换图</strong>
+          <small id="portalPromptMeta">触发区来自原服务端，不再使用出生点临时传送门</small>
         </div>
-        <button id="portalTravelButton" type="button">
-          <kbd>F</kbd>
-          <span id="portalTravelButtonText">进入传送门</span>
+        <button id="portalTravelButton" type="button" hidden disabled>
+          <span id="portalTravelButtonText">走入触发区自动换图</span>
         </button>
       </div>
 
@@ -565,6 +603,39 @@
         <span>右键拖动旋转镜头 · 滚轮缩放</span>
       </div>
     </main>
+
+    <dialog
+      id="deleteCharacterDialog"
+      class="character-delete-dialog"
+      aria-labelledby="deleteCharacterTitle"
+      aria-describedby="deleteCharacterCopy"
+    >
+      <form id="deleteCharacterForm" class="character-delete-card">
+        <p class="panel-kicker">DELETE ADVENTURER</p>
+        <h2 id="deleteCharacterTitle">删除角色？</h2>
+        <p id="deleteCharacterCopy" class="character-delete-copy">
+          将永久删除 <strong id="deleteCharacterName">所选角色</strong>，无法恢复。
+        </p>
+        <p id="deleteCharacterMeta" class="character-delete-meta"></p>
+        <p class="character-delete-warning">
+          角色的装备、背包、任务、技能、聊天记录与入场票据将一并清除。
+        </p>
+        <p
+          id="deleteCharacterError"
+          class="character-delete-error"
+          role="alert"
+          hidden
+        ></p>
+        <div class="character-delete-actions">
+          <button id="cancelDeleteCharacter" class="quiet-button" type="button">
+            保留角色
+          </button>
+          <button id="confirmDeleteCharacter" class="danger-button" type="submit">
+            确认删除
+          </button>
+        </div>
+      </form>
+    </dialog>
 
     <script type="module" src="/game-app.js"></script>
   </body>
