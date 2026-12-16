@@ -9,6 +9,8 @@ export const CLIENT_DETAIL_DETAIL_PREFIX =
   '/api/client-detail/assets/detail/';
 export const CLIENT_DETAIL_DECAL_PREFIX =
   '/api/client-detail/assets/decal/';
+export const CLIENT_DETAIL_LIGHTING_PREFIX =
+  '/api/client-detail/assets/lg/';
 
 function finiteRect(rawRect) {
   if (!rawRect || typeof rawRect !== 'object') return null;
@@ -39,6 +41,10 @@ export function detailAssetUrl(id) {
 
 export function decalAssetUrl(key) {
   return `${CLIENT_DETAIL_DECAL_PREFIX}${key}.dds`;
+}
+
+export function lightingAssetUrl(zoneId) {
+  return `${CLIENT_DETAIL_LIGHTING_PREFIX}lg${zoneId}.dds`;
 }
 
 export function resolveClientDetailRuntimeLayers(world) {
@@ -80,7 +86,11 @@ export function buildClientDetailRectData(layers) {
   return rects;
 }
 
-export function mapClientDetailTextureLayers(detailIds, decalKeys) {
+export function mapClientDetailTextureLayers(
+  detailIds,
+  decalKeys,
+  lightingZoneIds,
+) {
   const detailLayerIndexById = new Map();
   for (const rawId of Array.isArray(detailIds) ? detailIds : []) {
     const id = Number(rawId);
@@ -98,9 +108,18 @@ export function mapClientDetailTextureLayers(detailIds, decalKeys) {
     }
     decalLayerIndexByKey.set(key, decalLayerIndexByKey.size);
   }
+  const lightingLayerIndexByZoneId = new Map();
+  for (const rawZoneId of Array.isArray(lightingZoneIds) ? lightingZoneIds : []) {
+    const zoneId = String(rawZoneId ?? '');
+    if (!/^\d{3}$/.test(zoneId) || lightingLayerIndexByZoneId.has(zoneId)) {
+      continue;
+    }
+    lightingLayerIndexByZoneId.set(zoneId, lightingLayerIndexByZoneId.size);
+  }
   return {
     detailLayerIndexById,
     decalLayerIndexByKey,
+    lightingLayerIndexByZoneId,
     detailAssets: [...detailLayerIndexById].map(([id, layerIndex]) => ({
       id,
       layerIndex,
@@ -116,6 +135,13 @@ export function mapClientDetailTextureLayers(detailIds, decalKeys) {
         url: decalAssetUrl(key),
       };
     }),
+    lightingAssets: [...lightingLayerIndexByZoneId].map(
+      ([zoneId, layerIndex]) => ({
+        zoneId,
+        layerIndex,
+        url: lightingAssetUrl(zoneId),
+      }),
+    ),
   };
 }
 
@@ -150,11 +176,21 @@ export function buildClientDetailDataTextures(layers, textureLayers) {
   const decalLayerIndices = new Int32Array(
     CLIENT_DETAIL_DECAL_LAYER_COUNT,
   ).fill(-1);
+  const lightingLayerIndices = new Int32Array(
+    CLIENT_DETAIL_MAX_SOURCE_LAYERS,
+  ).fill(-1);
   const detailMap = textureLayers?.detailLayerIndexById;
   const decalMap = textureLayers?.decalLayerIndexByKey;
+  const lightingMap = textureLayers?.lightingLayerIndexByZoneId;
 
   for (let sourceLayer = 0; sourceLayer < layerCount; sourceLayer += 1) {
     const layer = sourceLayers[sourceLayer];
+    const mappedLighting = lightingMap instanceof Map
+      ? lightingMap.get(String(layer.sourceZoneId ?? ''))
+      : undefined;
+    if (Number.isInteger(mappedLighting)) {
+      lightingLayerIndices[sourceLayer] = mappedLighting;
+    }
     for (let channelIndex = 0; channelIndex < 4; channelIndex += 1) {
       const key = `${layer.sourceZoneId}_${channelIndex + 1}`;
       const mapped = decalMap instanceof Map ? decalMap.get(key) : undefined;
@@ -211,6 +247,7 @@ export function buildClientDetailDataTextures(layers, textureLayers) {
     info3,
     masks,
     decalLayerIndices,
+    lightingLayerIndices,
     layerCount,
     textureWidth: CLIENT_DETAIL_INFO_TEXTURE_SIZE,
     textureHeight: CLIENT_DETAIL_INFO_TEXTURE_SIZE,

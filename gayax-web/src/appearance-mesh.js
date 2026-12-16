@@ -5,9 +5,11 @@ import {
 } from '../public/character-mesh-format.js';
 import {
   collectSceneLods,
+  NIF_NULL_REF,
   parseNif,
   transformPoint,
 } from './nif-format.js';
+import { NIF_RUNTIME_ANIMATION_FORMAT } from '../public/nif-controller-runtime.js';
 
 export const APPEARANCE_MESH_PACKAGE_FORMAT =
   'gayax-equipment-mesh-package-v1';
@@ -233,11 +235,113 @@ function normalizeTextureId(value) {
   return numeric;
 }
 
+function normalizeVector3(values, fallback = [1, 0, 0]) {
+  const source = Array.isArray(values) && values.length >= 3
+    ? values
+    : fallback;
+  const length = Math.hypot(
+    Number(source[0]) || 0,
+    Number(source[1]) || 0,
+    Number(source[2]) || 0,
+  );
+  if (!(length > 1e-8)) return [...fallback];
+  return [
+    (Number(source[0]) || 0) / length,
+    (Number(source[1]) || 0) / length,
+    (Number(source[2]) || 0) / length,
+  ];
+}
+
+function nifDirectionToModel(values) {
+  return [
+    Number(values?.[0]) || 0,
+    Number(values?.[2]) || 0,
+    -(Number(values?.[1]) || 0),
+  ];
+}
+
+function nifParentLinearToModelLinear(matrix) {
+  const source = Array.isArray(matrix) && matrix.length >= 16
+    ? matrix
+    : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  return [
+    source[0], source[1], source[2],
+    source[8], source[9], source[10],
+    -source[4], -source[5], -source[6],
+  ];
+}
+
+function controllerChain(blocks, firstRef) {
+  const result = [];
+  const visited = new Set();
+  let ref = firstRef;
+  while (Number.isInteger(ref) && ref !== NIF_NULL_REF && !visited.has(ref)) {
+    visited.add(ref);
+    const controller = blocks[ref];
+    if (!controller) break;
+    result.push(controller);
+    ref = controller.nextControllerRef;
+  }
+  return result;
+}
+
+function controllerTimeFields(controller) {
+  return {
+    id: controller.index,
+    flags: controller.flags,
+    frequency: controller.frequency,
+    phase: controller.phase,
+    startTime: controller.startTime,
+    endTime: controller.endTime,
+    targetBlockIndex: controller.targetRef,
+  };
+}
+
+function keyDataRecord(block) {
+  if (!block?.parsed || !Array.isArray(block.keys)) return null;
+  return { interpolation: block.interpolation, keys: block.keys };
+}
+
+function billboardRuntimeRecord(shape) {
+  const billboard = shape.billboard;
+  if (!billboard) return null;
+  const anchorNif = transformPoint(billboard.worldMatrix, [0, 0, 0]);
+  const world = shape.worldMatrix;
+  return {
+    id: billboard.blockIndex,
+    nodeBlockIndex: billboard.blockIndex,
+    anchor: [
+      anchorNif[0] === 0 ? 0 : anchorNif[0],
+      anchorNif[2] === 0 ? 0 : anchorNif[2],
+      anchorNif[1] === 0 ? 0 : -anchorNif[1],
+    ],
+    mode: billboard.mode,
+    flags: billboard.flags,
+    basis: {
+      u: normalizeVector3(nifDirectionToModel([
+        world[0], world[4], world[8],
+      ]), [1, 0, 0]),
+      v: normalizeVector3(nifDirectionToModel([
+        world[1], world[5], world[9],
+      ]), [0, 1, 0]),
+    },
+  };
+}
+
+function resolveNativeTextureMap(nativeTextures) {
+  if (nativeTextures instanceof Map) return nativeTextures;
+  if (nativeTextures && typeof nativeTextures === 'object') {
+    return new Map(Object.entries(nativeTextures));
+  }
+  return new Map();
+}
+
 export function buildAppearanceMeshPackage({
   modelId,
   buffer,
   textureId,
   source = null,
+  nativeTextures = null,
 }) {
   const numericModelId = Number(modelId);
   if (
@@ -259,28 +363,18 @@ export function buildAppearanceMeshPackage({
   };
   const parsed = parseNif(buffer, APPEARANCE_NIF_PARSE_OPTIONS);
   const sceneLods = collectSceneLods(parsed);
+  const nativeTextureMap = resolveNativeTextureMap(nativeTextures);
+  const pathControllers = new Map();
+  const uvControllers = new Map();
+  const alphaControllers = new Map();
+  const billboards = new Map();
   const primitives = [];
   const sourceShapes = [];
   const materials = [];
   let skippedShapeCount = 0;
-  let skippedBillboardShapeCount = 0;
-  const skippedBillboardShapes = [];
+  let runtimeBillboardShapeCount = 0;
   for (const lod of sceneLods) {
     for (const shape of lod.shapes) {
-      if (
-        shape.underBillboard
-        || shape.ancestorBlockTypes?.includes('NiBillboardNode')
-      ) {
-        skippedShapeCount += 1;
-        skippedBillboardShapeCount += 1;
-        skippedBillboardShapes.push({
-          shapeBlockIndex: shape.blockIndex,
-          name: shape.name || null,
-          nodePath: shape.nodePath ?? [],
-          reason: 'ni-billboard-node',
-        });
-        continue;
-      }
       const built = buildGeometry(
         shape.geometry,
         shape.worldMatrix,
@@ -291,6 +385,121 @@ export function buildAppearanceMeshPackage({
         continue;
       }
       const alpha = normalizeAlpha(shape);
+      const pathIds = [];
+      const addPathController = (node, controller) => {
+        if (controller?.type !== 'NiPathController' || !controller.parsed) {
+          return;
+        }
+        const pathData = keyDataRecord(parsed.blocks[controller.pathDataRef]);
+        const percentData = keyDataRecord(
+          parsed.blocks[controller.percentDataRef],
+        );
+        if (!pathData || !percentData) return;
+        if (!pathControllers.has(controller.index)) {
+          pathControllers.set(controller.index, {
+            ...controllerTimeFields(controller),
+            baseTranslation: [...(node?.translation ?? [0, 0, 0])],
+            modelLinear: nifParentLinearToModelLinear(
+              node?.parentWorldMatrix,
+            ),
+            sourceNodeBlockIndex: node?.blockIndex ?? null,
+            bankDirection: controller.bankDirection,
+            maxBankAngle: controller.maxBankAngle,
+            smoothing: controller.smoothing,
+            followAxis: controller.followAxis,
+            pathData,
+            percentData,
+          });
+        }
+        if (!pathIds.includes(controller.index)) {
+          pathIds.push(controller.index);
+        }
+      };
+      for (const node of shape.ancestorNodes ?? []) {
+        for (const controller of controllerChain(
+          parsed.blocks,
+          node.controllerRef,
+        )) {
+          addPathController(node, controller);
+        }
+      }
+      for (const controller of controllerChain(
+        parsed.blocks,
+        shape.controllerRef,
+      )) {
+        if (controller.type === 'NiPathController') {
+          addPathController({
+            blockIndex: shape.blockIndex,
+            translation: parsed.blocks[shape.blockIndex]?.translation,
+            parentWorldMatrix: shape.parentWorldMatrix,
+          }, controller);
+        }
+      }
+      let uvId = null;
+      for (const controller of controllerChain(
+        parsed.blocks,
+        shape.controllerRef,
+      )) {
+        if (controller.type !== 'NiUVController' || !controller.parsed) {
+          continue;
+        }
+        const data = parsed.blocks[controller.dataRef];
+        if (!data?.parsed || !Array.isArray(data.keyGroups)) continue;
+        if (!uvControllers.has(controller.index)) {
+          uvControllers.set(controller.index, {
+            ...controllerTimeFields(controller),
+            uvFlags: controller.uvFlags,
+            dataBlockIndex: controller.dataRef,
+            keyGroups: data.keyGroups,
+          });
+        }
+        if (uvId === null) uvId = controller.index;
+      }
+      let alphaId = null;
+      for (const controller of controllerChain(
+        parsed.blocks,
+        shape.materialControllerRef,
+      )) {
+        if (controller.type !== 'NiAlphaController' || !controller.parsed) {
+          continue;
+        }
+        const data = keyDataRecord(parsed.blocks[controller.dataRef]);
+        if (!data) continue;
+        if (!alphaControllers.has(controller.index)) {
+          alphaControllers.set(controller.index, {
+            ...controllerTimeFields(controller),
+            baseAlpha: shape.material?.alpha ?? 1,
+            dataBlockIndex: controller.dataRef,
+            data,
+          });
+        }
+        if (alphaId === null) alphaId = controller.index;
+      }
+      const billboard = billboardRuntimeRecord(shape);
+      let billboardId = null;
+      if (billboard) {
+        runtimeBillboardShapeCount += 1;
+        billboardId = billboard.id;
+        if (!billboards.has(billboard.id)) {
+          billboards.set(billboard.id, billboard);
+        }
+      }
+      const runtime = { pathIds, uvId, alphaId, billboardId };
+      const nativeStem = shape.textureInfo.base?.file?.textureId ?? null;
+      const nativeRecord = nativeStem
+        ? nativeTextureMap.get(nativeStem)
+        : null;
+      const primitiveTexture = nativeRecord
+        ? {
+          kind: 'appearance-nif-texture',
+          id: nativeStem,
+          fileName: nativeRecord.fileName ?? `${nativeStem}.png`,
+          url: nativeRecord.url
+            ?? `/api/appearance-assets/nif-textures/${nativeStem}.png`,
+          width: nativeRecord.width ?? nativeRecord.header?.width ?? null,
+          height: nativeRecord.height ?? nativeRecord.header?.height ?? null,
+        }
+        : texture;
       const primitiveId = `lod${lod.index}-p${String(primitives.length).padStart(3, '0')}`;
       const bounds = computeBounds(built.positions);
       const material = {
@@ -318,8 +527,9 @@ export function buildAppearanceMeshPackage({
         materialId: material.id,
         textureId: normalizedTextureId,
         material,
-        texture,
+        texture: primitiveTexture,
         alpha,
+        runtime,
         doubleSided: true,
         uvSet: material.uvSet,
         uvFlipY: false,
@@ -341,6 +551,7 @@ export function buildAppearanceMeshPackage({
         outputVertices: built.vertexCount,
         outputTriangles: built.triangleCount,
         bounds,
+        textureFileName: primitiveTexture.fileName,
       });
     }
   }
@@ -350,6 +561,25 @@ export function buildAppearanceMeshPackage({
     throw error;
   }
   const bounds = mergeBounds(primitives.map((primitive) => primitive.bounds));
+  const textures = Array.from(new Map(
+    primitives.map((primitive) => [
+      primitive.texture.fileName.toLowerCase(),
+      primitive.texture,
+    ]),
+  ).values()).sort((left, right) => left.fileName.localeCompare(right.fileName));
+  const runtimeAnimation = {
+    format: NIF_RUNTIME_ANIMATION_FORMAT,
+    pathControllers: Array.from(pathControllers.values()),
+    uvControllers: Array.from(uvControllers.values()),
+    alphaControllers: Array.from(alphaControllers.values()),
+    billboards: Array.from(billboards.values()),
+  };
+  const hasRuntimeAnimation = (
+    runtimeAnimation.pathControllers.length > 0
+    || runtimeAnimation.uvControllers.length > 0
+    || runtimeAnimation.alphaControllers.length > 0
+    || runtimeAnimation.billboards.length > 0
+  );
   const id = `e${String(numericModelId).padStart(4, '0')}`;
   return {
     schema: CHARACTER_MESH_PACKAGE_SCHEMA,
@@ -390,13 +620,15 @@ export function buildAppearanceMeshPackage({
       sourceShapeCount: sceneLods[0]?.shapes?.length ?? 0,
       primitiveCount: primitives.length,
       skippedShapeCount,
-      skippedBillboardShapeCount,
-      skippedBillboardShapes,
+      skippedBillboardShapeCount: 0,
+      skippedBillboardShapes: [],
+      runtimeBillboardShapeCount,
       bounds,
       primitives,
     }],
     materials,
-    textures: [texture],
+    textures,
+    runtimeAnimation: hasRuntimeAnimation ? runtimeAnimation : null,
     summary: {
       sourceBlocks: parsed.blockCount,
       sourceShapes: sourceShapes.reduce(
@@ -405,7 +637,11 @@ export function buildAppearanceMeshPackage({
       ),
       outputShapes: primitives.length,
       skippedShapes: skippedShapeCount,
-      skippedBillboardShapes: skippedBillboardShapeCount,
+      skippedBillboardShapes: 0,
+      runtimeBillboardShapes: runtimeBillboardShapeCount,
+      runtimePathControllers: runtimeAnimation.pathControllers.length,
+      runtimeUvControllers: runtimeAnimation.uvControllers.length,
+      runtimeAlphaControllers: runtimeAnimation.alphaControllers.length,
       vertexCount: primitives.reduce(
         (total, primitive) => total + primitive.vertexCount,
         0,
@@ -417,9 +653,9 @@ export function buildAppearanceMeshPackage({
     },
     sourceShapes,
     limitations: [
-      '仅包含 NIF 静态局部网格；挂点由角色骨架 Dummy 节点运行时提供。',
-      '物品 NIF 不包含独立基础纹理，纹理由 Item look.texture 选择器提供。',
-      'NiBillboardNode 下的特效平面暂未实现动态 billboard 渲染，运行时装备包会跳过这些平面而不投射为静态贴图。',
+      '控制器按原始 NIF 关键帧求值；路径控制器仅应用平移，不模拟 bank/roll。',
+      '无 NIF 贴图的形状使用 Item look.texture；有 NIF 原生贴图引用时使用 item_png/item_dds 归档。',
+      'NiBillboardNode 在运行时按相机朝向绘制；模式 0/1 已实现，其余模式近似为全向朝向相机。',
       '挂点偏移与轴向为 web-replica-temporary / B-推断，尚未逐手视觉校准。',
     ],
   };

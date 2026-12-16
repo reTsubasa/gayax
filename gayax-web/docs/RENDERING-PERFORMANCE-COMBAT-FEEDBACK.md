@@ -95,7 +95,7 @@ Headless Chrome 默认锁定约 30 Hz，4 秒采样 `121` 帧、平均 `33.37 ms
 
 - 重点定向回归：`skeletal-animation`、`world-renderer`、`world-render-performance`、`game-shell`、`weapon-attachments`、`combat-feedback` 初始 **52/52**、中间轮 **74/74**，审查修复后最新定向 **80/80** 通过；`skill-effects` Chromium **12/12**。
 - 新增测试：`test/combat-feedback.test.js`、`test/world-render-performance.test.js`，并扩展 `appearance`、`character-appearance`、`game-shell`、`world-renderer` 回归。
-- E55 全量为 **407/406/1**、E56 为 **441/440/1**、E57 为 **453/452/1**、E58 为 **479/478/1**（均历史）；E59 当前全量为 **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=158476.7236`），唯一失败仍是既有外部 VMDK 描述符 `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全量全绿。
+- E55 全量为 **407/406/1**、E56 为 **441/440/1**、E57 为 **453/452/1**、E58 为 **479/478/1**、E59 为 **495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=158476.7236`），均仅作历史；E60 现行全量为 **512 tests / 511 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=183249.8345`），本章 14 文件定向 **127/127**（`45/45 + 82/82`）。全量唯一失败均为既有外部 VMDK 描述符的 `1887 !== 1909` 环境漂移，不得写成全量全绿。
 - 既有 M5 全闭环旧脚本仍依赖 E52 之前的大厅内地图选择器，已属过时 artifact；本轮不改产品 UI 去迁就旧脚本，改用新的 `combat-feedback-smoke.mjs` 验证真实战斗反馈。
 - 性能优化只证明 Zone 199 当前同场景读数改善；`SPT/SpeedTree`、268 DDS、散布物剩余类型、场景碰撞/动画/阴影、全六区全景与更广硬件压测仍未完成。
 - E56 已把 `magic_png.grs` 候选 PNG 帧闭包与放大接入 VFX；精确 `SkillID → magic ID`、控制器求值、3D 粒子/morph/DDS、事件帧/命中时刻与音效仍未闭合。

@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 import { parsePngHeader } from '../src/client-map-format.js';
 import { APPEARANCE_NIF_PARSE_OPTIONS } from '../src/appearance-mesh.js';
-import { collectSceneLods, parseNif } from '../src/nif-format.js';
+import {
+  collectSceneLods,
+  parseNif,
+} from '../src/nif-format.js';
 import {
   createKeyStream,
   decodeGrsResource,
@@ -51,6 +54,16 @@ const PACKAGE_SPECS = Object.freeze([
     key: 'textureDds',
     relativePath: 'Resource/textures_dds.grs',
     kind: 'dds',
+  },
+  {
+    key: 'itemPng',
+    relativePath: 'Resource/item_png.grs',
+    kind: 'nif-png',
+  },
+  {
+    key: 'itemDds',
+    relativePath: 'Resource/item_dds.grs',
+    kind: 'nif-dds',
   },
 ]);
 
@@ -248,6 +261,17 @@ function resolveTextureDdsEntry(index, id) {
   return matches[0] ?? null;
 }
 
+function resolveNifTextureEntry(index, stem, extension) {
+  const targetName = `/${stem}.${extension}`.toLowerCase();
+  const matches = index.entries.filter(
+    (entry) => entry.name.toLowerCase() === targetName,
+  );
+  if (matches.length > 1) {
+    throw new Error(`NIF 原生纹理 ${stem}.${extension} 存在多个条目`);
+  }
+  return matches[0] ?? null;
+}
+
 function cleanKnownOutputs(directory, pattern) {
   if (!fs.existsSync(directory)) return;
   for (const name of fs.readdirSync(directory)) {
@@ -292,6 +316,7 @@ export function importAppearanceAssets(options = {}) {
   );
   const outputNifRoot = path.join(outputArchiveRoot, 'nif');
   const outputTextureRoot = path.join(outputArchiveRoot, 'textures');
+  const outputNifTextureRoot = path.join(outputArchiveRoot, 'nif-textures');
   const outputMetadataPath = path.join(
     outputProjectRoot,
     'imports',
@@ -339,15 +364,21 @@ export function importAppearanceAssets(options = {}) {
     item: itemPackage,
     textures: texturePackage,
     textureDds: textureDdsPackage,
+    itemPng: itemPngPackage,
+    itemDds: itemDdsPackage,
   } = packageBuffers;
   cleanKnownOutputs(outputNifRoot, /^\d{4}\.nif$/);
   cleanKnownOutputs(outputTextureRoot, /^\d{4}\.png$/);
+  cleanKnownOutputs(outputNifTextureRoot, /^\d{4}_\d{2}\.png$/);
   fs.mkdirSync(outputNifRoot, { recursive: true });
   fs.mkdirSync(outputTextureRoot, { recursive: true });
+  fs.mkdirSync(outputNifTextureRoot, { recursive: true });
 
   const inputs = [];
   const nifs = [];
   const textures = [];
+  const nifTextures = [];
+  const nativeTextureStems = new Set();
   const missingReferences = {
     lookcodeItemModels: [],
     lookcodeTextures: [],
@@ -381,6 +412,10 @@ export function importAppearanceAssets(options = {}) {
     let parseError = null;
     try {
       parsed = parseNif(decoded, APPEARANCE_NIF_PARSE_OPTIONS);
+      for (const shape of collectSceneLods(parsed).flatMap((lod) => lod.shapes)) {
+        const stem = shape.textureInfo.base?.file?.textureId;
+        if (/^\d{4}_\d{2}$/.test(stem)) nativeTextureStems.add(stem);
+      }
     } catch (error) {
       parseError = error.message;
       unparsedNifIds.push(id);
@@ -502,14 +537,82 @@ export function importAppearanceAssets(options = {}) {
     inputs.push(input);
   }
 
+  for (const stem of [...nativeTextureStems].sort()) {
+    const pngEntry = resolveNifTextureEntry(itemPngPackage.index, stem, 'png');
+    const ddsEntry = pngEntry
+      ? null
+      : resolveNifTextureEntry(itemDdsPackage.index, stem, 'dds');
+    if (!pngEntry && !ddsEntry) {
+      throw new Error(`NIF 原生纹理缺失：${stem}.png/.dds`);
+    }
+    const sourcePackage = pngEntry ? itemPngPackage : itemDdsPackage;
+    const entry = pngEntry ?? ddsEntry;
+    const sourceDecoded = decodeGrsResource(
+      sourcePackage.buffer,
+      sourcePackage.index,
+      entry,
+      keyStream,
+    );
+    let decoded = sourceDecoded;
+    let derivedFromDds = false;
+    let sourceDdsHeader = null;
+    if (!pngEntry) {
+      const converted = convertDdsToPng(sourceDecoded, entry.name);
+      decoded = converted.png;
+      derivedFromDds = true;
+      sourceDdsHeader = converted.header;
+    }
+    const header = parsePngHeader(decoded, entry.name);
+    const fileName = `${stem}.png`;
+    const outputPath = path.join(outputNifTextureRoot, fileName);
+    fs.writeFileSync(outputPath, decoded);
+    nifTextures.push({
+      id: stem,
+      fileName,
+      output: relativeProjectPath(outputPath, outputProjectRoot),
+      url: `/api/appearance-assets/nif-textures/${fileName}`,
+      bytes: decoded.length,
+      sha256: sha256(decoded),
+      sourcePackage: sourcePackage.spec.relativePath,
+      entryName: entry.name,
+      sourceOffset: entry.offset,
+      sourceStoredSize: entry.storedSize,
+      sourceKind: derivedFromDds ? 'dds-to-png' : 'png',
+      derivedFromDds,
+      ...(derivedFromDds
+        ? {
+          sourceDdsBytes: sourceDecoded.length,
+          sourceDdsSha256: sha256(sourceDecoded),
+          sourceDdsHeader,
+        }
+        : {}),
+      header,
+    });
+    const input = inputRecord({
+      packagePath: sourcePackage.spec.relativePath,
+      entry,
+      outputPath,
+      decoded,
+      kind: derivedFromDds ? 'nif-dds-to-png' : 'nif-png',
+      id: stem,
+      relativeBase: outputProjectRoot,
+    });
+    if (derivedFromDds) {
+      input.sourceDecodedBytes = sourceDecoded.length;
+      input.sourceDecodedSha256 = sha256(sourceDecoded);
+    }
+    inputs.push(input);
+  }
+
   nifs.sort((left, right) => left.id - right.id);
   textures.sort((left, right) => left.id - right.id);
+  nifTextures.sort((left, right) => left.id.localeCompare(right.id));
   derivedDdsTextureIds.sort((left, right) => left - right);
   unparsedNifIds.sort((left, right) => left - right);
   inputs.sort((left, right) => (
     left.package.localeCompare(right.package)
     || left.kind.localeCompare(right.kind)
-    || left.id - right.id
+    || String(left.id).localeCompare(String(right.id))
   ));
 
   const criticalMissingReferences = {
@@ -544,6 +647,7 @@ export function importAppearanceAssets(options = {}) {
     inputs: inputs.length,
     itemNifs: nifs.length,
     textures: textures.length,
+    nifTextures: nifTextures.length,
     parsedItemNifs: parsedNifs.length,
     unsupportedItemNifs: unparsedNifIds.length,
     unsupportedItemNifIds: unparsedNifIds,
@@ -610,6 +714,7 @@ export function importAppearanceAssets(options = {}) {
     summary,
     nifs,
     textures,
+    nifTextures,
   };
   const metadataBuffer = writeJson(outputMetadataPath, metadata);
   const manifest = {
@@ -624,6 +729,7 @@ export function importAppearanceAssets(options = {}) {
       inputs: inputs.length,
       itemNifs: nifs.length,
       textures: textures.length,
+      nifTextures: nifTextures.length,
       parsedItemNifs: parsedNifs.length,
       unsupportedItemNifs: unparsedNifIds.length,
       ddsDerivedTextures: derivedDdsTextureIds.length,
@@ -658,6 +764,19 @@ export function importAppearanceAssets(options = {}) {
       sourceKind: entry.sourceKind,
       derivedFromDds: entry.derivedFromDds,
       referenceSets: entry.referenceSets,
+    })),
+    nifTextures: nifTextures.map((entry) => ({
+      id: entry.id,
+      fileName: entry.fileName,
+      output: entry.output,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      width: entry.header.width,
+      height: entry.header.height,
+      sourcePackage: entry.sourcePackage,
+      entryName: entry.entryName,
+      sourceKind: entry.sourceKind,
+      derivedFromDds: entry.derivedFromDds,
     })),
     inputs,
   };

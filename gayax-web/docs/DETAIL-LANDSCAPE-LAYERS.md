@@ -1,5 +1,7 @@
 # 原客户端地表 Detail 与 Decal 层
 
+> **E60 / R-052 现行更新（2026-12-17）**：`lg` 不再只是归档：原版 `FUN_0057f820` 仅在 detail quality `== 5` 时加载 `map_lg_%03d.dds`，`FUN_0057fd30` 在该条件下让 slot 0 使用 `lg`、跳过 slot 2 base detail 并保留四组 detail/decal。Web 已把 `19` 张 `lg`（`100–104 / 200–204 / 300–304 / 500–503`）接入 `client-detail-runtime` 与地面片元着色器 `uLightingTextures / uLightingLayerIndices`，按 `sourceUv` 采样并在 `410/499` 无资源时安全回退；Zone 199 实测 baseMap `5/5`、detail `49/49`、decal `20/20`、`lg 5/5`、failed `0`。后文 E53/E54 中“`lg` 用途未定 / 未进入着色器”均按 E60 前历史阅读；固定管线精确 `ColorOp/AlphaOp`、gamma 与 decal RGB 仍未闭合。详见 [R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
+
 ## 结论
 
 E53 把原版客户端的 `detailinfo_dds.grs`、`detailmap_dds.grs`、`map_dds.grs` 中 decal/lg 条目，以及 30 个数字 Zone 包中的 `lay*.raw` 做成了可重建归档，并实现了严格的解析器与 DXT1/DXT5 解码器。E54 已把该归档通过 `src/client-detail.js`、`public/client-detail-runtime.js` 与 `public/world-renderer.js` 真正接入 WebGL2 地表渲染。
@@ -9,13 +11,13 @@ E53 把原版客户端的 `detailinfo_dds.grs`、`detailmap_dds.grs`、`map_dds.
 | `detailinfo_dds.grs` | 30 个 Zone、3,000 行、每行 5 个三位十进制 ID | A-二进制确认 |
 | `detailmap_dds.grs` | 268 张 512×512 DXT1 detail，引用 137 张，未引用 131 张 | A-确认 |
 | `map_dds.grs` decal | 76 张 1024×1024 DXT5，覆盖 19 个 Zone × 4 通道 | A-确认 |
-| `map_dds.grs` lg | 19 张 1024×1024 DXT1，已原样归档，场景用途未定 | A-格式确认 / 语义未定 |
+| `map_dds.grs` lg | 19 张 1024×1024 DXT1，已原样归档；E60 已确认按原版 quality `== 5` 的 slot 0 语义进入地面着色器 | A-格式/原函数/E60 运行态 |
 | Zone `lay` | 30 × 100 个 64 字节区块；仅低四位作为四通道 8×8 宏格掩码 | A-二进制确认 |
 | 双 UV | base/decal 与 base detail/layer detail 使用两套已恢复的 UV 公式 | A-确认 |
 | 材质槽 | base map `0`、base detail `2`，启用层按顺序紧凑占 `6/7…12/13` | A-确认 |
 | 最终固定管线混合公式 | 候选 A 已进入 WebGL2 运行时并通过浏览器近场验收；精确 `ColorOp/AlphaOp` 仍待逐项核验 | B-推断候选 / 已接入运行时 |
 
-当前可玩 Zone 的现代底图 mosaic 会按来源旧区装配 `detailinfo`、detail/decal DDS 与 `lay` 掩码。运行时在真实底图上执行 base detail 乘法与 4 个启用层的 decal-alpha 候选混合；这已修复“只有底部颜色/平面”的观感，但固定管线精确混合、decal RGB 与 `lg` 的用途仍未确认，不能称为逐像素原版复刻。
+当前可玩 Zone 的现代底图 mosaic 会按来源旧区装配 `detailinfo`、detail/decal DDS 与 `lay` 掩码。E54 运行时在真实底图上执行 base detail 乘法与 4 个启用层的 decal-alpha 候选混合；E60 已按原版 quality `== 5` 语义将 `lg` 接入 slot 0 并在启用时跳过 base detail，但固定管线精确混合、gamma 与 decal RGB 仍未确认，不能称为逐像素原版复刻。
 
 ## 1. 输入包与归档
 
@@ -290,7 +292,7 @@ node --test --test-reporter=spec test/client-detail.test.js
 - 真实 30 Zone / 3,000 行 / 268 detail / 137 引用 / 76 decal / 19 lg / 3,000 lay 统计；
 - 逐区块掩码回算、ID 与文件闭包、decal 覆盖、manifest 全输入哈希和 11 张预览 PNG 哈希。
 
-运行与浏览器验证（E59 当前；E54 快照仅作历史）：
+运行与浏览器验证（E60 地表增量；E59 环境/地表与 E54 快照按历史基线阅读）：
 
 ```powershell
 node --test --test-reporter=spec test/client-detail.test.js test/client-detail-runtime.test.js
@@ -299,6 +301,7 @@ node scripts/vegetation-render-smoke.mjs
 ```
 
 - `test/client-detail.test.js` **11/11**、`test/client-detail-runtime.test.js` **2/2**；E54 曾以移动、脸部、删除、舞台文件组合 **32/32**，仅作历史。
+- E60 地表/渲染 4 文件 `client-detail-runtime + client-detail + content-api + world-renderer` **45/45**，本章 14 文件定向重跑 **127/127**；Zone 199 baseMap `5/5`、detail `49/49`、decal `20/20`、`lg 5/5` 与性能 **11/11** 见 R052。
 - E59 环境/地表 Chromium **13/13**（SwiftShader）：199/299/399 近场实绘 `5/5/2`，三村 detail/decal 上传与 `frustumTested / real / culledByFrustum / total` 视锥守恒通过，出生点可见临时门 `0`。
 - E59 植被/散布 Chromium **19/19**（SwiftShader）：199/299/399/499 近场实绘 `5/7/5/0`、`drawElements` 中位 `88/370/155/23`；旋转分支已全部解码，零失败模型时 `skipReasons['expected-model-failure'] ?? 0` 安全取零，仅 `object-ge-smoke` 保留失败诊断。
 - E59 报告：`environment-render-report.json` 1,573,367 B / `0014917d9152c97933287b4b35bdcbb2dcb0ea3e35a6023a37fb4287c5df8ee5`；`vegetation-render-report.json` 1,861,549 B / `4b5467dff8179481962362df95200c1b9f0728024dd23988d33852c8945dfc71`。E54 的 `55/13/10`、`29/11/13/2`、`211/163/163/1`、19 个失败散布模型及旧报告哈希仅作历史。

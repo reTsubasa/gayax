@@ -38,9 +38,23 @@ test('多 Zone 世界的 detail 图层、纹理索引和采样坐标保持一致
   const textureLayers = mapClientDetailTextureLayers(
     world.clientDetail.detailTextureIds,
     world.clientDetail.decalKeys,
+    world.clientDetail.lightingZoneIds,
   );
   assert.equal(textureLayers.detailAssets.length, 49);
   assert.equal(textureLayers.decalAssets.length, 20);
+  assert.deepEqual(world.clientDetail.lightingZoneIds, [
+    '100',
+    '101',
+    '102',
+    '103',
+    '104',
+  ]);
+  assert.equal(textureLayers.lightingAssets.length, 5);
+  assert.deepEqual(textureLayers.lightingAssets[0], {
+    zoneId: '100',
+    layerIndex: 0,
+    url: '/api/client-detail/assets/lg/lg100.dds',
+  });
   assert.deepEqual(textureLayers.detailAssets[0], {
     id: world.clientDetail.detailTextureIds[0],
     layerIndex: 0,
@@ -52,6 +66,10 @@ test('多 Zone 世界的 detail 图层、纹理索引和采样坐标保持一致
   assert.equal(dataTextures.info0.length, 100 * 5 * 4);
   assert.equal(dataTextures.info3.length, 100 * 5);
   assert.equal(dataTextures.masks.length, 80 * 80 * 5 * 4);
+  assert.deepEqual(
+    Array.from(dataTextures.lightingLayerIndices),
+    [0, 1, 2, 3, 4, -1, -1, -1, -1, -1, -1, -1],
+  );
   for (let layerIndex = 0; layerIndex < 5; layerIndex += 1) {
     for (let channel = 0; channel < 4; channel += 1) {
       assert.ok(dataTextures.decalLayerIndices[layerIndex * 4 + channel] >= 0);
@@ -95,6 +113,24 @@ test('多 Zone 世界的 detail 图层、纹理索引和采样坐标保持一致
   assert.equal(southEast.localTileX, 63);
   assert.equal(southEast.localTileY, 63);
   assert.equal(sampleClientDetailWorld(layers, 12500, 12500), null);
+
+  const fallbackWorld = WORLDS.get('499');
+  assert.ok(fallbackWorld?.clientDetail);
+  const fallbackLayers = resolveClientDetailRuntimeLayers(fallbackWorld);
+  assert.equal(fallbackLayers.length, 10);
+  assert.deepEqual(fallbackWorld.clientDetail.lightingZoneIds, []);
+  const fallbackTextureLayers = mapClientDetailTextureLayers(
+    fallbackWorld.clientDetail.detailTextureIds,
+    fallbackWorld.clientDetail.decalKeys,
+    fallbackWorld.clientDetail.lightingZoneIds,
+  );
+  assert.equal(fallbackTextureLayers.lightingAssets.length, 0);
+  assert.ok(
+    Array.from(buildClientDetailDataTextures(
+      fallbackLayers,
+      fallbackTextureLayers,
+    ).lightingLayerIndices).every((layerIndex) => layerIndex === -1),
+  );
 });
 
 test('真实 detail 与 decal DDS 可组成带完整 mip 的压缩纹理数组', () => {

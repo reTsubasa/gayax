@@ -391,6 +391,113 @@ try {
     ), null, { timeout });
   };
 
+  const waitForPlayerFlashClear = async (timeout = 2_500) => {
+    await page.waitForFunction(() => {
+      const layer = document.querySelector('#playerDamageFlash');
+      return !layer?.classList.contains('is-active')
+        && !layer?.classList.contains('is-active-alt');
+    }, null, { timeout });
+  };
+
+  const readPlayerHitState = async (actorId) => page.evaluate((selfId) => {
+    const numericOpacity = (value) => {
+      const number = Number.parseFloat(value);
+      return Number.isFinite(number) ? number : 0;
+    };
+    const layer = document.querySelector('#playerDamageFlash');
+    const number = document.querySelector('#playerDamageNumber');
+    const hud = document.querySelector('.hud-character');
+    const floats = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+      ),
+    ).filter((element) => element.dataset.actorId === selfId).map((element) => {
+      const value = element.querySelector('.combat-float-value');
+      const badge = element.querySelector('.combat-float-badge');
+      return {
+        tone: element.dataset.tone ?? '',
+        phase: element.dataset.phase ?? '',
+        text: value?.textContent ?? '',
+        badge: badge?.textContent ?? '',
+        opacity: numericOpacity(getComputedStyle(element).opacity),
+        valueOpacity: numericOpacity(
+          value ? getComputedStyle(value).opacity : 0,
+        ),
+      };
+    });
+    const vfx = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+      ),
+    ).filter((element) => element.dataset.actorId === selfId).map((element) => ({
+      type: element.dataset.vfx ?? '',
+      tone: element.dataset.tone ?? '',
+      phase: element.dataset.phase ?? '',
+      opacity: numericOpacity(getComputedStyle(element).opacity),
+      beforeOpacity: numericOpacity(
+        getComputedStyle(element, '::before').opacity,
+      ),
+    }));
+    return {
+      tone: layer?.dataset.tone ?? '',
+      text: number?.textContent ?? '',
+      activeClasses: layer
+        ? Array.from(layer.classList).filter((name) => name.startsWith('is-'))
+        : [],
+      opacity: layer ? numericOpacity(getComputedStyle(layer).opacity) : 0,
+      hudClasses: hud
+        ? Array.from(hud.classList).filter((name) => name.startsWith('is-'))
+        : [],
+      floats,
+      vfx,
+    };
+  }, String(actorId));
+
+  const readMobileFeedbackLayout = async (actorId) => page.evaluate((id) => {
+    const rectOf = (element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: Number(rect.x.toFixed(1)),
+        y: Number(rect.y.toFixed(1)),
+        width: Number(rect.width.toFixed(1)),
+        height: Number(rect.height.toFixed(1)),
+        centerX: Number((rect.x + rect.width / 2).toFixed(1)),
+        centerY: Number((rect.y + rect.height / 2).toFixed(1)),
+      };
+    };
+    const float = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+      ),
+    ).find((element) => element.dataset.actorId === id) ?? null;
+    const vfx = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+      ),
+    ).find((element) => element.dataset.actorId === id) ?? null;
+    const floatValue = float?.querySelector('.combat-float-value') ?? null;
+    const floatBadge = float?.querySelector('.combat-float-badge') ?? null;
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      float: float
+        ? {
+            rect: rectOf(float),
+            fontSize: getComputedStyle(floatValue ?? float).fontSize,
+            badgeFontSize: floatBadge
+              ? getComputedStyle(floatBadge).fontSize
+              : '',
+          }
+        : null,
+      vfx: vfx
+        ? {
+            rect: rectOf(vfx),
+            width: getComputedStyle(vfx).width,
+            height: getComputedStyle(vfx).height,
+          }
+        : null,
+    };
+  }, String(actorId));
+
   const createFeedbackCrop = async (targetId) => {
     const box = await page.locator(
       `#nameplateLayer .nameplate[data-actor-id="${targetId}"]`,
@@ -579,11 +686,17 @@ try {
           after: pseudoOf(element, '::after'),
         };
       });
+      const nameplate = Array.from(
+        document.querySelectorAll(
+          '#nameplateLayer .nameplate[data-actor-id]',
+        ),
+      ).find((element) => element.dataset.actorId === actorId) ?? null;
       return {
         timestamp: performance.now(),
         reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
         floats,
         vfx,
+        nameplateRect: nameplate ? rectOf(nameplate) : null,
       };
     },
     String(targetId),
@@ -960,6 +1073,13 @@ try {
     )),
     '舞动的火花命中阶段未绘制 Art 31 hit / visual 27',
   );
+  assert.ok(fireHitState.nameplateRect, '命中时目标名字牌必须可见');
+  assert.ok(
+    fireHitState.floats.some((entry) => (
+      entry.rect.y + entry.rect.height <= fireHitState.nameplateRect.y + 2
+    )),
+    '伤害跳字必须位于目标名字牌上方，不能覆盖名字与等级',
+  );
   const fireMagicFiles = Array.from(new Set([
     ...fireCastMagicFiles,
     ...fireHitMagicFiles,
@@ -983,6 +1103,165 @@ try {
       `舞动的火花未加载 Art 音效 ${soundFile}`,
     );
   }
+
+  await waitForFeedbackClear();
+  await waitForPlayerFlashClear();
+  await delay(220);
+  const selfId = connection.entity.id;
+  const mobApproachVisible = await placePlayerNearTarget(-6)
+    || await placePlayerNearTarget(6);
+  assert.equal(mobApproachVisible, true, '玩家未投影到怪物攻击范围内');
+  await delay(220);
+  connection.entity.hp = connection.entity.maxHp;
+  connection.character.hp = connection.entity.hp;
+  const mobAttackTarget = () => ({
+    ...connection.entity,
+    connection,
+    character: connection.character,
+  });
+
+  target.lastAttackAt = 0;
+  app.hub.mobRandom = () => 0;
+  const hpBeforeMobMiss = connection.entity.hp;
+  const mobMissResult = app.hub.handleMobAttack(
+    target,
+    mobAttackTarget(),
+    Date.now(),
+  );
+  assert.equal(mobMissResult?.result?.ok, true, '怪物攻击未被服务端接受');
+  assert.equal(mobMissResult?.result?.hit, false, '强制随机源未生成怪物未命中');
+  await page.waitForFunction(() => {
+    const layer = document.querySelector('#playerDamageFlash');
+    const active = layer?.classList.contains('is-active')
+      || layer?.classList.contains('is-active-alt');
+    return active
+      && document.querySelector('#playerDamageNumber')?.textContent === '闪避';
+  }, null, { timeout: 3_000 });
+  await waitForFeedbackPaint(selfId, {
+    vfxType: 'slash',
+    minOpacity: 0.15,
+    timeout: 3_000,
+  });
+  const mobMissState = await readPlayerHitState(selfId);
+  assert.equal(mobMissState.tone, 'dodge');
+  assert.equal(mobMissState.text, '闪避');
+  assert.ok(
+    mobMissState.activeClasses.includes('is-active')
+    || mobMissState.activeClasses.includes('is-active-alt'),
+    '怪物闪避后玩家受击层未激活',
+  );
+  assert.ok(mobMissState.opacity > 0.05, '怪物闪避反馈层不可见');
+  assert.ok(
+    mobMissState.hudClasses.includes('is-dodging')
+    || mobMissState.hudClasses.includes('is-dodging-alt'),
+    '怪物闪避后角色 HUD 未显示闪避反馈',
+  );
+  assert.ok(
+    mobMissState.floats.some((entry) => (
+      entry.tone === 'dodge'
+      && entry.text === '闪避'
+      && entry.valueOpacity > 0.15
+    )),
+    '怪物闪避没有生成玩家跳字',
+  );
+  assert.ok(
+    mobMissState.vfx.some((entry) => (
+      entry.type === 'slash'
+      && entry.tone === 'dodge'
+      && entry.beforeOpacity > 0.15
+    )),
+    '怪物闪避没有生成玩家受击特效',
+  );
+  assert.equal(connection.entity.hp, hpBeforeMobMiss);
+  const hpAfterMobMiss = connection.entity.hp;
+
+  await waitForFeedbackClear();
+  await waitForPlayerFlashClear();
+  await delay(120);
+  connection.entity.hp = connection.entity.maxHp;
+  connection.character.hp = connection.entity.hp;
+  target.lastAttackAt = 0;
+  const criticalRolls = [0.06, 0.01, 0.5];
+  app.hub.mobRandom = () => criticalRolls.shift() ?? 0.5;
+  const hpBeforeMobCritical = connection.entity.hp;
+  const mobCriticalResult = app.hub.handleMobAttack(
+    target,
+    mobAttackTarget(),
+    Date.now(),
+  );
+  assert.equal(mobCriticalResult?.result?.ok, true);
+  assert.equal(mobCriticalResult?.result?.hit, true);
+  assert.equal(mobCriticalResult?.result?.critical, true, '怪物攻击未生成暴击');
+  assert.ok(mobCriticalResult?.result?.damage > 0, '怪物暴击伤害必须大于 0');
+  assert.equal(mobCriticalResult?.result?.defeated, false);
+  assert.equal(
+    connection.entity.hp,
+    mobCriticalResult.result.targetHpAfter,
+    '怪物攻击后玩家 HP 未按服务端结果更新',
+  );
+  assert.ok(connection.entity.hp < hpBeforeMobCritical);
+  await page.waitForFunction(() => {
+    const layer = document.querySelector('#playerDamageFlash');
+    const active = layer?.classList.contains('is-active')
+      || layer?.classList.contains('is-active-alt');
+    return active
+      && /^-\d+!$/.test(
+        document.querySelector('#playerDamageNumber')?.textContent ?? '',
+      );
+  }, null, { timeout: 3_000 });
+  await waitForFeedbackPaint(selfId, {
+    vfxType: 'slash',
+    minOpacity: 0.15,
+    timeout: 3_000,
+  });
+  const mobCriticalState = await readPlayerHitState(selfId);
+  assert.equal(mobCriticalState.tone, 'hit');
+  assert.match(mobCriticalState.text, /^-\d+!$/);
+  assert.ok(mobCriticalState.opacity > 0.05, '怪物暴击反馈层不可见');
+  assert.ok(
+    mobCriticalState.hudClasses.includes('is-hit')
+    || mobCriticalState.hudClasses.includes('is-hit-alt'),
+    '怪物暴击后角色 HUD 未显示受击反馈',
+  );
+  assert.ok(
+    mobCriticalState.floats.some((entry) => (
+      entry.tone === 'critical'
+      && entry.badge === '暴击'
+      && /^-\d+$/.test(entry.text)
+      && entry.valueOpacity > 0.15
+    )),
+    '怪物暴击没有显示暴击跳字',
+  );
+  assert.ok(
+    mobCriticalState.vfx.some((entry) => (
+      entry.type === 'slash'
+      && entry.tone === 'critical'
+      && entry.beforeOpacity > 0.15
+    )),
+    '怪物暴击没有显示暴击斩击反馈',
+  );
+  await page.screenshot({
+    path: path.join(outputDir, 'combat-feedback-monster-critical.png'),
+  });
+  const monsterAttacks = {
+    miss: {
+      hit: false,
+      hpBefore: hpBeforeMobMiss,
+      hpAfter: hpAfterMobMiss,
+      state: mobMissState,
+    },
+    critical: {
+      hit: true,
+      critical: true,
+      damage: mobCriticalResult.result.damage,
+      hpBefore: hpBeforeMobCritical,
+      hpAfter: connection.entity.hp,
+      state: mobCriticalState,
+    },
+  };
+  app.hub.mobRandom = () => 0.5;
+  await waitForFeedbackClear();
+  await waitForPlayerFlashClear();
 
   await waitForFeedbackClear();
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1087,6 +1366,72 @@ try {
   assert.equal(playerDamageFlashState.numberAnimationName, 'none');
   assert.notEqual(playerDamageFlashState.backgroundImage, 'none');
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => (
+    window.innerWidth === 390 && window.innerHeight === 844
+  ), null, { timeout: 5_000 });
+  await delay(450);
+  await page.waitForFunction(() => {
+    const raw = document.querySelector('#gameCanvas')?.dataset.characterAssets;
+    const assets = raw ? JSON.parse(raw) : null;
+    return assets?.render?.loading === 0;
+  }, null, { timeout: 30_000 });
+  const mobileTargetVisible = await placePlayerNearTarget(-6)
+    || await placePlayerNearTarget(6);
+  assert.equal(mobileTargetVisible, true, '移动端目标名牌未投影到视野');
+  await delay(280);
+  connection.entity.lastAttackAt = 0;
+  app.hub.handleBasicAttack(connection, { targetId: target.id });
+  await waitForFeedbackPaint(target.id, {
+    vfxType: 'slash',
+    minOpacity: 0.9,
+    timeout: 3_000,
+  });
+  await delay(30);
+  const mobileState = await readFeedbackVisualState(target.id);
+  const mobileLayout = await readMobileFeedbackLayout(target.id);
+  assert.ok(mobileState.floats.length > 0, '移动端没有激活伤害跳字');
+  assert.ok(
+    mobileState.vfx.some((entry) => entry.type === 'slash'),
+    '移动端没有显示普通攻击特效',
+  );
+  assert.equal(mobileLayout.viewport.width, 390);
+  assert.equal(mobileLayout.viewport.height, 844);
+  assert.ok(mobileLayout.float, '移动端伤害跳字未渲染');
+  assert.ok(mobileLayout.vfx, '移动端斩击特效未渲染');
+  assert.ok(
+    Number.parseFloat(mobileLayout.float.fontSize) <= 22,
+    `移动端跳字字号过大：${mobileLayout.float.fontSize}`,
+  );
+  assert.ok(
+    Number.parseFloat(mobileLayout.float.badgeFontSize) <= 10,
+    `移动端跳字徽章字号过大：${mobileLayout.float.badgeFontSize}`,
+  );
+  assert.ok(
+    Number.parseFloat(mobileLayout.vfx.width) <= 72
+    && Number.parseFloat(mobileLayout.vfx.height) <= 72,
+    `移动端特效尺寸过大：${mobileLayout.vfx.width} × ${mobileLayout.vfx.height}`,
+  );
+  for (const [label, entry] of [
+    ['跳字', mobileLayout.float.rect],
+    ['特效', mobileLayout.vfx.rect],
+  ]) {
+    assert.ok(
+      entry.centerX >= 0 && entry.centerX <= 390
+      && entry.centerY >= 0 && entry.centerY <= 844,
+      `移动端${label}中心越界：${JSON.stringify(entry)}`,
+    );
+    assert.ok(
+      entry.x >= -2 && entry.x + entry.width <= 392
+      && entry.y >= -2 && entry.y + entry.height <= 846,
+      `移动端${label}包围盒越界：${JSON.stringify(entry)}`,
+    );
+  }
+  await page.screenshot({
+    path: path.join(outputDir, 'combat-feedback-mobile.png'),
+  });
+  await waitForFeedbackClear();
+
   const recoveredSlots = await page.locator(
     '#combatFxLayer [data-active="true"]',
   ).count();
@@ -1133,6 +1478,12 @@ try {
       pixelDiff: reducedPixelDiff,
       playerDamageFlash: playerDamageFlashState,
     },
+    monsterAttacks,
+    mobile: {
+      viewport: mobileLayout.viewport,
+      state: mobileState,
+      layout: mobileLayout,
+    },
     recoveredSlots,
     diagnostics,
     serverErrors,
@@ -1146,6 +1497,8 @@ try {
       'combat-feedback-reduced-before.png',
       'combat-feedback-reduced-motion.png',
       'combat-feedback-reduced-damage-flash.png',
+      'combat-feedback-monster-critical.png',
+      'combat-feedback-mobile.png',
     ],
   };
   fs.writeFileSync(
@@ -1153,6 +1506,14 @@ try {
     `${JSON.stringify(report, null, 2)}\n`,
   );
   console.log(JSON.stringify(report, null, 2));
+} catch (error) {
+  console.error(JSON.stringify({
+    status: 'failed',
+    error: error?.stack || String(error),
+    diagnostics,
+    serverErrors,
+  }, null, 2));
+  throw error;
 } finally {
   await browser?.close().catch(() => {});
   await app.close().catch(() => {});

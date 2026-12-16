@@ -4,7 +4,7 @@
 
 本归档覆盖原客户端 `Resource/TObjects/` 下全部 28 个 GRS 包，不修改原客户端文件，也不把资源清单冒充已恢复的场景摆放。
 
-> **2026-12-17 E59 状态同步**：本文件仍记录只读基础归档的通用 `TOBJECTS_JOIN_UNRESOLVED` 元数据；独立产物 `imports/gayax-environment.json` 已在该归档基础上恢复当前渲染所需的选定映射：`TOB` type 0/1/2/3/4/7 与 type 100–103 分别转为真实散布、经典植被、单体建筑与 GOB 组合。基础归档清单不改写；`ObjectSpawn → objects`、约 40 件装备 `look_model/look_texture → TObjects` 等未决项保持独立。E59 当前统一环境归档为 **61,254,863 B / `1972bc63...8811b9`**，含 **625 模型（240 单体 + 259 仅散布 + 40 GOB + 86 植被）、1,233 PNG、6,108 可绘制散布实例与 5,649 经典植被实例**；`type6` 10 条为 portal 诊断，`type10` 636 条为颜色/效果实体，6,136 条散布旋转全部解码；SwiftShader Chromium 环境/地表 **13/13**、植被/散布 **19/19**。E54 的 607/1,208 与旧浏览器读数仅作历史，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
+> **2026-12-17 环境归档状态同步（E59 建立，E60 沿用）**：本文件仍记录只读基础归档的通用 `TOBJECTS_JOIN_UNRESOLVED` 元数据；独立产物 `imports/gayax-environment.json` 已在该归档基础上恢复当前渲染所需的选定映射：`TOB` type 0/1/2/3/4/7 与 type 100–103 分别转为真实散布、经典植被、单体建筑与 GOB 组合。基础归档清单不改写；`ObjectSpawn → objects`、约 40 件装备 `look_model/look_texture → TObjects` 等未决项保持独立。统一环境归档为 **61,254,863 B / `1972bc63...8811b9`**，含 **625 模型（240 单体 + 259 仅散布 + 40 GOB + 86 植被）、1,233 PNG、6,108 可绘制散布实例与 5,649 经典植被实例**；`type6` 10 条为 portal 诊断，`type10` 636 条为颜色/效果实体，6,136 条散布旋转全部解码；SwiftShader Chromium 环境/地表 **13/13**、植被/散布 **19/19**。E54 的 607/1,208 与旧浏览器读数仅作历史，详见 [ENVIRONMENT-LAYOUT.md](ENVIRONMENT-LAYOUT.md)。
 
 | 产物 | 内容 | 当前 SHA-256 |
 | --- | --- | --- |

@@ -435,12 +435,14 @@ test('双 UV、纹理 wrapper 与材质槽常量符合已恢复的客户端契�
 
   assert.deepEqual(CLIENT_DETAIL_WRAPPER_PRESETS, {
     baseMap: { uvSet: 0, clampMode: 0, filterMode: 1 },
+    lighting: { uvSet: 0, clampMode: 0, filterMode: 1 },
     baseDetail: { uvSet: 1, clampMode: 3, filterMode: 5 },
     decal: { uvSet: 0, clampMode: 0, filterMode: 1 },
     detail: { uvSet: 1, clampMode: 3, filterMode: 5 },
   });
   assert.deepEqual(CLIENT_DETAIL_MATERIAL_SLOTS, {
     baseMap: 0,
+    lightingMap: 0,
     baseDetail: 2,
     firstLayerStageSlot: 6,
     slotsPerEnabledLayer: 2,
@@ -450,6 +452,10 @@ test('双 UV、纹理 wrapper 与材质槽常量符合已恢复的客户端契�
   assert.equal(
     CLIENT_DETAIL_CANDIDATE_COMPOSITE.evidenceLevel,
     'B-inferred-runtime-candidate',
+  );
+  assert.match(
+    CLIENT_DETAIL_CANDIDATE_COMPOSITE.lighting,
+    /slot 0 uses lg\(uv0\)/,
   );
   assert.match(CLIENT_DETAIL_CANDIDATE_COMPOSITE.validation, /not yet binary-confirmed/);
 });
@@ -740,11 +746,11 @@ test('真实清单、DDS 预览与源归档哈希闭合', () => {
   const metadataBytes = readProjectFile('imports/gayax-client-detail.json');
   assert.equal(manifest.output, 'imports/gayax-client-detail.json');
   assert.equal(manifest.outputBytes, metadataBytes.length);
-  assert.equal(manifest.outputBytes, 7384856);
+  assert.equal(manifest.outputBytes, 7385445);
   assert.equal(manifest.outputSha256, sha256(metadataBytes));
   assert.equal(
     manifest.outputSha256,
-    'e9e83a6f29a74ee033c36a0ea583cc3db8039a9d1fb82ba8d7cdf51bb3245803',
+    'b2cdc4558f4676a09e653cd6b239ec3ee9ea7dc34ecba4f433b6b20ffbaf3933',
   );
   assert.deepEqual(manifest.counts, {
     zones: 30,
@@ -901,7 +907,16 @@ test('真实清单、DDS 预览与源归档哈希闭合', () => {
   assert.equal(previews.baseProof.width, 1024);
   assert.equal(previews.baseProof.height, 1024);
   assert.match(previews.notes.join(' '), /No candidate terrain composite/);
-  assert.match(metadata.format.lightingDds.semantics, /unresolved/);
+  assert.match(metadata.format.lightingDds.semantics, /FUN_0057f820/);
+  assert.match(metadata.format.lightingDds.semantics, /slot 2 skips base detail/);
+  assert.ok(metadata.evidence.functions.includes('FUN_0057f820'));
+  assert.ok(
+    metadata.evidence.confirmed.some((entry) => /lg slot 0 replacement/.test(entry)),
+  );
+  assert.equal(
+    metadata.evidence.inferred.some((entry) => /lg scene\/lighting/.test(entry)),
+    false,
+  );
 
   const previewEntries = [
     ...previews.detailTextures.map((entry) => entry.png),

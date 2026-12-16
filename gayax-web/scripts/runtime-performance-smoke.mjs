@@ -122,6 +122,22 @@ function summarizeFrameWindow(rawFrames) {
     const gap = rafFrames[index].rafAt - rafFrames[index - 1].rafAt;
     if (Number.isFinite(gap) && gap > 0) rafGaps.push(gap);
   }
+  const rafGapHistogram = {
+    under2ms: 0,
+    from2To4ms: 0,
+    from4To8ms: 0,
+    from8To12ms: 0,
+    from12To17ms: 0,
+    atLeast17ms: 0,
+  };
+  for (const gap of rafGaps) {
+    if (gap < 2) rafGapHistogram.under2ms += 1;
+    else if (gap < 4) rafGapHistogram.from2To4ms += 1;
+    else if (gap < 8) rafGapHistogram.from4To8ms += 1;
+    else if (gap < 12) rafGapHistogram.from8To12ms += 1;
+    else if (gap < 17) rafGapHistogram.from12To17ms += 1;
+    else rafGapHistogram.atLeast17ms += 1;
+  }
   const rafElapsedMs = rafFrames.length > 1
     ? rafFrames.at(-1).rafAt - rafFrames[0].rafAt
     : 0;
@@ -162,6 +178,8 @@ function summarizeFrameWindow(rawFrames) {
     frameCount: frames.length,
     rawRafFrameCount: rafFrames.length,
     rawRafGapMs: summarizeValues(rafGaps),
+    rawRafGapHistogram: rafGapHistogram,
+    rawRafGapsSample: rafGaps.slice(0, 120).map((gap) => round(gap, 2)),
     rawRafAverageFps: rafElapsedMs > 0
       ? round(((rafFrames.length - 1) / rafElapsedMs) * 1_000, 2)
       : null,
@@ -501,7 +519,10 @@ function summarizeMovementCapture(measurement, samples) {
     pathDistance: round(pathDistance, 2),
     activeDurationMs: round(activeDurationMs, 1),
     averageSpeed: round(averageSpeed, 2),
+    movingFrameSpeedP05: round(quantile(positiveSpeeds, 0.05) ?? 0, 2),
     medianMovingFrameSpeed: round(medianMovingFrameSpeed, 2),
+    movingFrameSpeedP95: round(quantile(positiveSpeeds, 0.95) ?? 0, 2),
+    movingFrameSpeedMax: round(positiveSpeeds.at(-1) ?? 0, 2),
     movingFrameRatio: round(
       movingFrameCount / Math.max(1, eligibleFrameCount),
       3,
@@ -555,8 +576,9 @@ function buildMarkdown(report) {
     '',
     '## 静置采样',
     '',
-    `- 帧数 \`${idle.frameCount}\`，平均 \`${idle.averageFps}\` FPS`,
-    `- rAF 间隔 p50 / p95 / max：\`${idle.frameGapMs.p50} / ${idle.frameGapMs.p95} / ${idle.frameGapMs.max} ms\``,
+    `- 输出帧数 \`${idle.frameCount}\`，平均 \`${idle.averageFps}\` FPS`,
+    `- 输出帧间隔 p50 / p95 / max：\`${idle.frameGapMs.p50} / ${idle.frameGapMs.p95} / ${idle.frameGapMs.max} ms\``,
+    `- 原始 rAF 间隔 \`${idle.rawRafFrameCount}\` 帧，p50 / p95 / max：\`${idle.rawRafGapMs.p50} / ${idle.rawRafGapMs.p95} / ${idle.rawRafGapMs.max} ms\`，原始 \`${idle.rawRafAverageFps}\` FPS`,
     `- 主循环 total p50 / p95 / max：\`${idle.loopSummary.loopTotalMs.p50} / ${idle.loopSummary.loopTotalMs.p95} / ${idle.loopSummary.loopTotalMs.max} ms\``,
     `- 渲染 total p50 / p95 / max：\`${idle.renderSummary.total.p50} / ${idle.renderSummary.total.p95} / ${idle.renderSummary.total.max} ms\``,
     `- 慢帧数：\`${idle.slowFrameCount}\``,
@@ -565,12 +587,20 @@ function buildMarkdown(report) {
     '## 移动采样',
     '',
     `- 首输入延迟：\`${movement.waitedForMotionMs} ms\``,
-    `- 移速均值 / 中位：\`${movement.averageSpeed} / ${movement.medianMovingFrameSpeed}\`，权威速度 \`${movement.authoritativeSpeeds.join(',')}\``,
+    `- 输出帧数 \`${movement.frames.frameCount}\`，平均 \`${movement.frames.averageFps}\` FPS`,
+    `- 逐帧速度 P05 / P50 / P95 / max：\`${movement.movingFrameSpeedP05} / ${movement.medianMovingFrameSpeed} / ${movement.movingFrameSpeedP95} / ${movement.movingFrameSpeedMax}\``,
+    `- 移速均值：\`${movement.averageSpeed}\`，权威速度 \`${movement.authoritativeSpeeds.join(',')}\``,
     `- 移动帧比：\`${movement.movingFrameRatio}\`，丢帧 \`${movement.skippedFrameCount}\``,
-    `- rAF 间隔 p50 / p95 / max：\`${movement.frames.frameGapMs.p50} / ${movement.frames.frameGapMs.p95} / ${movement.frames.frameGapMs.max} ms\``,
+    `- 输出帧间隔 p50 / p95 / max：\`${movement.frames.frameGapMs.p50} / ${movement.frames.frameGapMs.p95} / ${movement.frames.frameGapMs.max} ms\``,
+    `- 原始 rAF 间隔 \`${movement.frames.rawRafFrameCount}\` 帧，p50 / p95 / max：\`${movement.frames.rawRafGapMs.p50} / ${movement.frames.rawRafGapMs.p95} / ${movement.frames.rawRafGapMs.max} ms\`，原始 \`${movement.frames.rawRafAverageFps}\` FPS`,
     `- 主循环 total p50 / p95 / max：\`${movement.frames.loopSummary.loopTotalMs.p50} / ${movement.frames.loopSummary.loopTotalMs.p95} / ${movement.frames.loopSummary.loopTotalMs.max} ms\``,
     `- 慢帧数：\`${movement.frames.slowFrameCount}\``,
     ...movementSlowFrames.map(formatSlowFrame),
+    '',
+    '## 地表光照',
+    '',
+    `- Zone 199 \`lg\` 资产：\`${report.runtime.clientDetail?.uploadedLightingLayerCount ?? 0}/${report.runtime.clientDetail?.lightingAssetCount ?? 0}\`，纹理就绪 \`${report.runtime.clientDetail?.lightingTextureReady === true}\``,
+    `- Detail / decal 就绪：\`${report.runtime.clientDetail?.detailTextureReady === true}\` / \`${report.runtime.clientDetail?.decalTextureReady === true}\`，失败资产 \`${report.runtime.clientDetail?.failedAssetCount ?? '-'}\``,
     '',
     '## 长任务与诊断',
     '',
@@ -623,7 +653,7 @@ const report = {
     launchArgs,
     targetZoneId: '199',
     starterVillageId,
-    note: '使用 disable-frame-rate-limit/disable-gpu-vsync 做压力采样；应用层 9ms 节奏器将异常双节拍稳定为约 47 FPS，并消除长任务。',
+    note: '使用 disable-frame-rate-limit/disable-gpu-vsync 做压力采样；应用层 4ms 节奏器带 0.5ms 抖动容差，保留 60/144/240Hz 原始刷新并抑制异常密集 burst。',
   },
   setup: null,
   runtime: null,
@@ -762,11 +792,19 @@ try {
       && report.runtime.environment?.real > 0
       && report.runtime.environment?.loading === 0
     ),
+    clientDetailLightingUploaded: (
+      report.runtime.clientDetail?.worldId === '199'
+      && report.runtime.clientDetail?.lightingAssetCount === 5
+      && report.runtime.clientDetail?.uploadedLightingLayerCount === 5
+      && report.runtime.clientDetail?.lightingTextureReady === true
+      && report.runtime.clientDetail?.failedAssetCount === 0
+      && Object.keys(report.runtime.clientDetail?.errors ?? {}).length === 0
+    ),
     idleFrameRateHealthy: (
-      idle.frameCount >= 80
-      && idle.averageFps >= 45
-      && idle.frameGapMs.p95 <= 40
-      && idle.frameGapMs.max <= 120
+      idle.frameCount >= 100
+      && idle.averageFps >= 85
+      && idle.frameGapMs.p95 <= 32
+      && idle.frameGapMs.max <= 80
     ),
     idleMainLoopHealthy: (
       idle.loopSummary.loopTotalMs.p95 <= 20
@@ -782,15 +820,19 @@ try {
     movementSpeedMatchesOriginal100: (
       movement.averageSpeed >= 78
       && movement.averageSpeed <= 122
-      && movement.medianMovingFrameSpeed >= 70
-      && movement.medianMovingFrameSpeed <= 135
+      && movement.movingFrameSpeedP05 >= 80
+      && movement.medianMovingFrameSpeed >= 90
+      && movement.medianMovingFrameSpeed <= 110
+      && movement.movingFrameSpeedP95 <= 120
+      && movement.movingFrameSpeedMax <= 140
       && movement.authoritativeSpeeds.length === 1
       && movement.authoritativeSpeeds[0] === 100
     ),
     movementFramePacingHealthy: (
       movement.waitedForMotionMs <= 180
-      && movement.frames.frameGapMs.p95 <= 50
-      && movement.frames.frameGapMs.max <= 150
+      && movement.frames.averageFps >= 80
+      && movement.frames.frameGapMs.p95 <= 32
+      && movement.frames.frameGapMs.max <= 80
       && movement.frames.loopSummary.loopTotalMs.p95 <= 20
     ),
     noLongTasksOver100Ms: (
@@ -837,16 +879,24 @@ console.log(JSON.stringify({
   idle: {
     averageFps: report.measurements.idle?.averageFps,
     frameGapMs: report.measurements.idle?.frameGapMs,
+    rawRafGapMs: report.measurements.idle?.rawRafGapMs,
+    rawRafAverageFps: report.measurements.idle?.rawRafAverageFps,
     loopTotalMs: report.measurements.idle?.loopSummary?.loopTotalMs,
     renderTotalMs: report.measurements.idle?.renderSummary?.total,
   },
   movement: report.measurements.movement
     ? {
+      averageFps: report.measurements.movement.frames?.averageFps,
       averageSpeed: report.measurements.movement.averageSpeed,
+      movingFrameSpeedP05: report.measurements.movement.movingFrameSpeedP05,
       medianMovingFrameSpeed: report.measurements.movement.medianMovingFrameSpeed,
+      movingFrameSpeedP95: report.measurements.movement.movingFrameSpeedP95,
+      movingFrameSpeedMax: report.measurements.movement.movingFrameSpeedMax,
       movingFrameRatio: report.measurements.movement.movingFrameRatio,
       waitedForMotionMs: report.measurements.movement.waitedForMotionMs,
       frameGapMs: report.measurements.movement.frames?.frameGapMs,
+      rawRafGapMs: report.measurements.movement.frames?.rawRafGapMs,
+      rawRafAverageFps: report.measurements.movement.frames?.rawRafAverageFps,
       loopTotalMs: report.measurements.movement.frames?.loopSummary?.loopTotalMs,
     }
     : null,

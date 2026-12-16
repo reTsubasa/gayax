@@ -5,7 +5,9 @@ import { WebSocket } from 'ws';
 import { config } from './config.js';
 import { deriveCharacterAppearance } from './character-appearance.js';
 import {
+  advanceSpellbookForSkill,
   buildCombatArtPlan,
+  rebuildSpellbookFromSkills,
   resolveCombatArtSelection,
 } from './combat-art.js';
 import { AppError } from './errors.js';
@@ -496,6 +498,35 @@ export class GameHub {
     return combatStats;
   }
 
+  syncCharacterSpellbook(character) {
+    if (!character?.initialState) return character;
+    const existingSpellbook = character.initialState.spellbook ?? null;
+    const rebuilt = rebuildSpellbookFromSkills({
+      classId: character.classId ?? character.initialState.classId ?? null,
+      learnedSkills: character.learnedSkills ?? [],
+      existingSpellbook,
+    });
+    if (JSON.stringify(rebuilt) === JSON.stringify(existingSpellbook)) {
+      return character;
+    }
+    const updatedCharacter = {
+      ...character,
+      initialState: {
+        ...character.initialState,
+        spellbook: rebuilt,
+      },
+    };
+    if (typeof this.db.saveCharacterSpellbook !== 'function') {
+      return updatedCharacter;
+    }
+    try {
+      return this.db.saveCharacterSpellbook(character.id, rebuilt) ?? updatedCharacter;
+    } catch (error) {
+      this.logger.error?.('[realtime] spellbook rebuild persistence failed', error);
+      return updatedCharacter;
+    }
+  }
+
   playerPayload(connection) {
     const character = connection.character ?? {};
     const entity = connection.entity;
@@ -763,6 +794,7 @@ export class GameHub {
       clearTimeout(connection.pendingTimer);
       connection.state = 'active';
       connection.user = user;
+      character = this.syncCharacterSpellbook(character);
       connection.character = character;
       connection.runtime = runtime;
       connection.dirX = 0;
@@ -1767,23 +1799,53 @@ export class GameHub {
       return;
     }
     try {
+      const learnedEntry = result.learnedSkills.find(
+        (entry) => Number(entry.skillId) === skillId,
+      );
+      const spellbook = advanceSpellbookForSkill({
+        spellbook: character.initialState?.spellbook ?? null,
+        classId: (
+          character.classId
+          ?? character.initialState?.classId
+          ?? connection.entity.classId
+        ),
+        skillId,
+        skillLevel: learnedEntry?.level ?? result.skill?.level ?? 1,
+      });
       character = typeof this.db.spendSkillPoint === 'function'
         ? this.db.spendSkillPoint(
             character.id,
             character.skillPoints,
             result.learnedSkills,
+            spellbook,
           )
         : {
             ...character,
             skillPoints: result.skillPoints,
             learnedSkills: result.learnedSkills,
+            initialState: character.initialState
+              ? { ...character.initialState, spellbook }
+              : character.initialState,
           };
+      if (
+        character.initialState
+        && JSON.stringify(character.initialState.spellbook) !== JSON.stringify(spellbook)
+      ) {
+        character = {
+          ...character,
+          initialState: {
+            ...character.initialState,
+            spellbook,
+          },
+        };
+      }
       this.refreshConnectionCombat(connection, character);
       this.persistConnection(connection);
       this.send(connection, 'skill.learned', {
         skill: result.skill,
         skillPoints: connection.entity.skillPoints,
         learnedSkills: connection.entity.learnedSkills,
+        spellbook,
         source: result.source,
         at: this.now(),
       });

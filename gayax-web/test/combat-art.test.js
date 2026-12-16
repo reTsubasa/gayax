@@ -11,10 +11,14 @@ import { WebSocket } from 'ws';
 
 import { config } from '../src/config.js';
 import {
+  advanceSpellbookForSkill,
   buildCombatArtPlan,
+  collectNewScribeArtIds,
   loadCombatArtCatalog,
+  rebuildSpellbookFromSkills,
   resolveCombatArtSelection,
   resolveDefaultArtId,
+  upgradeScribedArtIds,
 } from '../src/combat-art.js';
 import {
   combatArtSummary,
@@ -45,7 +49,7 @@ const soundRoot = path.join(archiveRoot, 'source', 'sound');
 const EXPECTED_SOURCE_SHA = Object.freeze({
   frm: '98887c74727ef9526a6cda4c12d61d8d99ffc1d13cc5c334646eccc983b663b9',
   myd: 'a024ac84d5bb547806aba9368d9deedbcddc72ced355be71ae9dadf4052c6389',
-  metadata: '18839c73de481b0f89980206344fe7f6a326581f139a5b01d92d8225a957f19c',
+  metadata: 'dc1c5a1e5f6cab43df0dc0030bb1054ea8fd9e8f19eaf764287b321f367576a7',
   wavAggregate: 'd9ac31bda18965ef86a8fabde8e84a6cc7fac4e992665382512a26aaccfa82f1',
 });
 
@@ -139,7 +143,7 @@ test('Art 表全量归档、视觉与声音闭合边界及 3141 规范化可复�
   assert.equal(sha256(metadataBuffer), EXPECTED_SOURCE_SHA.metadata);
   assert.equal(manifest.outputSha256, EXPECTED_SOURCE_SHA.metadata);
   assert.equal(manifest.outputBytes, metadataBuffer.length);
-  assert.equal(metadataBuffer.length, 32_323_450);
+  assert.equal(metadataBuffer.length, 32_324_872);
   assert.deepEqual(manifest.counts, {
     artRows: 3889,
     placeholderRows: 1,
@@ -304,7 +308,7 @@ test('Art 导入器在临时目录确定性重建同一归档与 54 个 WAV', ()
     const result = importCombatArt({ outputProjectRoot: tempRoot });
     assert.ok(result.manifestBuffer.equals(existingManifestBuffer));
     assert.deepEqual(result.manifest, existingManifest);
-    assert.equal(result.manifest.outputBytes, 32_323_450);
+    assert.equal(result.manifest.outputBytes, 32_324_872);
     assert.equal(result.manifest.outputSha256, EXPECTED_SOURCE_SHA.metadata);
 
     const tempMetadataPath = path.join(
@@ -495,6 +499,98 @@ test('默认 Art 映射、唯一候选与显式 Art 校验规则符合原版证�
   }, { catalog: syntheticCatalog });
   assert.equal(incompatible.ok, false);
   assert.equal(incompatible.reason, 'class-incompatible');
+
+  const aboveUpgradeRange = resolveCombatArtSelection({
+    artId: 31,
+    skillId: 20,
+    classId: 6,
+    skillLevel: 9,
+    learnedArtIds: [31],
+  }, { catalog });
+  assert.equal(aboveUpgradeRange.ok, true);
+  assert.equal(aboveUpgradeRange.artId, 31);
+  assert.equal(aboveUpgradeRange.source, 'explicit');
+});
+
+test('法术书按原版新增、满级升级与入区重建规则维护', () => {
+  const catalog = loadCombatArtCatalog({ reload: true });
+  assert.deepEqual(collectNewScribeArtIds({
+    classId: 6,
+    skillId: 20,
+    skillLevel: 1,
+    catalog,
+  }), [31]);
+  assert.deepEqual(upgradeScribedArtIds([31, 3001], {
+    skillId: 20,
+    skillLevel: 4,
+    catalog,
+  }), [32, 3001]);
+
+  const advanced = advanceSpellbookForSkill({
+    spellbook: {
+      indexBase: 1,
+      slots: [{ slot: 1, spellIds: [31] }],
+    },
+    classId: 6,
+    skillId: 20,
+    skillLevel: 4,
+    catalog,
+  });
+  assert.deepEqual(advanced.slots, [{ slot: 1, spellIds: [32] }]);
+
+  const rebuilt123123 = rebuildSpellbookFromSkills({
+    classId: 1,
+    learnedSkills: [
+      { skillId: 19, level: 1 },
+      { skillId: 41, level: 1 },
+    ],
+    catalog,
+  });
+  assert.deepEqual(rebuilt123123.slots, [
+    { slot: 1, spellIds: [2011] },
+    { slot: 2, spellIds: [3001] },
+  ]);
+
+  const rebuiltUpgrade = rebuildSpellbookFromSkills({
+    classId: 6,
+    learnedSkills: [{ skillId: 20, level: 4 }],
+    catalog,
+  });
+  const rebuiltUpgradeArtIds = rebuiltUpgrade.slots.map(
+    (slot) => slot.spellIds[0],
+  );
+  assert.equal(rebuiltUpgradeArtIds[0], 32);
+  assert.equal(rebuiltUpgradeArtIds.includes(31), false);
+  const upgradedSelection = resolveCombatArtSelection({
+    skillId: 20,
+    classId: 6,
+    skillLevel: 4,
+    learnedArtIds: [32],
+  }, { catalog });
+  assert.equal(upgradedSelection.ok, true);
+  assert.equal(upgradedSelection.artId, 32);
+  assert.equal(upgradedSelection.source, 'spellbook');
+
+  const lineageSelection = resolveCombatArtSelection({
+    skillId: 20,
+    classId: 6,
+    skillLevel: 5,
+    learnedArtIds: [11, 12, 21, 22, 32, 41, 51, 52, 56, 57, 61],
+  }, { catalog });
+  assert.equal(lineageSelection.ok, true);
+  assert.equal(lineageSelection.artId, 32);
+  assert.equal(lineageSelection.source, 'spellbook');
+
+  const ambiguousScribed = resolveCombatArtSelection({
+    skillId: 55,
+    classId: 6,
+    skillLevel: 1,
+    learnedArtIds: [2611, 2701],
+  }, { catalog });
+  assert.equal(ambiguousScribed.ok, true);
+  assert.equal(ambiguousScribed.artId, 2611);
+  assert.equal(ambiguousScribed.source, 'spellbook');
+  assert.deepEqual(ambiguousScribed.candidates, [2611, 2701]);
 });
 
 test('战斗 Art 计划保留原版 tick 与视觉阶段语义并记录未闭合资源', () => {
@@ -1104,6 +1200,120 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
     assert.equal(explicitArt.selectionSource, 'explicit');
     assert.equal(explicitArt.timeline.hitAtMs, 2500);
     assert.equal(explicitEvent.payload.mpAfter, mpBefore - 20);
+  } finally {
+    for (const socket of sockets.reverse()) {
+      await socket.close();
+    }
+    await app.close();
+  }
+});
+
+test('入区重建法术书且学习技能自动抄写并持久化', async () => {
+  const app = createApplication({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    logger: { error() {} },
+    mobAiEnabled: false,
+  });
+  const address = await app.listen(0, '127.0.0.1');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const websocketUrl = `ws://127.0.0.1:${address.port}/ws`;
+  const sockets = [];
+  try {
+    const registration = await jsonRequest(baseUrl, '/api/register', {
+      method: 'POST',
+      body: {
+        username: 'art_book_sync',
+        displayName: 'art_book_sync',
+        password: 'test-password-123',
+      },
+    });
+    assert.equal(registration.status, 201);
+    const token = registration.data.token;
+    const village = getStarterVillages()[0];
+    const created = await jsonRequest(baseUrl, '/api/characters', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        name: '法书同步',
+        color: '#65d6c4',
+        raceId: 1,
+        classId: 1,
+        genderId: 1,
+        statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
+        starterVillageId: village.id,
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const character = created.data.character;
+    app.database.saveCharacterSpellbook(character.id, {
+      indexBase: 1,
+      slots: [{ slot: 1, spellIds: [9999] }],
+    });
+    const ticket = await jsonRequest(baseUrl, '/api/tickets', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { characterId: character.id },
+    });
+    const socket = new SocketClient(websocketUrl, ticket.data.ticket);
+    sockets.push(socket);
+    await socket.ready;
+    let connection = activeConnection(app, character.id);
+    assert.deepEqual(
+      connection.character.initialState.spellbook.slots.map(
+        (slot) => slot.spellIds[0],
+      ),
+      [2011, 3001],
+    );
+    assert.deepEqual(
+      app.database.getCharacter(character.id).initialState.spellbook.slots.map(
+        (slot) => slot.spellIds[0],
+      ),
+      [2011, 3001],
+    );
+
+    socket.discard('skill.learned');
+    socket.send('skill.learn', { skillId: 39 });
+    const learned = await socket.waitFor('skill.learned');
+    assert.equal(learned.payload.skill.id, 39);
+    assert.deepEqual(
+      learned.payload.spellbook.slots.map((slot) => slot.spellIds[0]),
+      [2011, 3001, 2041],
+    );
+    connection = activeConnection(app, character.id);
+    assert.deepEqual(
+      connection.character.initialState.spellbook.slots.map(
+        (slot) => slot.spellIds[0],
+      ),
+      [2011, 3001, 2041],
+    );
+    assert.deepEqual(
+      app.database.getCharacter(character.id).initialState.spellbook.slots.map(
+        (slot) => slot.spellIds[0],
+      ),
+      [2011, 3001, 2041],
+    );
+
+    await socket.close();
+    const reconnectTicket = await jsonRequest(baseUrl, '/api/tickets', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { characterId: character.id },
+    });
+    const reconnected = new SocketClient(
+      websocketUrl,
+      reconnectTicket.data.ticket,
+    );
+    sockets.push(reconnected);
+    await reconnected.ready;
+    connection = activeConnection(app, character.id);
+    assert.deepEqual(
+      connection.character.initialState.spellbook.slots.map(
+        (slot) => slot.spellIds[0],
+      ),
+      [2011, 2041, 3001],
+    );
   } finally {
     for (const socket of sockets.reverse()) {
       await socket.close();

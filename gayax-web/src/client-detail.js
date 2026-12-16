@@ -28,6 +28,7 @@ export const GAYAX_CLIENT_DETAIL = fs.existsSync(metadataPath)
       inventory: {
         detailTextures: [],
         decalTextures: [],
+        lightingTextures: [],
       },
       zones: [],
     };
@@ -47,6 +48,12 @@ const detailTexturesById = new Map(
 const decalTexturesByKey = new Map(
   (GAYAX_CLIENT_DETAIL.inventory?.decalTextures ?? []).map((texture) => [
     `${texture.zoneId}_${texture.channel}`,
+    texture,
+  ]),
+);
+const lightingTexturesByZoneId = new Map(
+  (GAYAX_CLIENT_DETAIL.inventory?.lightingTextures ?? []).map((texture) => [
+    String(texture.zoneId),
     texture,
   ]),
 );
@@ -141,6 +148,7 @@ export function clientDetailWorldLayout(baseMapLayers) {
   const layers = [];
   const detailTextureIdSet = new Set();
   const decalKeySet = new Set();
+  const lightingZoneIdSet = new Set();
   let enabledChunkCount = 0;
   for (const raw of inputLayers) {
     if (layers.length >= 12) break;
@@ -170,14 +178,19 @@ export function clientDetailWorldLayout(baseMapLayers) {
       infoRows: collected.infoRows,
       layerMasks: collected.layerMasks,
       enabledChunkCount: collected.enabledChunkCount,
+      lightingAvailable: lightingTexturesByZoneId.has(sourceZoneId),
     });
     for (const id of collected.detailIds) detailTextureIdSet.add(id);
     for (const key of collected.decalKeys) decalKeySet.add(key);
+    if (lightingTexturesByZoneId.has(sourceZoneId)) {
+      lightingZoneIdSet.add(sourceZoneId);
+    }
     enabledChunkCount += collected.enabledChunkCount;
   }
   const detailTextureIds = [...detailTextureIdSet]
     .sort((left, right) => left - right);
   const decalKeys = [...decalKeySet].sort();
+  const lightingZoneIds = [...lightingZoneIdSet].sort();
   return {
     schema: 1,
     status: layers.length > 0 ? 'runtime-ready' : 'unavailable',
@@ -190,18 +203,22 @@ export function clientDetailWorldLayout(baseMapLayers) {
     layers,
     detailTextureIds,
     decalKeys,
+    lightingZoneIds,
     stats: {
       layerCount: layers.length,
       archivedLayerCount: layers.filter((layer) => layer.archiveReady).length,
       enabledChunkCount,
       detailTextureCount: detailTextureIds.length,
       decalTextureCount: decalKeys.length,
+      lightingTextureCount: lightingZoneIds.length,
     },
     routes: {
       detail:
         '/api/client-detail/assets/detail/{id}.dds',
       decal:
         '/api/client-detail/assets/decal/{zone}_{channel}.dds',
+      lighting:
+        '/api/client-detail/assets/lg/lg{zone}.dds',
     },
   };
 }
@@ -213,12 +230,14 @@ export function summarizeClientDetailLayout(layout) {
     status: layout.status,
     evidenceLevel: layout.evidenceLevel,
     stats: { ...layout.stats },
+    lightingZoneIds: [...(layout.lightingZoneIds ?? [])],
     layers: layout.layers.map((layer) => ({
       layerIndex: layer.layerIndex,
       sourceZoneId: layer.sourceZoneId,
       rect: { ...layer.rect },
       archiveReady: layer.archiveReady,
       enabledChunkCount: layer.enabledChunkCount,
+      lightingAvailable: layer.lightingAvailable === true,
     })),
     routes: { ...layout.routes },
   };
@@ -243,6 +262,12 @@ export function getClientDetailOverview() {
           (texture) => `${texture.zoneId}_${texture.channel}`,
         ),
       },
+      lightingTextures: {
+        count: GAYAX_CLIENT_DETAIL.inventory?.lightingTextures?.length ?? 0,
+        zoneIds: (GAYAX_CLIENT_DETAIL.inventory?.lightingTextures ?? []).map(
+          (texture) => String(texture.zoneId),
+        ),
+      },
     },
     zones: (GAYAX_CLIENT_DETAIL.zones ?? []).map((zone) => ({
       zoneId: zone.zoneId,
@@ -262,6 +287,11 @@ export function getClientDetailAsset(kind, id) {
     if (/^\d{3}_[1-4]$/.test(key)) {
       record = decalTexturesByKey.get(key) ?? null;
     }
+  } else if (kind === 'lg') {
+    const zoneId = String(id ?? '').replace(/^lg/, '');
+    if (/^\d{3}$/.test(zoneId)) {
+      record = lightingTexturesByZoneId.get(zoneId) ?? null;
+    }
   }
   if (!record) return null;
   const filePath = path.resolve(projectRoot, record.path);
@@ -277,7 +307,7 @@ export function getClientDetailAsset(kind, id) {
     filePath,
     bytes: stats.size,
     contentType: 'image/vnd-ms.dds',
-    id: record.id ?? id,
+    id: record.id ?? record.zoneId ?? id,
     sha256: record.sha256 ?? null,
   };
 }

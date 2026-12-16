@@ -248,10 +248,44 @@ test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与�
   assert.match(source, /uniform usampler2DArray uDetailMask;/);
   assert.match(source, /uniform sampler2DArray uDetailTextures;/);
   assert.match(source, /uniform sampler2DArray uDecalTextures;/);
+  assert.match(source, /uniform sampler2DArray uLightingTextures;/);
+  assert.match(source, /uniform int uLightingLayerIndices\[12\]/);
   assert.match(source, /gl\.compressedTexImage3D\(/);
   assert.match(source, /gl\.uniform4iv\(/);
   assert.match(source, /detailedBaseColor \*= baseDetail/);
   assert.match(source, /clamp\(decal\.a, 0\.0, 1\.0\)/);
+});
+
+test('真实 lg 光照贴图按原版 clamp 线性采样并跳过 base detail', () => {
+  const source = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /if \(hasLightingLayer\) \{[\s\S]*?texture\(\s*uLightingTextures,[\s\S]*?\)\.rgb/,
+  );
+  assert.match(
+    source,
+    /if \(hasLightingLayer\) \{[\s\S]*?\} else if \(info\.r > 0u\) \{[\s\S]*?detailedBaseColor \*= baseDetail/,
+  );
+  assert.match(
+    source,
+    /worldInput\?\.clientDetail\?\.lightingZoneIds/,
+  );
+  assert.match(
+    source,
+    /assets: state\.textureLayers\.lightingAssets,[\s\S]*?expectedFourCC: 'DXT1',[\s\S]*?wrap: gl\.CLAMP_TO_EDGE,[\s\S]*?minFilter: gl\.LINEAR,/,
+  );
+  assert.match(
+    source,
+    /\.\.\.state\.textureLayers\.lightingAssets/,
+  );
+  assert.match(source, /gl\.activeTexture\(gl\.TEXTURE6\)/);
+  assert.match(source, /gl\.uniform1iv\(\s*resources\.terrainUniforms\.uLightingLayerIndices/);
+  assert.match(source, /lightingAssetCount: lightingAssets\.length/);
+  assert.match(source, /uploadedLightingLayerCount: state\.uploadedLightingLayerCount/);
+  assert.match(source, /lightingTextureReady/);
 });
 
 test('世界坐标到 G3TP 切片坐标在边界与区域末端保持稳定', () => {
@@ -2097,6 +2131,7 @@ test('静态环境整批绘制仅统计 batch，角色覆盖与动画路径仍�
     { appearanceTextures: new Map() },
     { appearanceColors: new Map() },
     { paletteTexture: {} },
+    { runtimeAnimationIndex: {} },
   ]) {
     const entry = { ...staticEntry, ...override };
     assert.equal(canBatchStaticSceneEntry(entry), false);

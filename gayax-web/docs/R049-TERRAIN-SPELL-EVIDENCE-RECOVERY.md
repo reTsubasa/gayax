@@ -5,9 +5,11 @@
 > 链路：C44
 > 范围：在既有原客户端/服务端资源与逆向证据上，补齐服务端 `tinfo 0x80` 地形禁止格的浏览器预测快照、恢复 5 个含控制器块的装备 NIF 静态几何、归档 `art.dat` / `spellsound.txt` 最小技能证据切片，并完成浏览器与 Node 验证；未修改原客户端、旧服务端、资源包或 VMDK，未操作虚拟机 GUI。
 
-> **E58 / R-050 进展（2026-12-17）**：在本文 E57 最小证据切片之上，已新增 `gayax-combat-art` 归档，读取 `Art.{frm,MYD}` 3,889 行（3,888 有效、1 占位）并与 `art.dat` 非占位 ArtID 逐项匹配，闭合 54 个 WAV 与 152/153 个 visual ID；默认 Art 映射、显式 Art 校验、`combat.event.artPlan` 与 Art 31 浏览器的 PNG/WAV/延迟跳字链路已接入。E57 的 `not-evidenced` 记录保留为当轮边界；未闭合项现为 Art 阶段排期、`visualstart/visualend` 语义、visual 108、6 个缺失 sound ID、3D NIF/粒子与精确事件帧，详见 [R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md](R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md)。
+> **E60 / R-052 现行更新（2026-12-17）**：5 个恢复装备 NIF（`135/189/294/305/307`）已接入 `public/nif-controller-runtime.js` 的关键帧、Path/UV/Alpha 与动态 Billboard 求值，5 个网格包不再跳过 34 个 Billboard 平面；导出 14 张原生 NIF 纹理，5 个网格包共引用 8 张且全部 API 可访问；浏览器实装 `135/189` 实际请求 3 张，`294/305/307` 仅网格包/单测验证，R046 探针为 **12/12** 断言全 `true`。Art 侧补齐公共槽 `3001`、六职业第二槽与抄写/升阶/end Art 重建，战斗反馈已验证普攻/Art 31/闪避/暴击/玩家受击/移动端。本章 14 文件定向重跑 **127/127**；全量 Node 为 **512 tests / 511 pass / 1 fail / 0 cancelled / 0 skipped**（唯一失败仍是既有外部 VMDK 漂移）；现行数据与产物哈希见 [R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
 
-> **E59 / R-051 进展（2026-12-17）**：Art 归档字段拼写已修正并重导为 32,323,450 B / `18839c73...`；外观归档因依赖 `gayax-character-init.json` 刷新为 `ebea7871...`，E57 测试口径由 8 文件 65/65 保留为历史。E59 同时补齐环境旋转/缩放、环境 NIF 与括号贴图恢复、`type6/type10` 分类，并将全量 Node 推进至 **495 tests / 494 pass / 1 fail**（唯一失败仍为既有外部 VMDK 漂移）；现行状态见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
+> **E58 / R-050 历史进展（2026-12-17）**：在本文 E57 最小证据切片之上，已新增 `gayax-combat-art` 归档，读取 `Art.{frm,MYD}` 3,889 行（3,888 有效、1 占位）并与 `art.dat` 非占位 ArtID 逐项匹配，闭合 54 个 WAV 与 152/153 个 visual ID；默认 Art 映射、显式 Art 校验、`combat.event.artPlan` 与 Art 31 浏览器的 PNG/WAV/延迟跳字链路已接入。E57 的 `not-evidenced` 记录保留为当轮边界；E58 当轮未闭合项为 Art 阶段排期、`visualstart/visualend` 语义、visual 108、6 个缺失 sound ID、3D NIF/粒子与精确事件帧，详见 [R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md](R050-RUNTIME-PACING-SKILL-FEEDBACK-EQUIPMENT.md)。
+
+> **E59 / R-051 历史进展（2026-12-17）**：Art 归档字段拼写已修正并重导为 32,323,450 B / `18839c73...`；外观归档因依赖 `gayax-character-init.json` 刷新为 `ebea7871...`，E57 测试口径由 8 文件 65/65 保留为历史。E59 同时补齐环境旋转/缩放、环境 NIF 与括号贴图恢复、`type6/type10` 分类，并将全量 Node 推进至 **495 tests / 494 pass / 1 fail**（唯一失败仍为既有外部 VMDK 漂移）；该轮归档、R046 **10/10** 与“控制器尚未求值”均按历史快照阅读，E59 状态见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
 
 ## 1. 结论
 

@@ -10,6 +10,7 @@ import {
   appearanceAssetSummary,
   getAppearanceAssetManifest,
   getAppearanceAssetNif,
+  getAppearanceAssetNifTexture,
   getAppearanceAssetTexture,
 } from '../src/appearance-assets.js';
 import { APPEARANCE_NIF_PARSE_OPTIONS } from '../src/appearance-mesh.js';
@@ -124,10 +125,11 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
   assert.deepEqual(allItems.missingTextures, [121, 126]);
 
   assert.deepEqual(metadata.summary, {
-    sourcePackages: 3,
-    inputs: 360,
+    sourcePackages: 5,
+    inputs: 374,
     itemNifs: 248,
     textures: 112,
+    nifTextures: 14,
     parsedItemNifs: 248,
     unsupportedItemNifs: 0,
     unsupportedItemNifIds: [],
@@ -159,10 +161,11 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
     },
   });
   assert.deepEqual(manifest.counts, {
-    packages: 3,
-    inputs: 360,
+    packages: 5,
+    inputs: 374,
     itemNifs: 248,
     textures: 112,
+    nifTextures: 14,
     parsedItemNifs: 248,
     unsupportedItemNifs: 0,
     ddsDerivedTextures: 4,
@@ -178,6 +181,8 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
     'Resource/item.grs': 'e3a10f43de5156b28f2842d254bb1f3689ffd96eab926f32d439179c5ebb177d',
     'Resource/textures_png.grs': 'b8e8f4d8850283bd231fa52c7e4a5c9282e2c1f391eb4ecc05d6a8d2c23ddbad',
     'Resource/textures_dds.grs': '44ddf13af50c5abe00f77e09dd741ab241a222708f56951afa4895b93dafd6ef',
+    'Resource/item_png.grs': '0667eb1ff85b12d36db6818cb33abf7f3bbc240b90f6e379e7f2c0c73b1fff4e',
+    'Resource/item_dds.grs': '4aacdf30f9ec8da333d50f374d2405caf8ac1bf817e879a95337a2934fe14625',
   })) {
     const source = metadata.packages.find(
       (entry) => entry.path === sourcePath,
@@ -193,6 +198,8 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
       ['item', 'nif', 325],
       ['textures', 'png', 169],
       ['textureDds', 'dds', 173],
+      ['itemPng', 'nif-png', 49],
+      ['itemDds', 'nif-dds', 49],
     ],
   );
 
@@ -204,6 +211,8 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
 
   assert.equal(metadata.nifs.length, 248);
   assert.equal(metadata.textures.length, 112);
+  assert.equal(metadata.nifTextures.length, 14);
+  assert.equal(manifest.nifTextures.length, 14);
   assert.equal(
     fs.readdirSync(path.join(projectRoot, 'imports', 'gayax-appearance-assets', 'nif')).length,
     248,
@@ -211,6 +220,17 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
   assert.equal(
     fs.readdirSync(path.join(projectRoot, 'imports', 'gayax-appearance-assets', 'textures')).length,
     112,
+  );
+  assert.equal(
+    fs.readdirSync(
+      path.join(
+        projectRoot,
+        'imports',
+        'gayax-appearance-assets',
+        'nif-textures',
+      ),
+    ).length,
+    14,
   );
   assert.deepEqual(
     metadata.nifs.map((entry) => entry.id),
@@ -239,6 +259,44 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
   assert.equal(nifById.get(135).summary.shapeCount, 15);
   assert.equal(nifById.get(135).summary.vertexCount, 168);
   assert.equal(nifById.get(135).summary.triangleCount, 188);
+  assert.deepEqual(
+    metadata.nifTextures.map((entry) => entry.id),
+    [
+      '0130_00',
+      '0132_00',
+      '0135_00',
+      '0135_01',
+      '0138_01',
+      '0145_00',
+      '0146_00',
+      '0189_00',
+      '0289_00',
+      '0294_00',
+      '0305_00',
+      '0305_01',
+      '0307_00',
+      '0307_01',
+    ],
+  );
+  for (let index = 0; index < metadata.nifTextures.length; index += 1) {
+    const entry = metadata.nifTextures[index];
+    const listed = manifest.nifTextures[index];
+    const bytes = fs.readFileSync(path.join(projectRoot, entry.output));
+    assert.equal(entry.fileName, `${entry.id}.png`);
+    assert.equal(entry.url, `/api/appearance-assets/nif-textures/${entry.id}.png`);
+    assert.equal(entry.sourcePackage, 'Resource/item_png.grs');
+    assert.equal(entry.sourceKind, 'png');
+    assert.equal(entry.derivedFromDds, false);
+    assert.equal(entry.entryName, `/${entry.id}.png`);
+    assert.equal(bytes.length, entry.bytes);
+    assert.equal(sha256(bytes), entry.sha256);
+    assert.deepEqual(parsePngHeader(bytes, entry.entryName), entry.header);
+    assert.equal(listed.id, entry.id);
+    assert.equal(listed.bytes, entry.bytes);
+    assert.equal(listed.sha256, entry.sha256);
+    assert.equal(listed.width, entry.header.width);
+    assert.equal(listed.height, entry.header.height);
+  }
   for (const entry of metadata.nifs) {
     assert.match(entry.entryName, /^\/\d{4}\.NIF$/);
     assert.equal(entry.selectionRule, 'data/item/%04d.nif');
@@ -262,8 +320,8 @@ test('外观资源清单覆盖全部 Item 引用并保留 E40/默认装备集合
   assert.deepEqual(textureById.get(136).referenceSets, ['allItems']);
   assert.equal(textureById.get(136).derivedFromDds, true);
 
-  assert.equal(manifest.inputs.length, 360);
-  assert.equal(new Set(manifest.inputs.map((input) => input.output)).size, 360);
+  assert.equal(manifest.inputs.length, 374);
+  assert.equal(new Set(manifest.inputs.map((input) => input.output)).size, 374);
   for (const input of manifest.inputs) {
     const bytes = fs.readFileSync(path.join(projectRoot, input.output));
     assert.equal(bytes.length, input.decodedBytes);
@@ -439,6 +497,7 @@ test('只读资源查询支持规范 ID，显式暴露 DDS 派生并完整解析
   assert.equal(summary.summary.unavailableItemTextures, 2);
   assert.equal(summary.nifs.length, 248);
   assert.equal(summary.textures.length, 112);
+  assert.equal(summary.nifTextures.length, 14);
   assert.equal(
     summary.nifs.filter((entry) => entry.parseStatus === 'unsupported').length,
     0,
@@ -539,6 +598,42 @@ test('只读资源查询支持规范 ID，显式暴露 DDS 派生并完整解析
   assert.equal(getAppearanceAssetTexture(121), null);
   assert.equal(getAppearanceAssetTexture(126), null);
 
+  for (const input of ['0135_00', '0135_00.png', '0135_00.PNG']) {
+    const nativeTexture = getAppearanceAssetNifTexture(input);
+    assert.equal(nativeTexture.id, '0135_00');
+    assert.equal(nativeTexture.fileName, '0135_00.png');
+    assert.equal(nativeTexture.contentType, 'image/png');
+    assert.equal(nativeTexture.header.width, 64);
+    assert.equal(nativeTexture.header.height, 128);
+    assert.equal(
+      fs.readFileSync(nativeTexture.filePath).length,
+      nativeTexture.bytes,
+    );
+  }
+  const listedNative = summary.nifTextures.find(
+    (entry) => entry.id === '0307_01',
+  );
+  assert.equal(listedNative.fileName, '0307_01.png');
+  assert.equal(listedNative.width, 64);
+  assert.equal(listedNative.height, 64);
+  assert.equal(listedNative.sourceKind, 'png');
+  for (const input of [
+    null,
+    undefined,
+    '',
+    '0135',
+    '0135_00.jpg',
+    '0135_00.png%00',
+    '../0135_00.png',
+    '/0135_00.png',
+  ]) {
+    assert.equal(
+      getAppearanceAssetNifTexture(input),
+      null,
+      String(input),
+    );
+  }
+
   for (const input of [
     null,
     undefined,
@@ -607,6 +702,8 @@ test('重复运行导入器输出完全确定且文件内容不变', () => {
       ['nif', '0135.nif'],
       ['textures', '0105.png'],
       ['textures', '0136.png'],
+      ['nif-textures', '0135_00.png'],
+      ['nif-textures', '0307_01.png'],
     ].map(([directory, name]) => {
       const filePath = path.join(
         outputProjectRoot,
@@ -623,7 +720,8 @@ test('重复运行导入器输出完全确定且文件内容不变', () => {
     }
     assert.equal(metadata.summary.missingReferences.allItemsTextures.length, 2);
     assert.equal(metadata.summary.unsupportedItemNifs, 0);
-    assert.equal(manifest.counts.inputs, 360);
+    assert.equal(manifest.counts.inputs, 374);
+    assert.equal(manifest.counts.nifTextures, 14);
   } finally {
     const resolvedTempRoot = path.resolve(outputProjectRoot);
     const resolvedSystemTemp = path.resolve(os.tmpdir());

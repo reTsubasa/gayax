@@ -682,6 +682,42 @@ export class GameDatabase {
     return mapCharacter(row);
   }
 
+  saveCharacterSpellbook(characterId, spellbook) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .prepare('SELECT initial_state_json FROM characters WHERE id = ?')
+        .get(characterId);
+      if (!row) {
+        throw new AppError(404, 'CHARACTER_NOT_FOUND', '角色不存在');
+      }
+      let initialState = {};
+      if (row.initial_state_json) {
+        try {
+          const parsed = JSON.parse(row.initial_state_json);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            initialState = parsed;
+          }
+        } catch {
+          initialState = {};
+        }
+      }
+      initialState.spellbook = spellbook;
+      this.db
+        .prepare(
+          `UPDATE characters
+           SET initial_state_json = ?, version = version + 1, saved_at = ?
+           WHERE id = ?`,
+        )
+        .run(JSON.stringify(initialState), Date.now(), characterId);
+      this.db.exec('COMMIT');
+      return this.getCharacter(characterId);
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   deleteCharacter(characterId, userId) {
     const result = this.db
       .prepare('DELETE FROM characters WHERE id = ? AND user_id = ?')
@@ -739,11 +775,13 @@ export class GameDatabase {
     }
   }
 
-  spendSkillPoint(characterId, expectedSkillPoints, learnedSkills) {
+  spendSkillPoint(characterId, expectedSkillPoints, learnedSkills, spellbook = null) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.db
-        .prepare('SELECT skill_points FROM characters WHERE id = ?')
+        .prepare(
+          'SELECT skill_points, initial_state_json FROM characters WHERE id = ?',
+        )
         .get(characterId);
       if (!row) {
         throw new AppError(404, 'CHARACTER_NOT_FOUND', '角色不存在');
@@ -751,14 +789,31 @@ export class GameDatabase {
       if (row.skill_points !== expectedSkillPoints || row.skill_points < 1) {
         throw new AppError(409, 'SKILL_POINT_CHANGED', '技能点已发生变化，请重试');
       }
+      let initialStateJson = row.initial_state_json;
+      if (spellbook && row.initial_state_json) {
+        try {
+          const parsed = JSON.parse(row.initial_state_json);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsed.spellbook = spellbook;
+            initialStateJson = JSON.stringify(parsed);
+          }
+        } catch {
+          initialStateJson = row.initial_state_json;
+        }
+      }
       this.db
         .prepare(
           `UPDATE characters
            SET skill_points = skill_points - 1, learned_skills_json = ?,
-               version = version + 1, saved_at = ?
+               initial_state_json = ?, version = version + 1, saved_at = ?
            WHERE id = ?`,
         )
-        .run(JSON.stringify(learnedSkills), Date.now(), characterId);
+        .run(
+          JSON.stringify(learnedSkills),
+          initialStateJson,
+          Date.now(),
+          characterId,
+        );
       this.db.exec('COMMIT');
       return this.getCharacter(characterId);
     } catch (error) {

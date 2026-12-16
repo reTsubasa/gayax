@@ -106,6 +106,33 @@ export const COMBAT_ART_TIMING_EVIDENCE = Object.freeze({
   },
 });
 
+export const COMBAT_ART_SPELLBOOK_EVIDENCE = Object.freeze({
+  defaultBook: {
+    address: '0x08077340',
+    note: 'set_default_spellbook：公共槽 3001，职业 1..6 的第二槽为 2011/5521/2511/4111/1011/31。',
+  },
+  startCast: {
+    address: '0x080a4854',
+    note: 'DoUpStartCast 校验 Art 存在、职业可用、已抄写且达到 minskillvalue；施法时不检查 maxskillvalue。',
+  },
+  scribeNew: {
+    address: '0x0809cc38',
+    note: 'player_scribe_new_art 按 SkillID、scribe_type=new 与 minskillvalue 匹配，并使用职业掩码写入首个空槽。',
+  },
+  scribeUpgrade: {
+    address: '0x0809cd64',
+    note: 'player_scribe_upgrade_art 按 SkillID、scribe_type=new/upgrade、maxskillvalue 与 upgrade_artid 替换现有 Art。',
+  },
+  skillPoint: {
+    address: '0x080fe720',
+    note: 'DoUpUseSkillPoint 升级后依次调用 spawn_scribe_new_art 与 spawn_scribe_upgrade_art。',
+  },
+  rebuild: {
+    addresses: ['0x0809ce74', '0x0809d130'],
+    note: 'adjust_player_spellbook_db / adjust_player_spellbook 保留 end Art，清空法术书并按技能 1..80、等级 0..已学等级重建。',
+  },
+});
+
 const ENUM_FIELDS = Object.freeze([
   'aimtype',
   'selection',
@@ -340,20 +367,227 @@ export function buildDefaultArtMappings(artRows = null) {
   };
 }
 
+function spellbookArtIds(spellbook) {
+  if (!spellbook || !Array.isArray(spellbook.slots)) return [];
+  const artIds = [];
+  for (const slot of spellbook.slots) {
+    const candidates = Array.isArray(slot?.spellIds)
+      ? slot.spellIds
+      : Array.isArray(slot?.artIds)
+        ? slot.artIds
+        : [slot?.artId];
+    for (const candidate of candidates) {
+      const artId = positiveInteger(candidate);
+      if (artId !== null) artIds.push(artId);
+    }
+  }
+  return artIds;
+}
+
+function buildSpellbook(artIds, existingSpellbook = null) {
+  return {
+    ...(
+      existingSpellbook
+      && typeof existingSpellbook === 'object'
+      && !Array.isArray(existingSpellbook)
+        ? existingSpellbook
+        : {}
+    ),
+    indexBase: 1,
+    slots: artIds.map((artId, index) => ({
+      slot: index + 1,
+      spellIds: [artId],
+    })),
+  };
+}
+
+function resolveCatalog(catalog) {
+  return catalog ?? loadCombatArtCatalog();
+}
+
+export function collectNewScribeArtIds({
+  classId = null,
+  skillId,
+  skillLevel,
+  catalog = null,
+} = {}) {
+  const normalizedClassId = positiveInteger(classId);
+  const normalizedSkillId = positiveInteger(skillId);
+  const normalizedSkillLevel = Math.max(0, finiteInteger(skillLevel, -1));
+  if (normalizedSkillId === null || normalizedSkillLevel < 0) return [];
+  const resolvedCatalog = resolveCatalog(catalog);
+  if (!resolvedCatalog) return [];
+  const records = indexCatalog(resolvedCatalog).bySkillId.get(normalizedSkillId) ?? [];
+  return records
+    .filter((record) => {
+      const row = recordRow(record);
+      return (
+        finiteInteger(row.scribe_type, 0) === 2
+        && finiteInteger(row.minskillvalue, -1) === normalizedSkillLevel
+        && (
+          normalizedClassId === null
+          || isArtUsableByClass(record, normalizedClassId)
+        )
+      );
+    })
+    .map(recordArtId)
+    .sort((left, right) => left - right);
+}
+
+export function upgradeScribedArtIds(
+  artIds = [],
+  {
+    skillId,
+    skillLevel,
+    catalog = null,
+  } = {},
+) {
+  const normalizedSkillId = positiveInteger(skillId);
+  const normalizedSkillLevel = Math.max(0, finiteInteger(skillLevel, -1));
+  if (normalizedSkillId === null || normalizedSkillLevel < 0) {
+    return artIds.map(positiveInteger).filter((artId) => artId !== null);
+  }
+  const resolvedCatalog = resolveCatalog(catalog);
+  if (!resolvedCatalog) {
+    return artIds.map(positiveInteger).filter((artId) => artId !== null);
+  }
+  const byId = indexCatalog(resolvedCatalog).byId;
+  return artIds
+    .map(positiveInteger)
+    .filter((artId) => artId !== null)
+    .map((artId) => {
+      const record = byId.get(artId);
+      if (!record) return artId;
+      const row = recordRow(record);
+      const upgradeArtId = positiveInteger(row.upgrade_artid);
+      if (
+        finiteInteger(row.SkillID, 0) !== normalizedSkillId
+        || upgradeArtId === null
+        || ![2, 3].includes(finiteInteger(row.scribe_type, 0))
+        || finiteInteger(row.maxskillvalue, -1) !== normalizedSkillLevel
+      ) {
+        return artId;
+      }
+      return upgradeArtId;
+    });
+}
+
+export function advanceSpellbookForSkill({
+  spellbook = null,
+  classId = null,
+  skillId,
+  skillLevel,
+  slotLimit = 250,
+  catalog = null,
+} = {}) {
+  const resolvedCatalog = resolveCatalog(catalog);
+  if (!resolvedCatalog) {
+    return spellbook ?? buildSpellbook([]);
+  }
+  const safeLimit = Math.max(1, finiteInteger(slotLimit, 250));
+  const artIds = spellbookArtIds(spellbook).slice(0, safeLimit);
+  const existing = new Set(artIds);
+  for (const artId of collectNewScribeArtIds({
+    classId,
+    skillId,
+    skillLevel,
+    catalog: resolvedCatalog,
+  })) {
+    if (artIds.length >= safeLimit) break;
+    if (existing.has(artId)) continue;
+    artIds.push(artId);
+    existing.add(artId);
+  }
+  const upgraded = upgradeScribedArtIds(artIds, {
+    skillId,
+    skillLevel,
+    catalog: resolvedCatalog,
+  });
+  return buildSpellbook(upgraded, spellbook);
+}
+
+export function rebuildSpellbookFromSkills({
+  classId = null,
+  learnedSkills = [],
+  existingSpellbook = null,
+  slotLimit = 250,
+  catalog = null,
+} = {}) {
+  const resolvedCatalog = resolveCatalog(catalog);
+  if (!resolvedCatalog) return existingSpellbook;
+  const safeLimit = Math.max(1, finiteInteger(slotLimit, 250));
+  const index = indexCatalog(resolvedCatalog);
+  const learnedLevelById = new Map();
+  for (const entry of Array.isArray(learnedSkills) ? learnedSkills : []) {
+    const skillId = positiveInteger(
+      typeof entry === 'object' ? entry?.skillId ?? entry?.id : entry,
+    );
+    const level = positiveInteger(
+      typeof entry === 'object' ? entry?.level ?? 1 : 1,
+    );
+    if (skillId === null || skillId > 80 || level === null) continue;
+    learnedLevelById.set(
+      skillId,
+      Math.max(learnedLevelById.get(skillId) ?? -1, Math.min(level, 100)),
+    );
+  }
+  const preservedEndArtIds = spellbookArtIds(existingSpellbook).filter((artId) => {
+    const record = index.byId.get(artId);
+    return record && finiteInteger(rowField(record, 'scribe_type'), 0) === 4;
+  });
+  const artIds = [];
+  for (let skillId = 1; skillId <= 80; skillId += 1) {
+    const learnedLevel = learnedLevelById.get(skillId);
+    if (learnedLevel === undefined) continue;
+    for (let skillLevel = 0; skillLevel <= learnedLevel; skillLevel += 1) {
+      for (const artId of collectNewScribeArtIds({
+        classId,
+        skillId,
+        skillLevel,
+        catalog: resolvedCatalog,
+      })) {
+        if (artIds.length >= safeLimit) break;
+        artIds.push(artId);
+      }
+      const upgraded = upgradeScribedArtIds(artIds, {
+        skillId,
+        skillLevel,
+        catalog: resolvedCatalog,
+      });
+      artIds.splice(0, artIds.length, ...upgraded.slice(0, safeLimit));
+    }
+  }
+  for (const artId of [...preservedEndArtIds].reverse()) {
+    if (artIds.length >= safeLimit) break;
+    artIds.push(artId);
+  }
+  return buildSpellbook(artIds, existingSpellbook);
+}
+
 function indexCatalog(catalog) {
   if (!catalog || typeof catalog !== 'object') {
     return {
       byId: new Map(),
+      bySkillId: new Map(),
       visualAssets: new Map(),
       soundAssets: new Map(),
     };
   }
   const cached = catalogIndexCache.get(catalog);
   if (cached) return cached;
+  const bySkillId = new Map();
+  for (const record of catalog.arts ?? []) {
+    if (recordArtId(record) <= 0) continue;
+    const skillId = finiteInteger(rowField(record, 'SkillID'), 0);
+    if (skillId <= 0) continue;
+    if (!bySkillId.has(skillId)) bySkillId.set(skillId, []);
+    bySkillId.get(skillId).push(record);
+  }
   const index = {
     byId: new Map(
       (catalog.arts ?? []).map((record) => [recordArtId(record), record]),
     ),
+    bySkillId,
     visualAssets: new Map(
       (catalog.visualAssets ?? []).map((asset) => [asset.visualId, asset]),
     ),
@@ -491,7 +725,9 @@ export function resolveCombatArtSelection(
 
   if (normalized.hasExplicitArtId) {
     const record = index.byId.get(normalized.requestedArtId) ?? null;
-    const validation = validateArtForRequest(record, normalized);
+    const validation = validateArtForRequest(record, normalized, {
+      enforceMaximumLevel: false,
+    });
     if (!validation.ok) {
       return failedSelection(normalized, validation.reason, {
         candidates: record ? [recordArtId(record)] : [],
@@ -513,9 +749,89 @@ export function resolveCombatArtSelection(
   }
 
   const defaultMapping = resolveDefaultArtId(normalized);
+  const defaultRecord = defaultMapping
+    ? index.byId.get(defaultMapping.artId) ?? null
+    : null;
+  if (normalized.learnedArtIds) {
+    const candidates = Array.from(normalized.learnedArtIds)
+      .map((artId) => index.byId.get(artId) ?? null)
+      .filter((record) => validateArtForRequest(
+        record,
+        normalized,
+        { enforceMaximumLevel: false },
+      ).ok);
+    const candidateArtIds = candidates
+      .map(recordArtId)
+      .sort((left, right) => left - right);
+    if (candidates.length === 0) {
+      return failedSelection(normalized, 'art-not-scribed');
+    }
+    let lineageRecord = null;
+    let lineageCandidate = defaultRecord;
+    const seenLineage = new Set();
+    while (
+      lineageCandidate
+      && !seenLineage.has(recordArtId(lineageCandidate))
+    ) {
+      seenLineage.add(recordArtId(lineageCandidate));
+      if (
+        normalized.learnedArtIds.has(recordArtId(lineageCandidate))
+        && validateArtForRequest(
+          lineageCandidate,
+          normalized,
+          { enforceMaximumLevel: false },
+        ).ok
+      ) {
+        lineageRecord = lineageCandidate;
+      }
+      const row = recordRow(lineageCandidate);
+      const upgradeArtId = positiveInteger(row.upgrade_artid);
+      if (
+        upgradeArtId === null
+        || ![2, 3].includes(finiteInteger(row.scribe_type, 0))
+        || normalized.skillLevel < finiteInteger(row.maxskillvalue, 0)
+      ) {
+        break;
+      }
+      lineageCandidate = index.byId.get(upgradeArtId) ?? null;
+    }
+    const highestMinimum = Math.max(
+      ...candidates.map((record) => finiteInteger(
+        rowField(record, 'minskillvalue'),
+        0,
+      )),
+    );
+    const progressed = candidates.filter((record) => (
+      finiteInteger(rowField(record, 'minskillvalue'), 0) === highestMinimum
+    ));
+    const selected = lineageRecord
+      ?? (progressed.length === 1
+        ? progressed[0]
+        : progressed.find((record) => (
+            defaultRecord && recordArtId(record) === recordArtId(defaultRecord)
+          )) ?? progressed[0]
+        ?? null);
+    if (selected) {
+      const isDefault = defaultRecord
+        && recordArtId(selected) === recordArtId(defaultRecord);
+      return {
+        ok: true,
+        resolved: true,
+        artId: recordArtId(selected),
+        source: isDefault ? defaultMapping.source : 'spellbook',
+        reason: null,
+        requestedArtId: null,
+        skillId: normalized.skillId,
+        classId: normalized.classId,
+        skillLevel: normalized.skillLevel,
+        record: selected,
+        candidates: candidateArtIds,
+      };
+    }
+    return failedSelection(normalized, 'no-art-candidate');
+  }
   if (defaultMapping) {
-    const record = index.byId.get(defaultMapping.artId) ?? null;
-    const validation = validateArtForRequest(record, {
+    const validation = validateArtForRequest(defaultRecord, {
       ...normalized,
       learnedArtIds: null,
     }, { enforceMaximumLevel: false });
@@ -523,20 +839,22 @@ export function resolveCombatArtSelection(
       return {
         ok: true,
         resolved: true,
-        artId: recordArtId(record),
+        artId: recordArtId(defaultRecord),
         source: defaultMapping.source,
         reason: null,
         requestedArtId: null,
         skillId: normalized.skillId,
         classId: normalized.classId,
         skillLevel: normalized.skillLevel,
-        record,
-        candidates: [recordArtId(record)],
+        record: defaultRecord,
+        candidates: [recordArtId(defaultRecord)],
       };
     }
   }
 
-  const candidates = (resolvedCatalog.arts ?? []).filter((record) => {
+  const candidates = (
+    index.bySkillId.get(normalized.skillId) ?? []
+  ).filter((record) => {
     const row = recordRow(record);
     return (
       recordArtId(record) > 0

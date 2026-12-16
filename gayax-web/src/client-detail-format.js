@@ -28,6 +28,7 @@ export const CLIENT_DETAIL_DDS_HEADER_BYTES = 128;
 
 export const CLIENT_DETAIL_WRAPPER_PRESETS = Object.freeze({
   baseMap: Object.freeze({ uvSet: 0, clampMode: 0, filterMode: 1 }),
+  lighting: Object.freeze({ uvSet: 0, clampMode: 0, filterMode: 1 }),
   baseDetail: Object.freeze({ uvSet: 1, clampMode: 3, filterMode: 5 }),
   decal: Object.freeze({ uvSet: 0, clampMode: 0, filterMode: 1 }),
   detail: Object.freeze({ uvSet: 1, clampMode: 3, filterMode: 5 }),
@@ -35,6 +36,7 @@ export const CLIENT_DETAIL_WRAPPER_PRESETS = Object.freeze({
 
 export const CLIENT_DETAIL_MATERIAL_SLOTS = Object.freeze({
   baseMap: 0,
+  lightingMap: 0,
   baseDetail: 2,
   firstLayerStageSlot: 6,
   slotsPerEnabledLayer: 2,
@@ -46,6 +48,9 @@ export const CLIENT_DETAIL_CANDIDATE_COMPOSITE = Object.freeze({
   evidenceLevel: 'B-inferred-runtime-candidate',
   base:
     'color = baseMap(uv0) * baseDetail(uv1)',
+  lighting:
+    'at detail quality 5 with lg present: slot 0 uses lg(uv0) with clamped '
+    + 'linear sampling and slot 2 base detail is skipped; four layer pairs remain',
   layer:
     'mask = decal(uv0).a; micro = detail(uv1); '
     + 'color = mix(color, color * micro, mask)',

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  COMBAT_ART_SPELLBOOK_EVIDENCE,
   ART_TIMING_TICK_MS,
   DEFAULT_CLASS_ART_MAPPINGS,
   DEFAULT_COMMON_ART_MAPPING,
@@ -435,7 +436,7 @@ function buildEvidence() {
     verified: [
       'Art.frm 列结构、固定 624 B 行宽、3889 条物理记录及 0xfd/0xff 状态行完整读取。',
       '3888 个非零 ArtID 与客户端 art.dat 的 ArtID 一一匹配，名称与四段描述按 ArtID 关联。',
-      '默认法术书与快捷栏的 ArtID 映射、显式 ArtID 施法校验与 scribe_type=2 学习候选规则来自服务端函数。',
+      '默认法术书与快捷栏、显式 ArtID 最低等级校验、新 Art 抄写、满级替换及入区重建规则均来自服务端函数。',
       'Art 的 60 个引用 sound ID 中 54 个经 spellsound.txt 映射并在 sounds.grs 中提取为有效 RIFF/WAVE。',
       'Art 的 153 个引用 visual ID 中 152 个具有同名四位 NIF 与 PNG 帧；visual 108 缺失。',
     ],
@@ -454,8 +455,9 @@ function buildEvidence() {
     },
     selection: {
       address: '0x080a4854',
-      note: 'DoUpStartCast 读取客户端 ArtID；find_art_table / is_usable_art / is_scribed_art 校验存在、职业与已抄写。',
+      note: 'DoUpStartCast 读取客户端 ArtID；find_art_table / is_usable_art / is_scribed_art 校验存在、职业、已抄写与最低技能等级，不检查最高技能等级。',
     },
+    spellbook: COMBAT_ART_SPELLBOOK_EVIDENCE,
     stageTiming: 'web-replica-ordered-fallback',
     stageSlotSemantics: 'not-evidenced',
     visualStartEndSemantics: 'raw-table-values-not-png-frame-indices',
@@ -803,7 +805,8 @@ export function importCombatArt(options = {}) {
       '全部 3889 条物理 Art 记录（含 ArtID 0 占位行）均保留；0xfd 与 0xff 均按原表活跃记录处理。',
       'ArtID 0 是占位记录，不参与显式施法、默认映射或学习候选。',
       '默认 Art 映射来自 set_default_spellbook / set_default_shortcut 与已修正的职业顺序。',
-      '显式 ArtID 必须存在、与 SkillID 匹配、职业兼容并满足学习等级范围；未提供 ArtID 时仅使用默认映射或唯一的 scribe_type=2 候选。',
+      '显式 ArtID 必须存在、与 SkillID 匹配、职业兼容、已抄写并达到 minskillvalue；施法不检查 maxskillvalue。',
+      '未提供 ArtID 时优先使用法术书中当前技能已抄写的 Art，其次使用默认映射或唯一的 scribe_type=2 候选。',
       'Art visual 108 在 magic.grs / magic_png.grs 中没有同名 NIF 与 PNG，涉及 Art 3151..3160，明确记为未闭合。',
       'sound ID 23/55/617/618/619/620 在 spellsound.txt 中无映射，明确记为未闭合。',
       '视觉阶段 slot 1..4 的业务语义尚未取证；本归档不推断它们是随机候选、方向还是同步图层。',

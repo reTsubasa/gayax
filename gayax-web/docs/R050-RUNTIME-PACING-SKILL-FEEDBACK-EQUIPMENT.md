@@ -5,7 +5,7 @@
 > 链路：C45
 > 范围：针对“玩起来卡、技能特效与伤害展示缺失、装备渲染异常”的反馈，收口浏览器与服务端调度、地形/模型渲染负载、原版 Art 表与 PNG/WAV 战斗反馈、伤害跳字、装备 `NiBillboardNode` 错误平面过滤与装备近景查看；未修改原客户端、旧服务端、资源包或 VMDK，未操作虚拟机 GUI。
 
-> **E59 / R-051 现行更新（2026-12-17）**：本文保留 E58 的调度、Billboard 过滤与近景实现历史；E59 已修正 Art 归档字段拼写、刷新依赖 `gayax-character-init.json` 的外观归档与全部浏览器复跑身份，并补齐环境 P1 保真恢复。现行数据、产物哈希与全量 **495 tests / 494 pass / 1 fail** 基线以 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md) 为准；本文 E58 初验读数均按历史快照阅读。
+> **E60 / R-052 现行更新（2026-12-17）**：本文的 `9 ms` 帧节奏、Billboard 静态平面过滤、E58 性能读数、E59 产物身份/R046 **10/10** 与 **495 tests / 494 pass / 1 fail** 均按历史快照阅读。现行实现为默认 `4 ms` 帧节奏、19 张 `lg` 地表光照、Art 阶段 PNG/WAV/延迟跳字、5 个恢复装备 NIF 的控制器运行时求值与 R046 **12/12**；14 张原生纹理中 5 个网格包引用 8 张且全部 API 可访问，浏览器实装 `135/189` 实际请求 3 张，`294/305/307` 仅网格包/单测验证。本章 14 文件定向重跑 **127/127**，全量 Node **512 tests / 511 pass / 1 fail / 0 cancelled / 0 skipped**（唯一既有外部 VMDK 失败）。详见 [R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
 
 ## 1. 结论
 
@@ -42,7 +42,7 @@
 - 最长停顿最多补 `500 ms` 并执行重同步，避免苏醒后无限追赶；快照与持久化由墙钟绝对到期时间触发并合并错过的窗口，墙钟回拨时重建下一窗口而不冻结维护。
 - `/api/health` 暴露 `scheduler` 诊断；性能探针断言 `fixedStepMs=50 / tickRate=20 / maxCatchUpMs=500`。
 
-### 3.3 E58 初次实测与产物（历史；E59 现行复跑见 R051）
+### 3.3 E58 初次实测与产物（历史；E59 复跑见 R051，E60 现行见 R052）
 
 - 环境：本机 `127.0.0.1` 进程内服务、Chrome headless、`ANGLE (Intel UHD Graphics 630 / D3D11)`；压力采样保留 `--disable-frame-rate-limit` 与 `--disable-gpu-vsync`，用于验证 `9 ms` 节奏器能稳定异常高刷新。
 - 静置：游戏帧 `243`、平均 `57.49 FPS`，去重帧间隔 p50/p95/max `16.2/25.7/27.7 ms`，主循环 total p50/p95/max `6.4/11/25.5 ms`，渲染 total `5.6/9.7/20.2 ms`，慢帧 `1`。

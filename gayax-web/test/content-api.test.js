@@ -482,6 +482,10 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.equal(clientDetailResponse.status, 200);
     assert.equal(clientDetailResponse.data.inventory.detailTextures.count, 268);
     assert.equal(clientDetailResponse.data.inventory.decalTextures.count, 76);
+    assert.equal(clientDetailResponse.data.inventory.lightingTextures.count, 19);
+    assert.ok(
+      clientDetailResponse.data.inventory.lightingTextures.zoneIds.includes('101'),
+    );
     assert.equal(clientDetailResponse.data.zones.length, 30);
     assert.equal(clientDetailResponse.data.zones[0].chunkCount, 100);
 
@@ -524,12 +528,45 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
       1398256,
     );
 
+    const lightingAssetResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/lg/lg101.dds`,
+    );
+    assert.equal(lightingAssetResponse.status, 200);
+    assert.equal(
+      lightingAssetResponse.headers.get('content-type'),
+      'image/vnd-ms.dds',
+    );
+    const lightingAssetBytes = Buffer.from(
+      await lightingAssetResponse.arrayBuffer(),
+    );
+    assert.equal(lightingAssetBytes.subarray(0, 4).toString('ascii'), 'DDS ');
+    assert.equal(lightingAssetBytes.length, 699192);
+
+    const lightingHeadResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/lg/lg101.dds`,
+      { method: 'HEAD' },
+    );
+    assert.equal(lightingHeadResponse.status, 200);
+    assert.equal(
+      Number(lightingHeadResponse.headers.get('content-length')),
+      699192,
+    );
+    assert.equal((await lightingHeadResponse.arrayBuffer()).byteLength, 0);
+
     const missingDetailResponse = await fetch(
       `${baseUrl}/api/client-detail/assets/decal/decal999_1.dds`,
     );
     assert.equal(missingDetailResponse.status, 404);
     assert.equal(
       (await missingDetailResponse.json()).error.code,
+      'DETAIL_ASSET_NOT_FOUND',
+    );
+    const missingLightingResponse = await fetch(
+      `${baseUrl}/api/client-detail/assets/lg/lg999.dds`,
+    );
+    assert.equal(missingLightingResponse.status, 404);
+    assert.equal(
+      (await missingLightingResponse.json()).error.code,
       'DETAIL_ASSET_NOT_FOUND',
     );
 

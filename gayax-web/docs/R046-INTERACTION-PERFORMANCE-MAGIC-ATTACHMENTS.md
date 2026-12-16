@@ -47,7 +47,7 @@
 ### 3.3 验收
 
 - `scripts/magic-assets-smoke.mjs`：220 NIF、594 PNG、621 DDS；`0176_00 → 0176_01`、`0074_00 → 0074_01`；错误 0。
-- E56 历史报告：`output/playwright/magic-assets-browser-report.json`，8,717 B / SHA-256 `41d246cc...`；截图 444,146 B / `1d423d2a...`。E59 当前身份为 11,853 B / `543e2aba...` 与 429,137 B / `01b300b8...`，详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)。
+- E56 历史报告：`output/playwright/magic-assets-browser-report.json`，8,717 B / SHA-256 `41d246cc...`；截图 444,146 B / `1d423d2a...`。E59 历史身份为 11,853 B / `543e2aba...` 与 429,137 B / `01b300b8...`，详见 [R051-ART-RUNTIME-WORLD-FIDELITY.md](R051-ART-RUNTIME-WORLD-FIDELITY.md)；E60 现行身份见 [R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
 - E56 历史战斗 smoke：自动接近 98.003 单位，HP `5000 → 4984`；普攻 `-16`、火控制 `-20`；VFX `visualSource=client-grs-magic-png-resources`，错误 0；报告 2,054 B / SHA-256 `84ac5e86...`。E59 已切换 Art 31 三阶段 PNG/WAV 与延迟跳字，不再以本段代表当前技能链路。
 
 ## 4. 装备挂点、NPC 附件与 3D 舞台
@@ -97,7 +97,7 @@
 
 - `public/predicted-movement.js` 新增角色半径与 `canOccupyPrediction()`，分轴处理世界边界、`world.obstacles` 与服务端确认的 `moveBlockedX/Y`。
 - `src/realtime.js` 在权威步进中计算每轴阻挡并下发 `movementRules.characterRadius`；`game-app.js` 用真实世界和半径预测，快照到达时按其约束。
-- **E59 当前实现（续接 E57）**：服务端从 `zoned/tinfo & 0x80` 生成 `terrain-forbidden-rle-v1`，经 `session.ready` / `travel.arrived` 的 `movementRules.terrainCollision` 下发；`public/terrain-collision.js` 提供共享坐标映射与禁格判定，服务端权威步进与浏览器预测使用同一静态禁格。Zone 399 快照保持 `width=2560 / height=1280 / forbiddenCount=1673855 / runCount=5733 / usable=true`。
+- **E59 实现（续接 E57，沿用至 E60）**：服务端从 `zoned/tinfo & 0x80` 生成 `terrain-forbidden-rle-v1`，经 `session.ready` / `travel.arrived` 的 `movementRules.terrainCollision` 下发；`public/terrain-collision.js` 提供共享坐标映射与禁格判定，服务端权威步进与浏览器预测使用同一静态禁格。Zone 399 快照保持 `width=2560 / height=1280 / forbiddenCount=1673855 / runCount=5733 / usable=true`。
 - **E59 入口实测（18/18）**：均速 `99.85`、首输入 `43.6 ms`、raw gap p95/max `33.6/33.9 ms`、丢帧 `0`；报告 JSON 19,104 B / SHA-256 `ec9aec08e69985e54c4e27a93ffe30a7a30c9db278085fa9a6bca708b94e0161`，Markdown 1,963 B / SHA-256 `3dca38b3664566f19d65396d3d59766edf6bc88341dc7180a2c0f2973fd36369`。E57 历史读数 `100.17 / 40.3 ms / 33.5/33.6 ms` 仅作对照。
 - **E56 历史实现（17/17）**：首次输入延迟 `43.6 ms`；`averageSpeed=99.9`、`medianMovingFrameSpeed=100`、`movingFrameRatio=1`；原始帧间隔 p95/max `33.5/33.6 ms`；主循环 p95/max `6.8/7.7 ms`；报告 JSON 17,123 B / `8d67b5957fc4777f7dec5540955d0c6d8c1d2557a51ff22af64e411000ef8e66`，Markdown 1,820 B / `11397da70d1a151b082ad539da79a70731dbf86820f30e81f089815444619159`，仅作历史。
 - 当前边界：静态 `tinfo 0x80` 禁格已完整进入预测；建筑、植被与 `ti_node +2` 动态阻挡仍未进入，不能把预测视为完整客户端物理。
@@ -114,8 +114,8 @@
 - 魔法与战斗反馈：`test/magic-assets.test.js`、`test/combat-feedback.test.js` 审查修复后 **13/13**；新增延迟爆点帧计时断言。
 - 装备/舞台/Mob Runtime：定向 **60/60**，关联批次 **19/19**；浏览器附件探针 **10/10**。
 - 渲染/移动/快照/实时：`predicted-movement`、`movement`、`mob-snapshot-delta`、`realtime`、`mob-runtime`、`world-render-performance` 等定向通过。
-- E59 当前定向：`test/combat-art.test.js` **7/7**、`test/appearance-assets.test.js` **4/4**、Art/建角/反馈 7 文件 **52/52**、R050 相关 10 文件 **105/105**；装备近景 **8/8**、R-046 恢复装备探针 **10/10**。E57 的 `spell-evidence` **6/6**、相关 8 文件组合 **65/65** 与 M9 附件探针 **10/10** 保留为历史基线。
-- E59 最终全量 Node：**495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**，`duration_ms=158476.7236`；唯一失败为既有外部 VMDK 描述符 `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全绿。E58 的 **479/478/1**、E57 的 **453/452/1** 与 E56 的 **441/440/1** 均仅作历史。
+- E59 历史定向：`test/combat-art.test.js` **7/7**、`test/appearance-assets.test.js` **4/4**、Art/建角/反馈 7 文件 **52/52**、R050 相关 10 文件 **105/105**；装备近景 **8/8**、R-046 恢复装备探针 **10/10**。E57 的 `spell-evidence` **6/6**、相关 8 文件组合 **65/65** 与 M9 附件探针 **10/10** 保留为历史基线。E60 现行本章 14 文件定向 **127/127**，R-046 恢复装备探针 **12/12**，详见 [R052](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
+- E59 历史全量 Node：**495 tests / 494 pass / 1 fail / 0 cancelled / 0 skipped**，`duration_ms=158476.7236`；唯一失败为既有外部 VMDK 描述符 `test/zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`。E60 现行全量 Node：**512 tests / 511 pass / 1 fail / 0 cancelled / 0 skipped**，`duration_ms=183249.8345`；唯一失败仍为既有外部 VMDK `zoning-points.test.js:96/106` 的 `1887 !== 1909`，不得写成全绿。E58 的 **479/478/1**、E57 的 **453/452/1** 与 E56 的 **441/440/1** 均仅作历史。
 
 ## 8. 未完成边界
 

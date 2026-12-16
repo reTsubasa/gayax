@@ -37,6 +37,7 @@ function readMetadata() {
       },
       nifs: [],
       textures: [],
+      nifTextures: [],
     };
   }
   try {
@@ -53,6 +54,7 @@ function readMetadata() {
       },
       nifs: [],
       textures: [],
+      nifTextures: [],
     };
   }
 }
@@ -130,6 +132,24 @@ export function getAppearanceAssetTexture(textureId) {
   };
 }
 
+export function getAppearanceAssetNifTexture(fileName) {
+  if (typeof fileName !== 'string') return null;
+  const match = /^(\d{4}_\d{2})(?:\.png)?$/i.exec(fileName.trim());
+  if (!match) return null;
+  const id = match[1].toLowerCase();
+  const metadata = readMetadata();
+  const entry = (metadata.nifTextures ?? []).find(
+    (candidate) => String(candidate.id).toLowerCase() === id,
+  );
+  const file = resolveArchiveFile(entry);
+  if (!entry || !file) return null;
+  return {
+    ...entry,
+    ...file,
+    contentType: 'image/png',
+  };
+}
+
 export function getAppearanceAssetMeshPackage(
   modelId,
   { textureId = 1 } = {},
@@ -159,10 +179,18 @@ export function getAppearanceAssetMeshPackage(
     throw error;
   }
   const buffer = fs.readFileSync(entry.filePath);
+  const metadata = readMetadata();
+  const nativeTextures = new Map(
+    (metadata.nifTextures ?? []).map((texture) => [
+      String(texture.id),
+      texture,
+    ]),
+  );
   const mesh = buildAppearanceMeshPackage({
     modelId: numericModelId,
     buffer,
     textureId: numericTextureId,
+    nativeTextures,
     source: {
       fileName: entry.fileName,
       sha256: entry.sha256,
@@ -261,6 +289,20 @@ export function appearanceAssetSummary() {
       width: entry.header?.width ?? null,
       height: entry.header?.height ?? null,
       referenceSets: entry.referenceSets,
+    })),
+    nifTextures: (metadata.nifTextures ?? []).map((entry) => ({
+      id: entry.id,
+      fileName: entry.fileName,
+      output: entry.output,
+      url: entry.url,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      sourcePackage: entry.sourcePackage ?? null,
+      entryName: entry.entryName ?? null,
+      sourceKind: entry.sourceKind ?? 'png',
+      derivedFromDds: Boolean(entry.derivedFromDds),
+      width: entry.header?.width ?? null,
+      height: entry.header?.height ?? null,
     })),
   };
 }

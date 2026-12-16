@@ -67,6 +67,14 @@ const VFX_DEFAULT_DURATION = Object.freeze({
   burst: 480,
   'heal-aura': 980,
 });
+const FLOAT_HEAD_CLEARANCE_PX = 58;
+const FLOAT_VIEWPORT_MARGIN_X = 46;
+const FLOAT_VIEWPORT_MARGIN_TOP = 94;
+const FLOAT_VIEWPORT_MARGIN_BOTTOM = 26;
+const VFX_VIEWPORT_MARGIN_X = 40;
+const VFX_VIEWPORT_MARGIN_TOP = 78;
+const VFX_VIEWPORT_MARGIN_BOTTOM = 88;
+const PROJECTILE_VIEWPORT_MARGIN = 28;
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -113,6 +121,21 @@ function normalizeText(value, maxLength = 80) {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   return trimmed.length > maxLength ? trimmed.slice(0, maxLength) : trimmed;
+}
+
+function isMissReason(value) {
+  const token = normalizeText(value, 80).toLowerCase();
+  if (!token) return false;
+  return token === '未命中'
+    || /\bmiss(?:ed)?\b/.test(token)
+    || /落空|未命中/.test(token);
+}
+
+function isExplicitMiss(payload) {
+  if (payload.miss === true || payload.missed === true) return true;
+  return ['outcome', 'result', 'reason'].some((field) => (
+    isMissReason(payload[field])
+  ));
 }
 
 function safeSkillId(value) {
@@ -409,13 +432,6 @@ export function buildCombatFeedback(payload, options = {}) {
   const magicVisualResolver = typeof safeOptions.magicVisualResolver === 'function'
     ? safeOptions.magicVisualResolver
     : null;
-  const artPlan = (
-    isRecord(payload.artPlan)
-    && payload.artPlan.ok === true
-    && payload.hit !== false
-  )
-    ? payload.artPlan
-    : null;
   const attackerId = normalizeActorId(payload.attackerId);
   const targetId = normalizeActorId(payload.targetId);
   const selfId = normalizeActorId(safeOptions.selfId);
@@ -427,12 +443,28 @@ export function buildCombatFeedback(payload, options = {}) {
   const skillId = safeSkillId(payload.skillId);
   const isSkill = kindRaw === 'skill';
   const isHeal = effectKindRaw === 'heal' || kindRaw === 'heal';
-  const isDodge = !isHeal && payload.hit === false;
-  const critical = !isHeal && !isDodge && payload.critical === true;
-  const defeated = payload.defeated === true;
+  const isMiss = !isHeal
+    && payload.hit !== true
+    && isExplicitMiss(payload);
+  const isDodge = !isHeal && !isMiss && payload.hit === false;
+  const critical = !isHeal && !isMiss && !isDodge && payload.critical === true;
+  const defeated = payload.defeated === true
+    && !isHeal
+    && !isMiss
+    && !isDodge;
   const attackerIsSelf = sameActorId(attackerId, selfId);
   const targetIsSelf = sameActorId(targetId, selfId);
   const playerHit = targetIsSelf && !attackerIsSelf && !isHeal;
+  const playerDefeated = defeated && targetIsSelf;
+  const targetDefeated = defeated && !targetIsSelf;
+  const artPlan = (
+    isRecord(payload.artPlan)
+    && payload.artPlan.ok === true
+    && payload.hit !== false
+    && !isMiss
+  )
+    ? payload.artPlan
+    : null;
   const damage = isHeal ? 0 : nonNegativeAmount(payload.damage);
   const heal = isHeal ? nonNegativeAmount(payload.heal) : 0;
   const targetActorId = targetId ?? attackerId;
@@ -445,16 +477,26 @@ export function buildCombatFeedback(payload, options = {}) {
         : 'unknown';
 
   const tags = [];
+  let outcome = 'damage';
   if (isHeal) {
     tags.push('heal');
+    outcome = 'heal';
+  } else if (isMiss) {
+    tags.push('miss');
+    if (isSkill) tags.push('skill');
+    outcome = 'miss';
   } else if (isDodge) {
     tags.push('dodge');
     if (isSkill) tags.push('skill');
+    outcome = 'dodge';
   } else {
     tags.push(isSkill ? 'skill-damage' : 'damage');
+    if (playerDefeated) outcome = 'defeat';
+    else if (targetDefeated) outcome = 'kill';
+    else if (critical) outcome = 'critical';
   }
   if (critical) tags.push('critical');
-  if (defeated) tags.push('kill');
+  if (defeated) tags.push(playerDefeated ? 'defeat' : 'kill');
   if (playerHit) tags.push('player-hit');
 
   const skillVfx = isSkill || isHeal
@@ -475,11 +517,19 @@ export function buildCombatFeedback(payload, options = {}) {
     text = `+${heal}`;
     badge = '治疗';
     durationMs = 1050;
+  } else if (isMiss) {
+    tone = 'miss';
+    text = '未命中';
+    durationMs = 860;
   } else if (isDodge) {
     tone = 'dodge';
     text = '闪避';
     durationMs = 860;
-  } else if (defeated) {
+  } else if (playerDefeated) {
+    tone = 'defeat';
+    badge = critical ? '阵亡 · 暴击' : '阵亡';
+    durationMs = 1280;
+  } else if (targetDefeated) {
     tone = 'kill';
     badge = critical ? '击杀 · 暴击' : '击杀';
     durationMs = 1280;
@@ -518,15 +568,21 @@ export function buildCombatFeedback(payload, options = {}) {
         durationMs: 980,
       }));
     });
-  } else if (isDodge) {
+  } else if (isMiss || isDodge) {
     vfx.push(buildVfxEntry('slash', {
       actorId: targetActorId,
       fromId: attackerId,
-      tone: 'dodge',
+      tone: isMiss ? 'miss' : 'dodge',
       durationMs: 300,
     }));
   } else if (isSkill) {
-    const impactTone = defeated ? 'kill' : critical ? 'critical' : skillVfx.tone;
+    const impactTone = playerDefeated
+      ? 'defeat'
+      : targetDefeated
+        ? 'kill'
+        : critical
+          ? 'critical'
+          : skillVfx.tone;
     if (skillVfx.style === 'melee-slash') {
       vfx.push(buildVfxEntry('slash', {
         actorId: targetActorId,
@@ -551,7 +607,13 @@ export function buildCombatFeedback(payload, options = {}) {
       }));
     }
   } else {
-    const impactTone = defeated ? 'kill' : critical ? 'critical' : 'physical';
+    const impactTone = playerDefeated
+      ? 'defeat'
+      : targetDefeated
+        ? 'kill'
+        : critical
+          ? 'critical'
+          : 'physical';
     vfx.push(buildVfxEntry('slash', {
       actorId: targetActorId,
       fromId: attackerId,
@@ -561,7 +623,8 @@ export function buildCombatFeedback(payload, options = {}) {
   }
   attachMagicVisuals(vfx, magicVisualResolver, {
     style: skillVfx?.style ?? null,
-    tone: skillVfx?.tone ?? (isDodge ? 'dodge' : isHeal ? 'heal' : 'physical'),
+    tone: skillVfx?.tone
+      ?? (isMiss ? 'miss' : isDodge ? 'dodge' : isHeal ? 'heal' : 'physical'),
     skillId,
     skillName,
   });
@@ -570,11 +633,13 @@ export function buildCombatFeedback(payload, options = {}) {
     ? buildArtFeedback(artPlan, {
         attackerId,
         targetId,
-        tone: defeated
-          ? 'kill'
-          : critical
-            ? 'critical'
-            : skillVfx?.tone ?? (isHeal ? 'heal' : 'arcane'),
+        tone: playerDefeated
+          ? 'defeat'
+          : targetDefeated
+            ? 'kill'
+            : critical
+              ? 'critical'
+              : skillVfx?.tone ?? (isHeal ? 'heal' : 'arcane'),
         visualResolver: magicVisualResolver,
       })
     : { vfx: [], audio: [] };
@@ -613,6 +678,7 @@ export function buildCombatFeedback(payload, options = {}) {
   return {
     eventType: tags[0],
     tags,
+    outcome,
     mode,
     degraded,
     attackerId,
@@ -624,8 +690,11 @@ export function buildCombatFeedback(payload, options = {}) {
     damage,
     heal,
     critical,
+    missed: isMiss,
     dodged: isDodge,
     defeated,
+    playerDefeated,
+    targetDefeated,
     playerHit,
     float,
     floats: [float],
@@ -650,6 +719,46 @@ function safeCssToken(value, fallback) {
 function clampDuration(value, fallback, minimum, maximum) {
   const number = finiteNumber(value, fallback);
   return Math.max(minimum, Math.min(maximum, Math.round(number)));
+}
+
+function clampCoordinate(value, minimum, maximum) {
+  if (maximum < minimum) return (minimum + maximum) / 2;
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function layerViewport(layer) {
+  const windowWidth = finiteNumber(globalThis.innerWidth, 0);
+  const windowHeight = finiteNumber(globalThis.innerHeight, 0);
+  if (windowWidth > 0 && windowHeight > 0) {
+    return { width: windowWidth, height: windowHeight };
+  }
+  const width = finiteNumber(layer?.clientWidth, 0);
+  const height = finiteNumber(layer?.clientHeight, 0);
+  if (width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+function clampPointToViewport(
+  point,
+  viewport,
+  {
+    marginX,
+    marginTop,
+    marginBottom,
+  },
+) {
+  if (!viewport) return { x: point.x, y: point.y };
+  const x = clampCoordinate(
+    point.x,
+    marginX,
+    viewport.width - marginX,
+  );
+  const y = clampCoordinate(
+    point.y,
+    marginTop,
+    viewport.height - marginBottom,
+  );
+  return { x, y };
 }
 
 function delayValue(value, fallback = 0) {
@@ -1002,13 +1111,25 @@ export function createCombatFeedbackRuntime({
     slot.frameTimer = setTimer(scheduleNext, initialDelay);
   }
 
-  function populateFloatSlot(slot, spec, float, projected) {
+  function populateFloatSlot(slot, spec, float, projected, viewport) {
     const durationMs = clampDuration(float.durationMs, 950, 250, 5000);
     const delayMs = artDelayValue(float.delayMs, 0);
     const jitter = FLOAT_JITTER[floatSequence % FLOAT_JITTER.length];
     floatSequence += 1;
     const actorId = float.actorId ?? spec.targetId ?? spec.attackerId;
     const { element } = slot;
+    const positioned = clampPointToViewport(
+      {
+        x: projected.x + jitter,
+        y: projected.y - FLOAT_HEAD_CLEARANCE_PX,
+      },
+      viewport,
+      {
+        marginX: FLOAT_VIEWPORT_MARGIN_X,
+        marginTop: FLOAT_VIEWPORT_MARGIN_TOP,
+        marginBottom: FLOAT_VIEWPORT_MARGIN_BOTTOM,
+      },
+    );
     element.dataset.tone = safeCssToken(float.tone, 'damage');
     element.dataset.actorId = actorId === null || actorId === undefined
       ? ''
@@ -1028,15 +1149,15 @@ export function createCombatFeedbackRuntime({
     setCssVariable(
       element,
       '--combat-x',
-      `${(projected.x + jitter).toFixed(1)}px`,
+      `${positioned.x.toFixed(1)}px`,
     );
-    setCssVariable(element, '--combat-y', `${(projected.y - 12).toFixed(1)}px`);
+    setCssVariable(element, '--combat-y', `${positioned.y.toFixed(1)}px`);
     setCssVariable(element, '--combat-duration', `${durationMs}ms`);
     setCssVariable(element, '--combat-delay', `${delayMs}ms`);
     activateSlot(slot, delayMs + durationMs + 80);
   }
 
-  function populateVfxSlot(slot, spec, effect, projected) {
+  function populateVfxSlot(slot, spec, effect, projected, viewport) {
     const type = safeCssToken(effect.type, 'burst');
     const durationMs = clampDuration(
       effect.durationMs,
@@ -1092,11 +1213,25 @@ export function createCombatFeedbackRuntime({
     for (const variable of VFX_CSS_VARIABLES) {
       removeCssVariable(element, variable);
     }
-    const x = projected.x;
-    const y = projected.y;
     if (type === 'projectile') {
-      const from = projected.from;
-      const to = projected.to;
+      const from = clampPointToViewport(
+        projected.from,
+        viewport,
+        {
+          marginX: PROJECTILE_VIEWPORT_MARGIN,
+          marginTop: PROJECTILE_VIEWPORT_MARGIN,
+          marginBottom: PROJECTILE_VIEWPORT_MARGIN,
+        },
+      );
+      const to = clampPointToViewport(
+        projected.to,
+        viewport,
+        {
+          marginX: PROJECTILE_VIEWPORT_MARGIN,
+          marginTop: PROJECTILE_VIEWPORT_MARGIN,
+          marginBottom: PROJECTILE_VIEWPORT_MARGIN,
+        },
+      );
       const angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
       setCssVariable(element, '--fx-from-x', `${from.x.toFixed(1)}px`);
       setCssVariable(element, '--fx-from-y', `${from.y.toFixed(1)}px`);
@@ -1104,6 +1239,17 @@ export function createCombatFeedbackRuntime({
       setCssVariable(element, '--fx-to-y', `${to.y.toFixed(1)}px`);
       setCssVariable(element, '--fx-angle', `${angle.toFixed(1)}deg`);
     } else {
+      const positioned = clampPointToViewport(
+        { x: projected.x, y: projected.y },
+        viewport,
+        {
+          marginX: VFX_VIEWPORT_MARGIN_X,
+          marginTop: VFX_VIEWPORT_MARGIN_TOP,
+          marginBottom: VFX_VIEWPORT_MARGIN_BOTTOM,
+        },
+      );
+      const x = positioned.x;
+      const y = positioned.y;
       const verticalOffset = type === 'heal-aura' ? 26 : type === 'slash' ? 22 : 18;
       setCssVariable(element, '--fx-x', `${x.toFixed(1)}px`);
       setCssVariable(element, '--fx-y', `${(y + verticalOffset).toFixed(1)}px`);
@@ -1172,6 +1318,7 @@ export function createCombatFeedbackRuntime({
       for (const cue of spec.audio) scheduleAudioCue(cue);
     }
     if (!layer) return result;
+    const viewport = layerViewport(layer);
 
     if (typeof spec.provenance?.source === 'string') {
       layer.dataset.visualSource = spec.provenance.source;
@@ -1198,7 +1345,7 @@ export function createCombatFeedbackRuntime({
         result.skipped += 1;
         continue;
       }
-      populateFloatSlot(slot, spec, float, projected);
+      populateFloatSlot(slot, spec, float, projected, viewport);
       result.floats += 1;
     }
 
@@ -1233,7 +1380,7 @@ export function createCombatFeedbackRuntime({
           y: to.y,
           from: { x: from.x, y: from.y + 20 },
           to: { x: to.x, y: to.y + 20 },
-        });
+        }, viewport);
       } else {
         const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;
         const projected = project(actorId);
@@ -1251,7 +1398,7 @@ export function createCombatFeedbackRuntime({
           x: projected.x,
           y: projected.y,
           origin: from,
-        });
+        }, viewport);
       }
       result.vfx += 1;
     }

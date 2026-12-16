@@ -884,7 +884,10 @@ export function importClientDetail(options = {}) {
         mipMaps: 11,
         fourCC: 'DXT1',
         bytes: 699192,
-        semantics: 'unresolved; archived for later validation',
+        semantics:
+          'FUN_0057f820 loads map_lg_%03d.dds at detail quality 5; slot 0 '
+          + 'replaces the base map with clamp/linear sampling and slot 2 skips '
+          + 'base detail while the four decal/detail layer pairs remain',
       },
       layerMask: {
         rawBytesPerChunk: CLIENT_DETAIL_LAYER_RAW_BYTES,
@@ -923,8 +926,9 @@ export function importClientDetail(options = {}) {
         wrappers: CLIENT_DETAIL_WRAPPER_PRESETS,
         slots: CLIENT_DETAIL_MATERIAL_SLOTS,
         stageOrder:
-          'base map slot 0; base detail slot 2; enabled layer pairs compact into '
-          + 'slots 6/7, 8/9, 10/11, 12/13 in channel 1..4 order',
+          'slot 0 uses lg when present at detail quality 5, otherwise base map; '
+          + 'base detail slot 2 is skipped when lg is active; enabled layer pairs '
+          + 'compact into slots 6/7, 8/9, 10/11, 12/13 in channel 1..4 order',
         candidateComposite: CLIENT_DETAIL_CANDIDATE_COMPOSITE,
       },
     },
@@ -936,6 +940,7 @@ export function importClientDetail(options = {}) {
         'FUN_00586790',
         'FUN_0057fbd0',
         'FUN_0057fd30',
+        'FUN_0057f820',
         'FUN_0057f290',
         'FUN_0057ee20',
         'FUN_0057f6c0',
@@ -953,11 +958,11 @@ export function importClientDetail(options = {}) {
         'DDS dimensions, mip counts and DXT1/DXT5 formats',
         'dual UV formulas and wrapper presets',
         'material slot order and compacted enabled layer stage order',
+        'detail quality 5 lg slot 0 replacement, clamped linear sampling and base-detail skip',
         'decal per zone/channel and detail per detail id pairing',
       ],
       inferred: [
         'fixed-function combine/alpha formula is a runtime candidate pending visual validation',
-        'lg scene/lighting semantics remain unresolved',
       ],
     },
     summary,

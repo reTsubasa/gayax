@@ -60,6 +60,7 @@ import {
 } from './interior-scene-camera.js';
 import {
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
+  CLIENT_DETAIL_MAX_SOURCE_LAYERS,
   buildClientDetailDataTextures,
   buildClientDetailRectData as buildClientDetailRuntimeRectData,
   buildCompressedTextureArrayPayload,
@@ -67,6 +68,11 @@ import {
   resolveClientDetailRuntimeLayers,
 } from './client-detail-runtime.js';
 import { buildTerrainPatchBounds } from './terrain-culling.js';
+import {
+  NIF_UV_IDENTITY_TRANSFORM,
+  createNifRuntimeAnimationIndex,
+  evaluateNifPrimitiveRuntime,
+} from './nif-controller-runtime.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -141,6 +147,9 @@ export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
 const CLIENT_DETAIL_EMPTY_DECAL_LAYERS = new Int32Array(
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
+).fill(-1);
+const CLIENT_DETAIL_EMPTY_LIGHTING_LAYERS = new Int32Array(
+  CLIENT_DETAIL_MAX_SOURCE_LAYERS,
 ).fill(-1);
 const SCENE_RECORD_META_CACHE = new WeakMap();
 const EMPTY_SCENE_FAILED_ASSET_IDS = new Set();
@@ -774,6 +783,7 @@ export function entryHasBlendedPass(entry) {
       continue;
     }
     for (const sub of batch?.subPrimitives ?? []) {
+      if (sub?.runtime?.alphaId) return true;
       if (
         visibleGroups
         && !visibleGroups.has(sub.group)
@@ -800,6 +810,7 @@ export function entryHasBlendedPass(entry) {
 
 export function canBatchStaticSceneEntry(entry) {
   return entry?.staticBatchDraw === true
+    && !entry.runtimeAnimationIndex
     && !entry.visibleGroups
     && !entry.appearanceTextures
     && !entry.appearanceColors
@@ -1794,15 +1805,19 @@ function emptyClientDetailState() {
     textureLayers: {
       detailLayerIndexById: new Map(),
       decalLayerIndexByKey: new Map(),
+      lightingLayerIndexByZoneId: new Map(),
       detailAssets: [],
       decalAssets: [],
+      lightingAssets: [],
     },
     dataTextures: null,
     dataTextureObjects: null,
     detailTexture: null,
     decalTexture: null,
+    lightingTexture: null,
     uploadedDetailLayerCount: 0,
     uploadedDecalLayerCount: 0,
+    uploadedLightingLayerCount: 0,
     failedAssetCount: 0,
     errors: {},
     pendingPromises: [],
@@ -3672,6 +3687,62 @@ export function resolvePrimitiveAlpha(primitive) {
   };
 }
 
+const NIF_BLEND_FUNCTION_NAMES = [
+  'ONE',
+  'ZERO',
+  'SRC_COLOR',
+  'ONE_MINUS_SRC_COLOR',
+  'DST_COLOR',
+  'ONE_MINUS_DST_COLOR',
+  'SRC_ALPHA',
+  'ONE_MINUS_SRC_ALPHA',
+  'DST_ALPHA',
+  'ONE_MINUS_DST_ALPHA',
+  'SRC_ALPHA_SATURATE',
+];
+
+function normalizePrimitiveRuntime(runtime) {
+  if (!runtime || typeof runtime !== 'object') return null;
+  const pathIds = Array.isArray(runtime.pathIds)
+    ? runtime.pathIds.filter(Number.isInteger)
+    : [];
+  const uvId = Number.isInteger(runtime.uvId) ? runtime.uvId : null;
+  const alphaId = Number.isInteger(runtime.alphaId) ? runtime.alphaId : null;
+  const billboardId = Number.isInteger(runtime.billboardId)
+    ? runtime.billboardId
+    : null;
+  if (
+    pathIds.length === 0
+    && uvId === null
+    && alphaId === null
+    && billboardId === null
+  ) {
+    return null;
+  }
+  return { pathIds, uvId, alphaId, billboardId };
+}
+
+function resolveNativeBlendMode(alpha, alphaBlend) {
+  if (!alphaBlend) return null;
+  if (alpha?.blend !== true) {
+    return {
+      source: 'SRC_ALPHA',
+      destination: 'ONE_MINUS_SRC_ALPHA',
+    };
+  }
+  const source = NIF_BLEND_FUNCTION_NAMES[Number(alpha?.sourceBlend)];
+  const destination = NIF_BLEND_FUNCTION_NAMES[
+    Number(alpha?.destinationBlend)
+  ];
+  if (!source || !destination) {
+    return {
+      source: 'SRC_ALPHA',
+      destination: 'ONE_MINUS_SRC_ALPHA',
+    };
+  }
+  return { source, destination };
+}
+
 function computeGeometryBounds(geometryList) {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -3808,7 +3879,12 @@ export function buildCharacterModelRenderData(
       ? null
       : texture?.fileName ?? `${primitive.textureId ?? decoded.id}.png`;
     const materialColor = materialRenderColor(material, materialOnly);
-    const materialOpacity = materialOnly
+    const runtime = normalizePrimitiveRuntime(primitive.runtime);
+    const nativeMaterial = decoded.category === 'equipment'
+      || Boolean(runtime);
+    const materialOpacity = (
+      materialOnly || nativeMaterial
+    )
       ? clamp(
         Number.isFinite(Number(material.opacity))
           ? Number(material.opacity)
@@ -3817,7 +3893,12 @@ export function buildCharacterModelRenderData(
         1,
       )
       : 1;
-    const alphaBlend = alpha.blend || (materialOnly && materialOpacity < 1);
+    const alphaBlend = alpha.blend
+      || ((materialOnly || nativeMaterial) && materialOpacity < 1)
+      || Boolean(runtime?.alphaId);
+    const nativeBlend = nativeMaterial
+      ? resolveNativeBlendMode(primitive.alpha, alphaBlend)
+      : null;
     const clampMode = primitive.clampMode ?? material.clampMode ?? 3;
     const filterMode = primitive.filterMode ?? material.filterMode ?? 2;
     const doubleSided = Boolean(
@@ -3830,6 +3911,12 @@ export function buildCharacterModelRenderData(
       materialOnly ? `opacity:${materialOpacity.toFixed(6)}` : 'texture',
       alpha.mask ? `mask:${alpha.cutoff.toFixed(6)}` : 'opaque',
       alphaBlend ? 'blend' : 'solid',
+      ...(nativeMaterial ? [
+        `native-opacity:${materialOpacity.toFixed(6)}`,
+        `native-blend:${nativeBlend?.source ?? 'NONE'}:${
+          nativeBlend?.destination ?? 'NONE'
+        }`,
+      ] : []),
       `clamp:${clampMode}`,
       `filter:${filterMode}`,
       ...(decoded.category === 'etc-zone'
@@ -3863,6 +3950,8 @@ export function buildCharacterModelRenderData(
         alphaMask: alpha.mask,
         alphaCutoff: alpha.cutoff,
         alphaBlend,
+        blendSource: nativeBlend?.source ?? null,
+        blendDestination: nativeBlend?.destination ?? null,
         clampMode,
         filterMode,
         wrapS: wrapModeToGlName(clampMode),
@@ -3898,6 +3987,7 @@ export function buildCharacterModelRenderData(
       const { positions, normals, uvs, indices: sourceIndices } = primitive.geometry;
       const primitiveVertexCount = positions.length / 3;
       const isFaceMaterial = isCharacterFacePrimitive(primitive);
+      const runtime = normalizePrimitiveRuntime(primitive.runtime);
       subPrimitives.push({
         primitiveId: primitive.id ?? null,
         shapeBlockIndex: primitive.shapeBlockIndex ?? null,
@@ -3915,6 +4005,10 @@ export function buildCharacterModelRenderData(
         vertexCount: primitiveVertexCount,
         indexOffset,
         indexCount: sourceIndices.length,
+        runtime,
+        materialOpacity: group.materialOpacity,
+        blendSource: group.blendSource,
+        blendDestination: group.blendDestination,
       });
       for (
         let vertex = 0;
@@ -3946,6 +4040,8 @@ export function buildCharacterModelRenderData(
       alphaMask: group.alphaMask,
       alphaCutoff: group.alphaCutoff,
       alphaBlend: group.alphaBlend,
+      blendSource: group.blendSource,
+      blendDestination: group.blendDestination,
       clampMode: group.clampMode,
       filterMode: group.filterMode,
       wrapS: group.wrapS,
@@ -4001,6 +4097,7 @@ export function buildCharacterModelRenderData(
       .reduce((total, batch) => total + batch.primitiveCount, 0),
     batches,
     textures: Array.from(textures.values()),
+    runtimeAnimation: decoded.runtimeAnimation ?? null,
   };
 }
 
@@ -4173,10 +4270,12 @@ uniform int uBaseMapLayerCount;
 uniform int uHasClientDetail;
 uniform sampler2DArray uDetailTextures;
 uniform sampler2DArray uDecalTextures;
+uniform sampler2DArray uLightingTextures;
 uniform usampler2DArray uDetailInfo0;
 uniform usampler2DArray uDetailInfo3;
 uniform usampler2DArray uDetailMask;
 uniform ivec4 uDecalLayerIndices[12];
+uniform int uLightingLayerIndices[12];
 out vec4 outColor;
 
 void main() {
@@ -4242,7 +4341,14 @@ void main() {
       ivec3(chunk, sourceLayer),
       0
     ).r;
-    if (info.r > 0u) {
+    int lightingLayer = uLightingLayerIndices[sourceLayer];
+    bool hasLightingLayer = lightingLayer >= 0;
+    if (hasLightingLayer) {
+      detailedBaseColor = texture(
+        uLightingTextures,
+        vec3(sourceUv, float(lightingLayer))
+      ).rgb;
+    } else if (info.r > 0u) {
       vec3 baseDetail = texture(
         uDetailTextures,
         vec3(detailUv, float(info.r - 1u))
@@ -4486,6 +4592,7 @@ uniform mat4 uModel;
 uniform sampler2D uBoneTexture;
 uniform int uPaletteRow;
 uniform float uSkinned;
+uniform vec4 uUvTransform;
 out vec3 vNormal;
 out vec3 vWorldPosition;
 out vec2 vUv;
@@ -4546,7 +4653,7 @@ void main() {
   vec4 worldPosition = uModel * vec4(skinnedPosition, 1.0);
   vNormal = mat3(uModel) * skinnedNormal;
   vWorldPosition = worldPosition.xyz;
-  vUv = aUv;
+  vUv = (aUv - 0.5) * uUvTransform.xy + 0.5 - uUvTransform.zw;
   gl_Position = uViewProjection * worldPosition;
 }
 `;
@@ -5064,6 +5171,8 @@ function createCharacterModelGpu(gl, renderData, preparedAnimation = null) {
       alphaMask: batch.alphaMask,
       alphaCutoff: batch.alphaCutoff,
       alphaBlend: batch.alphaBlend,
+      blendSource: batch.blendSource ?? null,
+      blendDestination: batch.blendDestination ?? null,
       clampMode: batch.clampMode,
       filterMode: batch.filterMode,
       wrapS: batch.wrapS,
@@ -5180,6 +5289,7 @@ function createGlResources(gl) {
     'uHasClientDetail',
     'uDetailTextures',
     'uDecalTextures',
+    'uLightingTextures',
     'uDetailInfo0',
     'uDetailInfo3',
     'uDetailMask',
@@ -5191,6 +5301,10 @@ function createGlResources(gl) {
   terrainUniforms.uDecalLayerIndices = gl.getUniformLocation(
     terrainProgram,
     'uDecalLayerIndices[0]',
+  );
+  terrainUniforms.uLightingLayerIndices = gl.getUniformLocation(
+    terrainProgram,
+    'uLightingLayerIndices[0]',
   );
   const actorUniforms = uniformLocations(gl, actorProgram, [
     'uViewProjection',
@@ -5216,6 +5330,7 @@ function createGlResources(gl) {
     'uPaletteRow',
     'uSkinned',
     'uDynamicColor',
+    'uUvTransform',
   ]);
   const portalUniforms = uniformLocations(gl, portalProgram, [
     'uViewProjection',
@@ -6090,6 +6205,20 @@ export function createWorldRenderer({
       }
       return etcZoneSceneTextureUrl(fileName, etcZoneTextureBasePath);
     }
+    if (texture.kind === 'appearance-nif-texture') {
+      if (
+        typeof texture.url === 'string'
+        && /^\/api\/appearance-assets\/nif-textures\/\d{4}_\d{2}\.png$/i
+          .test(texture.url)
+      ) {
+        return texture.url;
+      }
+      if (/^\d{4}_\d{2}\.png$/i.test(String(fileName))) {
+        return `/api/appearance-assets/nif-textures/${
+          String(fileName).toLowerCase()
+        }`;
+      }
+    }
     if (texture.kind === 'appearance') {
       if (
         appearanceTextureBasePath === APPEARANCE_TEXTURE_BASE_PATH
@@ -6151,6 +6280,8 @@ export function createWorldRenderer({
           ? '陈设纹理'
           : texture.kind === 'etc-zone'
             ? '室内场景纹理'
+            : texture.kind === 'appearance-nif-texture'
+              ? '装备原生贴图'
             : texture.kind === 'base-map'
               ? '原版底图'
               : texture.kind === 'face'
@@ -6164,6 +6295,8 @@ export function createWorldRenderer({
           ? 'VILLAGE_PROP'
           : texture.kind === 'etc-zone'
             ? 'ETC_ZONE'
+            : texture.kind === 'appearance-nif-texture'
+              ? 'APPEARANCE_NIF'
             : texture.kind === 'base-map'
               ? 'CLIENT_BASE_MAP'
               : texture.kind === 'face'
@@ -6542,6 +6675,7 @@ export function createWorldRenderer({
     const textures = [
       clientDetailState.detailTexture,
       clientDetailState.decalTexture,
+      clientDetailState.lightingTexture,
       clientDetailState.dataTextureObjects?.info0,
       clientDetailState.dataTextureObjects?.info3,
       clientDetailState.dataTextureObjects?.masks,
@@ -6551,9 +6685,11 @@ export function createWorldRenderer({
     }
     clientDetailState.detailTexture = null;
     clientDetailState.decalTexture = null;
+    clientDetailState.lightingTexture = null;
     clientDetailState.dataTextureObjects = null;
     clientDetailState.uploadedDetailLayerCount = 0;
     clientDetailState.uploadedDecalLayerCount = 0;
+    clientDetailState.uploadedLightingLayerCount = 0;
   }
 
   function createClientDetailIntegerTexture({
@@ -6645,6 +6781,7 @@ export function createWorldRenderer({
     assets,
     expectedFourCC,
     wrap,
+    minFilter = gl.LINEAR_MIPMAP_LINEAR,
   }) {
     if (assets.length === 0) return null;
     const s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc');
@@ -6704,7 +6841,7 @@ export function createWorldRenderer({
       gl.texParameteri(
         gl.TEXTURE_2D_ARRAY,
         gl.TEXTURE_MIN_FILTER,
-        gl.LINEAR_MIPMAP_LINEAR,
+        minFilter,
       );
       gl.texParameteri(
         gl.TEXTURE_2D_ARRAY,
@@ -6764,6 +6901,16 @@ export function createWorldRenderer({
     state.uploadedDecalLayerCount = decalTexture
       ? state.textureLayers.decalAssets.length
       : 0;
+    const lightingTexture = uploadClientDetailCompressedTexture({
+      assets: state.textureLayers.lightingAssets,
+      expectedFourCC: 'DXT1',
+      wrap: gl.CLAMP_TO_EDGE,
+      minFilter: gl.LINEAR,
+    });
+    state.lightingTexture = lightingTexture;
+    state.uploadedLightingLayerCount = lightingTexture
+      ? state.textureLayers.lightingAssets.length
+      : 0;
     state.lastRebuildStage = 'complete';
     return true;
   }
@@ -6781,6 +6928,7 @@ export function createWorldRenderer({
     clientDetailState.textureLayers = mapClientDetailTextureLayers(
       worldInput?.clientDetail?.detailTextureIds,
       worldInput?.clientDetail?.decalKeys,
+      worldInput?.clientDetail?.lightingZoneIds,
     );
     if (
       clientDetailState.layers.length > 0
@@ -6801,6 +6949,7 @@ export function createWorldRenderer({
     const assets = [
       ...state.textureLayers.detailAssets,
       ...state.textureLayers.decalAssets,
+      ...state.textureLayers.lightingAssets,
     ];
     const loadPromise = Promise.all(
       assets.map(async (asset) => {
@@ -6854,6 +7003,21 @@ export function createWorldRenderer({
           : null,
       };
     });
+    const lightingAssets = state.textureLayers.lightingAssets.map((asset) => {
+      const record = clientDetailDdsCache.get(asset.url);
+      return {
+        zoneId: asset.zoneId,
+        layerIndex: asset.layerIndex,
+        url: asset.url,
+        status: record?.status ?? 'idle',
+        error: record?.error
+          ? {
+            code: record.error.code ?? 'CLIENT_DETAIL_ASSET_ERROR',
+            message: record.error.message,
+          }
+          : null,
+      };
+    });
     const dataTextureReady = Boolean(
       state.dataTextureObjects?.info0
       && state.dataTextureObjects?.info3
@@ -6861,6 +7025,7 @@ export function createWorldRenderer({
     );
     const detailTextureReady = Boolean(state.detailTexture);
     const decalTextureReady = Boolean(state.decalTexture);
+    const lightingTextureReady = Boolean(state.lightingTexture);
     const decalComplete = state.textureLayers.decalAssets.length === 0
       || decalTextureReady;
     return {
@@ -6875,8 +7040,10 @@ export function createWorldRenderer({
       layerCount: state.layers.length,
       detailAssetCount: detailAssets.length,
       decalAssetCount: decalAssets.length,
+      lightingAssetCount: lightingAssets.length,
       uploadedDetailLayerCount: state.uploadedDetailLayerCount,
       uploadedDecalLayerCount: state.uploadedDecalLayerCount,
+      uploadedLightingLayerCount: state.uploadedLightingLayerCount,
       failedAssetCount: state.failedAssetCount,
       preloadCompleted: state.preloadCompleted,
       lastRebuildResult: state.lastRebuildResult,
@@ -6884,11 +7051,13 @@ export function createWorldRenderer({
       dataTextureReady,
       detailTextureReady,
       decalTextureReady,
+      lightingTextureReady,
       renderReady: dataTextureReady && detailTextureReady,
       texturesReady: dataTextureReady && detailTextureReady && decalComplete,
       errors: { ...state.errors },
       detailAssets,
       decalAssets,
+      lightingAssets,
     };
   }
 
@@ -7293,6 +7462,7 @@ export function createWorldRenderer({
       textureId: attachment.textureId,
       requestUrl: attachment.meshUrl,
       renderData: null,
+      runtimeAnimationIndex: null,
       animationPrepared: null,
       gpu: null,
       error: null,
@@ -7341,6 +7511,9 @@ export function createWorldRenderer({
         }
         record.status = 'ready';
         record.renderData = renderData;
+        record.runtimeAnimationIndex = createNifRuntimeAnimationIndex(
+          renderData.runtimeAnimation,
+        );
         record.summary = decoded.summary ?? null;
         queueCharacterModelGpuUpload(record, {
           kind: 'equipment',
@@ -10344,6 +10517,7 @@ export function createWorldRenderer({
     gl.uniform1i(resources.terrainUniforms.uDetailInfo0, 3);
     gl.uniform1i(resources.terrainUniforms.uDetailInfo3, 4);
     gl.uniform1i(resources.terrainUniforms.uDetailMask, 5);
+    gl.uniform1i(resources.terrainUniforms.uLightingTextures, 6);
     const detailTextures = detailRenderReady
       ? clientDetailState
       : null;
@@ -10372,6 +10546,11 @@ export function createWorldRenderer({
       gl.TEXTURE_2D_ARRAY,
       detailTextures?.dataTextureObjects?.masks ?? null,
     );
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(
+      gl.TEXTURE_2D_ARRAY,
+      detailTextures?.lightingTexture ?? null,
+    );
     if (resources.terrainUniforms.uDecalLayerIndices) {
       const decalLayerIndices = (
         detailTextures?.decalTexture
@@ -10382,6 +10561,18 @@ export function createWorldRenderer({
       gl.uniform4iv(
         resources.terrainUniforms.uDecalLayerIndices,
         decalLayerIndices,
+      );
+    }
+    if (resources.terrainUniforms.uLightingLayerIndices) {
+      const lightingLayerIndices = (
+        detailTextures?.lightingTexture
+        && detailTextures?.dataTextures?.lightingLayerIndices
+      )
+        ? detailTextures.dataTextures.lightingLayerIndices
+        : CLIENT_DETAIL_EMPTY_LIGHTING_LAYERS;
+      gl.uniform1iv(
+        resources.terrainUniforms.uLightingLayerIndices,
+        lightingLayerIndices,
       );
     }
 
@@ -11942,6 +12133,7 @@ export function createWorldRenderer({
     includeBlended,
     cameraEye,
     viewProjection,
+    timestamp = 0,
   ) {
     if (entries.length === 0) {
       return { overlayActors: 0, overlayLayers: 0, overlayDrawCalls: 0 };
@@ -11958,6 +12150,7 @@ export function createWorldRenderer({
     gl.uniform3fv(uniforms.uFogColor, palette.fog);
     gl.uniform1f(uniforms.uFogDistance, sceneFogDistance);
     gl.uniform3fv(uniforms.uDynamicColor, DEFAULT_ACTOR_DYNAMIC_COLOR);
+    gl.uniform4fv(uniforms.uUvTransform, NIF_UV_IDENTITY_TRANSFORM);
     gl.uniform1i(uniforms.uTexture, 0);
     gl.uniform1i(uniforms.uBoneTexture, 1);
     gl.activeTexture(gl.TEXTURE0);
@@ -11974,6 +12167,35 @@ export function createWorldRenderer({
       skinned: undefined,
       paletteRow: undefined,
       dynamicColor: undefined,
+      blendSource: undefined,
+      blendDestination: undefined,
+    };
+    const blendConstants = {
+      ONE: gl.ONE,
+      ZERO: gl.ZERO,
+      SRC_COLOR: gl.SRC_COLOR,
+      ONE_MINUS_SRC_COLOR: gl.ONE_MINUS_SRC_COLOR,
+      DST_COLOR: gl.DST_COLOR,
+      ONE_MINUS_DST_COLOR: gl.ONE_MINUS_DST_COLOR,
+      SRC_ALPHA: gl.SRC_ALPHA,
+      ONE_MINUS_SRC_ALPHA: gl.ONE_MINUS_SRC_ALPHA,
+      DST_ALPHA: gl.DST_ALPHA,
+      ONE_MINUS_DST_ALPHA: gl.ONE_MINUS_DST_ALPHA,
+      SRC_ALPHA_SATURATE: gl.SRC_ALPHA_SATURATE,
+    };
+    const applyBlendMode = (sourceName, destinationName) => {
+      const sourceValue = blendConstants[sourceName] ?? gl.SRC_ALPHA;
+      const destinationValue = blendConstants[destinationName]
+        ?? gl.ONE_MINUS_SRC_ALPHA;
+      if (
+        drawState.blendSource === sourceValue
+        && drawState.blendDestination === destinationValue
+      ) {
+        return;
+      }
+      gl.blendFunc(sourceValue, destinationValue);
+      drawState.blendSource = sourceValue;
+      drawState.blendDestination = destinationValue;
     };
     const useTextureUnit = (unit) => {
       if (drawState.activeTextureUnit === unit) return;
@@ -12044,10 +12266,16 @@ export function createWorldRenderer({
         faceTexture,
       } = entry;
       const staticBatchDraw = canBatchStaticSceneEntry(entry);
+      const runtimeAnimationIndex = entry.runtimeAnimationIndex
+        ?? entry.record?.runtimeAnimationIndex
+        ?? entry.gpu?.runtimeAnimationIndex
+        ?? null;
       gl.uniformMatrix4fv(uniforms.uModel, false, transform.matrix);
       gl.uniform1f(uniforms.uHighlight, transform.highlight);
       bindPalette(paletteTexture);
       for (const batch of gpu.batches) {
+        gl.uniformMatrix4fv(uniforms.uModel, false, transform.matrix);
+        gl.uniform4fv(uniforms.uUvTransform, NIF_UV_IDENTITY_TRANSFORM);
         const batchBlended = Boolean(batch.alphaBlend);
         const basePassMatches = batchBlended === includeBlended;
         const baseCutoff = Number.isFinite(Number(batch.alphaCutoff))
@@ -12067,6 +12295,12 @@ export function createWorldRenderer({
             batchBlended,
             baseOpacity,
           );
+          if (includeBlended) {
+            applyBlendMode(
+              batch.blendSource,
+              batch.blendDestination,
+            );
+          }
           bindVao(batch.vao);
           gl.uniform1f(uniforms.uSkinned, 0);
           gl.uniform1i(uniforms.uPaletteRow, 0);
@@ -12149,6 +12383,31 @@ export function createWorldRenderer({
             ? overlayTexture
             : null;
           if (!baseDrawTexture && !overlayDrawTexture) continue;
+          const runtimeResult = (
+            runtimeAnimationIndex
+            && sub.runtime
+          )
+            ? evaluateNifPrimitiveRuntime(
+              runtimeAnimationIndex,
+              sub.runtime,
+              timestamp * 0.001,
+              transform.matrix,
+              cameraEye,
+            )
+            : null;
+          gl.uniformMatrix4fv(
+            uniforms.uModel,
+            false,
+            runtimeResult?.modelMatrix ?? transform.matrix,
+          );
+          gl.uniform4fv(
+            uniforms.uUvTransform,
+            runtimeResult?.uvTransform ?? NIF_UV_IDENTITY_TRANSFORM,
+          );
+          const subOpacity = Number.isFinite(Number(sub.materialOpacity))
+            ? Number(sub.materialOpacity)
+            : baseOpacity;
+          const effectiveOpacity = runtimeResult?.opacity ?? subOpacity;
           const skinned = Boolean(
             sub.skinned
             && paletteTexture
@@ -12181,8 +12440,14 @@ export function createWorldRenderer({
               baseCutoff,
               baseMask,
               batchBlended,
-              baseOpacity,
+              effectiveOpacity,
             );
+            if (includeBlended) {
+              applyBlendMode(
+                sub.blendSource ?? batch.blendSource,
+                sub.blendDestination ?? batch.blendDestination,
+              );
+            }
             bindTexture0(baseDrawTexture);
             gl.drawElements(
               gl.TRIANGLES,
@@ -12198,6 +12463,9 @@ export function createWorldRenderer({
               CHARACTER_MODEL_OVERLAY_ALPHA_STATE.blend,
               CHARACTER_MODEL_OVERLAY_ALPHA_STATE.opacity,
             );
+            if (includeBlended) {
+              applyBlendMode('SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA');
+            }
             bindTexture0(overlayDrawTexture);
             overlayEntries.add(entry);
             overlayLayers += 1;
@@ -12577,6 +12845,7 @@ export function createWorldRenderer({
             item,
             record: equipmentRecord,
             gpu: equipmentRecord.gpu,
+            runtimeAnimationIndex: equipmentRecord.runtimeAnimationIndex ?? null,
             visibleGroups: null,
             appearanceTextures: null,
             appearanceColors: null,
@@ -12647,6 +12916,7 @@ export function createWorldRenderer({
       false,
       cameraEye,
       viewProjection,
+      timestamp,
     );
 
     const blended = characterEntries
@@ -12661,6 +12931,7 @@ export function createWorldRenderer({
         true,
         cameraEye,
         viewProjection,
+        timestamp,
       );
       stats.appearanceOverlayActors = blendedPassStats.overlayActors;
       stats.appearanceOverlayLayers = blendedPassStats.overlayLayers;
@@ -12961,9 +13232,11 @@ export function createWorldRenderer({
     clientBaseMapState.uploadedLayerCount = 0;
     clientDetailState.detailTexture = null;
     clientDetailState.decalTexture = null;
+    clientDetailState.lightingTexture = null;
     clientDetailState.dataTextureObjects = null;
     clientDetailState.uploadedDetailLayerCount = 0;
     clientDetailState.uploadedDecalLayerCount = 0;
+    clientDetailState.uploadedLightingLayerCount = 0;
     for (const cache of actorAnimationCache.values()) {
       cache.texture = null;
       cache.data = null;

@@ -2053,6 +2053,8 @@ export function collectSceneLods(parsed) {
     inheritedPropertyRefs = [],
     ancestorNames = [],
     ancestorBlockTypes = [],
+    ancestorNodes = [],
+    billboardNode = null,
   ) => {
     if (nodeRef === NIF_NULL_REF) return;
     if (visited.has(nodeRef)) {
@@ -2074,16 +2076,46 @@ export function collectSceneLods(parsed) {
       ...(block.propertyRefs ?? []),
       ...inheritedPropertyRefs,
     ];
+    const nodeEntry = {
+      blockIndex: block.index,
+      name: nodeName,
+      type: block.type,
+      flags: block.flags,
+      controllerRef: block.controllerRef,
+      properties: effectivePropertyRefs,
+      localMatrix,
+      worldMatrix,
+      parentWorldMatrix: parentMatrix,
+      translation: block.translation,
+    };
+    const billboardEntry = block.type === 'NiBillboardNode'
+      ? {
+        blockIndex: block.index,
+        name: nodeName,
+        flags: block.flags,
+        mode: (block.flags >> 5) & 0x03,
+        localMatrix,
+        worldMatrix,
+        parentWorldMatrix: parentMatrix,
+        translation: block.translation,
+      }
+      : billboardNode;
     if (SHAPE_TYPES.has(block.type)) {
       shapeList.push({
         blockIndex: block.index,
         worldMatrix,
+        localMatrix,
+        parentWorldMatrix: parentMatrix,
         effectivePropertyRefs,
         inheritedPropertyRefs,
         nodePath,
         ancestorNames,
         ancestorBlockTypes,
+        ancestorNodes,
         underBillboard: ancestorBlockTypes.includes('NiBillboardNode'),
+        billboard: billboardEntry,
+        controllerRef: block.controllerRef,
+        materialControllerRef: null,
       });
       return;
     }
@@ -2098,6 +2130,8 @@ export function collectSceneLods(parsed) {
         effectivePropertyRefs,
         nodePath,
         nodePathTypes,
+        [...ancestorNodes, nodeEntry],
+        billboardEntry,
       );
     }
   };
@@ -2121,6 +2155,30 @@ export function collectSceneLods(parsed) {
         root.propertyRefs ?? [],
         [root.name || root.type],
         [root.type],
+        [{
+          blockIndex: root.index,
+          name: root.name || root.type,
+          type: root.type,
+          flags: root.flags,
+          controllerRef: root.controllerRef,
+          properties: root.propertyRefs ?? [],
+          localMatrix: nifTransformToMatrix4(root),
+          worldMatrix: rootMatrix,
+          parentWorldMatrix: identity,
+          translation: root.translation,
+        }],
+        root.type === 'NiBillboardNode'
+          ? {
+            blockIndex: root.index,
+            name: root.name || root.type,
+            flags: root.flags,
+            mode: (root.flags >> 5) & 0x03,
+            localMatrix: nifTransformToMatrix4(root),
+            worldMatrix: rootMatrix,
+            parentWorldMatrix: identity,
+            translation: root.translation,
+          }
+          : null,
       );
       lods.push({
         index: levelIndex,
@@ -2189,7 +2247,11 @@ export function collectSceneLods(parsed) {
         nodePath: shapeEntry.nodePath ?? [],
         ancestorNames: shapeEntry.ancestorNames ?? [],
         ancestorBlockTypes: shapeEntry.ancestorBlockTypes ?? [],
+        ancestorNodes: shapeEntry.ancestorNodes ?? [],
         underBillboard: Boolean(shapeEntry.underBillboard),
+        billboard: shapeEntry.billboard ?? null,
+        controllerRef: shapeEntry.controllerRef ?? shape.controllerRef,
+        materialControllerRef: material?.controllerRef ?? NIF_NULL_REF,
         worldMatrix: shapeEntry.worldMatrix,
         propertyRefs: shape.propertyRefs,
         effectivePropertyRefs,

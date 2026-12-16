@@ -2200,16 +2200,12 @@ a {
 
 .combat-fx-layer {
   position: absolute;
-  z-index: 8;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  contain: layout paint style;
 }
 
-.combat-fx-layer:has(
-  .combat-vfx[data-active="true"][data-magic-blend="screen"]
-) {
+.combat-vfx[data-active="true"][data-magic-blend="screen"] {
   mix-blend-mode: screen;
 }
 
@@ -2231,6 +2227,7 @@ a {
 }
 
 .combat-float {
+  z-index: 9;
   --combat-color: #ffe5dc;
   --combat-glow: rgba(255, 103, 82, 0.86);
   --combat-outline: #581712;
@@ -2269,6 +2266,14 @@ a {
   letter-spacing: 0.12em;
 }
 
+.combat-float[data-tone="miss"] {
+  --combat-color: #dbe8ff;
+  --combat-glow: rgba(126, 164, 232, 0.86);
+  --combat-outline: #1b2b4d;
+  font-size: clamp(1.02rem, 1.7vw, 1.45rem);
+  letter-spacing: 0.1em;
+}
+
 .combat-float[data-tone="heal"] {
   --combat-color: #c8ffda;
   --combat-glow: rgba(84, 236, 141, 0.9);
@@ -2279,6 +2284,13 @@ a {
   --combat-color: #ffe0a6;
   --combat-glow: rgba(255, 82, 52, 0.96);
   --combat-outline: #5e100c;
+  font-size: clamp(1.7rem, 3.2vw, 2.65rem);
+}
+
+.combat-float[data-tone="defeat"] {
+  --combat-color: #ffd2ca;
+  --combat-glow: rgba(255, 58, 52, 0.98);
+  --combat-outline: #650e12;
   font-size: clamp(1.7rem, 3.2vw, 2.65rem);
 }
 
@@ -2343,6 +2355,14 @@ a {
   animation-name: combat-float-dodge-b;
 }
 
+.combat-float[data-active="true"][data-tone="miss"][data-phase="a"] .combat-float-value {
+  animation-name: combat-float-miss-a;
+}
+
+.combat-float[data-active="true"][data-tone="miss"][data-phase="b"] .combat-float-value {
+  animation-name: combat-float-miss-b;
+}
+
 .combat-float[data-active="true"][data-tone="heal"][data-phase="a"] .combat-float-value {
   animation-name: combat-float-heal-a;
 }
@@ -2359,6 +2379,14 @@ a {
   animation-name: combat-float-kill-b;
 }
 
+.combat-float[data-active="true"][data-tone="defeat"][data-phase="a"] .combat-float-value {
+  animation-name: combat-float-defeat-a;
+}
+
+.combat-float[data-active="true"][data-tone="defeat"][data-phase="b"] .combat-float-value {
+  animation-name: combat-float-defeat-b;
+}
+
 .combat-float[data-active="true"][data-phase="a"] .combat-float-badge {
   animation-name: combat-float-badge-a;
 }
@@ -2368,6 +2396,7 @@ a {
 }
 
 .combat-vfx {
+  z-index: 8;
   --fx-color: #f3e6c2;
   --fx-glow: rgba(243, 230, 194, 0.82);
   --fx-secondary: rgba(255, 255, 255, 0.72);
@@ -2465,6 +2494,18 @@ a {
   --fx-color: #c9f8ff;
   --fx-glow: rgba(103, 208, 224, 0.86);
   --fx-secondary: rgba(235, 253, 255, 0.72);
+}
+
+.combat-vfx[data-tone="miss"] {
+  --fx-color: #dbe8ff;
+  --fx-glow: rgba(111, 153, 229, 0.86);
+  --fx-secondary: rgba(240, 246, 255, 0.74);
+}
+
+.combat-vfx[data-tone="defeat"] {
+  --fx-color: #ffd2ca;
+  --fx-glow: rgba(255, 58, 52, 0.98);
+  --fx-secondary: rgba(255, 231, 224, 0.82);
 }
 
 .combat-vfx[data-active="true"][data-phase="a"] {
@@ -2709,6 +2750,16 @@ a {
     radial-gradient(circle at center, transparent 44%, rgba(90, 164, 174, 0.13) 76%, rgba(27, 61, 68, 0.42) 100%);
 }
 
+.player-damage-flash[data-tone="miss"] {
+  background:
+    radial-gradient(circle at center, transparent 44%, rgba(84, 112, 183, 0.14) 76%, rgba(24, 39, 82, 0.46) 100%);
+}
+
+.player-damage-flash[data-tone="defeat"] {
+  background:
+    radial-gradient(circle at center, transparent 25%, rgba(180, 24, 20, 0.42) 68%, rgba(85, 4, 8, 0.88) 100%);
+}
+
 .player-damage-flash span {
   position: relative;
   top: -8vh;
@@ -2721,6 +2772,7 @@ a {
     0 2px 0 #581712,
     0 0 22px rgba(255, 103, 82, 0.86);
   transform: translateY(12px) scale(0.9);
+  white-space: nowrap;
 }
 
 .player-damage-flash[data-tone="dodge"] span {
@@ -2729,6 +2781,22 @@ a {
   text-shadow:
     0 2px 0 #173c43,
     0 0 20px rgba(134, 224, 231, 0.8);
+}
+
+.player-damage-flash[data-tone="miss"] span {
+  color: #e4efff;
+  font-size: clamp(1.7rem, 4vw, 3rem);
+  text-shadow:
+    0 2px 0 #1b2b4d,
+    0 0 20px rgba(126, 164, 232, 0.84);
+}
+
+.player-damage-flash[data-tone="defeat"] span {
+  color: #ffd8d0;
+  font-size: clamp(2.35rem, 6.4vw, 4.8rem);
+  text-shadow:
+    0 2px 0 #5e0b10,
+    0 0 28px rgba(255, 62, 52, 0.98);
 }
 
 .player-damage-flash.is-active {
@@ -2761,6 +2829,26 @@ a {
 
 .player-damage-flash[data-tone="dodge"].is-active-alt span {
   animation-duration: 440ms;
+}
+
+.player-damage-flash[data-tone="miss"].is-active,
+.player-damage-flash[data-tone="miss"].is-active-alt {
+  animation-duration: 440ms;
+}
+
+.player-damage-flash[data-tone="miss"].is-active span,
+.player-damage-flash[data-tone="miss"].is-active-alt span {
+  animation-duration: 440ms;
+}
+
+.player-damage-flash[data-tone="defeat"].is-active,
+.player-damage-flash[data-tone="defeat"].is-active-alt {
+  animation-duration: 720ms;
+}
+
+.player-damage-flash[data-tone="defeat"].is-active span,
+.player-damage-flash[data-tone="defeat"].is-active-alt span {
+  animation-duration: 720ms;
 }
 
 .game-loading {
@@ -2902,6 +2990,28 @@ a {
 .hud-character.is-dodging-alt {
   border-color: rgba(155, 210, 210, 0.62);
   animation: hud-character-dodge-alt 320ms ease-out;
+}
+
+.hud-character.is-miss {
+  border-color: rgba(155, 183, 234, 0.64);
+  animation: hud-character-dodge 320ms ease-out;
+}
+
+.hud-character.is-miss-alt {
+  border-color: rgba(155, 183, 234, 0.64);
+  animation: hud-character-dodge-alt 320ms ease-out;
+}
+
+.hud-character.is-defeat {
+  border-color: rgba(255, 96, 82, 0.9);
+  border-left-color: #ff594c;
+  animation: hud-character-hit 360ms ease-out;
+}
+
+.hud-character.is-defeat-alt {
+  border-color: rgba(255, 96, 82, 0.9);
+  border-left-color: #ff594c;
+  animation: hud-character-hit-alt 360ms ease-out;
 }
 
 .hud-avatar {
@@ -4553,6 +4663,11 @@ a {
   border-left-color: var(--ice-400);
 }
 
+.chat-line.is-combat.is-miss {
+  color: #d6e3fb;
+  border-left-color: #8faee5;
+}
+
 .npc-dialog {
   position: absolute;
   z-index: 48;
@@ -5123,6 +5238,20 @@ a {
   100% { opacity: 0; transform: translate3d(-16px, -52px, 0) scale(0.94); }
 }
 
+@keyframes combat-float-miss-a {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.86); }
+  22% { opacity: 1; transform: translate3d(8px, -8px, 0) scale(1.06); }
+  66% { opacity: 1; transform: translate3d(14px, -32px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(28px, -54px, 0) scale(0.94); }
+}
+
+@keyframes combat-float-miss-b {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.86); }
+  22% { opacity: 1; transform: translate3d(-8px, -8px, 0) scale(1.06); }
+  66% { opacity: 1; transform: translate3d(-14px, -32px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(-28px, -54px, 0) scale(0.94); }
+}
+
 @keyframes combat-float-heal-a {
   0% { opacity: 0; transform: translateY(12px) scale(0.78); }
   22% { opacity: 1; transform: translateY(0) scale(1.12); }
@@ -5153,6 +5282,24 @@ a {
   52% { transform: translate3d(-5px, -28px, 0) scale(1.18) rotate(-1deg); }
   76% { opacity: 1; transform: translateY(-46px) scale(1.04) rotate(0deg); }
   100% { opacity: 0; transform: translateY(-78px) scale(0.94); }
+}
+
+@keyframes combat-float-defeat-a {
+  0% { opacity: 0; transform: translateY(14px) scale(0.66) rotate(-3deg); }
+  18% { opacity: 1; transform: translateY(0) scale(1.22) rotate(2deg); }
+  40% { transform: translate3d(-6px, -16px, 0) scale(1.05) rotate(-2deg); }
+  58% { transform: translate3d(6px, -28px, 0) scale(1.08) rotate(2deg); }
+  78% { opacity: 1; transform: translateY(-44px) scale(0.98); }
+  100% { opacity: 0; transform: translateY(-66px) scale(0.9); }
+}
+
+@keyframes combat-float-defeat-b {
+  0% { opacity: 0; transform: translateY(14px) scale(0.66) rotate(3deg); }
+  18% { opacity: 1; transform: translateY(0) scale(1.22) rotate(-2deg); }
+  40% { transform: translate3d(6px, -16px, 0) scale(1.05) rotate(2deg); }
+  58% { transform: translate3d(-6px, -28px, 0) scale(1.08) rotate(-2deg); }
+  78% { opacity: 1; transform: translateY(-44px) scale(0.98); }
+  100% { opacity: 0; transform: translateY(-66px) scale(0.9); }
 }
 
 @keyframes combat-float-badge-a {
@@ -5849,6 +5996,73 @@ a {
     grid-template-columns: 1fr;
   }
 
+  .combat-float {
+    max-width: min(12rem, 58vw);
+    font-size: clamp(0.95rem, 4.8vw, 1.35rem);
+  }
+
+  .combat-float[data-tone="critical"],
+  .combat-float[data-tone="kill"],
+  .combat-float[data-tone="defeat"] {
+    font-size: clamp(1.3rem, 6.4vw, 1.9rem);
+  }
+
+  .combat-float[data-tone="dodge"],
+  .combat-float[data-tone="miss"] {
+    font-size: clamp(0.92rem, 4.4vw, 1.2rem);
+  }
+
+  .combat-float-badge {
+    max-width: min(9.5rem, 48vw);
+    font-size: 0.54rem;
+  }
+
+  .combat-vfx {
+    width: 4.2rem;
+    height: 4.2rem;
+    margin: -2.1rem 0 0 -2.1rem;
+  }
+
+  .combat-vfx[data-vfx="projectile"][data-magic-asset] {
+    width: 3.2rem;
+    height: 3.2rem;
+    margin: 0;
+  }
+
+  .combat-vfx[data-vfx="slash"][data-magic-asset] {
+    width: 4.4rem;
+    height: 4.4rem;
+    margin: -2.2rem 0 0 -2.2rem;
+  }
+
+  .combat-vfx[data-vfx="burst"][data-magic-asset] {
+    width: 4.8rem;
+    height: 4.8rem;
+    margin: -2.4rem 0 0 -2.4rem;
+  }
+
+  .combat-vfx[data-vfx="heal-aura"][data-magic-asset] {
+    width: 6.8rem;
+    height: 7.4rem;
+    margin: -3.7rem 0 0 -3.4rem;
+  }
+
+  .player-damage-flash span {
+    top: -5vh;
+    max-width: calc(100vw - 1.5rem);
+    font-size: clamp(1.8rem, 10.5vw, 3rem);
+    text-align: center;
+  }
+
+  .player-damage-flash[data-tone="dodge"] span,
+  .player-damage-flash[data-tone="miss"] span {
+    font-size: clamp(1.45rem, 8vw, 2.35rem);
+  }
+
+  .player-damage-flash[data-tone="defeat"] span {
+    font-size: clamp(2rem, 12vw, 3.4rem);
+  }
+
   .touch-joystick {
     bottom: calc(7.45rem + env(safe-area-inset-bottom, 0px));
     left: 0.8rem;
@@ -5996,8 +6210,12 @@ a {
 
   .hud-character.is-hit,
   .hud-character.is-dodging,
+  .hud-character.is-miss,
+  .hud-character.is-defeat,
   .hud-character.is-hit-alt,
-  .hud-character.is-dodging-alt {
+  .hud-character.is-dodging-alt,
+  .hud-character.is-miss-alt,
+  .hud-character.is-defeat-alt {
     animation: none !important;
   }
 }

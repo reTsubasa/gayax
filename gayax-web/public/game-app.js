@@ -1865,8 +1865,12 @@ function resetHitFeedback() {
   $('.hud-character')?.classList.remove(
     'is-hit',
     'is-dodging',
+    'is-miss',
+    'is-defeat',
     'is-hit-alt',
     'is-dodging-alt',
+    'is-miss-alt',
+    'is-defeat-alt',
   );
 }
 
@@ -1874,36 +1878,73 @@ function triggerPlayerDamageFeedback({
   damage = 0,
   critical = false,
   dodged = false,
+  missed = false,
+  defeated = false,
 } = {}) {
   const layer = $('#playerDamageFlash');
   const number = $('#playerDamageNumber');
   const hud = $('.hud-character');
   if (!layer || !number) return;
-  layer.dataset.tone = dodged ? 'dodge' : 'hit';
-  number.textContent = dodged
-    ? '闪避'
-    : `-${Math.max(0, Math.round(Number(damage) || 0))}${critical ? '!' : ''}`;
+  const evaded = missed || dodged;
+  const roundedDamage = Math.max(0, Math.round(Number(damage) || 0));
+  const tone = missed
+    ? 'miss'
+    : dodged
+      ? 'dodge'
+      : defeated
+        ? 'defeat'
+        : 'hit';
+  layer.dataset.tone = tone;
+  number.textContent = missed
+    ? '未命中'
+    : dodged
+      ? '闪避'
+      : defeated
+        ? `-${roundedDamage}${critical ? '!' : ''} · 阵亡`
+        : `-${roundedDamage}${critical ? '!' : ''}`;
   const alternate = state.hitFeedbackPhase === 1;
   state.hitFeedbackPhase = alternate ? 0 : 1;
   const activeClass = alternate ? 'is-active-alt' : 'is-active';
   layer.classList.remove('is-active', 'is-active-alt');
-  hud?.classList.remove('is-hit', 'is-dodging', 'is-hit-alt', 'is-dodging-alt');
+  hud?.classList.remove(
+    'is-hit',
+    'is-dodging',
+    'is-miss',
+    'is-defeat',
+    'is-hit-alt',
+    'is-dodging-alt',
+    'is-miss-alt',
+    'is-defeat-alt',
+  );
   layer.classList.add(activeClass);
   if (hud) {
-    const hudClass = dodged
-      ? (alternate ? 'is-dodging-alt' : 'is-dodging')
-      : (alternate ? 'is-hit-alt' : 'is-hit');
+    const hudClass = missed
+      ? (alternate ? 'is-miss-alt' : 'is-miss')
+      : dodged
+        ? (alternate ? 'is-dodging-alt' : 'is-dodging')
+        : defeated
+          ? (alternate ? 'is-defeat-alt' : 'is-defeat')
+          : (alternate ? 'is-hit-alt' : 'is-hit');
     hud.classList.add(hudClass);
   }
-  if (!dodged) state.selfHitUntil = Date.now() + 420;
+  if (!evaded) state.selfHitUntil = Date.now() + 420;
   clearTimeout(state.hitFeedbackTimer);
   state.hitFeedbackTimer = setTimeout(() => {
     layer.classList.remove('is-active', 'is-active-alt');
     number.textContent = '';
-    hud?.classList.remove('is-hit', 'is-dodging', 'is-hit-alt', 'is-dodging-alt');
+    hud?.classList.remove(
+      'is-hit',
+      'is-dodging',
+      'is-miss',
+      'is-defeat',
+      'is-hit-alt',
+      'is-dodging-alt',
+      'is-miss-alt',
+      'is-defeat-alt',
+    );
     state.hitFeedbackTimer = null;
     state.selfHitUntil = 0;
-  }, dodged ? 480 : 620);
+  }, evaded ? 480 : defeated ? 760 : 620);
 }
 
 function stopDeathCountdown() {
@@ -2216,16 +2257,21 @@ function appendCombatMessage(text, tone = '') {
   container.scrollTop = container.scrollHeight;
 }
 
-function describeCombatEvent(payload) {
+function describeCombatEvent(payload, feedback = null) {
   const attacker = payload.attackerName || '未知单位';
   const target = payload.targetName || '目标';
   const attackerIsSelf = sameActorId(payload.attackerId, state.selfId);
   const targetIsSelf = sameActorId(payload.targetId, state.selfId);
+  const missed = feedback?.missed === true;
+  const dodged = feedback?.dodged === true;
   const incomingAttack = targetIsSelf
     && !attackerIsSelf
     && payload.effectKind !== 'heal';
   if (incomingAttack) {
-    if (payload.hit === false) {
+    if (missed) {
+      return `${attacker} 的攻击未命中你`;
+    }
+    if (dodged || payload.hit === false) {
       return `你闪避了 ${attacker} 的攻击`;
     }
     const critical = payload.critical ? '暴击' : '';
@@ -2238,7 +2284,10 @@ function describeCombatEvent(payload) {
   if (payload.effectKind === 'heal') {
     return `${payload.skillName || attacker} 恢复了 ${payload.heal || 0} 点生命`;
   }
-  if (payload.hit === false) {
+  if (missed) {
+    return `${attacker} 对 ${target} 的攻击未命中`;
+  }
+  if (dodged || payload.hit === false) {
     return `${attacker} 对 ${target} 的攻击落空`;
   }
   const critical = payload.critical ? '暴击' : '';
@@ -2262,6 +2311,9 @@ function handleCombatEvent(payload = {}) {
   const incomingAttack = targetIsSelf
     && !attackerIsSelf
     && payload.effectKind !== 'heal';
+  const missed = feedback?.missed === true;
+  const dodged = feedback?.dodged === true;
+  const defeated = feedback?.defeated === true;
   const attacker = resolveActor(payload.attackerId);
   const actor = resolveActor(payload.targetId);
   if (feedback) combatFeedback.play(feedback);
@@ -2274,7 +2326,7 @@ function handleCombatEvent(payload = {}) {
     );
   }
   if (actor && !sameActorId(payload.attackerId, payload.targetId)) {
-    if (payload.defeated) {
+    if (defeated) {
       actor.dead = true;
       triggerActorAnimation(actor, 'death');
       if (actor.entityKind === 'mob') {
@@ -2282,7 +2334,7 @@ function handleCombatEvent(payload = {}) {
         state.mobs.delete(actor.id);
         state.dyingMobs.set(actor.id, actor);
       }
-    } else if (payload.hit !== false) {
+    } else if (!missed && !dodged) {
       triggerActorAnimation(actor, 'hit');
     }
   }
@@ -2308,31 +2360,39 @@ function handleCombatEvent(payload = {}) {
     if (self) self.mp = payload.mpAfter;
   }
   if (incomingAttack) {
-    if (!state.dead) {
+    if (!state.dead && feedback) {
       triggerPlayerDamageFeedback({
-        damage: payload.damage,
-        critical: payload.critical,
-        dodged: payload.hit === false,
+        damage: feedback.damage,
+        critical: feedback.critical,
+        dodged: feedback.dodged,
+        missed: feedback.missed,
+        defeated: feedback.defeated,
       });
     }
-    const tone = payload.defeated
+    const tone = defeated
       ? 'is-defeat'
-      : payload.hit === false
-        ? 'is-dodge'
-        : payload.critical
-          ? 'is-critical'
-          : 'is-hit';
-    appendCombatMessage(describeCombatEvent(payload), tone);
+      : missed
+        ? 'is-miss'
+        : dodged
+          ? 'is-dodge'
+          : payload.critical
+            ? 'is-critical'
+            : 'is-hit';
+    appendCombatMessage(describeCombatEvent(payload, feedback), tone);
   } else if (attackerIsSelf) {
     state.pendingCombat = null;
-    const tone = payload.defeated
+    const tone = defeated
       ? 'is-defeat'
       : payload.effectKind === 'heal'
         ? 'is-heal'
-        : payload.critical
-          ? 'is-critical'
-          : '';
-    appendCombatMessage(describeCombatEvent(payload), tone);
+        : missed
+          ? 'is-miss'
+          : dodged
+            ? 'is-dodge'
+            : payload.critical
+              ? 'is-critical'
+              : '';
+    appendCombatMessage(describeCombatEvent(payload, feedback), tone);
   }
   if (payload.defeated && attackerIsSelf && !targetIsSelf) {
     state.selectedTarget = null;

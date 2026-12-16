@@ -5,6 +5,8 @@
 > 链路：C46
 > 范围：以原客户端/服务端只读资源与既有逆向证据为基础，恢复 TOB/GOB 环境旋转与缩放、环境 NIF 块与贴图别名、`type6/type10` 分类，接入原版 `Art.{frm,MYD}` 技能阶段 PNG/WAV/延迟跳字，并重跑环境、植被、入口、性能、装备与战斗验收；未修改原客户端、旧服务端、资源包或 VMDK，未操作虚拟机 GUI。
 
+> **E60 / R-052 现行更新（2026-12-17）**：本文 E59 数据、`10/10` 探针口径与 **495 tests / 494 pass / 1 fail** 均保留为历史基线。E60 已将高刷默认帧节奏修正为 `4 ms`、把 `19` 张原版 `lg` 地表光照接入真实地面着色器、完成 Art/魔法战斗反馈与 5 个恢复装备 NIF 的 Path/UV/Alpha/Billboard 控制器运行时求值，并完成主线 `3000` 真实登录复验；原生纹理导出 `14` 张、5 个网格包共引用 `8` 张且全部 API 可访问，浏览器实装 `135/189` 实际请求 `3` 张，`294/305/307` 仅网格包/单测验证，R046 **12/12**。本章 14 文件定向重跑 **127/127**；全量 Node 为 **512 tests / 511 pass / 1 fail / 0 cancelled / 0 skipped**，唯一失败仍是既有外部 VMDK 漂移，不得写成全绿。现行实现、产物哈希与边界见 [R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md](R052-RUNTIME-PACING-LIGHTING-COMBAT-EQUIPMENT.md)。
+
 ## 1. 结论
 
 1. **TOB/GOB 变换与环境资源恢复**：`flags` 的低位字节四向旋转与 bit15 轴切换已按 `FUN_00582ed0` 接入，`transformB` 按 `0 → 1`、负值取绝对值作为有效缩放；6,136 条原始散布记录全部 `rotationBranchStatus=decoded`、`rotationBranchUnresolvedRecordCount=0`。环境专用 NIF 扩展块、16 个声明块表缺口和括号贴图安全别名已恢复。统一环境归档达到 **625 个资产、1,233 张 PNG、11,189 个子网格、1,017,747 个顶点、695,080 个三角形**，6,108 条散布可绘制；仅 `object-ge-smoke` 影响 18 条实例。

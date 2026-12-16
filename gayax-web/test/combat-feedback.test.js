@@ -15,6 +15,7 @@ import {
 import { resolveMagicAssetVisual } from '../public/magic-assets.js';
 import { buildCombatArtPlan } from '../src/combat-art.js';
 import { magicAssetSummary } from '../src/magic-assets.js';
+import { GAMEPLAY_RULES } from '../src/gameplay-engine.js';
 import { createApplication } from '../src/server.js';
 
 const projectRoot = path.resolve(
@@ -64,13 +65,20 @@ function createVfxElement() {
   };
 }
 
-function createFakeLayer({ floats = 2, vfx = 2 } = {}) {
+function createFakeLayer({
+  floats = 2,
+  vfx = 2,
+  width = 0,
+  height = 0,
+} = {}) {
   const floatEntries = Array.from({ length: floats }, createFloatElement);
   const vfxEntries = Array.from({ length: vfx }, createVfxElement);
   return {
     floats: floatEntries,
     vfx: vfxEntries,
     dataset: {},
+    clientWidth: width,
+    clientHeight: height,
     querySelectorAll(selector) {
       if (selector === '[data-combat-slot="float"]') {
         return floatEntries.map((entry) => entry.element);
@@ -117,7 +125,65 @@ function createScheduler() {
   };
 }
 
-test('普通攻击、暴击、击杀与玩家受击生成完整事件规格', () => {
+function createSyntheticArtPlan(skillId, { hitAtMs = 780 } = {}) {
+  return {
+    ok: true,
+    artId: 8000 + skillId,
+    skillId,
+    selectionSource: 'combat-feedback-test-fixture',
+    name: `测试技能${skillId}`,
+    timeline: {
+      hitAtMs,
+      hitAtSource: 'combat-feedback-test-fixture',
+    },
+    stages: [
+      {
+        name: 'start',
+        delayMs: 0,
+        delaySource: 'combat-feedback-test-fixture',
+        anchor: 'self',
+        vfxType: 'burst',
+        soundId: 404,
+        sound: {
+          status: 'resolved',
+          url: '/api/combat-art/sounds/fire_cast1.wav',
+        },
+        visuals: [{
+          slot: 1,
+          status: 'resolved',
+          visualId: 65,
+          durationMs: 520,
+          frameDurationMs: 160,
+          start: 0,
+          end: 1,
+        }],
+      },
+      {
+        name: 'hit',
+        delayMs: hitAtMs,
+        delaySource: 'combat-feedback-test-fixture',
+        anchor: 'target',
+        vfxType: 'burst',
+        soundId: 445,
+        sound: {
+          status: 'resolved',
+          url: '/api/combat-art/sounds/fire_hit2.wav',
+        },
+        visuals: [{
+          slot: 1,
+          status: 'resolved',
+          visualId: 27,
+          durationMs: 860,
+          frameDurationMs: 140,
+          start: 0,
+          end: 2,
+        }],
+      },
+    ],
+  };
+}
+
+test('玩家受到致命攻击标记阵亡，普攻击杀目标仍标记击杀', () => {
   const payload = {
     kind: 'basic',
     attackerId: 'mob-7',
@@ -136,9 +202,14 @@ test('普通攻击、暴击、击杀与玩家受击生成完整事件规格', ()
 
   assert.deepEqual(payload, snapshot, '纯函数不得修改服务端载荷');
   assert.equal(spec.eventType, 'damage');
-  assert.deepEqual(spec.tags, ['damage', 'critical', 'kill', 'player-hit']);
+  assert.deepEqual(spec.tags, ['damage', 'critical', 'defeat', 'player-hit']);
+  assert.equal(spec.outcome, 'defeat');
   assert.equal(spec.mode, 'basic');
   assert.equal(spec.playerHit, true);
+  assert.equal(spec.missed, false);
+  assert.equal(spec.dodged, false);
+  assert.equal(spec.playerDefeated, true);
+  assert.equal(spec.targetDefeated, false);
   assert.equal(spec.degraded, false);
   assert.equal(spec.damage, 46);
   assert.deepEqual(spec.float, {
@@ -146,9 +217,9 @@ test('普通攻击、暴击、击杀与玩家受击生成完整事件规格', ()
     targetId: 'self',
     attackerId: 'mob-7',
     role: 'player-hit',
-    tone: 'kill',
+    tone: 'defeat',
     text: '-46',
-    badge: '击杀 · 暴击',
+    badge: '阵亡 · 暴击',
     amount: 46,
     durationMs: 1280,
   });
@@ -159,7 +230,7 @@ test('普通攻击、暴击、击杀与玩家受击生成完整事件规格', ()
   assert.equal(spec.vfx[0].type, 'slash');
   assert.equal(spec.vfx[0].actorId, 'self');
   assert.equal(spec.vfx[0].fromId, 'mob-7');
-  assert.equal(spec.vfx[0].tone, 'kill');
+  assert.equal(spec.vfx[0].tone, 'defeat');
   assert.equal(spec.provenance, COMBAT_FEEDBACK_PROVENANCE);
   assert.equal(spec.provenance.source, 'web-replica-temporary');
   assert.equal(
@@ -167,6 +238,138 @@ test('普通攻击、暴击、击杀与玩家受击生成完整事件规格', ()
     'MAGIC_GRS_NOT_RUNTIME_INTEGRATED',
   );
   assert.match(spec.provenance.note, /magic\.grs/);
+
+  const kill = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'self',
+    attackerName: '旅者',
+    targetId: 'mob-7',
+    targetName: '荒原狼',
+    hit: true,
+    critical: true,
+    damage: 52,
+    defeated: true,
+  }, { selfId: 'self' });
+  assert.deepEqual(kill.tags, ['damage', 'critical', 'kill']);
+  assert.equal(kill.outcome, 'kill');
+  assert.equal(kill.playerDefeated, false);
+  assert.equal(kill.targetDefeated, true);
+  assert.equal(kill.float.tone, 'kill');
+  assert.equal(kill.float.badge, '击杀 · 暴击');
+  assert.equal(kill.float.role, 'target');
+  assert.equal(kill.vfx[0].tone, 'kill');
+});
+
+test('显式未命中与无原因 hit:false 保持语义区分', () => {
+  const miss = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'mob-3',
+    attackerName: '荒原狼',
+    targetId: 'self',
+    targetName: '旅者',
+    hit: false,
+    miss: true,
+    reason: 'attack missed',
+    critical: true,
+    defeated: true,
+    damage: 19,
+  }, { selfId: 'self' });
+  assert.deepEqual(miss.tags, ['miss', 'player-hit']);
+  assert.equal(miss.eventType, 'miss');
+  assert.equal(miss.outcome, 'miss');
+  assert.equal(miss.mode, 'basic');
+  assert.equal(miss.missed, true);
+  assert.equal(miss.dodged, false);
+  assert.equal(miss.critical, false);
+  assert.equal(miss.defeated, false);
+  assert.equal(miss.playerDefeated, false);
+  assert.equal(miss.damage, 19);
+  assert.equal(miss.degraded, false);
+  assert.equal(miss.float.tone, 'miss');
+  assert.equal(miss.float.text, '未命中');
+  assert.equal(miss.float.badge, '');
+  assert.equal(miss.float.durationMs, 860);
+  assert.equal(miss.vfx.length, 1);
+  assert.equal(miss.vfx[0].type, 'slash');
+  assert.equal(miss.vfx[0].tone, 'miss');
+  assert.equal(miss.vfx[0].actorId, 'self');
+
+  const missedAlias = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    missed: true,
+    damage: 12,
+  });
+  assert.equal(missedAlias.outcome, 'miss');
+  assert.equal(missedAlias.float.text, '未命中');
+  assert.equal(missedAlias.vfx[0].tone, 'miss');
+
+  const reasonMiss = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    hit: false,
+    reason: 'MISS',
+    damage: 0,
+  });
+  assert.deepEqual(reasonMiss.tags, ['miss']);
+  assert.equal(reasonMiss.missed, true);
+  assert.equal(reasonMiss.dodged, false);
+
+  const dodge = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    hit: false,
+    damage: 0,
+  });
+  assert.deepEqual(dodge.tags, ['dodge']);
+  assert.equal(dodge.outcome, 'dodge');
+  assert.equal(dodge.missed, false);
+  assert.equal(dodge.dodged, true);
+  assert.equal(dodge.float.tone, 'dodge');
+  assert.equal(dodge.float.text, '闪避');
+
+  const authoritativeHit = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    hit: true,
+    miss: true,
+    damage: 14,
+  });
+  assert.deepEqual(authoritativeHit.tags, ['damage']);
+  assert.equal(authoritativeHit.outcome, 'damage');
+  assert.equal(authoritativeHit.missed, false);
+  assert.equal(authoritativeHit.float.text, '-14');
+
+  const artPlan = createSyntheticArtPlan(20);
+  const missedSkill = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    targetId: 'm-2',
+    skillId: 20,
+    skillName: '舞动的火花',
+    effectKind: 'magic',
+    hit: false,
+    miss: true,
+    damage: 0,
+    artPlan,
+  }, {
+    magicVisualResolver: (descriptor) => resolveMagicAssetVisual(
+      descriptor,
+      magicAssetSummary(),
+    ),
+  });
+  assert.deepEqual(missedSkill.tags, ['miss', 'skill']);
+  assert.equal(missedSkill.outcome, 'miss');
+  assert.equal(missedSkill.degraded, false);
+  assert.equal(Object.hasOwn(missedSkill, 'art'), false);
+  assert.equal(Object.hasOwn(missedSkill, 'audio'), false);
+  assert.equal(Object.hasOwn(missedSkill.float, 'delayMs'), false);
+  assert.deepEqual(missedSkill.vfx.map((entry) => entry.tone), ['miss']);
+  assert.equal(missedSkill.vfx[0].art, undefined);
 });
 
 test('技能按 effectKind / kind / skillId / skillName 映射临时 VFX', () => {
@@ -183,6 +386,10 @@ test('技能按 effectKind / kind / skillId / skillName 映射临时 VFX', () =>
   assert.deepEqual(fireBolt.tags, ['skill-damage']);
   assert.equal(fireBolt.mode, 'skill');
   assert.equal(fireBolt.degraded, false);
+  assert.equal(fireBolt.outcome, 'damage');
+  assert.equal(fireBolt.missed, false);
+  assert.equal(fireBolt.playerDefeated, false);
+  assert.equal(fireBolt.targetDefeated, false);
   assert.deepEqual(fireBolt.skillVfx, {
     style: 'projectile-impact',
     tone: 'fire',
@@ -243,6 +450,7 @@ test('治疗显示施法者与目标光环，闪避与无效事件安全降级',
     damage: 0,
   });
   assert.deepEqual(heal.tags, ['heal']);
+  assert.equal(heal.outcome, 'heal');
   assert.equal(heal.mode, 'heal');
   assert.equal(heal.heal, 37);
   assert.equal(heal.float.actorId, 'ally');
@@ -273,6 +481,9 @@ test('治疗显示施法者与目标光环，闪避与无效事件安全降级',
     damage: 0,
   }, { selfId: 'self' });
   assert.deepEqual(dodge.tags, ['dodge', 'player-hit']);
+  assert.equal(dodge.outcome, 'dodge');
+  assert.equal(dodge.missed, false);
+  assert.equal(dodge.dodged, true);
   assert.equal(dodge.float.tone, 'dodge');
   assert.equal(dodge.float.text, '闪避');
   assert.equal(dodge.float.actorId, 'self');
@@ -360,6 +571,56 @@ test('反馈运行时使用固定槽位并在计时结束后释放', () => {
   assert.equal(float.value.textContent, '');
   assert.equal(vfx.element.dataset.active, 'false');
   assert.deepEqual(runtime.snapshot().active, { floats: 0, vfx: 0 });
+});
+
+test('运行时播放阵亡与未命中 tone，并在槽位复用时切换动画相位', () => {
+  const layer = createFakeLayer({ floats: 1, vfx: 1 });
+  const scheduler = createScheduler();
+  const runtime = createCombatFeedbackRuntime({
+    layer,
+    projectActor: () => ({ visible: true, x: 160, y: 100 }),
+    setTimeout: scheduler.setTimeout,
+    clearTimeout: scheduler.clearTimeout,
+  });
+  const defeat = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'mob-1',
+    targetId: 'self',
+    hit: true,
+    critical: true,
+    damage: 31,
+    defeated: true,
+  }, { selfId: 'self' });
+  const miss = buildCombatFeedback({
+    kind: 'basic',
+    attackerId: 'p-1',
+    targetId: 'mob-1',
+    hit: false,
+    missed: true,
+  });
+
+  assert.deepEqual(runtime.play(defeat), { floats: 1, vfx: 1, skipped: 0 });
+  assert.equal(layer.floats[0].element.dataset.tone, 'defeat');
+  assert.equal(layer.floats[0].value.textContent, '-31');
+  assert.equal(layer.floats[0].badge.textContent, '阵亡 · 暴击');
+  assert.equal(layer.vfx[0].element.dataset.tone, 'defeat');
+  assert.equal(layer.floats[0].element.dataset.phase, 'a');
+  assert.equal(layer.vfx[0].element.dataset.phase, 'a');
+  const firstJobs = Array.from(scheduler.jobs.keys());
+
+  assert.deepEqual(runtime.play(miss), { floats: 1, vfx: 1, skipped: 0 });
+  assert.equal(layer.floats[0].element.dataset.tone, 'miss');
+  assert.equal(layer.floats[0].value.textContent, '未命中');
+  assert.equal(layer.floats[0].badge.textContent, '');
+  assert.equal(layer.vfx[0].element.dataset.tone, 'miss');
+  assert.equal(layer.floats[0].element.dataset.phase, 'b');
+  assert.equal(layer.vfx[0].element.dataset.phase, 'b');
+  assert.ok(firstJobs.every((id) => scheduler.jobs.get(id).cancelled));
+
+  runtime.clear();
+  assert.deepEqual(runtime.snapshot().active, { floats: 0, vfx: 0 });
+  assert.equal(layer.floats[0].element.dataset.tone, undefined);
+  assert.equal(layer.vfx[0].element.dataset.tone, undefined);
 });
 
 test('槽位耗尽时复用旧槽并切换动画相位，clear() 清理全部计时器', () => {
@@ -496,6 +757,73 @@ test('投射物从施法者投影飞向目标投影，未知/缺失投影不抛�
   );
 });
 
+test('伤害跳字避让名字牌，屏边施法起手特效锚定到可视区', () => {
+  const layer = createFakeLayer({
+    floats: 2,
+    vfx: 4,
+    width: 760,
+    height: 520,
+  });
+  const scheduler = createScheduler();
+  const positions = {
+    'p-1': { visible: true, x: 720, y: 546.7 },
+    'm-2': { visible: true, x: 175.6, y: 403.4 },
+  };
+  const runtime = createCombatFeedbackRuntime({
+    layer,
+    projectActor: (actorId) => positions[actorId] ?? null,
+    setTimeout: scheduler.setTimeout,
+    clearTimeout: scheduler.clearTimeout,
+  });
+  const manifest = magicAssetSummary();
+  const artPlan = buildCombatArtPlan({
+    skillId: 20,
+    classId: 6,
+    skillLevel: 1,
+  });
+  const spec = buildCombatFeedback({
+    kind: 'skill',
+    attackerId: 'p-1',
+    attackerName: '法师',
+    targetId: 'm-2',
+    targetName: '荒原狼',
+    skillId: 20,
+    skillName: '舞动的火花',
+    effectKind: 'damage',
+    hit: true,
+    damage: 20,
+    artPlan,
+  }, {
+    magicVisualResolver: (descriptor) => resolveMagicAssetVisual(
+      descriptor,
+      manifest,
+    ),
+  });
+
+  assert.deepEqual(runtime.play(spec), { floats: 1, vfx: 3, skipped: 0 });
+  assert.equal(
+    layer.floats[0].element.style.getPropertyValue('--combat-y'),
+    '345.4px',
+    '跳字必须位于名字牌上方，而不是与名字牌重叠',
+  );
+  assert.equal(
+    layer.vfx[0].element.style.getPropertyValue('--fx-y'),
+    '450.0px',
+    '屏边施法者的 start 特效必须回收到可视区内',
+  );
+  assert.equal(
+    layer.vfx[1].element.style.getPropertyValue('--fx-y'),
+    '450.0px',
+    '屏边施法者的 charge 特效必须回收到可视区内',
+  );
+  assert.equal(
+    layer.vfx[2].element.style.getPropertyValue('--fx-y'),
+    '421.4px',
+    '目标已在可视区时命中爆点保持原投影位置',
+  );
+  runtime.clear();
+});
+
 test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳字', () => {
   const manifest = magicAssetSummary();
   const magicVisualResolver = (descriptor) => resolveMagicAssetVisual(
@@ -616,6 +944,143 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
   assert.equal(miss.provenance, COMBAT_FEEDBACK_PROVENANCE);
   assert.deepEqual(miss.vfx.map((entry) => entry.tone), ['dodge']);
   assert.equal(miss.vfx[0].art, undefined);
+});
+
+test('全部 23 个主动技能均有非降级 VFX 契约并可消费独立 Art 阶段', () => {
+  const expectedSkillVfx = {
+    18: ['melee-slash', 'physical'],
+    19: ['melee-slash', 'physical'],
+    20: ['projectile-impact', 'fire'],
+    22: ['projectile-impact', 'water'],
+    23: ['projectile-impact', 'wind'],
+    24: ['projectile-impact', 'earth'],
+    26: ['heal-aura', 'heal'],
+    27: ['heal-aura', 'heal'],
+    32: ['melee-slash', 'physical'],
+    34: ['projectile-impact', 'nature'],
+    35: ['projectile-impact', 'arcane'],
+    39: ['melee-slash', 'physical'],
+    41: ['melee-slash', 'physical'],
+    42: ['projectile-impact', 'song'],
+    43: ['heal-aura', 'heal'],
+    45: ['projectile-impact', 'song'],
+    46: ['projectile-impact', 'song'],
+    54: ['projectile-impact', 'nature'],
+    55: ['melee-slash', 'physical'],
+    56: ['projectile-impact', 'holy'],
+    59: ['projectile-impact', 'holy'],
+    60: ['melee-slash', 'physical'],
+    63: ['heal-aura', 'heal'],
+  };
+  const activeSkillIds = Object.values(GAMEPLAY_RULES.skillRuntime)
+    .filter((entry) => entry.category === 'active' && entry.castable)
+    .map((entry) => entry.skillId)
+    .sort((left, right) => left - right);
+  const effectSkillIds = Object.keys(GAMEPLAY_RULES.skillEffects)
+    .map(Number)
+    .sort((left, right) => left - right);
+  assert.equal(activeSkillIds.length, 23);
+  assert.deepEqual(effectSkillIds, activeSkillIds);
+  assert.deepEqual(
+    Object.keys(expectedSkillVfx).map(Number).sort((left, right) => left - right),
+    activeSkillIds,
+  );
+
+  const manifest = magicAssetSummary();
+  const magicVisualResolver = (descriptor) => resolveMagicAssetVisual(
+    descriptor,
+    manifest,
+  );
+  for (const skillId of activeSkillIds) {
+    const effect = GAMEPLAY_RULES.skillEffects[String(skillId)];
+    const [style, tone] = expectedSkillVfx[skillId];
+    const isHeal = effect.kind === 'heal';
+    const skillName = `技能-${skillId}`;
+    const payload = {
+      kind: 'skill',
+      attackerId: 'caster-1',
+      attackerName: '施法者',
+      targetId: 'target-1',
+      targetName: '训练目标',
+      skillId,
+      skillName,
+      effectKind: effect.kind,
+      hit: true,
+      critical: false,
+      damage: isHeal ? 0 : 40,
+      heal: isHeal ? 28 : 0,
+    };
+
+    const temporary = buildCombatFeedback(payload);
+    assert.equal(temporary.mode, isHeal ? 'heal' : 'skill');
+    assert.equal(temporary.outcome, isHeal ? 'heal' : 'damage');
+    assert.deepEqual(temporary.tags, [isHeal ? 'heal' : 'skill-damage']);
+    assert.equal(temporary.degraded, false, `skill ${skillId} 不应降级`);
+    assert.equal(temporary.provenance, COMBAT_FEEDBACK_PROVENANCE);
+    assert.equal(temporary.skillVfx.style, style, `skill ${skillId} style`);
+    assert.equal(temporary.skillVfx.tone, tone, `skill ${skillId} tone`);
+    assert.equal(temporary.skillVfx.inferred, false);
+    assert.ok(temporary.skillVfx.label.length > 0);
+    if (style === 'melee-slash') {
+      assert.deepEqual(temporary.vfx.map((entry) => entry.type), ['slash']);
+    } else if (style === 'heal-aura') {
+      assert.deepEqual(
+        temporary.vfx.map((entry) => entry.type),
+        ['heal-aura', 'heal-aura'],
+      );
+    } else {
+      assert.deepEqual(
+        temporary.vfx.map((entry) => entry.type),
+        ['projectile', 'burst'],
+      );
+    }
+    assert.ok(
+      temporary.vfx.every((entry) => entry.source === 'web-replica-temporary'),
+    );
+    const fallbackWithAssets = buildCombatFeedback(payload, {
+      magicVisualResolver,
+    });
+    assert.equal(fallbackWithAssets.provenance, COMBAT_FEEDBACK_PROVENANCE);
+    assert.ok(
+      fallbackWithAssets.vfx.every((entry) => (
+        entry.magicAsset?.frames?.length > 0
+        && entry.magicAsset.provenance?.confidence === 'B-inferred'
+      )),
+      `skill ${skillId} 无 Art 时也必须解析到原版候选 PNG`,
+    );
+
+    const hitAtMs = 640 + (skillId % 7) * 20;
+    const withArt = buildCombatFeedback({
+      ...payload,
+      artPlan: createSyntheticArtPlan(skillId, { hitAtMs }),
+    }, { magicVisualResolver });
+    assert.equal(withArt.art.skillId, skillId);
+    assert.equal(withArt.art.artId, 8000 + skillId);
+    assert.equal(withArt.art.hitAtMs, hitAtMs);
+    assert.equal(withArt.art.visualCount, 2);
+    assert.equal(withArt.art.resolvedVisualCount, 2);
+    assert.equal(withArt.art.audioCount, 2);
+    assert.equal(withArt.art.resolvedSoundCount, 2);
+    assert.equal(withArt.float.delayMs, hitAtMs);
+    assert.equal(withArt.audio.length, 2);
+    assert.equal(withArt.degraded, false);
+    assert.equal(withArt.provenance, ART_COMBAT_FEEDBACK_PROVENANCE);
+    assert.deepEqual(
+      withArt.vfx.map((entry) => entry.art.stage),
+      ['start', 'hit'],
+    );
+    assert.deepEqual(
+      withArt.vfx.map((entry) => entry.tone),
+      [tone, tone],
+    );
+    assert.ok(
+      withArt.vfx.every((entry) => (
+        entry.source === 'gayax-combat-art'
+        && entry.magicAsset?.frames?.length > 0
+      )),
+      `skill ${skillId} Art 视觉未解析`,
+    );
+  }
 });
 
 test('缺失 Art visual 保留临时 VFX 并明确降级证据', () => {
@@ -905,6 +1370,8 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
     'combat-float-dodge-a',
     'combat-float-heal-a',
     'combat-float-kill-a',
+    'combat-float-miss-a',
+    'combat-float-defeat-a',
     'combat-vfx-life-a',
     'combat-vfx-slash-a',
     'combat-vfx-projectile-a',
@@ -915,10 +1382,34 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
     assert.match(gameCss, new RegExp(`@keyframes ${name}\\s*\\{`));
   }
   assert.match(gameCss, /\.combat-fx-layer\s*\{[^}]*pointer-events:\s*none;/);
+  const combatLayerStart = gameCss.indexOf('.combat-fx-layer {');
+  const combatLayerEnd = gameCss.indexOf('}', combatLayerStart);
+  assert.ok(combatLayerStart >= 0 && combatLayerEnd > combatLayerStart);
+  const combatLayerBlock = gameCss.slice(combatLayerStart, combatLayerEnd + 1);
+  assert.doesNotMatch(combatLayerBlock, /z-index\s*:/);
+  assert.doesNotMatch(combatLayerBlock, /contain\s*:/);
+  assert.match(gameCss, /\.combat-vfx\s*\{[^}]*z-index:\s*8;/s);
+  assert.match(gameCss, /\.combat-float\s*\{[^}]*z-index:\s*9;/s);
   assert.match(gameCss, /\.combat-float\s*\{[^}]*transform:/);
   assert.match(gameCss, /\.combat-vfx\[data-vfx="projectile"\]/);
   assert.match(gameCss, /\.combat-vfx\[data-vfx="heal-aura"\]/);
   assert.match(gameCss, /\.player-damage-flash\.is-active-alt/);
+  assert.match(gameCss, /\.combat-float\[data-tone="miss"\]\s*\{/);
+  assert.match(gameCss, /\.combat-float\[data-tone="defeat"\]\s*\{/);
+  assert.match(gameCss, /\.combat-vfx\[data-tone="miss"\]\s*\{/);
+  assert.match(gameCss, /\.combat-vfx\[data-tone="defeat"\]\s*\{/);
+  assert.match(
+    gameCss,
+    /\.combat-float\[data-active="true"\]\[data-tone="miss"\]\[data-phase="a"\]/,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-float\[data-active="true"\]\[data-tone="defeat"\]\[data-phase="a"\]/,
+  );
+  assert.match(gameCss, /\.player-damage-flash\[data-tone="miss"\]\s*\{/);
+  assert.match(gameCss, /\.player-damage-flash\[data-tone="defeat"\]\s*\{/);
+  assert.match(gameCss, /\.player-damage-flash\[data-tone="miss"\] span\s*\{/);
+  assert.match(gameCss, /\.player-damage-flash\[data-tone="defeat"\] span\s*\{/);
   assert.equal(
     (gameCss.match(/animation-delay:\s*var\(--combat-delay,\s*0ms\);/g) ?? [])
       .length,
@@ -935,6 +1426,16 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   );
   assert.match(gameApp, /const feedback = buildCombatFeedback\(payload/);
   assert.match(gameApp, /if \(feedback\) combatFeedback\.play\(feedback\);/);
+  assert.match(gameApp, /missed: feedback\.missed/);
+  assert.match(gameApp, /defeated: feedback\.defeated/);
+  assert.match(gameApp, /function describeCombatEvent\(payload, feedback = null\)/);
+  assert.match(gameApp, /你闪避了 \$\{attacker\} 的攻击/);
+  assert.match(gameApp, /\$\{attacker\} 的攻击未命中你/);
+  assert.equal(
+    (gameApp.match(/appendCombatMessage\(describeCombatEvent\(payload, feedback\), tone\);/g) ?? [])
+      .length,
+    2,
+  );
   assert.doesNotMatch(gameApp, /offsetWidth/);
   const feedbackBlock = gameApp.slice(
     gameApp.indexOf('function triggerPlayerDamageFeedback'),
@@ -942,10 +1443,45 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   );
   assert.match(feedbackBlock, /is-active-alt/);
   assert.match(feedbackBlock, /is-hit-alt/);
+  assert.match(feedbackBlock, /missed = false/);
+  assert.match(feedbackBlock, /defeated = false/);
+  assert.match(feedbackBlock, /layer\.dataset\.tone = tone/);
+  assert.match(feedbackBlock, /is-miss-alt/);
+  assert.match(feedbackBlock, /is-defeat-alt/);
   assert.doesNotMatch(feedbackBlock, /updateNameplates/);
   assert.ok(
     (gameApp.match(/combatFeedback\.clear\(\);/g) ?? []).length >= 2,
     '切图与退出清理必须调用 combatFeedback.clear()',
+  );
+
+  const mobileBlockStart = gameCss.indexOf('@media (max-width: 620px)');
+  const mobileBlockEnd = gameCss.indexOf(
+    '@media (orientation: landscape) and (max-height: 500px)',
+  );
+  assert.ok(mobileBlockStart >= 0 && mobileBlockEnd > mobileBlockStart);
+  const mobileBlock = gameCss.slice(mobileBlockStart, mobileBlockEnd);
+  assert.match(mobileBlock, /\.combat-float\s*\{[^}]*font-size:/s);
+  assert.match(mobileBlock, /\.combat-vfx\s*\{[^}]*width:\s*4\.2rem;/s);
+  assert.match(
+    mobileBlock,
+    /\.combat-vfx\[data-vfx="projectile"\]\[data-magic-asset\]\s*\{/,
+  );
+  assert.match(
+    mobileBlock,
+    /\.combat-vfx\[data-vfx="slash"\]\[data-magic-asset\]\s*\{/,
+  );
+  assert.match(
+    mobileBlock,
+    /\.combat-vfx\[data-vfx="burst"\]\[data-magic-asset\]\s*\{/,
+  );
+  assert.match(
+    mobileBlock,
+    /\.combat-vfx\[data-vfx="heal-aura"\]\[data-magic-asset\]\s*\{/,
+  );
+  assert.match(mobileBlock, /\.player-damage-flash span\s*\{[^}]*font-size:/s);
+  assert.match(
+    mobileBlock,
+    /\.player-damage-flash\[data-tone="defeat"\] span\s*\{/,
   );
 
   const reducedMotionBlock = gameCss.slice(
@@ -972,6 +1508,14 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
     /\.player-damage-flash\.is-active,\s*\.player-damage-flash\.is-active-alt\s*\{[^}]*opacity:\s*1\s*!important;/s,
   );
   assert.match(
+    reducedMotionBlock,
+    /\.hud-character\.is-miss,\s*\.hud-character\.is-defeat,/s,
+  );
+  assert.match(
+    reducedMotionBlock,
+    /\.hud-character\.is-miss-alt,\s*\.hud-character\.is-defeat-alt\s*\{/s,
+  );
+  assert.match(
     gameCss,
     /\.combat-vfx\[data-magic-asset\]::before\s*\{[^}]*background-position:\s*var\(--fx-magic-position,\s*center\);[^}]*background-size:\s*var\(--fx-magic-size,\s*contain\);[^}]*mix-blend-mode:\s*var\(--fx-magic-blend,\s*normal\);/s,
   );
@@ -981,7 +1525,12 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   );
   assert.match(
     gameCss,
-    /\.combat-fx-layer:has\([\s\S]*?\.combat-vfx\[data-active="true"\]\[data-magic-blend="screen"\][\s\S]*?\)\s*\{[^}]*mix-blend-mode:\s*screen;/,
+    /\.combat-vfx\[data-active="true"\]\[data-magic-blend="screen"\]\s*\{[^}]*mix-blend-mode:\s*screen;/,
+  );
+  assert.doesNotMatch(
+    gameCss,
+    /\.combat-fx-layer:has\([\s\S]*?mix-blend-mode:\s*screen;/,
+    'screen 混合只能作用于 VFX，不能把伤害跳字与整层反馈一起混合到场景中',
   );
 });
 

@@ -342,6 +342,23 @@ try {
       };
     });
     const activeVfx = captureActiveVfx();
+    const screenIsolation = (() => {
+      const probe = document.createElement('span');
+      probe.className = 'combat-vfx';
+      probe.dataset.active = 'true';
+      probe.dataset.magicBlend = 'screen';
+      layer.append(probe);
+      const result = {
+        layerBlendMode: getComputedStyle(layer).mixBlendMode,
+        layerZIndex: getComputedStyle(layer).zIndex,
+        floatBlendMode: getComputedStyle(floatSlot).mixBlendMode,
+        vfxBlendMode: getComputedStyle(probe).mixBlendMode,
+        vfxZIndex: getComputedStyle(probe).zIndex,
+        floatZIndex: getComputedStyle(floatSlot).zIndex,
+      };
+      probe.remove();
+      return result;
+    })();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const advancedVfx = captureActiveVfx();
     const delayedDeadline = performance.now() + 2600;
@@ -435,6 +452,7 @@ try {
         activeVfx,
         advancedVfx,
         delayedVfx,
+        screenIsolation,
       },
     };
   });
@@ -582,6 +600,15 @@ try {
       entry.visualSource === 'client-grs-magic-png-resources'
     )),
     true,
+  );
+  assert.equal(browserResult.runtime.screenIsolation.layerBlendMode, 'normal');
+  assert.equal(browserResult.runtime.screenIsolation.layerZIndex, 'auto');
+  assert.equal(browserResult.runtime.screenIsolation.floatBlendMode, 'normal');
+  assert.equal(browserResult.runtime.screenIsolation.vfxBlendMode, 'screen');
+  assert.ok(
+    Number(browserResult.runtime.screenIsolation.vfxZIndex)
+      < Number(browserResult.runtime.screenIsolation.floatZIndex),
+    '伤害跳字层级必须高于 screen 混合特效',
   );
   assert.equal(browserResult.runtime.advancedVfx[0].magicAsset, '0176_01.png');
   assert.equal(browserResult.runtime.advancedVfx[0].magicFrameIndex, '1');

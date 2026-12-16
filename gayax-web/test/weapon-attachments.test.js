@@ -225,7 +225,12 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       vertices: 40,
       triangles: 70,
       skippedBillboards: 0,
+      runtimeBillboards: 0,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 0,
       textureFile: '0105.png',
+      nativeTextures: [],
     },
     {
       modelId: 247,
@@ -235,7 +240,12 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       vertices: 42,
       triangles: 56,
       skippedBillboards: 0,
+      runtimeBillboards: 0,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 0,
       textureFile: '0105.png',
+      nativeTextures: [],
     },
     {
       modelId: 249,
@@ -245,17 +255,30 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       vertices: 122,
       triangles: 72,
       skippedBillboards: 0,
+      runtimeBillboards: 0,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 0,
       textureFile: '0036.png',
+      nativeTextures: [],
     },
     {
       modelId: 135,
       textureId: 49,
       id: 'e0135',
-      primitives: 1,
-      vertices: 112,
-      triangles: 160,
-      skippedBillboards: 14,
+      primitives: 15,
+      vertices: 168,
+      triangles: 188,
+      skippedBillboards: 0,
+      runtimeBillboards: 14,
+      runtimePathControllers: 5,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 0,
       textureFile: '0049.png',
+      nativeTextures: [
+        ['0135_00', 64, 128],
+        ['0135_01', 32, 32],
+      ],
     },
     {
       modelId: 189,
@@ -265,37 +288,67 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       vertices: 238,
       triangles: 360,
       skippedBillboards: 0,
+      runtimeBillboards: 0,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 2,
       textureFile: '0055.png',
+      nativeTextures: [
+        ['0189_00', 128, 128],
+      ],
     },
     {
       modelId: 294,
       textureId: 107,
       id: 'e0294',
-      primitives: 1,
-      vertices: 155,
-      triangles: 182,
-      skippedBillboards: 12,
+      primitives: 13,
+      vertices: 203,
+      triangles: 206,
+      skippedBillboards: 0,
+      runtimeBillboards: 12,
+      runtimePathControllers: 6,
+      runtimeUvControllers: 0,
+      runtimeAlphaControllers: 0,
       textureFile: '0107.png',
+      nativeTextures: [
+        ['0294_00', 64, 128],
+      ],
     },
     {
       modelId: 305,
       textureId: 106,
       id: 'e0305',
-      primitives: 5,
-      vertices: 376,
-      triangles: 612,
-      skippedBillboards: 4,
+      primitives: 9,
+      vertices: 392,
+      triangles: 620,
+      skippedBillboards: 0,
+      runtimeBillboards: 4,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 4,
+      runtimeAlphaControllers: 1,
       textureFile: '0106.png',
+      nativeTextures: [
+        ['0305_00', 64, 64],
+        ['0305_01', 64, 64],
+      ],
     },
     {
       modelId: 307,
       textureId: 106,
       id: 'e0307',
-      primitives: 9,
-      vertices: 344,
-      triangles: 584,
-      skippedBillboards: 4,
+      primitives: 13,
+      vertices: 360,
+      triangles: 592,
+      skippedBillboards: 0,
+      runtimeBillboards: 4,
+      runtimePathControllers: 0,
+      runtimeUvControllers: 8,
+      runtimeAlphaControllers: 1,
       textureFile: '0106.png',
+      nativeTextures: [
+        ['0307_00', 64, 64],
+        ['0307_01', 64, 64],
+      ],
     },
   ];
 
@@ -333,19 +386,65 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
     );
     assert.equal(
       mesh.lods[0].sourceShapeCount,
-      expected.primitives + expected.skippedBillboards,
+      expected.primitives,
+    );
+    assert.equal(mesh.summary.outputShapes, expected.primitives);
+    assert.equal(mesh.summary.runtimeBillboardShapes, expected.runtimeBillboards);
+    assert.equal(
+      mesh.summary.runtimePathControllers,
+      expected.runtimePathControllers,
+    );
+    assert.equal(
+      mesh.summary.runtimeUvControllers,
+      expected.runtimeUvControllers,
+    );
+    assert.equal(
+      mesh.summary.runtimeAlphaControllers,
+      expected.runtimeAlphaControllers,
     );
     for (const primitive of mesh.lods[0].primitives) {
       assert.equal(primitive.group, 'equipment');
+      assert.ok(primitive.runtime);
+      if (primitive.runtime.billboardId !== null) {
+        assert.ok(
+          mesh.runtimeAnimation.billboards.some(
+            (entry) => entry.id === primitive.runtime.billboardId,
+          ),
+        );
+      }
+      if (primitive.runtime.uvId !== null) {
+        assert.ok(
+          mesh.runtimeAnimation.uvControllers.some(
+            (entry) => entry.id === primitive.runtime.uvId,
+          ),
+        );
+      }
+      if (primitive.runtime.alphaId !== null) {
+        assert.ok(
+          mesh.runtimeAnimation.alphaControllers.some(
+            (entry) => entry.id === primitive.runtime.alphaId,
+          ),
+        );
+      }
     }
-    assert.deepEqual(mesh.textures, [{
-      kind: 'appearance',
-      id: expected.textureId,
-      fileName: expected.textureFile,
-      url: `/api/appearance-assets/textures/${expected.textureFile}`,
-      width: null,
-      height: null,
-    }]);
+    assert.deepEqual(mesh.textures, [
+      {
+        kind: 'appearance',
+        id: expected.textureId,
+        fileName: expected.textureFile,
+        url: `/api/appearance-assets/textures/${expected.textureFile}`,
+        width: null,
+        height: null,
+      },
+      ...expected.nativeTextures.map(([id, width, height]) => ({
+        kind: 'appearance-nif-texture',
+        id,
+        fileName: `${id}.png`,
+        url: `/api/appearance-assets/nif-textures/${id}.png`,
+        width,
+        height,
+      })),
+    ]);
     for (const value of mesh.bounds.min) assert.ok(Number.isFinite(value));
     for (const value of mesh.bounds.max) assert.ok(Number.isFinite(value));
     assert.ok(mesh.bounds.size.some((value) => value > 0));
@@ -362,6 +461,12 @@ test('真实装备 NIF 转换为可解码网格包并覆盖已恢复控制器模
       assert.equal(geometry.normals.length, vertexCount * 3);
       assert.equal(geometry.uvs.length, vertexCount * 2);
       assert.equal(geometry.indices.length % 3, 0);
+      assert.deepEqual(
+        primitive.runtime,
+        mesh.lods[0].primitives.find(
+          (candidate) => candidate.id === primitive.id,
+        ).runtime,
+      );
       decodedVertices += vertexCount;
       decodedTriangles += geometry.indices.length / 3;
     }
@@ -654,11 +759,17 @@ test('装备网格 HTTP 路由支持 GET/HEAD 并区分非法、缺失与已恢�
     assert.equal(recoveredMesh.id, 'e0135');
     assert.equal(recoveredMesh.source.modelId, 135);
     assert.equal(recoveredMesh.source.textureId, 105);
-    assert.equal(recoveredMesh.summary.vertexCount, 112);
-    assert.equal(recoveredMesh.summary.triangleCount, 160);
-    assert.equal(recoveredMesh.lods[0].primitives.length, 1);
-    assert.equal(recoveredMesh.summary.skippedBillboardShapes, 14);
+    assert.equal(recoveredMesh.summary.vertexCount, 168);
+    assert.equal(recoveredMesh.summary.triangleCount, 188);
+    assert.equal(recoveredMesh.lods[0].primitives.length, 15);
+    assert.equal(recoveredMesh.summary.skippedBillboardShapes, 0);
+    assert.equal(recoveredMesh.summary.runtimeBillboardShapes, 14);
+    assert.equal(recoveredMesh.summary.runtimePathControllers, 5);
     assert.equal(recoveredMesh.lods[0].sourceShapeCount, 15);
+    assert.deepEqual(
+      recoveredMesh.textures.map((entry) => entry.fileName),
+      ['0105.png', '0135_00.png', '0135_01.png'],
+    );
   } finally {
     await app.close();
   }

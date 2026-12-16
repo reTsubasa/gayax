@@ -57,10 +57,15 @@ const recoveredMeshes = [
     sourceShapes: 15,
     sourceVertices: 168,
     sourceTriangles: 188,
-    skippedBillboardShapes: 14,
-    shapes: 1,
-    vertices: 112,
-    triangles: 160,
+    skippedBillboardShapes: 0,
+    runtimeBillboardShapes: 14,
+    runtimePathControllers: 5,
+    runtimeUvControllers: 0,
+    runtimeAlphaControllers: 0,
+    nativeTextures: ['0135_00', '0135_01'],
+    shapes: 15,
+    vertices: 168,
+    triangles: 188,
   },
   {
     modelId: 189,
@@ -69,6 +74,11 @@ const recoveredMeshes = [
     sourceVertices: 238,
     sourceTriangles: 360,
     skippedBillboardShapes: 0,
+    runtimeBillboardShapes: 0,
+    runtimePathControllers: 0,
+    runtimeUvControllers: 0,
+    runtimeAlphaControllers: 2,
+    nativeTextures: ['0189_00'],
     shapes: 4,
     vertices: 238,
     triangles: 360,
@@ -79,10 +89,15 @@ const recoveredMeshes = [
     sourceShapes: 13,
     sourceVertices: 203,
     sourceTriangles: 206,
-    skippedBillboardShapes: 12,
-    shapes: 1,
-    vertices: 155,
-    triangles: 182,
+    skippedBillboardShapes: 0,
+    runtimeBillboardShapes: 12,
+    runtimePathControllers: 6,
+    runtimeUvControllers: 0,
+    runtimeAlphaControllers: 0,
+    nativeTextures: ['0294_00'],
+    shapes: 13,
+    vertices: 203,
+    triangles: 206,
   },
   {
     modelId: 305,
@@ -90,10 +105,15 @@ const recoveredMeshes = [
     sourceShapes: 9,
     sourceVertices: 392,
     sourceTriangles: 620,
-    skippedBillboardShapes: 4,
-    shapes: 5,
-    vertices: 376,
-    triangles: 612,
+    skippedBillboardShapes: 0,
+    runtimeBillboardShapes: 4,
+    runtimePathControllers: 0,
+    runtimeUvControllers: 4,
+    runtimeAlphaControllers: 1,
+    nativeTextures: ['0305_00', '0305_01'],
+    shapes: 9,
+    vertices: 392,
+    triangles: 620,
   },
   {
     modelId: 307,
@@ -101,14 +121,19 @@ const recoveredMeshes = [
     sourceShapes: 13,
     sourceVertices: 360,
     sourceTriangles: 592,
-    skippedBillboardShapes: 4,
-    shapes: 9,
-    vertices: 344,
-    triangles: 584,
+    skippedBillboardShapes: 0,
+    runtimeBillboardShapes: 4,
+    runtimePathControllers: 0,
+    runtimeUvControllers: 8,
+    runtimeAlphaControllers: 1,
+    nativeTextures: ['0307_00', '0307_01'],
+    shapes: 13,
+    vertices: 360,
+    triangles: 592,
   },
 ];
-const recoveredBillboardShapes = recoveredMeshes.reduce(
-  (total, entry) => total + entry.skippedBillboardShapes,
+const recoveredRuntimeBillboards = recoveredMeshes.reduce(
+  (total, entry) => total + entry.runtimeBillboardShapes,
   0,
 );
 const fixtureItems = [
@@ -157,6 +182,7 @@ const diagnostics = {
   failedResponses: [],
   equipmentMeshResponses: [],
   equipmentTextureResponses: [],
+  equipmentNifTextureResponses: [],
 };
 const report = {
   startedAt: new Date().toISOString(),
@@ -544,15 +570,43 @@ try {
     assert.equal(meshBody.summary.vertexCount, expected.vertices);
     assert.equal(meshBody.summary.triangleCount, expected.triangles);
     assert.equal(meshBody.lods[0].primitives.length, expected.shapes);
+    assert.equal(
+      meshBody.summary.runtimeBillboardShapes,
+      expected.runtimeBillboardShapes,
+    );
+    assert.equal(
+      meshBody.summary.runtimePathControllers,
+      expected.runtimePathControllers,
+    );
+    assert.equal(
+      meshBody.summary.runtimeUvControllers,
+      expected.runtimeUvControllers,
+    );
+    assert.equal(
+      meshBody.summary.runtimeAlphaControllers,
+      expected.runtimeAlphaControllers,
+    );
+    const nativeTextureRecords = meshBody.textures.filter(
+      (texture) => texture.kind === 'appearance-nif-texture',
+    );
+    assert.deepEqual(
+      nativeTextureRecords.map((texture) => texture.id),
+      expected.nativeTextures,
+    );
     meshManifest[expected.modelId] = {
       url: meshUrl,
       packageFormat: meshBody.packageFormat,
       sourceShapes: meshBody.lods[0].sourceShapeCount,
       skippedBillboardShapes: meshBody.summary.skippedBillboardShapes,
+      runtimeBillboardShapes: meshBody.summary.runtimeBillboardShapes,
+      runtimePathControllers: meshBody.summary.runtimePathControllers,
+      runtimeUvControllers: meshBody.summary.runtimeUvControllers,
+      runtimeAlphaControllers: meshBody.summary.runtimeAlphaControllers,
       shapes: meshBody.lods[0].primitives.length,
       vertexCount: meshBody.summary.vertexCount,
       triangleCount: meshBody.summary.triangleCount,
       textureUrl: meshBody.textures[0].url,
+      textureUrls: meshBody.textures.map((texture) => texture.url),
     };
   }
   const textureManifest = {};
@@ -564,6 +618,20 @@ try {
     assert.equal(textureResponse.status, 200, `${textureUrl} status`);
     assert.match(textureResponse.headers.get('content-type'), /image\/png/);
     textureManifest[textureId] = {
+      url: textureUrl,
+      bytes: (await textureResponse.arrayBuffer()).byteLength,
+    };
+  }
+  const nativeTextureManifest = {};
+  for (const nativeTexture of new Set(
+    recoveredMeshes.flatMap((entry) => entry.nativeTextures),
+  )) {
+    const textureUrl =
+      `/api/appearance-assets/nif-textures/${nativeTexture}.png`;
+    const textureResponse = await fetch(`${baseUrl}${textureUrl}`);
+    assert.equal(textureResponse.status, 200, `${textureUrl} status`);
+    assert.match(textureResponse.headers.get('content-type'), /image\/png/);
+    nativeTextureManifest[nativeTexture] = {
       url: textureUrl,
       bytes: (await textureResponse.arrayBuffer()).byteLength,
     };
@@ -586,6 +654,7 @@ try {
     addedInventoryIds: fixtureItems.map((entry) => entry.inventoryItemId),
     meshManifest,
     textureManifest,
+    nativeTextureManifest,
   };
 
   browser = await chromium.launch({
@@ -640,6 +709,9 @@ try {
     }
     if (response.url().includes('/api/appearance-assets/textures/')) {
       diagnostics.equipmentTextureResponses.push(record);
+    }
+    if (response.url().includes('/api/appearance-assets/nif-textures/')) {
+      diagnostics.equipmentNifTextureResponses.push(record);
     }
   });
 
@@ -856,8 +928,8 @@ try {
       && entry.textureId === 49
       && entry.status === 'ready'
       && entry.hasGpu === true
-      && entry.vertices === 112
-      && entry.triangles === 160
+      && entry.vertices === 168
+      && entry.triangles === 188
     )),
     '节锤模型 135 未进入 GPU ready 状态',
   );
@@ -938,6 +1010,24 @@ try {
   assert.ok(
     diagnostics.equipmentTextureResponses.every((entry) => entry.status === 200),
   );
+  assert.ok(
+    diagnostics.equipmentNifTextureResponses.length >= 3,
+  );
+  assert.ok(
+    diagnostics.equipmentNifTextureResponses.every(
+      (entry) => entry.status === 200,
+    ),
+  );
+  assert.ok(
+    diagnostics.equipmentNifTextureResponses.some((entry) => (
+      entry.url.includes('/nif-textures/0135_00.png')
+    )),
+  );
+  assert.ok(
+    diagnostics.equipmentNifTextureResponses.some((entry) => (
+      entry.url.includes('/nif-textures/0189_00.png')
+    )),
+  );
   assert.equal(serverErrors.length, 0);
 
   report.assertions = {
@@ -950,6 +1040,8 @@ try {
     shieldModel189ReadyOnGpuAtDummyShield: true,
     attachAndDetachBothReturnToCleanBaseline: true,
     pixelDeltaExceedsBaselineDrift: true,
+    runtimeBillboardMeshesIncluded: true,
+    controllerRuntimeAndNativeTexturesActive: true,
     noBrowserOrServerErrors: true,
   };
   report.status = 'passed';
@@ -963,12 +1055,12 @@ try {
     '- 流程：注册 → 三国新手村建角 → 清空新手武器槽并放入 `1039 节锤` 与 `1073 圆月盾` → 等级 80 → Zone 499 安全点 `(12500, 9500)` → 基础态截图 → 真实 `/api/inventory/equip` 穿戴节锤 → 卸下 → 穿戴圆月盾 → 卸下。',
     `- 镜头：缩放到 \`${Number(camera.distanceAfter).toFixed(1)}\`，绕角色旋转 \`${camera.yawDeltaRadians.toFixed(3)} rad\` 后固定同一视角。`,
     `- 稳定性：关闭探针世界 Mob AI，并通过角色抽屉“近景查看装备”固定镜头；截图阶段将测试渲染时钟按 \`${animationClock.stepMs} ms\`（\`p0001\` 待机完整周期）单调步进，对齐姿态相位且不阻断 9ms 帧节流。`,
-    `- API：\`0135/0189/0294/0305/0307\` 五个恢复模型全部 \`200\`；原 NIF 归档仍保留 \`135=15/168/188\`、\`294=13/203/206\`、\`305=9/392/620\`、\`307=13/360/592\`，运行时装备包跳过 ${recoveredBillboardShapes} 个 \`NiBillboardNode\` 特效平面后输出真实武器/盾牌网格；纹理 \`0049/0055/0106/0107\` 全部 \`200\`。`,
-    `- 节锤：\`model=135 texture=49\` → \`Dummy_weapon_r\`，GPU ready（112 顶点 / 160 三角形，跳过 14 个 billboard 特效平面），基础→穿戴变化 ${baselineToHammer.changedPixels}（强变化 ${baselineToHammer.stronglyChangedPixels}）。`,
-    `- 圆月盾：\`model=189 texture=55\` → \`Dummy_shield\`，GPU ready（238 顶点 / 360 三角形），基础→穿戴变化 ${baselineToShield.changedPixels}（强变化 ${baselineToShield.stronglyChangedPixels}）。`,
+    `- API：\`0135/0189/0294/0305/0307\` 五个恢复模型全部 \`200\`；装备包完整输出 \`135=15/168/188\`、\`294=13/203/206\`、\`305=9/392/620\`、\`307=13/360/592\` 与 ${recoveredRuntimeBillboards} 个运行时 Billboard 平面；原生贴图 \`0135_00/0135_01/0189_00/0294_00/0305_00/0305_01/0307_00/0307_01\` 与选择器贴图 \`0049/0055/0106/0107\` 全部 \`200\`。`,
+    `- 节锤：\`model=135 texture=49\` → \`Dummy_weapon_r\`，GPU ready（168 顶点 / 188 三角形，14 个运行时 Billboard 与 5 个路径控制器），基础→穿戴变化 ${baselineToHammer.changedPixels}（强变化 ${baselineToHammer.stronglyChangedPixels}）。`,
+    `- 圆月盾：\`model=189 texture=55\` → \`Dummy_shield\`，GPU ready（238 顶点 / 360 三角形，2 个 Alpha 控制器），基础→穿戴变化 ${baselineToShield.changedPixels}（强变化 ${baselineToShield.stronglyChangedPixels}）。`,
     `- 卸下：节锤卸下变化 ${hammerToCleared.changedPixels}，圆月盾卸下变化 ${shieldToCleared.changedPixels}，两次均回到 0 附件；基础→清空基线漂移 ${baselineToCleared.changedPixels}。`,
     `- 截图：\`${Object.values(report.artifacts).join('`、`')}\`。`,
-    '- 边界：恢复的是静态几何、骨骼挂点与纹理；`NiBillboardNode` 下的特效平面当前不投射为错误静态贴图，`NiPathController`、`NiUVController`、`NiAlphaController` 的运行时时序/动画仍未求值。',
+    '- 边界：`NiPathController` 仅应用原始平移、不模拟 bank/roll；`NiBillboardNode` 模式 0/1 精确面向相机，其余模式近似全向；内嵌 `NiPixelData` 尚未支持；控制器时间从页面全局时钟起算。',
     '',
   ].join('\n'));
   console.log(JSON.stringify({

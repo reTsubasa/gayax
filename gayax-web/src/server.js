@@ -26,6 +26,7 @@ import {
   appearanceAssetSummary,
   getAppearanceAssetNif,
   getAppearanceAssetMeshPackage,
+  getAppearanceAssetNifTexture,
   getAppearanceAssetTexture,
 } from './appearance-assets.js';
 import {
@@ -698,7 +699,7 @@ export function createApplication(overrides = {}) {
     }
 
     const detailAssetMatch =
-      /^\/api\/client-detail\/assets\/(detail|decal)\/([a-z0-9_]+)\.dds$/.exec(route);
+      /^\/api\/client-detail\/assets\/(detail|decal|lg)\/([a-z0-9_]+)\.dds$/.exec(route);
     if (detailAssetMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getClientDetailAsset(
         detailAssetMatch[1],
@@ -1162,6 +1163,33 @@ export function createApplication(overrides = {}) {
           404,
           'APPEARANCE_TEXTURE_NOT_FOUND',
           '装备外观贴图不存在',
+        );
+      }
+      res.writeHead(200, {
+        'Content-Type': asset.contentType,
+        'Content-Length': asset.bytes,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        createReadStream(asset.filePath).pipe(res);
+      }
+      return;
+    }
+
+    const appearanceNifTextureMatch =
+      /^\/api\/appearance-assets\/nif-textures\/(\d{4}_\d{2}\.png)$/i.exec(route);
+    if (
+      appearanceNifTextureMatch
+      && (method === 'GET' || method === 'HEAD')
+    ) {
+      const asset = getAppearanceAssetNifTexture(appearanceNifTextureMatch[1]);
+      if (!asset) {
+        throw new AppError(
+          404,
+          'APPEARANCE_NIF_TEXTURE_NOT_FOUND',
+          '装备 NIF 原生贴图不存在',
         );
       }
       res.writeHead(200, {
