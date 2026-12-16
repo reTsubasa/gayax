@@ -327,7 +327,7 @@ test('世界渲染器把室内遮挡限制在表现层并避免近距自身模�
   );
   assert.match(
     rendererScript,
-    /gl\.disable\(gl\.CULL_FACE\);\s*for \(const entry of entries\)/,
+    /gl\.disable\(gl\.CULL_FACE\);\s*drawCharacterModelPass\(\s*modelEntries,\s*false,/,
     '室内场景反射矩阵会翻转绕序，模型 pass 不应因背面剔除丢失地面与墙面',
   );
   assert.doesNotMatch(

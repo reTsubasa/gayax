@@ -286,6 +286,12 @@ test('刚性挂件导出单骨骼绑定，显式查询调色板布局且全模�
     const palette = computePrimitivePalette(prepared, pose.worldMatrices, primitive);
     assert.equal(palette.length, primitive.bindMatrixCount * 16);
     assert.ok([...palette].every(Number.isFinite));
+    const arrayPalette = computePrimitivePalette(
+      prepared,
+      Array.from(pose.worldMatrices),
+      primitive,
+    );
+    assert.deepEqual(arrayPalette, palette);
   }
   const bounded = poseBoundsForLod0(prepared, model, 'idle', 0.3);
   assert.ok(bounded.bounds.min.every(Number.isFinite));

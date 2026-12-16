@@ -6,6 +6,8 @@
 
 **E54 当前状态（2026-12-16）**：传送已按 `NewWorld.ZoningPoint` 的 AABB 触发区改为“走入/穿越触发区自动换图”，命中源坐标叠加原版 `delta` 投影到目标图，再做碰撞与触发区避让；36 个方向全部 `visible=false` / `visibleInWorld=false`，出生点不再堆叠临时实体门。`499↔410` 使用 499 成员矩形与 410 周边 220 单位带作为 Web 近似。移动改为原版 HP 百分比跑速表（基准 `100`）+ 服务端 20 Hz 权威积分 + 浏览器 120 ms 插值；Mob 手攻 `0.08`、AC `0.05` 缩放恢复，Lv.<20 怪物不主动索敌、受击后正常反击；地表 detail/decal 候选 A 已进入 WebGL。对应 `portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**、战斗/传送定向 **86/86**、`client-entry-flow` **17/17**。
 
+**E55 增量状态（2026-12-16）**：战斗闭环继续接入固定容量战斗反馈：`game-app.js` 消费真实 `combat.event`，显示伤害/治疗跳字以及斩击、投射物、命中爆点、治疗光环与击杀反馈；Chromium 冒烟以真实普攻 `-16` 与火控制 `skillId=20` `-20` 验证，结束后活动槽位归零、错误为 0。当前表现明确标 `web-replica-temporary` / `MAGIC_GRS_NOT_RUNTIME_INTEGRATED`，并非原版 `magic.grs` 帧动画、事件帧、命中时刻与音效复刻。同轮 Zone 199 渲染探针将 draw calls 从约 `478` 降至 `115.95/帧`，渲染器 frame total p50/p95 `6.3/8.6 ms`、主循环 total `7.3/10.0 ms`；装备 overlay 透明批次修复使护甲像素卸装/复装为 `1,406 → 147 → 1,404`，实际 overlay `9 actors / 28 layers / 28 draw calls`。传送、移动、低级被动与地形结论继续以 E54 为准；详见 [RENDERING-PERFORMANCE-COMBAT-FEEDBACK.md](RENDERING-PERFORMANCE-COMBAT-FEEDBACK.md)。
+
 - 三个新手村分别投影到当前可玩的 Zone 199、299、399，出生坐标来自原版 `CreateLocID 1/3/5` 的世界坐标投影。
 - 17 个可玩 Zone 现组成 17 节点、18 条无向边、36 个有向衔接方向的连通传送网络；17 条边直接来自原 `ZoningPoint`，第 18 条 `499↔410` 是原组合区 499 映射到子区 410 的成员边界，`webDerivedEdges=0`。36 个方向均为不可见触发区，不再实例化临时门模型。
 - 实时协议增加 `combat.attack`、`combat.skill`、`skill.learn`、`world.travel`、`world.gateTravel`、`player.refresh` 与对应服务端事件；击杀奖励与掉落通过 SQLite 单事务持久化。
@@ -142,6 +144,7 @@ localY = modernOrigin.localY + (legacyWorldY - modernOrigin.worldY)
 - 角色名册的新建角色表单先按种族显示推荐的图本萨、维奥瓦或兰蒂，并允许显式改选任一村；表单实时展示默认装备的 3D 预览、`origin`、`CreateLocID` 与证据说明，不展示 17 图目录。
 - 进入 3D 世界后，WASD/触屏摇杆移动，右键拖动旋转镜头，滚轮缩放；桌面点击场景中角色/怪物选定目标，移动端以 9px 位移阈值区分轻触选怪与镜头拖动，目标面板展示名称、等级、Mob ID 与实时 HP 条。
 - 快捷栏 `1` 为普通攻击，`2–6` 只映射已学且 `runtime.castable` 的主动技能；也可点击目标面板“普通攻击”或角色抽屉中的“施放”。
+- 普攻、主动技能、受击、治疗与击杀由固定槽位 `combat-feedback` 呈现伤害数字与临时 VFX；普攻/近战技能使用斩击，火控制 `skillId=20` 使用火焰投射物与目标命中爆点，治疗使用光环，切图/退出/`pagehide` 释放活动槽位与计时器。
 - 角色抽屉显示战斗属性、技能点、已学技能与可学技能；“学习 · 1 点”消耗技能点并展示运行时分类。只有 23 个显式主动映射显示“施放”按钮并进入快捷栏；被动技巧、技能系谱与未确认技能显示证据状态、仅保留学习记录，不展示误导性施放入口。
 - 背包抽屉展示真实 Item 属性、可用槽位、“装备/卸下”按钮；操作后战斗属性即时刷新。
 - 3D 场景不绘制临时实体门；靠近触发区时小地图和目标提示条显示目标地图、路线证据与“走入后自动换图”，按钮保持隐藏。
@@ -156,6 +159,7 @@ localY = modernOrigin.localY + (legacyWorldY - modernOrigin.worldY)
 - `test/portal-gates.test.js`：**6 项**，覆盖 17 图触发区元数据与零可见门、36 个方向覆盖全部有向边且从出生点可达、真实 WebSocket 走入触发区自动换图并应用原版 `delta`、`499↔410` 成员矩形/边界带往返、兼容门协议沿 36 向遍历，以及距离/冷却/伪造目标校验。
 - `test/zoning-points.test.js`：4 项，覆盖原始 VMDK 可重复提取与哈希、110 行/63 字节定长行/17 字段归档、17 条活跃子图双向边与票券/Zone 410 边界、导入器逐字节重复构建。
 - `test/realtime-edge-cases.test.js`：5 项，覆盖配置注入、零起点时钟、装备自动刷新、失败票据不消耗与持久化异常隔离。
+- **E55 当前验收**：新增 `combat-feedback-smoke.mjs` 真实 Chromium 冒烟（报告 1,507 B / `d200e407e95544d316d3ad37c239bd3d255448817d5aee8c4af0385cbece41c2`）与 `world-render-performance` / `combat-feedback` 定向覆盖；装备 overlay 报告 `m9-appearance-probe-report.json` 为 16,935 B / `e7a220eafd2c229854c030df8c53e141a8db76e0fba75ad2d23b46810a41534c`（`9 actors / 28 layers / 28 draw calls`）；重点定向 6 文件初始 **52/52**、中间轮 **74/74**、审查修复后最新定向 **80/80**、`skill-effects` Chromium **12/12**；Zone 199 性能探针 `_issues-probe.json`（18,167 B / `9f61dc3de0e175bd0577d2d5debb1a589e2d7648fbe2c2b03acfb85bbc3b360a`）与解锁报告 `_issues-probe-unlocked.json`（17,961 B / `852a70cfeacf3037064337df9cda58b631e5e41cd99fafc608aa2974bf16d525`）通过，后续单轮波动读数 `render 6.9/10.6 ms`、`total 7.9/12.4 ms` 不覆盖归档报告。最终全量 Node 复跑 **407 tests / 406 pass / 1 fail / 0 cancelled / 0 skipped**（`--test-concurrency=2`，`duration_ms=127643.2668`），唯一失败为既有外部 VMDK 描述符 `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`。旧 `m5-full-loop` 脚本依赖 E52 前大厅地图选择器，已过期，不再作为当前产品 UI 回归。
 - **E54 当前验收**：`client-detail` / `movement` / 脸部 / 删除 / 舞台等定向 **32/32**；战斗与传送定向 **86/86**；`portal-gates` **6/6**、`gameplay-teleport-integration` **4/4**；`environment-render` Chromium **13/13**（真实建筑 `55/13/10`、出生点可见临时门 `0`）；`vegetation-render` Chromium **19/19**；`client-entry-flow` Chromium **17/17**（真实 3D 建角/大厅、移动平均 `100.36` 单位/秒、删角、重连位置恢复）。
 - E54 报告身份：`client-entry-flow-report.json` 16,017 B / `ec6023a8817bb181d772915ce4543cc1641cfa1a641c5200b41be94fc27e1b1a`；`environment-render-report.json` 1,522,587 B / `f514f5b1b0ec2f4311b4af6cab4baab714cfed2ff6109b95ebc0488428997d03`；`vegetation-render-report.json` 1,790,660 B / `4189f46c58936995968997e86c8b12967c3b7a54c7243e5d0c0e63cbe2558bf3`；`portal-gates-report.json` 6,526,633 B / `fa9e58e7c313f68594f0ba88141031efe2a8a891fd1cdc893a8ab54c0bc20965`。
 - 技能效果证据分类定向 6 文件 **35/35 通过**（`gameplay-engine`、`skill-ui`、`multiplayer`、`game-shell`、`content-api`、`gameplay-teleport-integration`）；Chromium `output/playwright/skill-effects-report.json` **12/12 通过**，验证主动 19 保留施放、学习被动 7 后学习记录持久化且属性/资源不变、已学列表无施放按钮、快捷栏过滤以及工作台五类证据展示。

@@ -4,6 +4,29 @@ export const LOOKCODE_WORD_SLOTS = 32;
 export const CLIENT_LOOKCODE_SLOTS = 22;
 export const LOOKCODE_UINT32_MAX = 0xffffffff;
 
+export const LOOK_NO_GEOMETRY_CODE = 'ITEM_LOOK_HAS_NO_GEOMETRY';
+
+export const LOOK_NO_GEOMETRY_CAUSES = Object.freeze({
+  MODEL_AND_TEXTURE_ZERO: 'MODEL_AND_TEXTURE_ZERO',
+  MODEL_ZERO: 'MODEL_ZERO',
+  TEXTURE_ZERO: 'TEXTURE_ZERO',
+});
+
+export const LOOK_NO_GEOMETRY_KINDS = Object.freeze({
+  VISUAL_SLOT_MISSING_GEOMETRY: 'visual-slot-missing-geometry',
+  ATTRIBUTE_ONLY_ACCESSORY: 'attribute-only-accessory',
+  NON_VISUAL_SLOT: 'non-visual-slot',
+});
+
+export const ATTACHMENT_UNRESOLVED_DETAILS = Object.freeze({
+  CONDITIONAL_BRANCH: 'ATTACHMENT_BRANCH_CONDITION_UNRESOLVED',
+  KEY_SLOT_MAPPING_UNCONFIRMED: 'ATTACHMENT_KEY_SLOT_MAPPING_UNCONFIRMED',
+  KEY_RULE_UNMAPPED: 'ATTACHMENT_KEY_RULE_UNMAPPED',
+  TARGET_BONE_UNRESOLVED: 'ATTACHMENT_TARGET_BONE_UNRESOLVED',
+  RESOURCE_INVALID: 'ATTACHMENT_RESOURCE_INVALID',
+  INACTIVE: 'ATTACHMENT_INACTIVE',
+});
+
 export const EQUIPMENT_SLOT_LABELS = Object.freeze([
   'weapon_L',
   'weapon_R',
@@ -27,6 +50,33 @@ export const EQUIPMENT_SLOT_LABELS = Object.freeze([
   'armor_hand',
   'armor_feet',
   'armor_legs',
+]);
+
+const VISUAL_GEOMETRY_EQUIPMENT_SLOTS = new Set([
+  'weapon_L',
+  'weapon_R',
+  'weapon_2hand',
+  'weapon_range',
+  'chest',
+  'legs',
+  'surcoat',
+  'armor_head',
+  'armor_shoulder',
+  'armor_chest',
+  'armor_hand',
+  'armor_feet',
+  'armor_legs',
+]);
+
+const ATTRIBUTE_ONLY_ACCESSORY_SLOTS = new Set([
+  'ear_L',
+  'ear_R',
+  'neck',
+  'wrist_L',
+  'wrist_R',
+  'finger_L',
+  'finger_R',
+  'waist',
 ]);
 
 export const RESERVED_LOOKCODE_SLOT_INDICES = Object.freeze(
@@ -678,6 +728,73 @@ function warning(code, message, details = {}) {
   return { code, message, ...details };
 }
 
+function countByValue(entries, pickValue) {
+  const counts = {};
+  for (const entry of entries ?? []) {
+    const value = pickValue(entry);
+    if (typeof value !== 'string' || !value) continue;
+    counts[value] = (counts[value] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function classifyNoGeometryKind(slotName) {
+  if (VISUAL_GEOMETRY_EQUIPMENT_SLOTS.has(slotName)) {
+    return LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY;
+  }
+  if (ATTRIBUTE_ONLY_ACCESSORY_SLOTS.has(slotName)) {
+    return LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY;
+  }
+  return LOOK_NO_GEOMETRY_KINDS.NON_VISUAL_SLOT;
+}
+
+function describeNoGeometryLook({
+  item,
+  itemId,
+  itemName,
+  slotIndex,
+  slotName,
+}) {
+  const selectorModel = Number(item.look.model);
+  const selectorTexture = Number(item.look.texture);
+  const modelZero = selectorModel === 0;
+  const textureZero = selectorTexture === 0;
+  if (!modelZero && !textureZero) return null;
+
+  let noGeometryCause;
+  if (modelZero && textureZero) {
+    noGeometryCause = LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO;
+  } else if (modelZero) {
+    noGeometryCause = LOOK_NO_GEOMETRY_CAUSES.MODEL_ZERO;
+  } else {
+    noGeometryCause = LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO;
+  }
+  const noGeometryKind = classifyNoGeometryKind(slotName);
+  const visualGeometryExpected = (
+    noGeometryKind === LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY
+  );
+  const isAttributeOnlyAccessory = (
+    noGeometryKind === LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY
+  );
+  return {
+    code: LOOK_NO_GEOMETRY_CODE,
+    slotIndex,
+    slotName,
+    itemId,
+    itemName,
+    itemCategory: item.category ?? null,
+    selectorModel,
+    selectorTexture,
+    noGeometryCause,
+    noGeometryKind,
+    visualGeometryExpected,
+    isAttributeOnlyAccessory,
+    message:
+      `装备 ${itemId}（${itemName ?? '未知物品'}）位于 ${slotName}，`
+      + `look.model=${selectorModel}、look.texture=${selectorTexture}，无法生成装备外观几何（${noGeometryKind}）。`,
+  };
+}
+
 function unwrapLookupResult(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -815,6 +932,7 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
   const warnings = [];
   const occupied = new Map();
   const equippedSlots = [];
+  const noGeometryLooks = [];
   const inferredSlotIndices = [];
   const overriddenColorSlotIndices = [];
   const ignoredInstanceColorSlotIndices = [];
@@ -1078,6 +1196,16 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
     }
 
     const decoded = decodeLookcode(word);
+    const noGeometry = describeNoGeometryLook({
+      item,
+      itemId,
+      itemName: item.name ?? null,
+      slotIndex,
+      slotName,
+    });
+    if (noGeometry) {
+      noGeometryLooks.push(noGeometry);
+    }
     const slotRecord = {
       slot: slotName,
       slotName,
@@ -1090,6 +1218,9 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
       instanceColor: effectiveInstanceColor,
       instanceColorApplied: effectiveInstanceColor !== 0,
       decoded,
+      hasNoGeometry: Boolean(noGeometry),
+      noGeometryCause: noGeometry?.noGeometryCause ?? null,
+      noGeometryKind: noGeometry?.noGeometryKind ?? null,
     };
     lookcodes[slotIndex] = word;
     occupied.set(slotIndex, slotRecord);
@@ -1097,6 +1228,9 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
   }
 
   equippedSlots.sort((left, right) => left.slotIndex - right.slotIndex);
+  noGeometryLooks.sort((left, right) => (
+    left.slotIndex - right.slotIndex || left.itemId - right.itemId
+  ));
 
   const occupiedSlotIndices = equippedSlots.map((entry) => entry.slotIndex);
   const occupiedSet = new Set(occupiedSlotIndices);
@@ -1127,6 +1261,7 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
     lookcodes,
     activeWeapon,
     equippedSlots,
+    noGeometryLooks,
     warnings,
     diagnostics: {
       inputCount: equippedItems.length,
@@ -1142,6 +1277,27 @@ export function buildEquipmentLookcodes(equippedItems, { lookupItem } = {}) {
         activeWeapon: group.activeWeapon,
         priority: group.conflictPriority,
       })),
+      noGeometryCount: noGeometryLooks.length,
+      noGeometrySlotIndices: noGeometryLooks.map((entry) => entry.slotIndex),
+      noGeometryCauseCounts: countByValue(
+        noGeometryLooks,
+        (entry) => entry.noGeometryCause,
+      ),
+      noGeometryKindCounts: countByValue(
+        noGeometryLooks,
+        (entry) => entry.noGeometryKind,
+      ),
+      visualSlotMissingGeometryCount: noGeometryLooks.filter((entry) => (
+        entry.noGeometryKind
+          === LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY
+      )).length,
+      attributeOnlyAccessoryNoGeometryCount: noGeometryLooks.filter((entry) => (
+        entry.noGeometryKind
+          === LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY
+      )).length,
+      nonVisualSlotNoGeometryCount: noGeometryLooks.filter((entry) => (
+        entry.noGeometryKind === LOOK_NO_GEOMETRY_KINDS.NON_VISUAL_SLOT
+      )).length,
     },
   };
 }
@@ -1494,19 +1650,50 @@ export function resolveAppearance({
       }
 
       const rule = ITEM_KEY_ATTACHMENT_RULES[slotIndex] ?? null;
+      const notRenderedDetail = !rule
+        ? ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED
+        : rule.conditional
+          ? ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH
+          : ATTACHMENT_UNRESOLVED_DETAILS.KEY_SLOT_MAPPING_UNCONFIRMED;
       const selector = {
         selectorKind: 'item-nif',
         selectorModel: decoded.model,
         selectorTexture: decoded.texture,
         selectorPathRule: 'data/item/%04d.nif',
+        attachmentChannel: 'key-rule',
         attachmentKey: slotIndex,
+        keySlot: slotIndex,
+        keyRule: rule
+          ? {
+            keySlot: rule.keySlot,
+            targetVisualSlots: [...rule.targetVisualSlots],
+            conditional: rule.conditional,
+            conditionCertainty: rule.conditionCertainty,
+            condition: rule.condition,
+          }
+          : null,
+        keyRuleMapped: Boolean(rule),
         targetVisualSlots: rule ? [...rule.targetVisualSlots] : [],
+        targetVisualSlotNames: rule
+          ? rule.targetVisualSlots.map(
+            (targetSlot) => VISUAL_SLOT_DEFINITIONS[targetSlot]?.name ?? null,
+          )
+          : [],
+        targetBoneName: null,
+        targetBoneSource: null,
+        targetNodeMode: 'unresolved',
         conditional: rule?.conditional ?? false,
         conditionCertainty: rule?.conditionCertainty ?? 'unresolved',
         condition: rule?.condition ?? 'no key attachment branch recovered',
         activeWeaponEligible: eligible,
+        keySlotMappingCertainty: 'unresolved',
+        bindingCertainty: 'unresolved',
+        rulesSource: APPEARANCE_RULES_SOURCE,
         finalResourcePath: null,
         resourceJoinCertainty: 'unresolved',
+        webRenderReady: false,
+        notRenderedReason: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+        notRenderedDetail,
       };
       slotResult.itemSelector = selector;
 
@@ -1532,7 +1719,6 @@ export function resolveAppearance({
           sourceSlotIndex: slotIndex,
           sourceSlotName: equipmentSlot,
           sourceWord: word,
-          selectorPathRule: selector.selectorPathRule,
           visible: false,
           renderReady: false,
           color: null,
@@ -1553,6 +1739,7 @@ export function resolveAppearance({
             });
           }
           const attachment = {
+            ...selector,
             group: targetDefinition.name,
             groupKey: targetDefinition.key,
             slotIndex: targetVisualSlot,
@@ -1564,18 +1751,9 @@ export function resolveAppearance({
             sourceSlotIndex: slotIndex,
             sourceSlotName: equipmentSlot,
             sourceWord: word,
-            selectorModel: decoded.model,
-            selectorTexture: decoded.texture,
-            selectorPathRule: selector.selectorPathRule,
             kind: 'item-nif',
-            conditional: rule.conditional,
-            conditionCertainty: rule.conditionCertainty,
-            condition: rule.condition,
-            activeWeaponEligible: eligible,
             visible: eligible,
             renderReady: eligible && !rule.conditional,
-            resourceJoinCertainty: 'unresolved',
-            finalResourcePath: null,
             color: targetColor,
           };
           attachments.push(attachment);
@@ -1594,6 +1772,20 @@ export function resolveAppearance({
               selectorModel: decoded.model,
               sourceWord: word,
               targetVisualSlotName: targetDefinition.name,
+            });
+          } else {
+            addUnresolved({
+              code: 'ATTACHMENT_KEY_SLOT_MAPPING_UNRESOLVED',
+              scope: 'slot',
+              slot: slotIndex,
+              targetVisualSlot,
+              message:
+                `lookcode key ${slotIndex} 的 B-推断视觉槽 ${targetVisualSlot} `
+                + `与装备槽 ${equipmentSlot} 的 Web 节点/骨骼映射尚未闭合`,
+              selectorModel: decoded.model,
+              sourceWord: word,
+              targetVisualSlotName: targetDefinition.name,
+              keyRuleConditionCertainty: rule.conditionCertainty,
             });
           }
         }
@@ -1676,6 +1868,18 @@ export function resolveAppearance({
       visibleWeaponAttachmentCount: weaponAttachments.filter(
         (entry) => entry.visible,
       ).length,
+      nonWeaponAttachmentRecordCount: attachments.length,
+      webRenderableNonWeaponAttachmentCount: attachments.filter(
+        (entry) => entry.webRenderReady === true,
+      ).length,
+      nonWeaponAttachmentUnrenderedReasonCounts: countByValue(
+        attachments,
+        (entry) => entry.notRenderedReason,
+      ),
+      nonWeaponAttachmentUnrenderedDetailCounts: countByValue(
+        attachments,
+        (entry) => entry.notRenderedDetail,
+      ),
       colorLookupFailures,
       primitivePresetCount: PRIMITIVE_PRESETS.length,
       dynamicColorTableCounts: Object.fromEntries(

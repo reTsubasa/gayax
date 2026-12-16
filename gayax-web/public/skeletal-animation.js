@@ -158,16 +158,83 @@ export function composeNifLocalMatrix(translation, rotation, scale) {
   return matrix;
 }
 
+export function multiplyMatrix4RowOffsets(
+  left,
+  leftOffset,
+  right,
+  rightOffset,
+  target,
+  targetOffset = 0,
+) {
+  const left00 = left[leftOffset];
+  const left01 = left[leftOffset + 1];
+  const left02 = left[leftOffset + 2];
+  const left03 = left[leftOffset + 3];
+  const left10 = left[leftOffset + 4];
+  const left11 = left[leftOffset + 5];
+  const left12 = left[leftOffset + 6];
+  const left13 = left[leftOffset + 7];
+  const left20 = left[leftOffset + 8];
+  const left21 = left[leftOffset + 9];
+  const left22 = left[leftOffset + 10];
+  const left23 = left[leftOffset + 11];
+  const left30 = left[leftOffset + 12];
+  const left31 = left[leftOffset + 13];
+  const left32 = left[leftOffset + 14];
+  const left33 = left[leftOffset + 15];
+  const right00 = right[rightOffset];
+  const right01 = right[rightOffset + 1];
+  const right02 = right[rightOffset + 2];
+  const right03 = right[rightOffset + 3];
+  const right10 = right[rightOffset + 4];
+  const right11 = right[rightOffset + 5];
+  const right12 = right[rightOffset + 6];
+  const right13 = right[rightOffset + 7];
+  const right20 = right[rightOffset + 8];
+  const right21 = right[rightOffset + 9];
+  const right22 = right[rightOffset + 10];
+  const right23 = right[rightOffset + 11];
+  const right30 = right[rightOffset + 12];
+  const right31 = right[rightOffset + 13];
+  const right32 = right[rightOffset + 14];
+  const right33 = right[rightOffset + 15];
+  target[targetOffset] =
+    left00 * right00 + left01 * right10 + left02 * right20 + left03 * right30;
+  target[targetOffset + 1] =
+    left00 * right01 + left01 * right11 + left02 * right21 + left03 * right31;
+  target[targetOffset + 2] =
+    left00 * right02 + left01 * right12 + left02 * right22 + left03 * right32;
+  target[targetOffset + 3] =
+    left00 * right03 + left01 * right13 + left02 * right23 + left03 * right33;
+  target[targetOffset + 4] =
+    left10 * right00 + left11 * right10 + left12 * right20 + left13 * right30;
+  target[targetOffset + 5] =
+    left10 * right01 + left11 * right11 + left12 * right21 + left13 * right31;
+  target[targetOffset + 6] =
+    left10 * right02 + left11 * right12 + left12 * right22 + left13 * right32;
+  target[targetOffset + 7] =
+    left10 * right03 + left11 * right13 + left12 * right23 + left13 * right33;
+  target[targetOffset + 8] =
+    left20 * right00 + left21 * right10 + left22 * right20 + left23 * right30;
+  target[targetOffset + 9] =
+    left20 * right01 + left21 * right11 + left22 * right21 + left23 * right31;
+  target[targetOffset + 10] =
+    left20 * right02 + left21 * right12 + left22 * right22 + left23 * right32;
+  target[targetOffset + 11] =
+    left20 * right03 + left21 * right13 + left22 * right23 + left23 * right33;
+  target[targetOffset + 12] =
+    left30 * right00 + left31 * right10 + left32 * right20 + left33 * right30;
+  target[targetOffset + 13] =
+    left30 * right01 + left31 * right11 + left32 * right21 + left33 * right31;
+  target[targetOffset + 14] =
+    left30 * right02 + left31 * right12 + left32 * right22 + left33 * right32;
+  target[targetOffset + 15] =
+    left30 * right03 + left31 * right13 + left32 * right23 + left33 * right33;
+  return target;
+}
+
 export function multiplyMatrix4Row(left, right, target = new Float32Array(16)) {
-  for (let row = 0; row < 4; row += 1) {
-    for (let column = 0; column < 4; column += 1) {
-      let sum = 0;
-      for (let index = 0; index < 4; index += 1) {
-        sum += left[row * 4 + index] * right[index * 4 + column];
-      }
-      target[row * 4 + column] = sum;
-    }
-  }
+  multiplyMatrix4RowOffsets(left, 0, right, 0, target, 0);
   return target;
 }
 
@@ -787,10 +854,13 @@ export function buildSkeletalPose(
     if (node.parent < 0) {
       worldMatrices.set(localMatrix, nodeIndex * 16);
     } else {
-      multiplyMatrix4Row(
-        worldMatrices.subarray(node.parent * 16, node.parent * 16 + 16),
+      multiplyMatrix4RowOffsets(
+        worldMatrices,
+        node.parent * 16,
         localMatrix,
-        worldMatrices.subarray(nodeIndex * 16, nodeIndex * 16 + 16),
+        0,
+        worldMatrices,
+        nodeIndex * 16,
       );
     }
   }
@@ -817,42 +887,100 @@ export function buildSkeletalPose(
   };
 }
 
+export function createPrimitivePalettePlan(
+  prepared,
+  primitiveReference,
+  { lodIndex } = {},
+) {
+  const lod = resolvePreparedLod(prepared, { lodIndex });
+  const primitive = resolvePreparedPrimitive(lod, primitiveReference);
+  if (!primitive) {
+    throw new RangeError('未找到指定的蒙皮 primitive');
+  }
+  const compiled = compilePrimitive(primitive);
+  const boneNodeIndices = new Int32Array(compiled.bindMatrixCount);
+  for (let boneIndex = 0; boneIndex < compiled.bindMatrixCount; boneIndex += 1) {
+    boneNodeIndices[boneIndex] = lod.boneNodeIndices[boneIndex];
+  }
+  return {
+    compiled,
+    boneNodeIndices,
+    expectedWorldMatrixCount: lod.nodes.length * 16,
+  };
+}
+
+export function computePalettePlanInto(
+  plan,
+  worldMatrices,
+  target,
+  offset = 0,
+  scratch = new Float32Array(16),
+  columnMajor = true,
+) {
+  if (!plan?.compiled || !(plan.boneNodeIndices instanceof Int32Array)) {
+    throw new TypeError('无效的蒙皮调色板计划');
+  }
+  if (!(worldMatrices instanceof Float32Array) && !Array.isArray(worldMatrices)) {
+    throw new TypeError('worldMatrices 必须是 Float32Array 或普通数组');
+  }
+  if (worldMatrices.length !== plan.expectedWorldMatrixCount) {
+    throw new RangeError(
+      `worldMatrices 长度不匹配：${worldMatrices.length} != ${plan.expectedWorldMatrixCount}`,
+    );
+  }
+  const paletteLength = plan.compiled.bindMatrixCount * 16;
+  if (
+    target == null
+    || !Number.isInteger(offset)
+    || offset < 0
+    || offset + paletteLength > target.length
+  ) {
+    throw new RangeError('调色板目标缓冲区越界');
+  }
+  if (!(scratch instanceof Float32Array) || scratch.length < 16) {
+    throw new TypeError('调色板临时矩阵至少需要 16 个浮点数');
+  }
+  for (
+    let boneIndex = 0;
+    boneIndex < plan.compiled.bindMatrixCount;
+    boneIndex += 1
+  ) {
+    const nodeIndex = plan.boneNodeIndices[boneIndex];
+    multiplyMatrix4RowOffsets(
+      nodeIndex >= 0 ? worldMatrices : IDENTITY_MATRIX,
+      nodeIndex >= 0 ? nodeIndex * 16 : 0,
+      plan.compiled.bindMatrices,
+      boneIndex * 16,
+      scratch,
+      0,
+    );
+    convertNifRowMatrixToWebglMatrix(scratch, {
+      columnMajor,
+      target,
+      offset: offset + boneIndex * 16,
+    });
+  }
+  return target;
+}
+
 export function computePrimitivePalette(
   prepared,
   worldMatrices,
   primitiveReference,
   options = {},
 ) {
-  const lod = resolvePreparedLod(prepared, options);
-  const primitive = resolvePreparedPrimitive(lod, primitiveReference);
-  if (!primitive) {
-    throw new RangeError('未找到指定的蒙皮 primitive');
-  }
-  const compiled = compilePrimitive(primitive);
-  if (worldMatrices.length !== lod.nodes.length * 16) {
-    throw new RangeError(
-      `worldMatrices 长度不匹配：${worldMatrices.length} != ${lod.nodes.length * 16}`,
-    );
-  }
-  const columnMajor = options.columnMajor !== false;
-  const palette = new Float32Array(compiled.bindMatrixCount * 16);
-  const boneMatrix = new Float32Array(16);
-  for (let boneIndex = 0; boneIndex < compiled.bindMatrixCount; boneIndex += 1) {
-    const nodeIndex = lod.boneNodeIndices[boneIndex];
-    const world = nodeIndex >= 0
-      ? worldMatrices.subarray(nodeIndex * 16, nodeIndex * 16 + 16)
-      : IDENTITY_MATRIX;
-    const bind = compiled.bindMatrices.subarray(
-      boneIndex * 16,
-      boneIndex * 16 + 16,
-    );
-    multiplyMatrix4Row(world, bind, boneMatrix);
-    convertNifRowMatrixToWebglMatrix(boneMatrix, {
-      columnMajor,
-      target: palette,
-      offset: boneIndex * 16,
-    });
-  }
+  const plan = createPrimitivePalettePlan(prepared, primitiveReference, {
+    lodIndex: options.lodIndex,
+  });
+  const palette = new Float32Array(plan.compiled.bindMatrixCount * 16);
+  computePalettePlanInto(
+    plan,
+    worldMatrices,
+    palette,
+    0,
+    undefined,
+    options.columnMajor !== false,
+  );
   return palette;
 }
 

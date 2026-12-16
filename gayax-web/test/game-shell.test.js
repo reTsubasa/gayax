@@ -45,6 +45,10 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameHtml, /id="hudSpText"/);
     assert.match(gameHtml, /id="playerDamageFlash"/);
     assert.match(gameHtml, /id="playerDamageNumber"/);
+    assert.match(
+      gameHtml,
+      /id="combatFxLayer"[^>]*aria-hidden="true"[^>]*data-float-capacity="24"[^>]*data-vfx-capacity="16"/,
+    );
     assert.match(gameHtml, /id="portalLabelLayer"/);
     assert.match(gameHtml, /id="portalPrompt"/);
     assert.match(gameHtml, /id="portalTravelButton"/);
@@ -164,10 +168,17 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchCss, /\.zone-archive-status/);
     assert.match(workbenchCss, /\.zone-resource-tag/);
     const gameScript = await (await fetch(`${baseUrl}/game-app.js`)).text();
+    const combatFeedbackScript = await (
+      await fetch(`${baseUrl}/combat-feedback.js`)
+    ).text();
     const stageScript = await (await fetch(`${baseUrl}/character-stage.js`)).text();
     const skillUiScript = await (await fetch(`${baseUrl}/skill-ui.js`)).text();
     const rendererScript = await (await fetch(`${baseUrl}/world-renderer.js`)).text();
     assert.match(skillUiScript, /export function resolveSkillPresentation/);
+    assert.match(combatFeedbackScript, /export function buildCombatFeedback\(/);
+    assert.match(combatFeedbackScript, /export function createCombatFeedbackRuntime\(/);
+    assert.match(combatFeedbackScript, /web-replica-temporary/);
+    assert.match(combatFeedbackScript, /MAGIC_GRS_NOT_RUNTIME_INTEGRATED/);
     assert.match(stageScript, /export function createCharacterStage/);
     assert.match(stageScript, /portraitCameraForViewport/);
     assert.match(skillUiScript, /export function selectActionBarSkills/);
@@ -182,6 +193,22 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       /computePrimitivePalette\(\s*prepared,\s*pose,/,
     );
     assert.match(gameScript, /function isLegacyCharacter/);
+    assert.match(gameScript, /from '\.\/combat-feedback\.js'/);
+    assert.match(gameScript, /const feedback = buildCombatFeedback\(payload/);
+    assert.match(gameScript, /if \(feedback\) combatFeedback\.play\(feedback\);/);
+    assert.match(
+      gameScript,
+      /projectActor: \(actorId\) => state\.renderer\?\.projectActor\?\.\(actorId\)/,
+    );
+    assert.match(
+      gameScript,
+      /function startGameSession\(payload\)[\s\S]*?resetHitFeedback\(\);\s*combatFeedback\.clear\(\);/,
+    );
+    assert.match(
+      gameScript,
+      /function cleanupGame\(\)[\s\S]*?resetHitFeedback\(\);\s*combatFeedback\.clear\(\);/,
+    );
+    assert.doesNotMatch(gameScript, /offsetWidth/);
     assert.match(gameScript, /import \{ createCharacterStage \} from '\.\/character-stage\.js'/);
     assert.match(gameScript, /function activateSelectedLobbyCharacter\(\)/);
     assert.match(gameScript, /\/api\/characters\/\$\{character\.id\}\/stage/);
@@ -254,6 +281,13 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /state\.playerInfo\.hp = payload\.targetHp;/);
     assert.match(gameScript, /payload\.defeated && attackerIsSelf && !targetIsSelf/);
     assert.match(gameScript, /function triggerPlayerDamageFeedback/);
+    const playerDamageFeedbackBlock = gameScript.slice(
+      gameScript.indexOf('function triggerPlayerDamageFeedback'),
+      gameScript.indexOf('function stopDeathCountdown'),
+    );
+    assert.match(playerDamageFeedbackBlock, /is-active-alt/);
+    assert.doesNotMatch(playerDamageFeedbackBlock, /updateNameplates/);
+    assert.match(gameScript, /combatFeedback\.clear\(\);/);
     assert.match(gameScript, /const MOB_DEATH_LINGER_MS = 2200/);
     assert.match(gameScript, /dyingMobs: new Map\(\)/);
     assert.match(gameScript, /state\.dyingMobs\.set\(actor\.id, actor\)/);
@@ -339,6 +373,15 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     );
     assert.match(gameCss, /\.player-damage-flash\.is-active\s*\{/);
     assert.match(gameCss, /@keyframes player-damage-flash/);
+    assert.match(gameCss, /\.combat-fx-layer\s*\{/);
+    assert.match(gameCss, /\.combat-float\[data-tone="critical"\]\s*\{/);
+    assert.match(gameCss, /\.combat-float\[data-tone="heal"\]\s*\{/);
+    assert.match(gameCss, /\.combat-vfx\[data-vfx="projectile"\]/);
+    assert.match(gameCss, /\.combat-vfx\[data-vfx="burst"\]/);
+    assert.match(gameCss, /\.combat-vfx\[data-vfx="heal-aura"\]/);
+    assert.match(gameCss, /@keyframes combat-float-kill-a/);
+    assert.match(gameCss, /@keyframes combat-vfx-projectile-a/);
+    assert.match(gameCss, /@keyframes combat-vfx-heal-ring-a/);
     assert.match(gameCss, /\.chat-line\.is-combat\.is-hit\s*\{/);
     assert.match(gameCss, /\.chat-line\.is-combat\.is-dodge\s*\{/);
     assert.match(gameCss, /\.death-overlay\s*\{/);

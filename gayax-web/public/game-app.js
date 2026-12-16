@@ -1,6 +1,10 @@
 import { movementFromCamera } from './camera-math.js';
 import { createCharacterStage } from './character-stage.js';
 import {
+  buildCombatFeedback,
+  createCombatFeedbackRuntime,
+} from './combat-feedback.js';
+import {
   resolveSkillPresentation,
   selectActionBarSkills,
 } from './skill-ui.js';
@@ -192,6 +196,8 @@ const state = {
   lastFrameAt: 0,
   snapshotIntervalMs: 100,
   lastMinimapAt: 0,
+  lastNameplatesAt: 0,
+  lastPortalLabelsAt: 0,
   lastAssetDiagnosticsAt: 0,
   minimapImage: null,
   nameplates: new Map(),
@@ -205,6 +211,7 @@ const state = {
   respawnCause: null,
   deathCountdownTimer: null,
   hitFeedbackTimer: null,
+  hitFeedbackPhase: 0,
   selfHitUntil: 0,
   modalBusy: false,
   menuOpen: false,
@@ -214,6 +221,14 @@ const state = {
   initialPatchCount: 0,
   initialPatchTarget: 9,
 };
+
+const combatFeedback = createCombatFeedbackRuntime({
+  layer: $('#combatFxLayer'),
+  projectActor: (actorId) => state.renderer?.projectActor?.(actorId) ?? null,
+});
+const nameplateRenderCache = new WeakMap();
+const portalLabelRenderCache = new WeakMap();
+let overlayViewport = { width: 0, height: 0 };
 
 const views = {
   title: $('#titleView'),
@@ -1753,11 +1768,17 @@ function setDeathBackgroundInert(inert) {
 function resetHitFeedback() {
   clearTimeout(state.hitFeedbackTimer);
   state.hitFeedbackTimer = null;
+  state.hitFeedbackPhase = 0;
   state.selfHitUntil = 0;
-  $('#playerDamageFlash')?.classList.remove('is-active');
+  $('#playerDamageFlash')?.classList.remove('is-active', 'is-active-alt');
   const number = $('#playerDamageNumber');
   if (number) number.textContent = '';
-  $('.hud-character')?.classList.remove('is-hit', 'is-dodging');
+  $('.hud-character')?.classList.remove(
+    'is-hit',
+    'is-dodging',
+    'is-hit-alt',
+    'is-dodging-alt',
+  );
 }
 
 function triggerPlayerDamageFeedback({
@@ -1773,24 +1794,27 @@ function triggerPlayerDamageFeedback({
   number.textContent = dodged
     ? '闪避'
     : `-${Math.max(0, Math.round(Number(damage) || 0))}${critical ? '!' : ''}`;
-  layer.classList.remove('is-active');
-  hud?.classList.remove('is-hit', 'is-dodging');
-  void layer.offsetWidth;
-  layer.classList.add('is-active');
+  const alternate = state.hitFeedbackPhase === 1;
+  state.hitFeedbackPhase = alternate ? 0 : 1;
+  const activeClass = alternate ? 'is-active-alt' : 'is-active';
+  layer.classList.remove('is-active', 'is-active-alt');
+  hud?.classList.remove('is-hit', 'is-dodging', 'is-hit-alt', 'is-dodging-alt');
+  layer.classList.add(activeClass);
   if (hud) {
-    void hud.offsetWidth;
-    hud.classList.add(dodged ? 'is-dodging' : 'is-hit');
+    const hudClass = dodged
+      ? (alternate ? 'is-dodging-alt' : 'is-dodging')
+      : (alternate ? 'is-hit-alt' : 'is-hit');
+    hud.classList.add(hudClass);
   }
   if (!dodged) state.selfHitUntil = Date.now() + 420;
   clearTimeout(state.hitFeedbackTimer);
   state.hitFeedbackTimer = setTimeout(() => {
-    layer.classList.remove('is-active');
+    layer.classList.remove('is-active', 'is-active-alt');
     number.textContent = '';
-    hud?.classList.remove('is-hit', 'is-dodging');
+    hud?.classList.remove('is-hit', 'is-dodging', 'is-hit-alt', 'is-dodging-alt');
     state.hitFeedbackTimer = null;
     state.selfHitUntil = 0;
   }, dodged ? 480 : 620);
-  updateNameplates();
 }
 
 function stopDeathCountdown() {
@@ -2135,7 +2159,9 @@ function describeCombatEvent(payload) {
   return payload.defeated ? `${damageText}，击败了 ${target}` : damageText;
 }
 
-function handleCombatEvent(payload) {
+function handleCombatEvent(payload = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+  const feedback = buildCombatFeedback(payload, { selfId: state.selfId });
   const attackerIsSelf = sameActorId(payload.attackerId, state.selfId);
   const targetIsSelf = sameActorId(payload.targetId, state.selfId);
   const incomingAttack = targetIsSelf
@@ -2143,6 +2169,7 @@ function handleCombatEvent(payload) {
     && payload.effectKind !== 'heal';
   const attacker = resolveActor(payload.attackerId);
   const actor = resolveActor(payload.targetId);
+  if (feedback) combatFeedback.play(feedback);
   if (attacker) {
     triggerActorAnimation(
       attacker,
@@ -3220,6 +3247,11 @@ async function startGameSession(payload) {
   state.enteringWorld = false;
   stopDeathCountdown();
   resetHitFeedback();
+  combatFeedback.clear();
+  state.lastNameplatesAt = 0;
+  state.lastPortalLabelsAt = 0;
+  state.lastAssetDiagnosticsAt = 0;
+  delete $('#gameCanvas').dataset.characterAssets;
   state.dead = false;
   state.respawnAt = null;
   state.respawnDelayMs = 3000;
@@ -3398,6 +3430,7 @@ async function startGameSession(payload) {
       return;
     }
     state.gameReady = true;
+    measureOverlayViewport();
     state.lastFrameAt = performance.now();
     $('#gameLoading').hidden = true;
     updateTravelRouteResume();
@@ -3633,10 +3666,44 @@ function clearPortalLabels() {
   $('#portalLabelLayer')?.replaceChildren();
 }
 
+function measureOverlayViewport() {
+  const layer = $('#nameplateLayer');
+  const width = Number(layer?.clientWidth)
+    || Number($('#gameCanvas')?.clientWidth)
+    || Number(globalThis.innerWidth)
+    || 0;
+  const height = Number(layer?.clientHeight)
+    || Number($('#gameCanvas')?.clientHeight)
+    || Number(globalThis.innerHeight)
+    || 0;
+  overlayViewport = { width, height };
+  return overlayViewport;
+}
+
+function portalLabelRenderState(element) {
+  let cache = portalLabelRenderCache.get(element);
+  if (!cache) {
+    cache = {
+      nameNode: element.querySelector('strong'),
+      metaNode: element.querySelector('small'),
+      className: '',
+      transform: '',
+      nameText: null,
+      metaText: null,
+      hidden: true,
+    };
+    portalLabelRenderCache.set(element, cache);
+  }
+  return cache;
+}
+
 function updatePortalLabels() {
   if (!state.renderer || !state.gameReady) return;
   const layer = $('#portalLabelLayer');
   if (!layer) return;
+  const viewport = overlayViewport.width > 0 && overlayViewport.height > 0
+    ? overlayViewport
+    : measureOverlayViewport();
   const visibleIds = new Set();
   for (const portal of worldPortals()) {
     if (portal.visible === false || portal.visibleInWorld === false) continue;
@@ -3644,9 +3711,9 @@ function updatePortalLabels() {
     if (!projected?.visible || projected.distance > 1850) continue;
     if (
       projected.x < -130
-      || projected.x > layer.clientWidth + 130
+      || projected.x > viewport.width + 130
       || projected.y < -100
-      || projected.y > layer.clientHeight + 120
+      || projected.y > viewport.height + 120
     ) {
       continue;
     }
@@ -3660,33 +3727,56 @@ function updatePortalLabels() {
       layer.append(element);
       state.portalLabels.set(portal.id, element);
     }
+    const cache = portalLabelRenderState(element);
     element.dataset.portalId = portal.id;
     element.dataset.destinationWorld = portal.destinationZoneId;
-    element.hidden = false;
-    element.className = [
+    if (cache.hidden) {
+      element.hidden = false;
+      cache.hidden = false;
+    }
+    const className = [
       'portal-label',
       portal.exactAnchor ? 'is-anchor' : 'is-derived',
       portal.id === state.nearbyPortalId ? 'is-active' : '',
     ].filter(Boolean).join(' ');
-    element.style.transform =
+    if (cache.className !== className) {
+      element.className = className;
+      cache.className = className;
+    }
+    const transform =
       `translate3d(${projected.x.toFixed(1)}px, ${projected.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-    element.querySelector('strong').textContent = `传送门 · ${portal.destinationName}`;
-    element.querySelector('small').textContent = portal.exactAnchor
+    if (cache.transform !== transform) {
+      element.style.transform = transform;
+      cache.transform = transform;
+    }
+    const nameText = `传送门 · ${portal.destinationName}`;
+    if (cache.nameText !== nameText && cache.nameNode) {
+      cache.nameNode.textContent = nameText;
+      cache.nameText = nameText;
+    }
+    const metaText = portal.exactAnchor
       ? `原版 Portal ${portal.anchorPortalId} · ${portal.modelAssetId}`
       : `Web 临时门位 · ${portal.modelAssetId}`;
+    if (cache.metaText !== metaText && cache.metaNode) {
+      cache.metaNode.textContent = metaText;
+      cache.metaText = metaText;
+    }
   }
   for (const [id, element] of state.portalLabels) {
     if (!visibleIds.has(id)) {
-      element.hidden = true;
+      const cache = portalLabelRenderState(element);
+      if (!cache.hidden) {
+        element.hidden = true;
+        cache.hidden = true;
+      }
     }
   }
 }
 
 function publishCharacterAssetDiagnostics(timestamp) {
-  if (timestamp - state.lastAssetDiagnosticsAt < 200) return;
+  if (timestamp - state.lastAssetDiagnosticsAt < 500) return;
   const assets = state.renderer?.getCharacterAssetState?.();
   if (!assets) return;
-  state.lastAssetDiagnosticsAt = timestamp;
   const models = Object.fromEntries(assets.models.map((model) => [
     model.id,
     {
@@ -3868,10 +3958,12 @@ function publishCharacterAssetDiagnostics(timestamp) {
       ),
     } : null,
   });
+  state.lastAssetDiagnosticsAt = timestamp;
 }
 
 function startGameLoop() {
   if (state.animationFrame) cancelAnimationFrame(state.animationFrame);
+  const gameCanvas = $('#gameCanvas');
   const frame = (timestamp) => {
     if (!state.gameActive || !state.gameReady) return;
     const frameWorkStartedAt = performance.now();
@@ -3884,7 +3976,7 @@ function startGameLoop() {
     updateActorMotions(timestamp);
     const actorSnapshotStartedAt = performance.now();
     const selfActor = state.players.get(state.selfId);
-    $('#gameCanvas').__gayaxMovementState = selfActor ? {
+    gameCanvas.__gayaxMovementState = selfActor ? {
       at: timestamp,
       x: selfActor.rx,
       y: selfActor.ry,
@@ -3897,20 +3989,30 @@ function startGameLoop() {
     state.renderer.setActors(actorSnapshot());
     const renderStartedAt = performance.now();
     state.renderer.render(timestamp);
-    $('#gameCanvas').__gayaxFrameTimings = state.renderer.getFrameTimings?.() ?? null;
+    gameCanvas.__gayaxFrameTimings = state.renderer.getFrameTimings?.() ?? null;
     const diagnosticsStartedAt = performance.now();
-    publishCharacterAssetDiagnostics(timestamp);
+    try {
+      publishCharacterAssetDiagnostics(timestamp);
+    } catch {
+      state.lastAssetDiagnosticsAt = timestamp;
+    }
     const nameplatesStartedAt = performance.now();
-    updateNameplates();
+    if (timestamp - state.lastNameplatesAt >= 40) {
+      state.lastNameplatesAt = timestamp;
+      updateNameplates();
+    }
     const portalLabelsStartedAt = performance.now();
-    updatePortalLabels();
+    if (timestamp - state.lastPortalLabelsAt >= 200) {
+      state.lastPortalLabelsAt = timestamp;
+      updatePortalLabels();
+    }
     const hudStartedAt = performance.now();
     if (timestamp - state.lastMinimapAt > 120) {
       state.lastMinimapAt = timestamp;
       drawMinimap();
       updateHud();
     }
-    $('#gameCanvas').__gayaxLoopTimings = {
+    gameCanvas.__gayaxLoopTimings = {
       at: timestamp,
       motionMs: Number((actorSnapshotStartedAt - frameWorkStartedAt).toFixed(2)),
       snapshotMs: Number((renderStartedAt - actorSnapshotStartedAt).toFixed(2)),
@@ -4608,8 +4710,12 @@ function updateNameplates() {
   ));
 
   const layer = $('#nameplateLayer');
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const viewport = overlayViewport.width > 0 && overlayViewport.height > 0
+    ? overlayViewport
+    : measureOverlayViewport();
+  const width = viewport.width;
+  const height = viewport.height;
+  const now = Date.now();
   const visibleIds = new Set();
   const occupied = [];
   for (const { actor, kind } of candidates) {
@@ -4627,7 +4733,7 @@ function updateNameplates() {
     const isSelf = actor.id === state.selfId;
     const isSelected = actor.id === state.selectedTarget?.id;
     const isHovered = actor.id === state.hoveredTarget?.id;
-    const isHit = isSelf && Date.now() < state.selfHitUntil;
+    const isHit = isSelf && now < state.selfHitUntil;
     const bounds = {
       left: projected.x - 78,
       right: projected.x + 78,
@@ -4657,9 +4763,26 @@ function updateNameplates() {
       layer.append(element);
       state.nameplates.set(actor.id, element);
     }
+    let cache = nameplateRenderCache.get(element);
+    if (!cache) {
+      cache = {
+        nameNode: element.querySelector('.nameplate-name'),
+        metaNode: element.querySelector('.nameplate-meta'),
+        className: '',
+        color: '',
+        transform: '',
+        nameText: null,
+        metaText: null,
+        hidden: true,
+      };
+      nameplateRenderCache.set(element, cache);
+    }
     element.dataset.actorId = actor.id;
-    element.hidden = false;
-    element.className = [
+    if (cache.hidden) {
+      element.hidden = false;
+      cache.hidden = false;
+    }
+    const className = [
       'nameplate',
       'is-visible',
       kind === 'player' ? 'is-player' : 'is-mob',
@@ -4669,25 +4792,49 @@ function updateNameplates() {
       isHovered ? 'is-hovered' : '',
       isHit ? 'is-hit' : '',
     ].filter(Boolean).join(' ');
-    element.style.setProperty(
-      '--nameplate-color',
-      kind === 'player'
-        ? actor.color || '#a8dbe0'
-        : actor.hasNpcRoles
-          ? '#d9b36c'
-          : '#d7a46e',
-    );
-    element.style.transform =
+    if (cache.className !== className) {
+      element.className = className;
+      cache.className = className;
+    }
+    const color = kind === 'player'
+      ? actor.color || '#a8dbe0'
+      : actor.hasNpcRoles
+        ? '#d9b36c'
+        : '#d7a46e';
+    if (cache.color !== color) {
+      element.style.setProperty('--nameplate-color', color);
+      cache.color = color;
+    }
+    const transform =
       `translate3d(${projected.x.toFixed(1)}px, ${projected.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-    element.querySelector('.nameplate-name').textContent =
-      kind === 'player' && isSelf ? `${actor.name} · 你` : actor.name || `#${actor.id}`;
-    element.querySelector('.nameplate-meta').textContent =
-      formatLevel(actor.level);
+    if (cache.transform !== transform) {
+      element.style.transform = transform;
+      cache.transform = transform;
+    }
+    const nameText = kind === 'player' && isSelf
+      ? `${actor.name} · 你`
+      : actor.name || `#${actor.id}`;
+    if (cache.nameText !== nameText && cache.nameNode) {
+      cache.nameNode.textContent = nameText;
+      cache.nameText = nameText;
+    }
+    const metaText = formatLevel(actor.level);
+    if (cache.metaText !== metaText && cache.metaNode) {
+      cache.metaNode.textContent = metaText;
+      cache.metaText = metaText;
+    }
   }
   for (const [id, element] of state.nameplates) {
     if (!visibleIds.has(id)) {
-      element.hidden = true;
-      element.classList.remove('is-visible');
+      const cache = nameplateRenderCache.get(element);
+      if (!cache?.hidden) {
+        element.hidden = true;
+        element.classList.remove('is-visible');
+        if (cache) {
+          cache.hidden = true;
+          cache.className = '';
+        }
+      }
     }
   }
 }
@@ -5837,6 +5984,7 @@ function cleanupGame() {
   state.gameReady = false;
   stopDeathCountdown();
   resetHitFeedback();
+  combatFeedback.clear();
   state.dead = false;
   state.respawnAt = null;
   state.respawnDelayMs = 3000;
@@ -5871,7 +6019,10 @@ function cleanupGame() {
   state.hoveredTarget = null;
   state.cameraDrag = null;
   state.lastMoveVector = '0,0';
+  state.lastNameplatesAt = 0;
+  state.lastPortalLabelsAt = 0;
   state.lastAssetDiagnosticsAt = 0;
+  overlayViewport = { width: 0, height: 0 };
   clearInterval(state.pingTimer);
   state.pingTimer = null;
   if (state.animationFrame) {
@@ -5893,7 +6044,12 @@ function cleanupGame() {
 }
 
 window.addEventListener('resize', () => {
+  measureOverlayViewport();
   if (state.gameReady) state.renderer.resize();
+});
+
+window.addEventListener('pagehide', () => {
+  combatFeedback.clear();
 });
 
 setupTouchJoystick();

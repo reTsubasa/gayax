@@ -881,7 +881,7 @@ test('角色运行时脸部贴图选择按模型与脸号映射，并对非法�
   );
   assert.match(
     rendererScript,
-    /const faceRequest = requestActorFaceTexture\(item\.actor, item\.kind\);/,
+    /const appearanceRequest = requestActorAppearanceTextures\([\s\S]*?item\.kind/,
   );
   assert.match(rendererScript, /texture\.kind === 'face'/);
   assert.match(rendererScript, /faceTextureErrors: \{\}/);

@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  APPEARANCE_RULES_SOURCE,
+  ATTACHMENT_UNRESOLVED_DETAILS,
+  LOOK_NO_GEOMETRY_CAUSES,
+  LOOK_NO_GEOMETRY_CODE,
+  LOOK_NO_GEOMETRY_KINDS,
+} from '../src/appearance.js';
+import {
   BASE_GROUP_POLICY_SOURCE,
   CHARACTER_APPEARANCE_SOURCE,
   DEFAULT_BASE_VISUAL_SLOT_GROUPS,
@@ -126,6 +133,7 @@ test('真实初始装备派生 32 槽 lookcode、装备贴图与武器盾牌挂�
   assert.equal(hair.selectorTexture, null);
 
   assert.equal(appearance.attachments.length, 0);
+  assert.deepEqual(appearance.noGeometryLooks, []);
   assert.equal(appearance.weaponAttachments.length, 2);
   assert.deepEqual(
     appearance.weaponAttachments.map((entry) => [
@@ -177,11 +185,42 @@ test('真实初始装备派生 32 槽 lookcode、装备贴图与武器盾牌挂�
   assert.ok(unresolvedCodes.has('ATTACHMENT_BRANCH_CONDITIONS'));
   assert.ok(unresolvedCodes.has('TOBJECTS_SELECTOR_JOIN'));
   assert.equal(unresolvedCodes.has('ITEM_KEY_ATTACHMENT_NOT_RENDERED'), false);
+  assert.equal(appearance.diagnostics.attachmentCount, 0);
+  assert.equal(appearance.diagnostics.nonWeaponAttachmentCount, 0);
+  assert.equal(
+    appearance.diagnostics.webRenderableNonWeaponAttachmentCount,
+    0,
+  );
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 0);
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
+    {},
+  );
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    {},
+  );
+  assert.equal(
+    appearance.diagnostics.conditionalNonWeaponAttachmentCount,
+    0,
+  );
+  assert.equal(appearance.diagnostics.noGeometryCount, 0);
+  assert.deepEqual(appearance.diagnostics.noGeometryCauseCounts, {});
+  assert.deepEqual(appearance.diagnostics.noGeometryKindCounts, {});
+  assert.equal(
+    appearance.diagnostics.visualSlotMissingGeometryCount,
+    0,
+  );
+  assert.equal(
+    appearance.diagnostics.attributeOnlyAccessoryNoGeometryCount,
+    0,
+  );
+  assert.equal(appearance.diagnostics.nonVisualSlotNoGeometryCount, 0);
   assert.equal(appearance.diagnostics.weaponAttachmentCount, 2);
   assert.equal(appearance.diagnostics.visibleWeaponAttachmentCount, 2);
 });
 
-test('非武器 key 槽物品 NIF 仍显式保留未渲染诊断', () => {
+test('非武器 key 槽输出稳定附件 schema 与未闭合映射诊断', () => {
   const appearance = deriveCharacterAppearance({
     character: STARTER_CHARACTER,
     inventory: [row(20756, 'armor_shoulder')],
@@ -189,19 +228,482 @@ test('非武器 key 槽物品 NIF 仍显式保留未渲染诊断', () => {
   assert.ok(appearance);
   assert.equal(appearance.weaponAttachments.length, 0);
   assert.equal(appearance.attachments.length, 1);
-  assert.deepEqual(
-    appearance.attachments[0].targetVisualSlots,
-    [1, 2],
-  );
-  assert.equal(appearance.attachments[0].webRenderReady, false);
+  assert.deepEqual(appearance.noGeometryLooks, []);
+  assert.deepEqual(appearance.attachments[0], {
+    kind: 'non-weapon-nif',
+    itemId: 20756,
+    itemName: '吸血皮护肩',
+    itemCategory: 'armor',
+    sourceSlot: 17,
+    sourceSlotIndex: 17,
+    sourceSlotName: 'armor_shoulder',
+    keySlot: 17,
+    keyRule: {
+      keySlot: 17,
+      targetVisualSlots: [1, 2],
+      conditional: false,
+      conditionCertainty: 'resolved',
+      condition: 'always attaches to Hair and Head',
+    },
+    ruleTargetVisualSlots: [1, 2],
+    keyRuleMapped: true,
+    selectorKind: 'item-nif',
+    selectorModel: 224,
+    selectorTexture: 134,
+    selectorPathRule: 'data/item/%04d.nif',
+    meshUrl: '/api/appearance-assets/meshes/0224.json?texture=0134',
+    textureUrl: '/api/appearance-assets/textures/0134.png',
+    protocolLookcode: 941720108,
+    sourceWord: 941720108,
+    targetVisualSlots: [1, 2],
+    targetVisualSlotNames: ['Hair', 'Head'],
+    targetBoneName: null,
+    targetBoneSource: null,
+    mountSource: null,
+    targetNodeMode: 'unresolved',
+    conditional: false,
+    conditionCertainty: 'resolved',
+    condition: 'always attaches to Hair and Head',
+    visible: true,
+    protocolRenderReady: true,
+    keySlotMappingCertainty: 'unresolved',
+    bindingCertainty: 'unresolved',
+    rulesSource: APPEARANCE_RULES_SOURCE,
+    resourceJoinCertainty: 'unresolved',
+    finalResourcePath: null,
+    hasNoGeometry: false,
+    noGeometryCause: null,
+    noGeometryKind: null,
+    visualGeometryExpected: false,
+    isAttributeOnlyAccessory: false,
+    webRenderReady: false,
+    notRenderedReason: 'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+    notRenderedDetail:
+      ATTACHMENT_UNRESOLVED_DETAILS.KEY_SLOT_MAPPING_UNCONFIRMED,
+  });
+  assert.equal(appearance.diagnostics.attachmentCount, 1);
+  assert.equal(appearance.diagnostics.nonWeaponAttachmentRecordCount, 2);
+  assert.equal(appearance.diagnostics.nonWeaponAttachmentCount, 1);
   assert.equal(
-    appearance.attachments[0].notRenderedReason,
-    'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+    appearance.diagnostics.webRenderableNonWeaponAttachmentCount,
+    0,
+  );
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 1);
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
+    { ITEM_KEY_ATTACHMENT_NOT_RENDERED: 1 },
+  );
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    {
+      [ATTACHMENT_UNRESOLVED_DETAILS.KEY_SLOT_MAPPING_UNCONFIRMED]: 1,
+    },
+  );
+  assert.equal(
+    appearance.diagnostics.conditionalNonWeaponAttachmentCount,
+    0,
+  );
+  assert.equal(appearance.diagnostics.noGeometryCount, 0);
+  assert.equal(
+    appearance.unresolved.filter(
+      (entry) => entry.code === 'ATTACHMENT_KEY_SLOT_MAPPING_UNRESOLVED',
+    ).length,
+    2,
   );
   assert.ok(appearance.unresolved.some((entry) => (
     entry.code === 'ITEM_KEY_ATTACHMENT_NOT_RENDERED'
     && entry.scope === 'web-renderer'
   )));
+});
+
+test('非武器附件区分条件分支与无规则映射', () => {
+  const conditional = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [row(20747, 'armor_head')],
+  });
+  assert.ok(conditional);
+  assert.equal(conditional.attachments.length, 1);
+  const conditionalAttachment = conditional.attachments[0];
+  assert.equal(conditionalAttachment.itemId, 20747);
+  assert.equal(conditionalAttachment.itemName, '权威王冠');
+  assert.deepEqual(conditionalAttachment.targetVisualSlots, [0]);
+  assert.deepEqual(conditionalAttachment.targetVisualSlotNames, ['Root']);
+  assert.equal(conditionalAttachment.conditional, true);
+  assert.equal(conditionalAttachment.conditionCertainty, 'unresolved');
+  assert.equal(conditionalAttachment.visible, true);
+  assert.equal(conditionalAttachment.protocolRenderReady, false);
+  assert.equal(conditionalAttachment.targetBoneName, null);
+  assert.equal(conditionalAttachment.webRenderReady, false);
+  assert.equal(
+    conditionalAttachment.notRenderedDetail,
+    ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH,
+  );
+  assert.equal(
+    conditional.diagnostics.conditionalNonWeaponAttachmentCount,
+    1,
+  );
+  assert.deepEqual(
+    conditional.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    { [ATTACHMENT_UNRESOLVED_DETAILS.CONDITIONAL_BRANCH]: 1 },
+  );
+  assert.ok(conditional.unresolved.some((entry) => (
+    entry.code === 'ATTACHMENT_BRANCH_CONDITION'
+    && entry.slot === 16
+    && entry.targetVisualSlot === 0
+  )));
+
+  const customItems = new Map([
+    [99004, {
+      id: 99004,
+      name: '未映射胸甲',
+      category: 'armor',
+      equipmentSlotMask: 1n << 18n,
+      look: {
+        model: 224,
+        texture: 134,
+        effect: 0,
+        sound: 0,
+        transition: 0,
+        objectColor: 0,
+        feature: 0,
+      },
+    }],
+  ]);
+  const unmapped = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [row(99004, 'armor_chest')],
+    lookupItem: (itemId) => customItems.get(Number(itemId)) ?? null,
+  });
+  assert.ok(unmapped);
+  assert.equal(unmapped.attachments.length, 1);
+  const unmappedAttachment = unmapped.attachments[0];
+  assert.equal(unmappedAttachment.sourceSlotName, 'armor_chest');
+  assert.equal(unmappedAttachment.keyRule, null);
+  assert.equal(unmappedAttachment.keyRuleMapped, false);
+  assert.deepEqual(unmappedAttachment.targetVisualSlots, []);
+  assert.deepEqual(unmappedAttachment.targetVisualSlotNames, []);
+  assert.equal(unmappedAttachment.visible, false);
+  assert.equal(unmappedAttachment.protocolRenderReady, false);
+  assert.equal(unmappedAttachment.webRenderReady, false);
+  assert.equal(
+    unmappedAttachment.notRenderedReason,
+    'ITEM_KEY_ATTACHMENT_NOT_RENDERED',
+  );
+  assert.equal(
+    unmappedAttachment.notRenderedDetail,
+    ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED,
+  );
+  assert.deepEqual(
+    unmapped.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    { [ATTACHMENT_UNRESOLVED_DETAILS.KEY_RULE_UNMAPPED]: 1 },
+  );
+  assert.ok(unmapped.unresolved.some((entry) => (
+    entry.code === 'ITEM_KEY_ATTACHMENT_UNMAPPED'
+    && entry.slot === 18
+  )));
+});
+
+test('真实无几何装备区分视觉槽缺失与纯属性饰品且不改变可见组', () => {
+  const appearance = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [
+      row(10806, 'armor_head'),
+      row(20740, 'finger_L'),
+      row(900, 'weapon_ammo'),
+    ],
+  });
+  assert.ok(appearance);
+  assert.equal(appearance.attachments.length, 0);
+  assert.deepEqual(appearance.visibleGroups, [
+    'Hair01',
+    'Head',
+    'Ears',
+    'Robebody',
+    'Longskirt',
+    'Gloves01',
+    'Boots',
+  ]);
+  assert.deepEqual(
+    appearance.noGeometryLooks.map((entry) => ({
+      code: entry.code,
+      slotIndex: entry.slotIndex,
+      slotName: entry.slotName,
+      itemId: entry.itemId,
+      itemName: entry.itemName,
+      itemCategory: entry.itemCategory,
+      selectorModel: entry.selectorModel,
+      selectorTexture: entry.selectorTexture,
+      noGeometryCause: entry.noGeometryCause,
+      noGeometryKind: entry.noGeometryKind,
+      visualGeometryExpected: entry.visualGeometryExpected,
+      isAttributeOnlyAccessory: entry.isAttributeOnlyAccessory,
+    })),
+    [
+      {
+        code: LOOK_NO_GEOMETRY_CODE,
+        slotIndex: 4,
+        slotName: 'weapon_ammo',
+        itemId: 900,
+        itemName: 'arrow',
+        itemCategory: 'weapon',
+        selectorModel: 0,
+        selectorTexture: 0,
+        noGeometryCause: LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        noGeometryKind: LOOK_NO_GEOMETRY_KINDS.NON_VISUAL_SLOT,
+        visualGeometryExpected: false,
+        isAttributeOnlyAccessory: false,
+      },
+      {
+        code: LOOK_NO_GEOMETRY_CODE,
+        slotIndex: 11,
+        slotName: 'finger_L',
+        itemId: 20740,
+        itemName: '服从之象征',
+        itemCategory: 'accessory',
+        selectorModel: 0,
+        selectorTexture: 0,
+        noGeometryCause: LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        noGeometryKind: LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY,
+        visualGeometryExpected: false,
+        isAttributeOnlyAccessory: true,
+      },
+      {
+        code: LOOK_NO_GEOMETRY_CODE,
+        slotIndex: 16,
+        slotName: 'armor_head',
+        itemId: 10806,
+        itemName: '腐烂头装饰带',
+        itemCategory: 'accessory',
+        selectorModel: 0,
+        selectorTexture: 0,
+        noGeometryCause: LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        noGeometryKind: LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY,
+        visualGeometryExpected: true,
+        isAttributeOnlyAccessory: false,
+      },
+    ],
+  );
+  assert.deepEqual(
+    appearance.equippedSlots.map((entry) => [
+      entry.slotIndex,
+      entry.hasNoGeometry,
+      entry.noGeometryCause,
+      entry.noGeometryKind,
+    ]),
+    [
+      [
+        4,
+        true,
+        LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        LOOK_NO_GEOMETRY_KINDS.NON_VISUAL_SLOT,
+      ],
+      [
+        11,
+        true,
+        LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY,
+      ],
+      [
+        16,
+        true,
+        LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+        LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY,
+      ],
+    ],
+  );
+  const noGeometryUnresolved = appearance.unresolved.filter(
+    (entry) => entry.code === LOOK_NO_GEOMETRY_CODE,
+  );
+  assert.equal(noGeometryUnresolved.length, 3);
+  const head = noGeometryUnresolved.find((entry) => entry.slot === 16);
+  assert.deepEqual(head, {
+    code: LOOK_NO_GEOMETRY_CODE,
+    scope: 'web-renderer',
+    slot: 16,
+    targetVisualSlot: null,
+    message:
+      '装备 10806（腐烂头装饰带）位于 armor_head，look.model=0、look.texture=0，'
+      + '无法生成装备外观几何（visual-slot-missing-geometry）。',
+    itemId: 10806,
+    itemName: '腐烂头装饰带',
+    selectorModel: 0,
+    selectorTexture: 0,
+    noGeometryCause: LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO,
+    noGeometryKind: LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY,
+    visualGeometryExpected: true,
+    isAttributeOnlyAccessory: false,
+  });
+  assert.equal(appearance.diagnostics.noGeometryCount, 3);
+  assert.deepEqual(appearance.diagnostics.noGeometryCauseCounts, {
+    [LOOK_NO_GEOMETRY_CAUSES.MODEL_AND_TEXTURE_ZERO]: 3,
+  });
+  assert.deepEqual(appearance.diagnostics.noGeometryKindCounts, {
+    [LOOK_NO_GEOMETRY_KINDS.NON_VISUAL_SLOT]: 1,
+    [LOOK_NO_GEOMETRY_KINDS.ATTRIBUTE_ONLY_ACCESSORY]: 1,
+    [LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY]: 1,
+  });
+  assert.equal(appearance.diagnostics.visualSlotMissingGeometryCount, 1);
+  assert.equal(
+    appearance.diagnostics.attributeOnlyAccessoryNoGeometryCount,
+    1,
+  );
+  assert.equal(appearance.diagnostics.nonVisualSlotNoGeometryCount, 1);
+  assert.equal(appearance.diagnostics.attachmentCount, 0);
+  assert.equal(appearance.diagnostics.webRenderableNonWeaponAttachmentCount, 0);
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 0);
+});
+
+test('无几何附件分别报告 MODEL_ZERO 与 TEXTURE_ZERO 且不生成资源 URL', () => {
+  const customItems = new Map([
+    [99001, {
+      id: 99001,
+      name: '零模型头饰',
+      category: 'armor',
+      equipmentSlotMask: 1n << 16n,
+      look: {
+        model: 0,
+        texture: 5,
+        effect: 0,
+        sound: 0,
+        transition: 0,
+        objectColor: 0,
+        feature: 0,
+      },
+    }],
+    [99002, {
+      id: 99002,
+      name: '零纹理护肩',
+      category: 'armor',
+      equipmentSlotMask: 1n << 17n,
+      look: {
+        model: 150,
+        texture: 0,
+        effect: 0,
+        sound: 0,
+        transition: 0,
+        objectColor: 0,
+        feature: 0,
+      },
+    }],
+  ]);
+  const appearance = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [
+      row(99002, 'armor_shoulder'),
+      row(99001, 'armor_head'),
+    ],
+    lookupItem: (itemId) => customItems.get(Number(itemId)) ?? null,
+  });
+  assert.ok(appearance);
+  assert.deepEqual(
+    appearance.noGeometryLooks.map((entry) => [
+      entry.slotName,
+      entry.selectorModel,
+      entry.selectorTexture,
+      entry.noGeometryCause,
+    ]),
+    [
+      ['armor_head', 0, 5, LOOK_NO_GEOMETRY_CAUSES.MODEL_ZERO],
+      ['armor_shoulder', 150, 0, LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO],
+    ],
+  );
+  assert.equal(appearance.attachments.length, 1);
+  const shoulder = appearance.attachments[0];
+  assert.equal(shoulder.itemId, 99002);
+  assert.equal(shoulder.meshUrl, null);
+  assert.equal(shoulder.textureUrl, null);
+  assert.equal(shoulder.hasNoGeometry, true);
+  assert.equal(shoulder.noGeometryCause, LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO);
+  assert.equal(
+    shoulder.noGeometryKind,
+    LOOK_NO_GEOMETRY_KINDS.VISUAL_SLOT_MISSING_GEOMETRY,
+  );
+  assert.equal(shoulder.visualGeometryExpected, true);
+  assert.equal(shoulder.isAttributeOnlyAccessory, false);
+  assert.equal(shoulder.webRenderReady, false);
+  assert.equal(shoulder.notRenderedReason, LOOK_NO_GEOMETRY_CODE);
+  assert.equal(
+    shoulder.notRenderedDetail,
+    LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO,
+  );
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
+    { [LOOK_NO_GEOMETRY_CODE]: 1 },
+  );
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    { [LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO]: 1 },
+  );
+  assert.deepEqual(appearance.diagnostics.noGeometryCauseCounts, {
+    [LOOK_NO_GEOMETRY_CAUSES.MODEL_ZERO]: 1,
+    [LOOK_NO_GEOMETRY_CAUSES.TEXTURE_ZERO]: 1,
+  });
+  assert.equal(appearance.diagnostics.noGeometryCount, 2);
+  assert.equal(appearance.diagnostics.visualSlotMissingGeometryCount, 2);
+  assert.equal(appearance.diagnostics.unrenderedNonWeaponAttachmentCount, 1);
+});
+
+test('非武器附件遇到不可解析 NIF 模型时输出独立未渲染原因', () => {
+  const customItems = new Map([
+    [99003, {
+      id: 99003,
+      name: '不可解析护肩',
+      category: 'armor',
+      equipmentSlotMask: 1n << 17n,
+      look: {
+        model: 135,
+        texture: 10,
+        effect: 0,
+        sound: 0,
+        transition: 0,
+        objectColor: 0,
+        feature: 0,
+      },
+    }],
+  ]);
+  const appearance = deriveCharacterAppearance({
+    character: STARTER_CHARACTER,
+    inventory: [row(99003, 'armor_shoulder')],
+    lookupItem: (itemId) => customItems.get(Number(itemId)) ?? null,
+  });
+  assert.ok(appearance);
+  assert.equal(appearance.attachments.length, 1);
+  const attachment = appearance.attachments[0];
+  assert.equal(attachment.selectorModel, 135);
+  assert.equal(attachment.selectorTexture, 10);
+  assert.equal(
+    attachment.meshUrl,
+    '/api/appearance-assets/meshes/0135.json?texture=0010',
+  );
+  assert.equal(
+    attachment.textureUrl,
+    '/api/appearance-assets/textures/0010.png',
+  );
+  assert.deepEqual(attachment.targetVisualSlots, [1, 2]);
+  assert.equal(attachment.targetBoneName, null);
+  assert.equal(attachment.webRenderReady, false);
+  assert.equal(attachment.notRenderedReason, 'UNSUPPORTED_EQUIPMENT_NIF');
+  assert.equal(attachment.notRenderedDetail, null);
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedReasonCounts,
+    { UNSUPPORTED_EQUIPMENT_NIF: 1 },
+  );
+  assert.deepEqual(
+    appearance.diagnostics.nonWeaponAttachmentUnrenderedDetailCounts,
+    {},
+  );
+  const unsupported = appearance.unresolved.find(
+    (entry) => entry.code === 'UNSUPPORTED_EQUIPMENT_NIF',
+  );
+  assert.ok(unsupported);
+  assert.equal(unsupported.slot, 17);
+  assert.match(unsupported.message, /非武器附件模型 135/);
+  assert.equal(
+    appearance.unresolved.some((entry) => (
+      entry.code === 'ITEM_KEY_ATTACHMENT_NOT_RENDERED'
+    )),
+    false,
+  );
 });
 
 test('卸下与重新装备会恢复基础服装并再次切换真实 primitive 与贴图', () => {
