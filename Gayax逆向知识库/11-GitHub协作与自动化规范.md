@@ -241,5 +241,5 @@ Project 名称：**Gayax 1:1 Roadmap**。
 - [x] 创建路线图、基线、性能 GAP 与 RR/RF 首批 9 个 Seed Issues（`#1–#9`）。
 - [x] 首轮 `Roadmap, syntax and hygiene` 与 `Core pure tests` 在 `master` 通过。
 - [ ] 补齐 `project` scope 后创建 Projects v2 看板、字段与视图。
-- [ ] 启用默认分支保护与必需检查。
+- [x] 启用 `master` 分支保护与三项必需检查；强制线性历史、禁止管理员绕过、强推与删除。
 - [ ] 启用“新 Issue/PR 自动加入 Project”与状态同步。
