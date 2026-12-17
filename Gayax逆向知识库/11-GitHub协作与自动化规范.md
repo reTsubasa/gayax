@@ -151,19 +151,19 @@ Issue 的 Milestone 表示**目标门禁**；Project 的字段表示**当前状�
 
 ### 4.1 看板结构
 
-Project 名称：**Gayax 1:1 Roadmap**。
+Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users/reTsubasa/projects/1)，2026-12-17 初始化并关联仓库；当前为 Private）。
 
 | 字段 | 类型 | 选项/说明 |
 | --- | --- | --- |
 | `Track` | 单选 | `Reverse` / `Forward` / `Ops` |
-| `Node` | 单选 | `RR-01…RR-16` / `RF-01…RF-16`（或写配对节点） |
-| `Wave` | 文本 | `RR-W00x` / `RF-W00x` |
+| `Node` | 单选 | `RR-01…RR-16` / `RF-01…RF-16`（多节点 Issue 以主节点归档，其余节点写入 Issue 标签与证据） |
+| `Wave` | 文本 | `RR-W00x` / `RF-W00x`；治理与缺陷可用 `ROADMAP` / `GAP-*` |
 | `Priority` | 单选 | `P0` / `P1` / `P2` |
 | `Evidence` | 单选 | `A` / `B` / `C` / `D` |
 | `Maturity` | 单选 | `L0` / `L1` / `L2` / `L3` / `L4` / `L5` |
 | `Status`（内置） | 单选 | `Intake` / `Evidence` / `Ready` / `Implementing` / `Verifying` / `Blocked` / `Accepted` |
 | `Target Gate` | 单选 | `G0` / `G1` / `G2` / `G3` / `G4` / `G5` |
-| `Owner` | 人员/Agent | 当前责任人 |
+| `Owner` | 文本 | 当前责任 Agent/人员标识 |
 | `Owner Role` | 文本 | 根集成 / 逆向入口 / 逆向世界 / 逆向玩法 / 正向实现 / 独立验证 |
 | `Start Date` | 日期 | 预计或实际开始日期 |
 | `Target Date` | 日期 | 目标完成日期 |
@@ -174,13 +174,13 @@ Project 名称：**Gayax 1:1 Roadmap**。
 | 视图 | 过滤/分组 | 用途 |
 | --- | --- | --- |
 | `Executive` | 全部开放项，按 `Target Gate` 分组 | 看整体路线图与门禁分布 |
-| `Now / Next` | `Priority=P0/P1`，按 `Priority` 排序 | 每日/每周选择下一批任务 |
+| `Now / Next` | `priority:P0,P1`，按 `Priority` 分组 | 每日/每周选择下一批任务 |
 | `Reverse Track` | `Track=Reverse`，按 `Status` 分列 | 从取证到“可转正向”的流转 |
 | `Forward Track` | `Track=Forward`，按 `Status` 分列 | 从 Ready 到 Accepted 的实现流转 |
-| `Needs Verification` | `Status=Verifying` 或 `status:needs-browser`/`needs-verification` | 安排独立验收 |
-| `Blocked` | `Status=Blocked` 或 `status:blocked` | 集中解除依赖/环境阻塞 |
-| `PR Review` | 关联 PR 与检查状态 | 检查可合并性 |
-| `Timeline` | 以 `Start Date` / `Target Date` 绘制时间条，按 `Target Gate` 着色 | 周会检查排期、并行冲突与门禁滑移 |
+| `Needs Verification` | `status:Verifying` | 安排独立验收 |
+| `Blocked` | `status:Blocked` | 集中解除依赖/环境阻塞 |
+| `PR Review` | `is:pr is:open` | 检查在审 PR 与关联状态 |
+| `Timeline` | 以 `Start Date` / `Target Date` 绘制时间条，按 `Target Gate` 分组 | 周会检查排期、并行冲突与门禁滑移 |
 
 ### 4.3 自动流转规则
 
@@ -190,10 +190,16 @@ Project 名称：**Gayax 1:1 Roadmap**。
 - 任意写 `status:blocked`：Project 自动/手动改 `Blocked`，解除后恢复原状态。
 - 超过一个迭代未更新的 `Intake/Evidence` 项在周会复核；不自动关闭，除非确认重复/失效。
 
-> [!warning] 当前 CLI 权限
-> 本机 `gh auth status` 已登录 `reTsubasa`，但 token 目前没有 `read:project`/`project` scope；创建 Projects v2 前需由项目所有者运行：
-> `gh auth refresh -s project`
-> 完成后按 [10-双轨任务清单与当前对齐.md](10-双轨任务清单与当前对齐.md) 的 `PROJECT-*` 任务创建看板。
+### 4.4 当前实例
+
+- 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
+- 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
+- 首批任务：Issues `#1–#9` 已加入并回填初始字段；`#1` 为本轮治理任务，其余任务的状态、责任角色与排期以看板为准。
+- 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
+- 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
+
+> [!note] CLI 权限
+> 本机 `gh` 登录令牌仍缺少 `read:project`/`project` scope；本次看板通过已登录的 GitHub 网页初始化。后续需要用 `gh` 脚本批量维护 Project 时，仍需项目所有者在终端完成 `gh auth refresh -s project`（会触发 GitHub sudo 二次验证）。
 
 ## 5. Actions：自动化门禁
 
@@ -240,6 +246,7 @@ Project 名称：**Gayax 1:1 Roadmap**。
 - [x] 同步双轨标签与 G0–G5 Milestones。
 - [x] 创建路线图、基线、性能 GAP 与 RR/RF 首批 9 个 Seed Issues（`#1–#9`）。
 - [x] 首轮 `Roadmap, syntax and hygiene` 与 `Core pure tests` 在 `master` 通过。
-- [ ] 补齐 `project` scope 后创建 Projects v2 看板、字段与视图。
+- [x] 创建 Projects v2 看板 `Gayax 1:1 Roadmap`，配置字段、八个视图，并回填首批 9 个任务。
 - [x] 启用 `master` 分支保护与三项必需检查；强制线性历史、禁止管理员绕过、强推与删除。
-- [ ] 启用“新 Issue/PR 自动加入 Project”与状态同步。
+- [x] 启用“新 Issue/PR 自动加入 Project”、状态同步与关闭/合并自动流转。
+- [ ] 如需完全用 `gh` 脚本维护 Projects，由项目所有者补齐 `project` scope；不影响看板日常使用。
