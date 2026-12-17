@@ -18,7 +18,15 @@ export const ENVIRONMENT_MESH_GROUP = 'environment';
 export const ENVIRONMENT_TEXTURE_URL_BASE = '/api/environment-assets/textures';
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const ENVIRONMENT_WORLD_SCALE = 1 / ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT;
-export const NIF_AV_OBJECT_CULLED_FLAG = 0x0001;
+export const NIF_AV_OBJECT_APP_CULLED_MASK = 0x0001;
+export const NIF_AV_OBJECT_CULLED_FLAG = NIF_AV_OBJECT_APP_CULLED_MASK;
+export const NIF_AV_OBJECT_PROPAGATE_SHIFT = 1;
+export const NIF_AV_OBJECT_PROPAGATE_MASK = 0x000e;
+export const NIF_PROPAGATE_NONE = 0;
+export const NIF_PROPAGATE_USE_TRIANGLES = 1;
+export const NIF_PROPAGATE_USE_OBBS = 2;
+export const NIF_PROPAGATE_CONTINUE = 3;
+export const NIF_PROPAGATE_SKIP_COLLISION = 4;
 export const ENVIRONMENT_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiTriStrips',
   'NiTriStripsData',
@@ -461,12 +469,59 @@ function isCollisionBranchName(name) {
   );
 }
 
-export function classifyEnvironmentShapeCollision(shape) {
-  if (
-    (Number(shape?.flags ?? 0) & NIF_AV_OBJECT_CULLED_FLAG)
-    !== 0
-  ) {
-    return 'ni-av-object-culled-flag';
+function hasNocollisionExtraData(entry) {
+  return (entry?.extraDataStrings ?? []).some(
+    (value) => typeof value === 'string' && value.includes('nocollision'),
+  );
+}
+
+export function describeEnvironmentShapeCollision(shape) {
+  const flags = Number(shape?.flags ?? 0) & 0xffff;
+  const appCulled = (flags & NIF_AV_OBJECT_APP_CULLED_MASK) !== 0;
+  const m_ePropagate =
+    (flags >> NIF_AV_OBJECT_PROPAGATE_SHIFT)
+    & (NIF_AV_OBJECT_PROPAGATE_MASK >> NIF_AV_OBJECT_PROPAGATE_SHIFT);
+  const nocollisionMarker = hasNocollisionExtraData(shape);
+  const ancestors = Array.isArray(shape?.ancestorNodes)
+    ? shape.ancestorNodes
+    : [];
+  const ancestorNocollision = ancestors.some(hasNocollisionExtraData);
+  const ancestorPropagateSkip = ancestors.some((node) => (
+    ((Number(node?.flags ?? 0) >> NIF_AV_OBJECT_PROPAGATE_SHIFT) & 7)
+      === NIF_PROPAGATE_SKIP_COLLISION
+  ));
+  const effectivePropagate =
+    nocollisionMarker || ancestorNocollision || ancestorPropagateSkip
+      ? NIF_PROPAGATE_SKIP_COLLISION
+      : m_ePropagate;
+  const propagate4Skip =
+    ancestorNocollision
+    || ancestorPropagateSkip
+    || nocollisionMarker
+    || m_ePropagate === NIF_PROPAGATE_SKIP_COLLISION;
+  return {
+    flags,
+    appCulled,
+    m_bAppCulled: appCulled,
+    m_ePropagate,
+    effectivePropagate,
+    nocollisionMarker: nocollisionMarker || ancestorNocollision,
+    ancestorNocollision,
+    ancestorPropagateSkip,
+    propagate4Skip,
+    collisionEligible: !propagate4Skip,
+    skipReason: propagate4Skip
+      ? (nocollisionMarker || ancestorNocollision)
+        ? 'nif-propagate-4-nocollision'
+        : 'nif-propagate-4'
+      : null,
+  };
+}
+
+export function classifyEnvironmentShapeVisibility(shape) {
+  const details = describeEnvironmentShapeCollision(shape);
+  if (details.appCulled) {
+    return 'ni-av-object-app-culled';
   }
   if (
     (shape?.ancestorNames ?? []).some((name) => isCollisionBranchName(name))
@@ -474,6 +529,10 @@ export function classifyEnvironmentShapeCollision(shape) {
     return 'collision-branch-name';
   }
   return null;
+}
+
+export function classifyEnvironmentShapeCollision(shape) {
+  return describeEnvironmentShapeCollision(shape).skipReason;
 }
 
 function resolveMaterialColor(material) {
@@ -556,9 +615,9 @@ export function buildEnvironmentMeshPackage({
   const sourceShapes = [];
   const componentResults = [];
   const failedComponents = [];
-  let skippedCollisionShapes = 0;
-  const skippedCollisionReasons = {
-    'ni-av-object-culled-flag': 0,
+  let skippedVisibilityShapes = 0;
+  const skippedVisibilityReasons = {
+    'ni-av-object-app-culled': 0,
     'collision-branch-name': 0,
   };
   let skippedUntexturedShapes = 0;
@@ -581,8 +640,8 @@ export function buildEnvironmentMeshPackage({
       materialCount: materials.length,
       sourceShapeCount: sourceShapes.length,
       textureDescriptors: new Map(textureDescriptors),
-      skippedCollisionShapes,
-      skippedCollisionReasons: { ...skippedCollisionReasons },
+      skippedVisibilityShapes,
+      skippedVisibilityReasons: { ...skippedVisibilityReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       materialColoredShapes,
@@ -614,10 +673,10 @@ export function buildEnvironmentMeshPackage({
         const lod = selectedLods[lodIndex];
         for (const shape of lod.shapes) {
           sourceShapeCount += 1;
-          const collisionReason = classifyEnvironmentShapeCollision(shape);
-          if (collisionReason) {
-            skippedCollisionShapes += 1;
-            skippedCollisionReasons[collisionReason] += 1;
+          const visibilityReason = classifyEnvironmentShapeVisibility(shape);
+          if (visibilityReason) {
+            skippedVisibilityShapes += 1;
+            skippedVisibilityReasons[visibilityReason] += 1;
             continue;
           }
           const textureFile = resolveShapeTextureFile(shape);
@@ -764,9 +823,10 @@ export function buildEnvironmentMeshPackage({
       for (const [fileName, texture] of snapshot.textureDescriptors) {
         textureDescriptors.set(fileName, texture);
       }
-      skippedCollisionShapes = snapshot.skippedCollisionShapes;
-      for (const reason of Object.keys(skippedCollisionReasons)) {
-        skippedCollisionReasons[reason] = snapshot.skippedCollisionReasons[reason];
+      skippedVisibilityShapes = snapshot.skippedVisibilityShapes;
+      for (const reason of Object.keys(skippedVisibilityReasons)) {
+        skippedVisibilityReasons[reason] =
+          snapshot.skippedVisibilityReasons[reason];
       }
       skippedUntexturedShapes = snapshot.skippedUntexturedShapes;
       skippedEmptyShapes = snapshot.skippedEmptyShapes;
@@ -880,8 +940,12 @@ export function buildEnvironmentMeshPackage({
       sourceShapes: sourceShapeCount,
       texturedShapes: primitives.filter((primitive) => primitive.texture).length,
       materialColoredShapes,
-      skippedCollisionShapes,
-      skippedCollisionReasons: { ...skippedCollisionReasons },
+      renderVisibilityPolicy:
+        'NiAVObject bit0 m_bAppCulled and collision-branch render heuristic only',
+      collisionCandidatePolicy:
+        'NiAVObject bits1-3 m_ePropagate; nocollision NiStringExtraData maps to propagate=4 in scene-collision extraction',
+      skippedVisibilityShapes,
+      skippedVisibilityReasons: { ...skippedVisibilityReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
     },
@@ -910,8 +974,8 @@ export function buildEnvironmentMeshPackage({
       sourceNodeName: firstSourceNodeName,
       sourceShapeCount: sourceShapeCount,
       primitiveCount: primitives.length,
-      skippedCollisionShapes,
-      skippedCollisionReasons: { ...skippedCollisionReasons },
+      skippedVisibilityShapes,
+      skippedVisibilityReasons: { ...skippedVisibilityReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       bounds,
@@ -934,8 +998,8 @@ export function buildEnvironmentMeshPackage({
       materialColorTriangles: primitives
         .filter((primitive) => primitive.materialOnly)
         .reduce((total, primitive) => total + primitive.triangleCount, 0),
-      skippedCollisionShapes,
-      skippedCollisionReasons: { ...skippedCollisionReasons },
+      skippedVisibilityShapes,
+      skippedVisibilityReasons: { ...skippedVisibilityReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
       textureCount: textures.length,
@@ -955,11 +1019,13 @@ export function buildEnvironmentMeshPackage({
       includeUntexturedMaterials
         ? '带贴图子网格使用客户端 PNG；可见且不位于 collision 分支、具有 NiMaterialProperty 的真实几何使用材质色渲染，缺失材质或解析失败 NIF 均显式记入来源元数据。'
         : '仅使用 NIF 贴图槽引用的客户端 PNG；无贴图可见子网格与解析失败 NIF 均显式跳过并记入来源元数据。',
-      'NiAVObject flags 位 0x0001 与 collision/collsion/_col 分支视为碰撞或占位代理并显式跳过；nocollision/ncol/_ncol 等非碰撞分支的可见材质色几何予以保留。',
+      'NiAVObject flags 位 0x0001 为 m_bAppCulled，仅用于渲染可见性过滤；位 1–3 为 m_ePropagate，碰撞候选提取单独按 propagate=4（含 NiStringExtraData 的 nocollision 标记）跳过，不再把位 0 当作碰撞门控。',
       '原始客户端世界单位按已确认的 20:1 映射换算为服务端世界单位，不采用临时陈设推荐缩放。',
-      normalizationPolicy === 'preserve-xz-bottom-y'
-        ? '组合建筑保留 GOB group 实例原点与各兄弟组件 XZ 相对布局，仅将整体最低点归零到 Y=0。'
-        : '单体建筑在 WebGL 坐标下绕 XZ 居中并将最低点归零；组件相对布局不适用单体模型。',
+      normalizationPolicy === 'preserve-origin'
+        ? '直接渲染的 TOB type2 建筑与 GOB 组合保留 NIF/group 源 pivot，不居中也不将最低点归零；世界平移直接使用源 elevation。'
+        : normalizationPolicy === 'preserve-xz-bottom-y'
+          ? '散布物与植被保留源 XZ 原点，仅将最低点归零到 Y=0，运行时再显式锚定地形。'
+          : '单体模型在 WebGL 坐标下绕 XZ 居中并将最低点归零。',
       'TOB flags 非零记录保留在布局归档中并标记变换近似/未决；原始服务端 ObjectSpawn 仍独立归档，不与静态建筑混同。',
     ],
   };

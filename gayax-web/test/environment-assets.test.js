@@ -36,7 +36,9 @@ import {
   resolveTobTransformScale,
 } from '../src/environment-layout.js';
 import {
+  classifyEnvironmentShapeVisibility,
   classifyEnvironmentShapeCollision,
+  describeEnvironmentShapeCollision,
   ENVIRONMENT_EXTRA_BLOCK_TYPES,
   ENVIRONMENT_MESH_PACKAGE_FORMAT,
   ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
@@ -993,25 +995,108 @@ test('活跃粒子按 NIF wxyz 四元数顺序合成三平面卡片', () => {
   );
 });
 
-test('环境形状可见性按 APP_CULLED 与 collision 分支分类，不误伤 ncol 分支', () => {
+test('环境渲染可见性按 m_bAppCulled 与 collision 分支分类，碰撞门控只认 propagate=4', () => {
+  const visible = {
+    flags: 132,
+    ancestorNames: ['Scene Root', 'ncol'],
+  };
+  const details = describeEnvironmentShapeCollision(visible);
+  assert.equal(details.flags, 0x84);
+  assert.equal(details.m_bAppCulled, false);
+  assert.equal(details.m_ePropagate, 2);
+  assert.equal(details.collisionEligible, true);
+  assert.equal(classifyEnvironmentShapeVisibility(visible), null);
+  assert.equal(classifyEnvironmentShapeCollision(visible), null);
+
+  const appCulled = {
+    flags: 133,
+    ancestorNames: ['Scene Root', 'nocollision'],
+  };
+  const culledDetails = describeEnvironmentShapeCollision(appCulled);
+  assert.equal(culledDetails.flags, 0x85);
+  assert.equal(culledDetails.m_bAppCulled, true);
+  assert.equal(culledDetails.m_ePropagate, 2);
+  assert.equal(culledDetails.collisionEligible, true);
   assert.equal(
-    classifyEnvironmentShapeCollision({ flags: 132, ancestorNames: ['Scene Root', 'ncol'] }),
+    classifyEnvironmentShapeVisibility(appCulled),
+    'ni-av-object-app-culled',
+  );
+  assert.equal(classifyEnvironmentShapeCollision(appCulled), null);
+
+  const propagateSkip = { flags: 0x08, ancestorNames: ['Scene Root'] };
+  assert.equal(
+    describeEnvironmentShapeCollision(propagateSkip).effectivePropagate,
+    4,
+  );
+  assert.equal(
+    classifyEnvironmentShapeVisibility(propagateSkip),
     null,
   );
   assert.equal(
-    classifyEnvironmentShapeCollision({ flags: 133, ancestorNames: ['Scene Root', 'nocollision'] }),
-    'ni-av-object-culled-flag',
+    classifyEnvironmentShapeCollision(propagateSkip),
+    'nif-propagate-4',
+  );
+
+  const nocollisionShape = {
+    flags: 132,
+    extraDataStrings: ['nocollision'],
+    ancestorNames: ['Scene Root'],
+  };
+  assert.equal(
+    describeEnvironmentShapeCollision(nocollisionShape).effectivePropagate,
+    4,
   );
   assert.equal(
-    classifyEnvironmentShapeCollision({ flags: 132, ancestorNames: ['Scene Root', 'collsion', 'dummy_122'] }),
+    classifyEnvironmentShapeCollision(nocollisionShape),
+    'nif-propagate-4-nocollision',
+  );
+
+  const nocollisionAncestor = {
+    flags: 132,
+    ancestorNames: ['Scene Root', 'ob_01'],
+    ancestorNodes: [{
+      flags: 0,
+      extraDataStrings: ['nocollision'],
+    }],
+  };
+  assert.equal(
+    classifyEnvironmentShapeCollision(nocollisionAncestor),
+    'nif-propagate-4-nocollision',
+  );
+
+  const propagateAncestor = {
+    flags: 132,
+    ancestorNames: ['Scene Root', 'skip_branch'],
+    ancestorNodes: [{ flags: 0x08 }],
+  };
+  assert.equal(
+    describeEnvironmentShapeCollision(propagateAncestor).effectivePropagate,
+    4,
+  );
+  assert.equal(
+    classifyEnvironmentShapeCollision(propagateAncestor),
+    'nif-propagate-4',
+  );
+
+  assert.equal(
+    classifyEnvironmentShapeVisibility({
+      flags: 132,
+      ancestorNames: ['Scene Root', 'collsion', 'dummy_122'],
+    }),
     'collision-branch-name',
   );
   assert.equal(
-    classifyEnvironmentShapeCollision({ flags: 132, ancestorNames: ['Scene Root', 'fence_col01'] }),
+    classifyEnvironmentShapeVisibility({
+      flags: 132,
+      ancestorNames: ['Scene Root', 'fence_col01'],
+    }),
     'collision-branch-name',
   );
   assert.equal(
-    classifyEnvironmentShapeCollision({ flags: 132, ancestorNames: ['Scene Root', 'fence_ncol01'] }),
+    classifyEnvironmentShapeVisibility({
+      flags: 132,
+      ancestorNames: ['Scene Root', 'fence_ncol01'],
+    }),
     null,
   );
 });
@@ -1099,8 +1184,12 @@ test('户外环境使用原版 Z-up 变换、扁平 GOB 兄弟组件与反射补
     stableMesh.coordinateSystem.winding,
     'reversed-to-compensate-reflection',
   );
-  assert.deepEqual(stableMesh.bounds.min, [-846.352, 0, 1036.027]);
-  assert.deepEqual(stableMesh.bounds.max, [608.109, 2518.15, 3418.531]);
+  assert.deepEqual(stableMesh.coordinateSystem.normalization, {
+    policy: 'preserve-origin',
+    translation: [0, 0, 0],
+  });
+  assert.deepEqual(stableMesh.bounds.min, [-846.352, -11.202, 1036.027]);
+  assert.deepEqual(stableMesh.bounds.max, [608.109, 2506.948, 3418.531]);
 });
 
 test('GOB 非零 flags 按原版 bit15 轴切换与偏航×轴旋转合成', () => {
@@ -1399,7 +1488,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       textures: archive.summary.textures,
       outputShapes: archive.summary.outputShapes,
       sourceShapes: archive.summary.sourceShapes,
-      skippedCollisionShapes: archive.summary.skippedCollisionShapes,
+      skippedVisibilityShapes: archive.summary.skippedVisibilityShapes,
+      appCulledVisibilityShapes: archive.summary.appCulledVisibilityShapes,
+      collisionBranchVisibilityShapes:
+        archive.summary.collisionBranchVisibilityShapes,
       skippedUntexturedShapes: archive.summary.skippedUntexturedShapes,
       skippedEmptyShapes: archive.summary.skippedEmptyShapes,
       materialColoredShapes: archive.summary.materialColoredShapes,
@@ -1427,7 +1519,9 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
       textures: 1269,
       outputShapes: 11270,
       sourceShapes: 54221,
-      skippedCollisionShapes: 42950,
+      skippedVisibilityShapes: 42950,
+      appCulledVisibilityShapes: 42935,
+      collisionBranchVisibilityShapes: 15,
       skippedUntexturedShapes: 0,
       skippedEmptyShapes: 1,
       materialColoredShapes: 25,
@@ -1438,10 +1532,12 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   );
   assert.equal(archive.placementStatus.originalLayoutRecovered, true);
   assert.equal(archive.placementStatus.collisionApplied, false);
-  assert.equal(archive.placementStatus.elevationAuthoritative, false);
+  assert.equal(archive.placementStatus.elevationAuthoritative, true);
+  assert.equal(archive.placementStatus.terrainAnchoringRecommended, false);
   assert.equal(archive.outOfBoundsRecords.length, 9);
   assert.equal(archive.scatter.placementStatus.collisionApplied, false);
   assert.equal(archive.scatter.placementStatus.elevationAuthoritative, false);
+  assert.equal(archive.scatter.placementStatus.terrainAnchoringRecommended, true);
   assert.equal(archive.scatter.placementStatus.rotationAuthoritative, true);
   assert.equal(archive.scatter.summary.rotationBranchDecodedRecordCount, 6136);
   assert.equal(archive.scatter.summary.rotationBranchUnresolvedRecordCount, 0);
@@ -1515,8 +1611,8 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   const deepTower = archive.assets.find(
     (asset) => asset.id === 'building-ge-tru-ston05',
   );
-  assert.deepEqual(deepTower.summary.skippedCollisionReasons, {
-    'ni-av-object-culled-flag': 3,
+  assert.deepEqual(deepTower.summary.skippedVisibilityReasons, {
+    'ni-av-object-app-culled': 3,
     'collision-branch-name': 0,
   });
   assert.equal(deepTower.summary.materialColoredShapes, 0);
@@ -1525,11 +1621,23 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   const misspelledCollision = archive.assets.find(
     (asset) => asset.id === 'building-ge-1buil-l01',
   );
-  assert.deepEqual(misspelledCollision.summary.skippedCollisionReasons, {
-    'ni-av-object-culled-flag': 166,
+  assert.deepEqual(misspelledCollision.summary.skippedVisibilityReasons, {
+    'ni-av-object-app-culled': 166,
     'collision-branch-name': 15,
   });
   assert.equal(misspelledCollision.summary.outputShapes, 14);
+
+  const bridge = archive.assets.find(
+    (asset) => asset.id === 'building-ge-bridge05',
+  );
+  assert.deepEqual(bridge.summary.skippedVisibilityReasons, {
+    'ni-av-object-app-culled': 90,
+    'collision-branch-name': 0,
+  });
+  assert.equal(bridge.summary.outputShapes, 6);
+  assert.match(archive.evidence.collisionCandidatePolicy, /m_bAppCulled/);
+  assert.match(archive.evidence.collisionCandidatePolicy, /m_ePropagate/);
+  assert.match(archive.limitations.join('\n'), /m_ePropagate/);
 
   const fire = archive.assets.find(
     (asset) => asset.id === 'object-ge-fire02',
@@ -1539,7 +1647,7 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(fire.summary.texturedShapes, 3);
   assert.equal(fire.summary.materialColoredShapes, 1);
   assert.equal(fire.summary.triangleCount, 358);
-  assert.equal(fire.summary.skippedCollisionShapes, 0);
+  assert.equal(fire.summary.skippedVisibilityShapes, 0);
 
   for (const [assetId, materialShapes] of [
     ['building-es-smithy', 1],
@@ -1772,7 +1880,26 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
     for (const texture of asset.textures) {
       assert.ok(textureNames.has(texture.fileName));
     }
-    assert.equal(mesh.bounds.min[1], 0);
+    const normalization = mesh.coordinateSystem.normalization;
+    assert.ok(
+      ['preserve-origin', 'preserve-xz-bottom-y'].includes(
+        normalization.policy,
+      ),
+      asset.id,
+    );
+    if (normalization.policy === 'preserve-origin') {
+      assert.deepEqual(normalization.translation, [0, 0, 0], asset.id);
+      assert.deepEqual(mesh.bounds, mesh.sourceBounds, asset.id);
+    } else {
+      assert.deepEqual(
+        normalization.translation,
+        [0, -mesh.sourceBounds.min[1], 0].map((value) => (
+          Object.is(value, -0) ? 0 : value
+        )),
+        asset.id,
+      );
+      assert.equal(mesh.bounds.min[1], 0, asset.id);
+    }
   }
   assert.equal(totalVertices, archive.summary.vertices);
   assert.equal(totalTriangles, archive.summary.triangles);
@@ -1786,9 +1913,10 @@ test('环境归档全部真实网格/贴图闭包可解码，并保留失败与�
   assert.equal(house.summary.sourceComponents, 26);
   assert.equal(house.summary.renderedComponents, 26);
   assert.deepEqual(house.coordinateSystem.normalization, {
-    policy: 'preserve-xz-bottom-y',
-    translation: [0, 364.582, 0],
+    policy: 'preserve-origin',
+    translation: [0, 0, 0],
   });
+  assert.equal(house.bounds.min[1], -364.582);
   const houseComponentIndices = new Set(
     house.lods[0].primitives.map((primitive) => primitive.componentIndex),
   );

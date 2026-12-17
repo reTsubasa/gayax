@@ -18,6 +18,14 @@ body:
       placeholder: 例如 G0 基线与 Actions 门禁
     validations:
       required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 该治理/文档任务对应的版本，例如 v0.2.0
+      placeholder: vX.Y.Z
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:

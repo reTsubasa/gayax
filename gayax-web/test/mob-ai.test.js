@@ -160,7 +160,8 @@ test('resolveMobAiProfile 对半径、速度与攻击参数做边界归一化', 
   assert.equal(fixed.effectiveMoveSpeed, 0);
   assert.equal(fixed.worldUnitsPerSecond, 0);
   assert.equal(fixed.moveSpeed, 0);
-  assert.equal(fixed.attackRange, 55);
+  assert.equal(fixed.attackRange, 14);
+  assert.equal(fixed.attackRangeSource, 'zoned-model-dat-x86');
   assert.equal(fixed.attackDelayMs, 1500);
   assert.equal(fixed.canMove, false);
 
@@ -195,7 +196,7 @@ test('resolveMobAiProfile 对半径、速度与攻击参数做边界归一化', 
   assert.equal(fallback.rawModSpeed, 100);
   assert.equal(fallback.effectiveMoveSpeed, 100);
   assert.equal(fallback.moveSpeed, 10);
-  assert.equal(fallback.attackRange, 55);
+  assert.equal(fallback.attackRange, 14);
   assert.equal(fallback.attackDelayMs, 1500);
   assert.equal(fallback.canMove, true);
 

@@ -19,6 +19,7 @@ import {
   readGrsFile,
 } from './grs.js';
 import {
+  CLIENT_BASE_MAP_IMAGE_ORIENTATION,
   CLIENT_BASE_MAP_PLACEMENT_BASIS,
   CLIENT_BASE_MAP_PLACEMENT_EVIDENCE,
   CLIENT_BASE_MAP_PLACEMENT_POLICY,
@@ -340,12 +341,13 @@ export function importClientMaps(options = {}) {
           basis: CLIENT_BASE_MAP_PLACEMENT_BASIS,
           evidence: CLIENT_BASE_MAP_PLACEMENT_EVIDENCE,
           sourceBounds: zoneById.get(zoneId)?.server?.bounds ?? null,
-          orientation: 'north-up',
+          orientation: CLIENT_BASE_MAP_IMAGE_ORIENTATION,
         },
         note:
           '展示并保留 map_png.grs 原始底图 PNG；按旧 Zone 的全局 bounds '
-          + '北向映射到现代大区本地坐标。该像素映射为 B-inferred，'
-          + 'TOB 叠点与地形形状提供交叉支持，但尚未完成原版 UV/矩阵级互证；'
+          + '以 Y-down（世界 +Y 向图像底部）映射到现代大区本地坐标。'
+          + '该像素映射为 B-inferred；'
+          + 'TOB 叠点与地形行序提供交叉支持，但尚未完成原版 UV/矩阵级互证；'
           + '未合成 decal/lg 或地形贴图。',
       },
     });
@@ -505,7 +507,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(
       `已导入 Zone ${map.id} 真实底图：${map.basePng.header.width}×`
         + `${map.basePng.header.height} ${map.basePng.entryName}，`
-        + `${map.tob?.recordCount ?? 0} 条 .tob 记录（bounds 北向映射，像素级未完全互证）`,
+        + `${map.tob?.recordCount ?? 0} 条 .tob 记录（bounds Y-down 映射，像素级未完全互证）`,
     );
   }
   console.log(

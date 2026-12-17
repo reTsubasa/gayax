@@ -20,14 +20,54 @@ const gameCss = fs.readFileSync(
   path.join(projectRoot, 'public', 'game.css'),
   'utf8',
 );
+const zoneMapUx = fs.readFileSync(
+  path.join(projectRoot, 'public', 'zone-map-ux.js'),
+  'utf8',
+);
 
-test('大厅统一选择角色，提供三国新手村显式选择与真实 3D 舞台', () => {
+test('右上角展示当前 Zone 主地图卡、Y-down 方向箭头与地区播报', () => {
+  assert.doesNotMatch(indexHtml, /minimap-wrap|minimapCanvas|minimap-compass/);
+  assert.doesNotMatch(gameApp, /drawMinimap|minimapCanvas|minimapImage/);
+  assert.match(indexHtml, /id="zoneMapCard"[\s\S]*?aria-labelledby="zoneMapTitle"/);
+  assert.match(indexHtml, /id="zoneMapTitle">当前区域<\/strong>/);
+  assert.match(indexHtml, /id="zoneMapCanvas"[\s\S]*?role="img"[\s\S]*?aria-describedby="zoneMapSource"/);
+  assert.match(indexHtml, /id="zoneMapSource"[^>]*>区域地图<\/span>/);
+  assert.match(indexHtml, /id="zoneMapOpenButton"[\s\S]*?data-drawer="world"/);
+  assert.match(indexHtml, /id="zoneMapOpenButton"[\s\S]*?aria-controls="utilityDrawer"[\s\S]*?aria-expanded="false"/);
+  assert.match(
+    indexHtml,
+    /id="zoneAnnouncement"[\s\S]*?role="status"[\s\S]*?aria-live="polite"[\s\S]*?aria-atomic="true"/,
+  );
+  assert.match(gameApp, /from '\.\/zone-map-ux\.js'/);
+  assert.match(gameApp, /resolveZoneMapSource\(world\?\.clientMap \?\? null/);
+  assert.match(gameApp, /worldRectToZoneMapCanvasRect\(/);
+  assert.match(gameApp, /worldToZoneMapCanvasPoint\(/);
+  assert.match(gameApp, /resolveZoneMapArrow\(/);
+  assert.match(gameApp, /drawZoneMapFallbackPattern\(/);
+  assert.match(gameApp, /区域地图 · 部分为地形绘制/);
+  assert.match(gameApp, /resolveZoneMapCanvasLabel\(/);
+  assert.match(gameApp, /function announceZoneEntry\(payload/);
+  assert.match(gameApp, /resolveZoneEntryAnnouncement\(payload/);
+  assert.match(gameApp, /previousKey: state\.lastZoneAnnouncementKey/);
+  assert.match(gameApp, /announceZoneEntry\(payload, \{ mode: 'travel' \}\);/);
+  assert.match(gameApp, /actor\.isMoving = activeMovement;/);
+  assert.match(gameApp, /fallbackRotation: zoneMap\.selfRotation/);
+  assert.match(zoneMapUx, /export function resolveZoneMapSource\(/);
+  assert.match(zoneMapUx, /export function worldToZoneMapCanvasPoint\(/);
+  assert.match(zoneMapUx, /export function resolveZoneMapArrow\(/);
+  assert.match(zoneMapUx, /export function resolveZoneEntryAnnouncement\(/);
+  assert.match(gameCss, /\.zone-map-card\s*\{/);
+  assert.match(gameCss, /#zoneMapCanvas\s*\{/);
+  assert.match(gameCss, /\.zone-entry-announcement\s*\{/);
+});
+
+test('大厅统一选择角色，提供三国新手村显式选择与 3D 角色舞台', () => {
   assert.match(indexHtml, /<h2>账号登录与创建<\/h2>/);
   assert.match(indexHtml, /<h1 id="characterHeading">选择角色<\/h1>/);
-  assert.match(indexHtml, /选择已有角色会展示真实 3D 模型、装备与上次下线位置/);
+  assert.match(indexHtml, /选择已有角色可查看角色形象、装备与上次下线位置/);
   assert.match(indexHtml, /<select\s+id="characterStarterVillage"/);
-  assert.match(indexHtml, /默认推荐种族所属国家的新手村/);
-  assert.match(indexHtml, /可显式选择图本萨、维奥瓦或兰蒂/);
+  assert.match(indexHtml, /默认选择种族所属国家的新手村/);
+  assert.match(indexHtml, /也可选择图本萨、维奥瓦或兰蒂/);
   assert.match(indexHtml, /id="lobbyStageCanvas"/);
   assert.match(indexHtml, /id="characterPreviewCanvas"/);
   assert.match(indexHtml, /id="lobbyStageEnter"/);
@@ -42,9 +82,9 @@ test('大厅统一选择角色，提供三国新手村显式选择与真实 3D �
   assert.match(gameApp, /function updateCharacterPreviewStage\(/);
   assert.match(gameApp, /function starterVillageForRace\(race\)/);
   assert.match(gameApp, /return race\.starterVillage/);
-  assert.match(gameApp, /上次下线：\$\{world\?\.name \?\? `Zone \$\{character\.worldId\}`\}/);
+  assert.match(gameApp, /上次下线：\$\{world\?\.name \?\? '当前区域'\}/);
   assert.match(gameApp, /继续冒险/);
-  assert.match(gameApp, /仅开放三国新手村，其他地图经由世界内传送抵达/);
+  assert.match(gameApp, /可从新手村出发探索大陆/);
   assert.match(gameApp, /starterVillageId: selectedStarterVillage\(\)\?\.id/);
   const characterSubmit = gameApp.slice(
     gameApp.indexOf("$('#characterForm').addEventListener('submit'"),
@@ -87,7 +127,7 @@ test('地图抽屉提供首屏远程入口、可见路线焦点与持久续传�
   assert.match(gameCss, /\.dock-actions button\.has-route-badge::after\s*\{/);
 });
 
-test('到站提示在载入完成后出现且票券明确显示当前可通行', () => {
+test('到站提示在载入完成后出现且票券使用玩家可读需求文案', () => {
   assert.match(
     gameApp,
     /async function handleTravelArrived\(payload\)[\s\S]*?await startGameSession\(payload\);[\s\S]*?showToast\(/,
@@ -95,9 +135,34 @@ test('到站提示在载入完成后出现且票券明确显示当前可通行',
   assert.match(gameApp, /路线剩余 \$\{remainingHops\} 跳，下一站 \$\{nextName\}/);
   assert.match(gameApp, /逐站路线还剩 \$\{remainingHops\} 跳/);
   assert.match(gameApp, /ticketTag\.className = 'is-open'/);
-  assert.match(gameApp, /当前可通行 · 票券 \$\{neighbor\.direction\.ticket\.needItemId\} 不扣除/);
-  assert.match(gameApp, /当前可通行且 Web 暂不强制或扣除票券/);
-  assert.match(gameApp, /当前无需票券即可通行且不扣除票券/);
+  assert.match(gameApp, /ticketTag\.textContent = ticketRequirementLabel\(neighbor\.direction\.ticket\)/);
+  assert.match(gameApp, /function ticketRequirementLabel\(ticket\)/);
+  assert.match(gameApp, /需票券/);
+  assert.doesNotMatch(gameApp, /不扣除|暂不强制|当前可通行/);
   assert.match(gameCss, /\.travel-tags \.is-open\s*\{/);
   assert.doesNotMatch(gameApp, /ticketTag\.className = 'is-derived'/);
+});
+
+test('地图与任务共享抽屉时只标记当前活动页，并可切换和关闭目标页', () => {
+  assert.match(
+    gameApp,
+    /function isPanelOpen\(kind\)[\s\S]*?if \(cardId === 'utility'\) return state\.utilityPanelKind === kind;/,
+  );
+  assert.match(
+    gameApp,
+    /utilityDrawer\.dataset\.activePanel = state\.utilityPanelKind/,
+  );
+  assert.match(
+    gameApp,
+    /function closePanel\(kind\)[\s\S]*?cardId === 'utility'[\s\S]*?state\.utilityPanelKind !== kind/,
+  );
+  assert.match(
+    gameApp,
+    /function setPanelOpen\(kind, open\)[\s\S]*?state\.utilityPanelKind = kind/,
+  );
+  assert.match(gameApp, /const alreadyOpen = isPanelOpen\(kind\);/);
+  assert.match(
+    gameCss,
+    /\.panel-stack\s*\{[\s\S]*?justify-content:\s*safe flex-end;[\s\S]*?overscroll-behavior-x:\s*contain;/,
+  );
 });

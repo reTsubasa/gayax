@@ -59,7 +59,7 @@ test('认证地形切片 API 返回真实 G3TP 二进制并拒绝越界与缺失
     assert.equal(patchResponse.headers.get('x-gayax-terrain-format'), 'g3tp-v1');
     assert.equal(
       Number(patchResponse.headers.get('x-gayax-patch-world-size-x')),
-      Number(((5000 / 641) * 64).toFixed(9)),
+      500,
     );
     const bytes = new Uint8Array(await patchResponse.arrayBuffer());
     assert.equal(bytes.byteLength, TERRAIN_PATCH_BYTES);
@@ -87,6 +87,10 @@ test('认证地形切片 API 返回真实 G3TP 二进制并拒绝越界与缺失
     );
     assert.equal(outOfRange.status, 404);
     assert.equal(outOfRange.data.error.code, 'TERRAIN_PATCH_OUT_OF_RANGE');
+    assert.doesNotMatch(
+      outOfRange.data.error.message,
+      /服务器|地形切片/,
+    );
 
     const missingTerrain = await jsonRequest(
       baseUrl,
@@ -103,6 +107,10 @@ test('认证地形切片 API 返回真实 G3TP 二进制并拒绝越界与缺失
     );
     assert.equal(unknownWorld.status, 404);
     assert.equal(unknownWorld.data.error.code, 'WORLD_NOT_FOUND');
+    assert.doesNotMatch(
+      unknownWorld.data.error.message,
+      /服务器|地形切片/,
+    );
   } finally {
     await app.close();
   }

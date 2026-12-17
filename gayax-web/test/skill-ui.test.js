@@ -15,7 +15,7 @@ test('已显式映射的主动技能保持原快捷栏展示与施放入口', ()
   assert.equal(fire.castable, true);
   assert.equal(fire.glyph, '法');
   assert.equal(fire.castLabel, '施放');
-  assert.equal(fire.statusLabel, '主动 · 临时效果映射');
+  assert.equal(fire.statusLabel, '主动技能');
   assert.equal(fire.effect.mpCost, 10);
 
   const heal = resolveSkillPresentation(26, { runtimeCatalog, effects });
@@ -28,19 +28,20 @@ test('被动、系谱与未确认技能不显示施放按钮文案', () => {
   assert.equal(passive.castable, false);
   assert.equal(passive.glyph, '被');
   assert.equal(passive.castLabel, null);
-  assert.equal(passive.statusLabel, '被动技巧 · 属性效果未接入');
+  assert.equal(passive.statusLabel, '被动技能');
 
   const family = resolveSkillPresentation(57, { runtimeCatalog, effects });
   assert.equal(family.castable, false);
   assert.equal(family.glyph, '系');
   assert.equal(family.castLabel, null);
-  assert.match(family.detailLabel, /没有独立施放效果/);
+  assert.equal(family.statusLabel, '技能系谱');
+  assert.equal(family.detailLabel, '技能系谱条目');
 
   const unresolved = resolveSkillPresentation(62, { runtimeCatalog, effects });
   assert.equal(unresolved.castable, false);
-  assert.equal(unresolved.glyph, '待');
+  assert.equal(unresolved.glyph, '技');
   assert.equal(unresolved.castLabel, null);
-  assert.match(unresolved.detailLabel, /不应用默认伤害/);
+  assert.equal(unresolved.detailLabel, '尚未开放');
 });
 
 test('快捷栏过滤不可施放技能，只保留前五个已映射主动技能', () => {
@@ -74,5 +75,22 @@ test('即使错误附带效果数据，非主动分类也绝不被 UI 当成可�
   });
   assert.equal(result.castable, false);
   assert.equal(result.castLabel, null);
-  assert.equal(result.detailLabel, '仅学习记录，不猜测属性公式或主动伤害');
+  assert.equal(result.detailLabel, '掌握后生效');
+});
+
+test('玩家技能文案不暴露逆向审计术语，内部证据仍可保留', () => {
+  const active = resolveSkillPresentation(20, { runtimeCatalog, effects });
+  const passive = resolveSkillPresentation(53, { runtimeCatalog, effects });
+  const visibleText = [
+    active.statusLabel,
+    active.detailLabel,
+    active.castLabel,
+    passive.statusLabel,
+    passive.detailLabel,
+  ].filter(Boolean).join(' ');
+  assert.doesNotMatch(
+    visibleText,
+    /原版|临时|证据|待确认|未接入|不猜测|web-replica-temporary/i,
+  );
+  assert.equal(active.runtime.evidenceLevel, 'web-replica-temporary');
 });

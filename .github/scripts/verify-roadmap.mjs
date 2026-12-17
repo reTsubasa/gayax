@@ -21,6 +21,9 @@ const frontDoorDocs = [
   'Gayax逆向知识库/09-正向复刻对照与迭代计划.md',
   'Gayax逆向知识库/10-双轨任务清单与当前对齐.md',
   'Gayax逆向知识库/11-GitHub协作与自动化规范.md',
+  'Gayax逆向知识库/12-证据优先修复门禁.md',
+  'Gayax逆向知识库/13-逆向80%攻坚计划.md',
+  'Gayax逆向知识库/14-逆向进度记分卡.md',
 ];
 
 function read(relativePath) {

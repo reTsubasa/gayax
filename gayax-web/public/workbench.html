@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Gayax Web：基于原客户端与服务端资源复刻的浏览器 B/S 多人在线世界。"
+      content="Gayax 数据工作台：地图、地形、角色、装备、技能和任务资料归档。"
     />
-    <title>Gayax Web · 原版数据工作台</title>
+    <title>Gayax · 数据工作台</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -19,23 +19,23 @@
         <div class="hero-mark" aria-hidden="true">
           <span></span><span></span><span></span>
         </div>
-        <p class="eyebrow">BROWSER WORLD · GAYAX RESOURCE RECREATION</p>
-        <h1 id="heroTitle">Gayax Web</h1>
+        <p class="eyebrow">GAYAX DATA ARCHIVE</p>
+        <h1 id="heroTitle">Gayax 数据工作台</h1>
         <p class="hero-lead">
-          复用原客户端与作者服务端的真实 Zone、文本表和资源，重建可在浏览器游玩的 B/S 世界。
+          统一查看地图、地形、怪物、职业、种族、技能、装备与成长资料，支持分类检索和资源预览。
         </p>
         <div class="hero-principles">
           <article>
-            <strong>权威世界</strong>
-            <span>位置、碰撞与同步由服务端决定</span>
+            <strong>统一归档</strong>
+            <span>地图、模型与系统资料集中管理</span>
           </article>
           <article>
-            <strong>短期票据</strong>
-            <span>登录会话与游戏连接清晰分离</span>
+            <strong>地图资源</strong>
+            <span>底图、地形与区域连接关系可查</span>
           </article>
           <article>
-            <strong>即时同屏</strong>
-            <span>WebSocket 同步移动、在线状态与聊天</span>
+            <strong>分类检索</strong>
+            <span>按名称、编号与分类快速定位资料</span>
           </article>
         </div>
       </section>
@@ -65,7 +65,7 @@
         <form id="loginForm" class="auth-form">
           <div>
             <p class="form-kicker">欢迎回来</p>
-            <h2>进入原版世界</h2>
+            <h2>登录工作台</h2>
           </div>
           <label>
             <span>账号名</span>
@@ -92,13 +92,13 @@
               placeholder="至少 8 位"
             />
           </label>
-          <button class="primary-button" type="submit">登录并选择 Zone</button>
-          <p class="form-note">不兼容旧客户端协议，也不复用旧账号凭据。</p>
+          <button class="primary-button" type="submit">登录并查看资料</button>
+          <p class="form-note">使用独立账号登录后可查看完整归档。</p>
         </form>
 
         <form id="registerForm" class="auth-form" hidden>
           <div>
-            <p class="form-kicker">新的角色</p>
+            <p class="form-kicker">新的账号</p>
             <h2>创建独立账号</h2>
           </div>
           <label>
@@ -137,8 +137,8 @@
               placeholder="8-128 位"
             />
           </label>
-          <button class="primary-button" type="submit">注册并进入大厅</button>
-          <p class="form-note">密码使用带随机盐的 scrypt 派生值保存。</p>
+          <button class="primary-button" type="submit">注册并进入工作台</button>
+          <p class="form-note">密码经过加密保存。</p>
         </form>
       </section>
     </main>
@@ -149,7 +149,7 @@
           <span class="brand-dot" aria-hidden="true"></span>
           <div>
             <strong>Gayax Web</strong>
-            <small>原版资源与系统数据工作台</small>
+            <small>资源归档与系统资料</small>
           </div>
         </div>
         <div class="account-chip">
@@ -163,10 +163,10 @@
         <section class="lobby-section" aria-labelledby="worldHeading">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">LIVE SERVICE CATALOG</p>
-              <h1 id="worldHeading">选择原版 Zone</h1>
+              <p class="eyebrow">REGION ARCHIVE</p>
+              <h1 id="worldHeading">区域总览</h1>
             </div>
-            <span id="lobbyStatus" class="status-pill">连接服务中</span>
+            <span id="lobbyStatus" class="status-pill">正在同步资料</span>
           </div>
           <div id="worldList" class="world-grid" aria-live="polite"></div>
         </section>
@@ -174,10 +174,10 @@
         <section class="lobby-section" aria-labelledby="clientMapHeading">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL CLIENT MAP ASSETS</p>
-              <h2 id="clientMapHeading">原版地图底图与物件记录</h2>
+              <p class="eyebrow">MAP ASSETS</p>
+              <h2 id="clientMapHeading">地图底图与物件记录</h2>
             </div>
-            <span id="clientMapStatus" class="status-pill">原始资源 · 像素对齐待验证</span>
+            <span id="clientMapStatus" class="status-pill">地图资源</span>
           </div>
           <div
             id="clientMapShowcase"
@@ -189,10 +189,10 @@
         <section class="lobby-section" aria-labelledby="clientTerrainHeading">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL CLIENT TERRAIN</p>
-              <h2 id="clientTerrainHeading">原版客户端地形区块</h2>
+              <p class="eyebrow">TERRAIN ARCHIVE</p>
+              <h2 id="clientTerrainHeading">地形区块档案</h2>
             </div>
-            <span class="status-pill">真实 GRS 资源</span>
+            <span class="status-pill">地形资源</span>
           </div>
           <div
             id="clientTerrainList"
@@ -204,10 +204,10 @@
         <section class="lobby-section" aria-labelledby="referenceHeading">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL SYSTEM REFERENCE</p>
-              <h2 id="referenceHeading">原版系统资料库</h2>
+              <p class="eyebrow">SYSTEM REFERENCE</p>
+              <h2 id="referenceHeading">系统资料库</h2>
             </div>
-            <span class="status-pill">真实字段与证据边界</span>
+            <span class="status-pill">字段与覆盖范围</span>
           </div>
           <div id="referenceOverview" class="reference-overview" aria-live="polite"></div>
           <div id="referenceTabs" class="reference-tabs" role="tablist" aria-label="资料库分类"></div>
@@ -220,10 +220,10 @@
         >
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL NPC · SHOPS · QUESTS</p>
-              <h2 id="npcEconomyHeading">NPC / 商店 / 任务证据归档</h2>
+              <p class="eyebrow">NPCS · SHOPS · QUESTS</p>
+              <h2 id="npcEconomyHeading">NPC、商店与任务资料</h2>
             </div>
-            <span id="npcEconomyStatus" class="status-pill">正在读取 NPC 与交易证据</span>
+            <span id="npcEconomyStatus" class="status-pill">正在读取 NPC 与交易资料</span>
           </div>
           <div
             id="npcEconomyOverview"
@@ -243,10 +243,10 @@
         >
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL CHARACTER INITIALIZATION</p>
+              <p class="eyebrow">CHARACTER SETUP</p>
               <h2 id="characterInitHeading">建角初始化归档</h2>
             </div>
-            <span id="characterInitStatus" class="status-pill">正在读取原始表</span>
+            <span id="characterInitStatus" class="status-pill">正在读取资料</span>
           </div>
           <div
             id="characterInitOverview"
@@ -272,10 +272,10 @@
         >
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL ACTOR MESHES, TEXTURES &amp; SKELETAL KF</p>
-              <h2 id="characterAssetsHeading">原版角色与怪物模型贴图动画</h2>
+              <p class="eyebrow">ACTOR MODELS, TEXTURES &amp; ANIMATION</p>
+              <h2 id="characterAssetsHeading">角色与怪物模型、贴图与动画</h2>
             </div>
-            <span id="characterAssetsStatus" class="status-pill">正在读取 NIF 归档</span>
+            <span id="characterAssetsStatus" class="status-pill">正在读取模型资料</span>
           </div>
           <div
             id="characterAssetsOverview"
@@ -313,10 +313,10 @@
         >
           <div class="section-heading">
             <div>
-              <p class="eyebrow">ORIGINAL EQUIPMENT APPEARANCE &amp; E40 LOOKCODE</p>
-              <h2 id="appearanceAssetsHeading">原版装备外观与换装协议</h2>
+              <p class="eyebrow">EQUIPMENT APPEARANCE</p>
+              <h2 id="appearanceAssetsHeading">装备外观与换装资料</h2>
             </div>
-            <span id="appearanceAssetsStatus" class="status-pill">正在读取装备外观归档</span>
+            <span id="appearanceAssetsStatus" class="status-pill">正在读取装备外观资料</span>
           </div>
           <div
             id="appearanceAssetsOverview"
@@ -345,7 +345,7 @@
                     <th>状态</th>
                     <th>几何 / 尺寸</th>
                     <th>大小</th>
-                    <th>原版文件</th>
+                    <th>来源文件</th>
                   </tr>
                 </thead>
                 <tbody id="appearanceAssetsTableBody"></tbody>
@@ -358,14 +358,20 @@
           <div class="section-heading">
             <div>
               <p class="eyebrow">CHARACTERS</p>
-              <h2 id="characterHeading">角色名册</h2>
+              <h2 id="characterHeading">角色档案</h2>
             </div>
             <span id="selectedWorldLabel" class="muted-label"></span>
           </div>
           <div class="character-layout">
             <div id="characterList" class="character-list" aria-live="polite"></div>
 
-            <form id="characterForm" class="character-form">
+            <aside class="character-form">
+              <h3>进入正式游戏</h3>
+              <p>角色创建、选择与进入世界请在 3D 游戏中完成。</p>
+              <a class="primary-button" href="/">打开 3D 游戏</a>
+            </aside>
+
+            <form id="characterForm" class="character-form" hidden>
               <h3>创建新角色</h3>
               <label>
                 <span>角色名</span>
@@ -406,7 +412,7 @@
                   <option value="">正在读取三国新手村…</option>
                 </select>
                 <small>
-                  主客户端与工作台均按种族所属国家自动映射 CreateLocID 1/3/5，不能手动切换出生地图。
+                  所属国家决定初始新手村，创建后不可手动切换。
                 </small>
               </label>
               <div class="character-stat-builder">
@@ -464,54 +470,6 @@
             </form>
           </div>
         </section>
-      </div>
-    </main>
-
-    <main id="gameView" class="view game-view" hidden>
-      <canvas id="gameCanvas" aria-label="Gayax 游戏世界"></canvas>
-
-      <header class="game-hud">
-        <div class="hud-world">
-          <span id="connectionDot" class="connection-dot" aria-hidden="true"></span>
-          <div>
-            <strong id="hudWorldName">世界</strong>
-            <small id="hudCharacterName">角色</small>
-          </div>
-        </div>
-        <div class="hud-stats">
-          <span id="hudCoords">0, 0</span>
-          <span id="hudOnline">1 人在线</span>
-          <span id="hudMobs" title="附近真实刷点：普通组按累计权重单选，LinkMob 组全量生成；游戏已接入真实血量、玩家战斗、真实掉落、整组重生与 NIF/PNG 外观。工作台此处为 2D 预览；原版 PatrolNode 真实巡逻、基础主动仇恨追击以及 E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑/职业施法、怪物技能与动态阻挡尚未恢复">附近刷点 0</span>
-          <span id="hudPing">-- ms</span>
-        </div>
-        <button id="leaveButton" class="ghost-button" type="button">返回大厅</button>
-      </header>
-
-      <aside class="player-panel" aria-label="在线角色">
-        <div class="panel-title">
-          <strong>同屏玩家</strong>
-          <span id="playerCount">1</span>
-        </div>
-        <ul id="playerList"></ul>
-      </aside>
-
-      <section class="chat-panel" aria-label="世界聊天">
-        <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
-        <form id="chatForm" class="chat-form">
-          <input
-            id="chatInput"
-            maxlength="200"
-            autocomplete="off"
-            placeholder="发送附近消息…"
-            aria-label="聊天内容"
-          />
-          <button type="submit">发送</button>
-        </form>
-      </section>
-
-      <div class="control-hint" aria-hidden="true">
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
-        <span>方向键同样可用</span>
       </div>
     </main>
 

@@ -32,6 +32,15 @@ import {
 } from './mob-presentation-spacing.js';
 import { deriveNpcAppearance } from './npc-appearance.js';
 import { listPatrolNodes } from './patrol-nodes.js';
+import {
+  getTerrain,
+  getTerrainTinfo,
+} from './terrain.js';
+import {
+  getTerrainHeightSampler,
+  terrainHeightCapability,
+} from './terrain-height.js';
+import { terrainTileIndex } from './terrain-format.js';
 
 export {
   MOB_PRESENTATION_SPACING_POLICY,
@@ -224,8 +233,162 @@ function sampleCircle(centerX, centerY, radius, random, maxAttempts) {
   throw new Error('Mob 圆内落点采样失败');
 }
 
+export const MOB_SPAWN_Z_RESOLUTION_SOURCE =
+  'server-make-npc-radius-water-terrain-v1';
+
+function tableSpawnZ(group) {
+  return finiteNumber(group?.z) ?? 0;
+}
+
+function createZoneSpawnZContext(zoneId, terrainOverride = null) {
+  const terrain = terrainOverride ?? getTerrain(zoneId);
+  if (!terrain) {
+    return {
+      zoneId: zoneId === null || zoneId === undefined ? null : String(zoneId),
+      terrain: null,
+      sampler: null,
+      tinfo: null,
+      hasHeightmap: false,
+      reason: 'no-heightmap',
+    };
+  }
+  const capability = terrainHeightCapability(terrain);
+  const hasHeightFiles =
+    typeof terrain.heightFile === 'string'
+    && terrain.heightFile.length > 0
+    && typeof terrain.tinfoFile === 'string'
+    && terrain.tinfoFile.length > 0;
+  if (!capability.supported || !hasHeightFiles) {
+    return {
+      zoneId: String(terrain.id ?? zoneId ?? ''),
+      terrain,
+      sampler: null,
+      tinfo: null,
+      hasHeightmap: false,
+      reason: capability.supported
+        ? 'heightmap-files-missing'
+        : 'terrain-metadata-invalid',
+    };
+  }
+  try {
+    return {
+      zoneId: String(terrain.id ?? zoneId ?? ''),
+      terrain,
+      sampler: getTerrainHeightSampler(terrain),
+      tinfo: getTerrainTinfo(terrain),
+      hasHeightmap: true,
+      reason: null,
+    };
+  } catch (error) {
+    return {
+      zoneId: String(terrain.id ?? zoneId ?? ''),
+      terrain,
+      sampler: null,
+      tinfo: null,
+      hasHeightmap: false,
+      reason: 'heightmap-load-failed',
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function isTerrainWaterPoint(terrain, tinfo, x, y) {
+  if (!terrain || !tinfo) return false;
+  const tile = terrainTileIndex(terrain, x, y);
+  if (!tile) return true;
+  const fileRow = terrain.height - 1 - tile.y;
+  const tileByte = tinfo[fileRow * terrain.width + tile.x];
+  return (tileByte & 7) === 5;
+}
+
+function resolveZoneSpawnZ(x, y, group, context) {
+  const sourceTableZ = tableSpawnZ(group);
+  const radius = Number(group?.radius);
+  const effectiveRadius = Number.isFinite(radius) ? Math.floor(radius) : 0;
+  const base = {
+    source: MOB_SPAWN_Z_RESOLUTION_SOURCE,
+    tableZ: sourceTableZ,
+    sampledX: finiteNumber(x),
+    sampledY: finiteNumber(y),
+  };
+  if (effectiveRadius <= 0) {
+    return {
+      ...base,
+      z: sourceTableZ,
+      reason: 'radius-zero-table-z',
+      terrainZ: null,
+      sampledWater: null,
+    };
+  }
+  if (!context?.terrain || !context.hasHeightmap || !context.sampler) {
+    return {
+      ...base,
+      z: sourceTableZ,
+      reason: `${context?.reason ?? 'no-heightmap'}-table-z`,
+      terrainZ: null,
+      sampledWater: null,
+    };
+  }
+  const tile = terrainTileIndex(context.terrain, x, y);
+  if (!tile) {
+    return {
+      ...base,
+      z: sourceTableZ,
+      reason: 'sampled-out-of-bounds-table-z',
+      terrainZ: null,
+      sampledWater: false,
+    };
+  }
+  const sample = context.sampler.sample(x, y);
+  const terrainZ = Number.isFinite(sample?.z) ? sample.z : null;
+  const sampledWater = isTerrainWaterPoint(
+    context.terrain,
+    context.tinfo,
+    x,
+    y,
+  );
+  if (sampledWater) {
+    return {
+      ...base,
+      z: sourceTableZ,
+      reason: 'sampled-water-table-z',
+      terrainZ,
+      sampledWater: true,
+    };
+  }
+  if (!Number.isFinite(terrainZ)) {
+    return {
+      ...base,
+      z: sourceTableZ,
+      reason: 'sampled-terrain-missing-table-z',
+      terrainZ: null,
+      sampledWater: false,
+    };
+  }
+  return {
+    ...base,
+    z: terrainZ,
+    reason: 'sampled-land-terrain-z',
+    terrainZ,
+    sampledWater: false,
+  };
+}
+
+function createZoneSpawnZResolver(zoneId, terrainOverride = null) {
+  const context = createZoneSpawnZContext(zoneId, terrainOverride);
+  return (x, y, group) => resolveZoneSpawnZ(x, y, group, context);
+}
+
 function defaultResolveSpawnZ(_x, _y, group) {
-  return group.z;
+  const sourceTableZ = tableSpawnZ(group);
+  return {
+    source: MOB_SPAWN_Z_RESOLUTION_SOURCE,
+    z: sourceTableZ,
+    tableZ: sourceTableZ,
+    reason: 'no-zone-resolver-table-z',
+    terrainZ: null,
+    sampledWater: null,
+  };
 }
 
 function defaultResolvePatrolNodes(group) {
@@ -255,7 +418,36 @@ function defaultResolvePatrolNodes(group) {
 
 function resolveSpawnZ(resolver, x, y, group) {
   const value = resolver(x, y, group);
-  return Number.isFinite(value) ? value : group.z;
+  const sourceTableZ = tableSpawnZ(group);
+  if (value && typeof value === 'object') {
+    const resolved = finiteNumber(value.z ?? value.resolvedZ);
+    if (resolved !== null) {
+      return {
+        ...value,
+        z: resolved,
+        reason: value.reason ?? value.resolutionReason ?? 'explicit-resolver',
+      };
+    }
+  }
+  const numeric = finiteNumber(value);
+  if (numeric !== null) {
+    return {
+      source: 'explicit-resolver',
+      z: numeric,
+      tableZ: sourceTableZ,
+      reason: 'explicit-resolver',
+      terrainZ: null,
+      sampledWater: null,
+    };
+  }
+  return {
+    source: 'explicit-resolver',
+    z: sourceTableZ,
+    tableZ: sourceTableZ,
+    reason: 'explicit-resolver-fallback-table-z',
+    terrainZ: null,
+    sampledWater: null,
+  };
 }
 
 function selectWeightedCandidate(candidates, totalWeight, random) {
@@ -283,6 +475,7 @@ function createEntity({
   x,
   y,
   z,
+  zResolution = null,
   memberIndex,
   isChief,
   spawnOriginMode,
@@ -304,6 +497,19 @@ function createEntity({
   const placementPolicy = strictSpawnLayout
     ? MOB_STRICT_SPAWN_LAYOUT_POLICY
     : MOB_PRESENTATION_SPACING_POLICY;
+  const resolvedZ = finiteNumber(zResolution?.z ?? z) ?? tableSpawnZ(group);
+  const resolution = {
+    ...(zResolution && typeof zResolution === 'object' ? zResolution : {}),
+    z: resolvedZ,
+    reason:
+      zResolution?.reason
+      ?? zResolution?.resolutionReason
+      ?? 'legacy-z-fallback',
+  };
+  const terrainZ = finiteNumber(resolution.terrainZ);
+  const sampledWater = typeof resolution.sampledWater === 'boolean'
+    ? resolution.sampledWater
+    : null;
   const entity = {
     id,
     spawnGroupId: group.id,
@@ -322,6 +528,9 @@ function createEntity({
     attackMin: combatStats.attackMin,
     attackMax: combatStats.attackMax,
     attackRange: combatStats.attackRange,
+    weaponAttackRange: combatStats.weaponAttackRange ?? 0,
+    attackRangeSource:
+      combatStats.diagnostics?.attackableDistance?.source ?? null,
     attackDelayMs: combatStats.attackDelayMs,
     aggroRange: combatStats.aggroRange,
     chaseRange: combatStats.chaseRange,
@@ -343,21 +552,26 @@ function createEntity({
     patrolNodes: Array.isArray(patrolNodes) ? patrolNodes : [],
     homeX: x,
     homeY: y,
-    homeZ: z,
+    homeZ: resolvedZ,
     sourceZoneId: group.zoneId ?? null,
     sourceTableX: group.localX,
     sourceTableY: group.localY,
     sourceTableZ: group.z,
+    resolvedZ,
+    resolutionReason: resolution.reason,
+    terrainZ,
+    sampledWater,
+    zResolution: resolution,
     sourceTableRadius: group.radius,
     sourceWorldX: finiteNumber(group.x),
     sourceWorldY: finiteNumber(group.y),
     sourceWorldZ: finiteNumber(group.z),
     sourceX: x,
     sourceY: y,
-    sourceZ: z,
+    sourceZ: resolvedZ,
     sourceHomeX: x,
     sourceHomeY: y,
-    sourceHomeZ: z,
+    sourceHomeZ: resolvedZ,
     presentationX: x,
     presentationY: y,
     presentationDeltaX: 0,
@@ -382,7 +596,7 @@ function createEntity({
     lastAttackerId: null,
     x,
     y,
-    z,
+    z: resolvedZ,
     model: mob.model ?? null,
     mobType: mob.type ?? null,
     subclass: mob.subclass ?? null,
@@ -619,18 +833,51 @@ export class ZoneMobRuntime {
 
   resolvePlacementZ(entity, x, y) {
     const state = this.groups.get(entity.spawnGroupId);
-    if (!state) return entity.z;
+    if (!state) {
+      return {
+        source: MOB_SPAWN_Z_RESOLUTION_SOURCE,
+        z: finiteNumber(entity.resolvedZ ?? entity.z)
+          ?? finiteNumber(entity.sourceTableZ)
+          ?? 0,
+        reason: 'missing-spawn-group',
+        terrainZ: null,
+        sampledWater: null,
+      };
+    }
     return resolveSpawnZ(this.resolveSpawnZ, x, y, state.group);
   }
 
+  applyResolvedZ(entity, resolution) {
+    const z = finiteNumber(resolution?.z)
+      ?? finiteNumber(entity.sourceTableZ)
+      ?? finiteNumber(entity.z)
+      ?? 0;
+    const reason =
+      resolution?.reason
+      ?? resolution?.resolutionReason
+      ?? null;
+    entity.z = z;
+    entity.resolvedZ = z;
+    entity.resolutionReason = reason;
+    entity.terrainZ = finiteNumber(resolution?.terrainZ);
+    entity.sampledWater = typeof resolution?.sampledWater === 'boolean'
+      ? resolution.sampledWater
+      : null;
+    entity.zResolution = {
+      ...(resolution && typeof resolution === 'object' ? resolution : {}),
+      z,
+      reason,
+    };
+    return z;
+  }
+
   applyPlacementCoordinates(entity, x, y) {
-    const z = this.resolvePlacementZ(entity, x, y);
+    const resolution = this.resolvePlacementZ(entity, x, y);
     entity.x = x;
     entity.y = y;
-    entity.z = z;
     entity.homeX = x;
     entity.homeY = y;
-    entity.homeZ = z;
+    entity.homeZ = this.applyResolvedZ(entity, resolution);
     entity.presentationX = x;
     entity.presentationY = y;
     const deltaX = x - entity.sourceX;
@@ -875,6 +1122,12 @@ export class ZoneMobRuntime {
           ? chiefOrigin
           : this.sampleFollowerOrigin(chiefOrigin, state);
         const hasNpcRoles = Object.keys(link.roles ?? {}).length > 0;
+        const zResolution = resolveSpawnZ(
+          this.resolveSpawnZ,
+          origin.x,
+          origin.y,
+          state.group,
+        );
         const entity = createEntity({
           group: state.group,
           link,
@@ -884,12 +1137,8 @@ export class ZoneMobRuntime {
           id: `mob:${state.group.id}:${link.npcSpawnId}`,
           x: origin.x,
           y: origin.y,
-          z: resolveSpawnZ(
-            this.resolveSpawnZ,
-            origin.x,
-            origin.y,
-            state.group,
-          ),
+          z: zResolution.z,
+          zResolution,
           memberIndex,
           isChief: memberIndex === 0,
           spawnOriginMode: origin.mode,
@@ -914,6 +1163,12 @@ export class ZoneMobRuntime {
         this.maxCircleAttempts,
       );
       const hasNpcRoles = Object.keys(link.roles ?? {}).length > 0;
+      const zResolution = resolveSpawnZ(
+        this.resolveSpawnZ,
+        origin.x,
+        origin.y,
+        state.group,
+      );
       const entity = createEntity({
         group: state.group,
         link,
@@ -923,12 +1178,8 @@ export class ZoneMobRuntime {
         id: `mob:${state.group.id}`,
         x: origin.x,
         y: origin.y,
-        z: resolveSpawnZ(
-          this.resolveSpawnZ,
-          origin.x,
-          origin.y,
-          state.group,
-        ),
+        z: zResolution.z,
+        zResolution,
         memberIndex: 0,
         isChief: false,
         spawnOriginMode: origin.mode === 'center' ? 'center' : 'group-circle',
@@ -1031,14 +1282,36 @@ export class ZoneMobRuntime {
     if (!entity) {
       return null;
     }
-    if (entity.x === x && entity.y === y) {
-      return entity;
+    if (entity.x !== x || entity.y !== y) {
+      this.removeFromBucket(entity);
+      entity.x = x;
+      entity.y = y;
+      this.addToBucket(entity);
     }
-    this.removeFromBucket(entity);
-    entity.x = x;
-    entity.y = y;
-    this.addToBucket(entity);
+    const resolution = this.resolvePlacementZ(entity, x, y);
+    this.applyResolvedZ(entity, resolution);
     return entity;
+  }
+
+  reconcileMovedEntity(entity, previousX, previousY) {
+    if (!entity || !validCoordinate(entity.x) || !validCoordinate(entity.y)) {
+      return false;
+    }
+    const previousKey = bucketKey(previousX, previousY, this.bucketSize);
+    const currentKey = bucketKey(entity.x, entity.y, this.bucketSize);
+    if (previousKey !== currentKey) {
+      const previousBucket = this.buckets.get(previousKey);
+      if (previousBucket) {
+        previousBucket.delete(entity);
+        if (previousBucket.size === 0) {
+          this.buckets.delete(previousKey);
+        }
+      }
+      this.addToBucket(entity);
+    }
+    const resolution = this.resolvePlacementZ(entity, entity.x, entity.y);
+    this.applyResolvedZ(entity, resolution);
+    return true;
   }
 
   recordHateAgainst(entity, targetId, {
@@ -1585,6 +1858,8 @@ export class ZoneMobRuntime {
     const actions = [];
     for (const entity of candidates.values()) {
       const targetBefore = entity.aggroTargetId ?? null;
+      const previousX = entity.x;
+      const previousY = entity.y;
       const action = stepMobAi(entity, {
         now,
         dt,
@@ -1603,6 +1878,9 @@ export class ZoneMobRuntime {
           isEligible,
         }),
       });
+      if (entity.x !== previousX || entity.y !== previousY) {
+        this.reconcileMovedEntity(entity, previousX, previousY);
+      }
       const autoAcquiredTarget = targetBefore === null
         && entity.aggroTargetId !== null
         && entity.aggroTargetId !== undefined
@@ -1668,6 +1946,9 @@ export class ZoneMobRuntime {
 export function createZoneMobRuntime(zoneId, options = {}) {
   const spawnGroups = options.spawnGroups ?? listSpawnGroups(zoneId);
   const zoneBounds = getZone(zoneId)?.server?.bounds;
+  const resolveSpawnZ = options.resolveSpawnZ === undefined
+    ? createZoneSpawnZResolver(zoneId, options.terrain ?? null)
+    : options.resolveSpawnZ;
   const derivedLayoutOptions = zoneBounds
     ? {
       bounds: {
@@ -1681,6 +1962,7 @@ export function createZoneMobRuntime(zoneId, options = {}) {
   return new ZoneMobRuntime({
     ...options,
     spawnGroups,
+    resolveSpawnZ,
     spawnLayoutOptions: {
       ...derivedLayoutOptions,
       ...(options.spawnLayoutOptions ?? {}),
@@ -1723,6 +2005,13 @@ export function publicMobEntity(entity) {
     x: round(entity.x),
     y: round(entity.y),
     z: round(entity.z),
+    resolvedZ: optionalRound(entity.resolvedZ ?? entity.z),
+    resolutionReason:
+      entity.resolutionReason ?? entity.zResolution?.reason ?? null,
+    terrainZ: optionalRound(entity.terrainZ),
+    sampledWater: typeof entity.sampledWater === 'boolean'
+      ? entity.sampledWater
+      : null,
     sourceZoneId: entity.sourceZoneId ?? null,
     sourceTableX: optionalRound(entity.sourceTableX),
     sourceTableY: optionalRound(entity.sourceTableY),

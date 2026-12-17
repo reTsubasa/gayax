@@ -247,10 +247,25 @@ test('Lv.1 Mob 不主动索敌，受击后反击玩家，玩家死亡后锁操�
   assert.equal(mob.aiState, 'chase');
   assert.ok(mob.hates.some((node) => node.targetId === entity.id));
   tick(50);
-  const firstAttack = messages.find((message) => (
-    message.type === 'combat.event'
-    && message.payload.attackerId === mob.id
-  ));
+  assert.equal(mob.aggroTargetId, entity.id);
+  assert.equal(mob.aiState, 'chase');
+  assert.ok(mob.x > 300, 'Mob 应先向玩家方向追击');
+  assert.equal(
+    messages.some((message) => (
+      message.type === 'combat.event'
+      && message.payload.attackerId === mob.id
+    )),
+    false,
+    'Mob 未进入攻击距离前不应提前攻击',
+  );
+  let firstAttack = null;
+  for (let step = 0; step < 120 && !firstAttack; step += 1) {
+    tick(50);
+    firstAttack = messages.find((message) => (
+      message.type === 'combat.event'
+      && message.payload.attackerId === mob.id
+    ));
+  }
   assert.ok(firstAttack, '应收到 Mob 作为攻击者的 combat.event');
   assert.equal(firstAttack.payload.targetId, entity.id);
   assert.equal(firstAttack.payload.hit, true);

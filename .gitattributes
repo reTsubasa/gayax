@@ -1,0 +1,28 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.mp3 binary
+*.ogg binary
+*.wav binary
+*.mp4 binary
+*.webm binary
+*.zip binary
+*.gz binary
+*.7z binary
+*.dds binary
+*.nif binary
+*.kf binary
+*.kfm binary
+*.gr2 binary
+*.grs binary
+*.glb binary
+*.gltf binary

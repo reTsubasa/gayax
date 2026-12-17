@@ -13,6 +13,7 @@ import {
 import { AppError } from './errors.js';
 import {
   applyXpAndLevels,
+  experienceProgress,
   getCharacterCombatStats,
   getGameplayRules,
   getLearnableSkills,
@@ -23,6 +24,8 @@ import {
   resolveBasicAttack,
   resolveKillRewards,
   resolvePreparedSkillCast,
+  skillExperienceProgress,
+  splitExperienceReward,
 } from './gameplay-engine.js';
 import {
   getItem,
@@ -37,6 +40,7 @@ import {
   MOB_AI_RULES,
   MOB_AI_SOURCE,
 } from './mob-ai.js';
+import { ATTACKABLE_DISTANCE_EMPTY_FALLBACK } from './model-ranges.js';
 import {
   NPC_GAMEPLAY_RULES,
   NPC_GAMEPLAY_RULE_SOURCE,
@@ -58,6 +62,15 @@ import {
   PLAYER_MOVE_SPEED_SOURCE,
   resolveMoveSpeedProfile,
 } from './movement.js';
+import {
+  canStartJump,
+  initializeJumpState,
+  resetJumpState,
+  resolveJumpPhysics,
+  resolveJumpPhysicsForEntity,
+  startJumpState,
+  stepJumpState,
+} from './jump-physics.js';
 import { terrainCollisionSnapshot } from './terrain.js';
 import {
   getStarterVillages,
@@ -194,6 +207,8 @@ function publicMovementState(entity) {
 }
 
 function publicEntity(entity) {
+  const z = Number.isFinite(Number(entity.z)) ? Number(entity.z) : 0;
+  const vz = Number.isFinite(Number(entity.vz)) ? Number(entity.vz) : 0;
   const moveSpeed = Number.isFinite(Number(entity.moveSpeed))
     ? Number(entity.moveSpeed)
     : 10;
@@ -203,6 +218,12 @@ function publicEntity(entity) {
     color: entity.color,
     x: round(entity.x),
     y: round(entity.y),
+    z: round(z),
+    vz: round(vz),
+    grounded: entity.grounded !== false,
+    jumpSeq: Number.isSafeInteger(entity.jumpSeq) && entity.jumpSeq >= 0
+      ? entity.jumpSeq
+      : 0,
     level: entity.level,
     raceId: entity.raceId ?? null,
     classId: entity.classId ?? null,
@@ -303,6 +324,7 @@ export class GameHub {
       ? mobRandom
       : createSeededRandom(this.now());
     this.config = hubConfig;
+    this.jumpPhysics = resolveJumpPhysics(this.config);
     this.connections = new Set();
     this.runtimes = new Map();
     const tickRate = Math.max(
@@ -501,8 +523,11 @@ export class GameHub {
         attackMax: 6,
         magicMin: 4,
         magicMax: 6,
-        range: 55,
-        attackRange: 55,
+        range: ATTACKABLE_DISTANCE_EMPTY_FALLBACK,
+        attackRange: ATTACKABLE_DISTANCE_EMPTY_FALLBACK,
+        weaponAttackRange: 0,
+        model: null,
+        height: 100,
         attackDelayMs: 800,
         cooldownMs: 800,
         armor: 0,
@@ -529,10 +554,18 @@ export class GameHub {
     }
     entity.level = character.level ?? entity.level;
     entity.xp = character.xp ?? entity.xp ?? 0;
+    entity.skillXp = character.skillXp ?? entity.skillXp ?? 0;
+    entity.skillXpPortion = character.skillXpPortion ?? entity.skillXpPortion ?? 40;
     entity.gold = character.gold ?? entity.gold ?? 0;
     entity.skillPoints = character.skillPoints ?? entity.skillPoints ?? 0;
     entity.learnedSkills = character.learnedSkills ?? entity.learnedSkills ?? [];
     entity.appearance = appearance;
+    entity.model = combatStats.model ?? entity.model ?? null;
+    entity.height = combatStats.height ?? entity.height ?? 100;
+    entity.weaponAttackRange = combatStats.weaponAttackRange
+      ?? entity.weaponAttackRange
+      ?? 0;
+    entity.attackRange = combatStats.attackRange ?? entity.attackRange;
     entity.maxHp = Math.max(1, combatStats.maxHp ?? character.maxHp ?? entity.maxHp);
     entity.maxMp = Math.max(0, combatStats.maxMp ?? character.maxMp ?? entity.maxMp);
     entity.maxSp = Math.max(0, combatStats.maxSp ?? character.maxSp ?? entity.maxSp);
@@ -590,6 +623,13 @@ export class GameHub {
     const character = connection.character ?? {};
     const entity = connection.entity;
     const learnedSkills = entity.learnedSkills ?? character.learnedSkills ?? [];
+    const xpProgress = experienceProgress({
+      level: entity.level,
+      xp: entity.xp,
+    });
+    const skillExperience = skillExperienceProgress({
+      skillXp: entity.skillXp ?? character.skillXp ?? 0,
+    });
     const learnableSkills = getLearnableSkills({
       character: {
         ...character,
@@ -604,6 +644,10 @@ export class GameHub {
       color: entity.color,
       level: entity.level,
       xp: entity.xp,
+      xpRequired: xpProgress.xpRequired,
+      xpInLevel: xpProgress.xpInLevel,
+      xpRemaining: xpProgress.xpRemaining,
+      xpPercent: xpProgress.xpPercent,
       gold: entity.gold,
       hp: entity.hp,
       maxHp: entity.maxHp,
@@ -612,6 +656,17 @@ export class GameHub {
       sp: entity.sp,
       maxSp: entity.maxSp,
       skillPoints: entity.skillPoints,
+      skillXp: skillExperience.skillXp,
+      skillXpPortion: entity.skillXpPortion ?? character.skillXpPortion ?? 40,
+      skillLevel: skillExperience.skillLevel,
+      skillLevelCap: skillExperience.skillLevelCap,
+      skillXpInLevel: skillExperience.skillXpInLevel,
+      skillXpRequired: skillExperience.skillXpRequired,
+      skillXpTotalRequired: skillExperience.skillXpTotalRequired,
+      skillXpRemaining: skillExperience.skillXpRemaining,
+      skillXpPercent: skillExperience.skillXpPercent,
+      xpProgress,
+      skillExperience,
       learnedSkills,
       learnableSkills,
       dead: Boolean(entity.dead),
@@ -632,6 +687,10 @@ export class GameHub {
   sessionPayload(connection, runtime) {
     const entity = connection.entity;
     const movementProfile = this.moveSpeedProfileForEntity(entity);
+    const jumpPhysics = resolveJumpPhysicsForEntity(
+      entity,
+      this.jumpPhysics,
+    );
     const mobs = this.visibleMobs(runtime, entity);
     connection.mobSnapshotCache = new Map(
       mobs.map((mob) => [mob.id, mob]),
@@ -665,6 +724,19 @@ export class GameHub {
         unitsPerSpeedPointPerSecond: WORLD_UNITS_PER_SPEED_POINT_PER_SECOND,
         characterRadius: this.config.characterRadius,
         terrainCollision: terrainCollisionSnapshot(runtime.world.terrain),
+        jump: {
+          source: jumpPhysics.source,
+          units: jumpPhysics.units,
+          initialSpeed: round(jumpPhysics.initialSpeed),
+          gravity: round(jumpPhysics.gravity),
+          rating: round(jumpPhysics.rating),
+          ratingSource: jumpPhysics.ratingSource,
+          clientUnitsPerWorldUnit: jumpPhysics.clientUnitsPerWorldUnit,
+          landingCooldownMs: jumpPhysics.landingCooldownMs,
+          groundSnapDistance: jumpPhysics.groundSnapDistance,
+          terrainFallback: jumpPhysics.terrainFallback,
+          airControl: 'same-as-ground',
+        },
       },
       tick: runtime.tick,
       tickRate: this.tickRate,
@@ -686,10 +758,13 @@ export class GameHub {
       outSeq: 0,
       lastClientSeq: 0,
       lastInputSeq: 0,
+      lastJumpSeq: 0,
       dirX: 0,
       dirY: 0,
       inputWindowStartedAt: 0,
       inputWindowCount: 0,
+      jumpInputWindowStartedAt: 0,
+      jumpInputWindowCount: 0,
       lastChatAt: null,
       lastTravelAt: null,
       lastCombatActionAt: 0,
@@ -796,6 +871,9 @@ export class GameHub {
       case 'input.move':
         this.handleMoveInput(connection, payload);
         break;
+      case 'input.jump':
+        this.handleJumpInput(connection, payload);
+        break;
       case 'chat.send':
         this.handleChat(connection, payload);
         break;
@@ -873,6 +951,9 @@ export class GameHub {
       connection.dirX = 0;
       connection.dirY = 0;
       connection.lastInputSeq = 0;
+      connection.lastJumpSeq = 0;
+      connection.jumpInputWindowStartedAt = 0;
+      connection.jumpInputWindowCount = 0;
 
       const inventory = this.db.getInventory?.(character.id) ?? [];
       const combatStats = this.combatStatsFor(character, inventory);
@@ -913,6 +994,10 @@ export class GameHub {
         raceId: character.raceId,
         classId: character.classId,
         genderId: character.genderId,
+        model: combatStats.model ?? null,
+        height: combatStats.height ?? 100,
+        weaponAttackRange: combatStats.weaponAttackRange ?? 0,
+        attackRange: combatStats.attackRange,
         appearance,
         hp: Math.max(0, Math.min(maxHp, character.hp)),
         maxHp,
@@ -921,6 +1006,8 @@ export class GameHub {
         sp: Math.max(0, Math.min(maxSp, character.sp)),
         maxSp,
         xp: character.xp,
+        skillXp: character.skillXp ?? 0,
+        skillXpPortion: character.skillXpPortion ?? 40,
         gold: character.gold,
         baseRunSpeed: this.config.moveSpeed,
         speedMod: Number.isFinite(Number(character.speedMod))
@@ -954,6 +1041,7 @@ export class GameHub {
           : null,
       };
       this.moveSpeedForEntity(entity);
+      initializeJumpState(entity, runtime.world, this.jumpPhysics);
       connection.entity = entity;
       connection.inventory = inventory;
       connection.combatStats = combatStats;
@@ -1026,6 +1114,65 @@ export class GameHub {
     this.send(connection, 'input.ack', {
       inputSeq: payload.seq,
       tick: connection.runtime.tick,
+    });
+  }
+
+  handleJumpInput(connection, payload) {
+    const lastJumpSeq = Number.isSafeInteger(connection.lastJumpSeq)
+      ? connection.lastJumpSeq
+      : 0;
+    if (
+      !Number.isSafeInteger(payload.seq)
+      || payload.seq < 1
+      || payload.seq <= lastJumpSeq
+    ) {
+      this.sendError(connection, 'STALE_JUMP_INPUT', '跳跃输入序号无效');
+      return;
+    }
+    connection.lastJumpSeq = payload.seq;
+    if (!this.requireAlive(connection)) {
+      return;
+    }
+    const now = this.now();
+    const jumpWindowStartedAt = Number.isFinite(
+      Number(connection.jumpInputWindowStartedAt),
+    )
+      ? Number(connection.jumpInputWindowStartedAt)
+      : 0;
+    if (now - jumpWindowStartedAt >= 1000) {
+      connection.jumpInputWindowStartedAt = now;
+      connection.jumpInputWindowCount = 0;
+    }
+    connection.jumpInputWindowCount = (
+      Number(connection.jumpInputWindowCount) || 0
+    ) + 1;
+    if (connection.jumpInputWindowCount > 10) {
+      this.sendError(connection, 'RATE_LIMITED', '跳跃输入过于频繁');
+      return;
+    }
+    const entity = connection.entity;
+    if (!canStartJump(entity)) {
+      if (entity.grounded === false) {
+        this.sendError(connection, 'JUMP_NOT_GROUNDED', '角色当前不在地面');
+      } else {
+        this.sendError(connection, 'JUMP_COOLDOWN', '跳跃尚在冷却');
+      }
+      return;
+    }
+    startJumpState(
+      entity,
+      connection.runtime.world,
+      payload.seq,
+      this.jumpPhysics,
+    );
+    this.send(connection, 'input.ack', {
+      inputType: 'jump',
+      jumpSeq: payload.seq,
+      accepted: true,
+      tick: connection.runtime.tick,
+      z: round(entity.z),
+      vz: round(entity.vz),
+      grounded: entity.grounded,
     });
   }
 
@@ -1163,12 +1310,12 @@ export class GameHub {
       ? target.roles
       : {};
     if (Object.keys(roles).length === 0) {
-      this.sendError(connection, 'TARGET_NOT_NPC', '该目标没有可用的原版 NPC 职责');
+      this.sendError(connection, 'TARGET_NOT_NPC', '该目标无法交互');
       return null;
     }
     const mob = getMob(target.mobId);
     if (!mob) {
-      this.sendError(connection, 'MOB_NOT_FOUND', '目标 NPC 原版数据不存在');
+      this.sendError(connection, 'MOB_NOT_FOUND', '目标 NPC 已不存在');
       return null;
     }
     const range = this.config.npcInteractionRange
@@ -1526,6 +1673,12 @@ export class GameHub {
     const inventory = typeof this.db.getInventory === 'function'
       ? this.db.getInventory(entity.id)
       : (connection.inventory ?? []);
+    const questXpSplit = splitExperienceReward({
+      totalXp: definition.reward.xp,
+      skillExpPortion: entity.skillXpPortion
+        ?? connection.character?.skillXpPortion
+        ?? 40,
+    });
     const progression = applyXpAndLevels({
       character: {
         ...connection.character,
@@ -1534,6 +1687,8 @@ export class GameHub {
         classId: entity.classId,
         level: entity.level,
         xp: entity.xp,
+        skillXp: entity.skillXp ?? connection.character?.skillXp ?? 0,
+        skillXpPortion: questXpSplit.skillExpPortion,
         hp: entity.hp,
         maxHp: entity.maxHp,
         mp: entity.mp,
@@ -1543,7 +1698,9 @@ export class GameHub {
         skillPoints: entity.skillPoints,
         learnedSkills: entity.learnedSkills,
       },
-      xpGain: definition.reward.xp,
+      xpGain: questXpSplit.xp,
+      skillXpGain: questXpSplit.skillXp,
+      skillExpPortion: questXpSplit.skillExpPortion,
       inventory,
     });
     const state = {
@@ -1558,6 +1715,8 @@ export class GameHub {
       maxSp: progression.resources.maxSp,
       level: progression.level,
       xp: progression.xp,
+      skillXp: progression.skillXp,
+      skillXpPortion: progression.skillXpPortion,
       gold: entity.gold + definition.reward.gold,
       skillPoints: entity.skillPoints + progression.skillPointsAwarded,
       learnedSkills: entity.learnedSkills,
@@ -1576,9 +1735,19 @@ export class GameHub {
         reason: 'turnIn',
         targetId: targetContext.target.id,
         reward: { ...definition.reward },
+        rewardXpSplit: questXpSplit,
         goldDelta: definition.reward.gold,
         goldTotal: connection.entity.gold,
+        xpGained: questXpSplit.xp,
+        skillXpGained: questXpSplit.skillXp,
         xpTotal: connection.entity.xp,
+        xpRequired: progression.xpRequired,
+        xpPercent: progression.xpPercent,
+        skillXpTotal: connection.entity.skillXp,
+        skillLevel: progression.skillExperience.skillLevel,
+        skillXpInLevel: progression.skillExperience.skillXpInLevel,
+        skillXpRequired: progression.skillExperience.skillXpRequired,
+        skillXpPercent: progression.skillExperience.skillXpPercent,
         level: connection.entity.level,
         leveledUp: progression.leveledUp,
         levelUps: progression.levelUps,
@@ -1614,7 +1783,7 @@ export class GameHub {
     }
     const mob = getMob(target.mobId);
     if (!mob) {
-      this.sendError(connection, 'MOB_NOT_FOUND', '目标原版数据不存在');
+      this.sendError(connection, 'MOB_NOT_FOUND', '目标怪物已不存在');
       return null;
     }
     const relation = getMobFactionRelation({
@@ -1734,10 +1903,10 @@ export class GameHub {
         connection,
         'SKILL_EFFECT_UNRESOLVED',
         runtime.category === 'passive'
-          ? '该被动技巧的原版属性效果尚未恢复，不能作为主动技能施放'
+          ? '被动技能不能主动施放'
           : runtime.category === 'skill-family'
             ? '该技能系谱没有独立的主动效果映射，不能直接施放'
-            : '该技能的原版施放效果尚未确认，不能施放',
+            : '该技能目前无法施放',
       );
       return;
     }
@@ -1794,12 +1963,12 @@ export class GameHub {
       if (!selection.ok) {
         const explicitError = {
           'invalid-art-id': ['ART_NOT_FOUND', 'Art 编号无效'],
-          'art-not-found': ['ART_NOT_FOUND', '原版 Art 表中不存在该 Art'],
+          'art-not-found': ['ART_NOT_FOUND', '找不到该法术'],
           'skill-mismatch': ['ART_SKILL_MISMATCH', 'Art 与当前技能不匹配'],
           'class-incompatible': ['ART_CLASS_INCOMPATIBLE', '当前职业不能使用该 Art'],
           'art-not-scribed': ['ART_NOT_SCRIBED', '该 Art 尚未抄写进角色法术书'],
           'level-incompatible': ['ART_LEVEL_INCOMPATIBLE', 'Art 等级要求与当前技能等级不符'],
-          'art-catalog-unavailable': ['COMBAT_ART_UNAVAILABLE', '原版 Art 归档尚未就绪'],
+          'art-catalog-unavailable': ['COMBAT_ART_UNAVAILABLE', '法术资源暂不可用'],
         }[selection.reason] ?? ['ART_NOT_USABLE', '该 Art 当前不可使用'];
         this.sendError(connection, explicitError[0], explicitError[1]);
         return;
@@ -2000,6 +2169,9 @@ export class GameHub {
       mob,
       playerLevel: entity.level,
       random: this.random,
+      skillExpPortion: entity.skillXpPortion
+        ?? connection.character?.skillXpPortion
+        ?? 40,
     });
     const progression = applyXpAndLevels({
       character: {
@@ -2009,6 +2181,10 @@ export class GameHub {
         classId: entity.classId,
         level: entity.level,
         xp: entity.xp,
+        skillXp: entity.skillXp ?? connection.character?.skillXp ?? 0,
+        skillXpPortion: entity.skillXpPortion
+          ?? connection.character?.skillXpPortion
+          ?? rewards.diagnostics.skillExpPortion,
         hp: entity.hp,
         maxHp: entity.maxHp,
         mp: entity.mp,
@@ -2019,6 +2195,8 @@ export class GameHub {
         learnedSkills: entity.learnedSkills,
       },
       xpGain: rewards.xp,
+      skillXpGain: rewards.skillXp,
+      skillExpPortion: rewards.diagnostics.skillExpPortion,
       inventory,
     });
     const state = {
@@ -2033,6 +2211,8 @@ export class GameHub {
       maxSp: progression.resources.maxSp,
       level: progression.level,
       xp: progression.xp,
+      skillXp: progression.skillXp,
+      skillXpPortion: progression.skillXpPortion,
       gold: entity.gold + rewards.gold,
       skillPoints: entity.skillPoints + progression.skillPointsAwarded,
       learnedSkills: entity.learnedSkills,
@@ -2106,6 +2286,8 @@ export class GameHub {
       mobId: target.mobId,
       mobName: target.name,
       xp: rewards.xp,
+      skillXp: rewards.skillXp,
+      totalXp: rewards.totalXp,
       gold: rewards.gold,
       drops: grantedDrops.map((drop) => ({
         itemId: drop.itemId,
@@ -2121,6 +2303,13 @@ export class GameHub {
       skillPoints: connection.entity.skillPoints,
       level: connection.entity.level,
       xpTotal: connection.entity.xp,
+      xpRequired: progression.xpRequired,
+      xpPercent: progression.xpPercent,
+      skillXpTotal: connection.entity.skillXp,
+      skillLevel: progression.skillExperience.skillLevel,
+      skillXpInLevel: progression.skillExperience.skillXpInLevel,
+      skillXpRequired: progression.skillExperience.skillXpRequired,
+      skillXpPercent: progression.skillExperience.skillXpPercent,
       goldTotal: connection.entity.gold,
       rulesSource: {
         rewards: rewards.source,
@@ -2282,6 +2471,11 @@ export class GameHub {
     connection.character = character;
     connection.entity.x = arrival.x;
     connection.entity.y = arrival.y;
+    resetJumpState(
+      connection.entity,
+      destinationRuntime.world,
+      this.jumpPhysics,
+    );
     connection.entity.dirX = 0;
     connection.entity.dirY = 0;
     connection.dirX = 0;
@@ -2404,6 +2598,7 @@ export class GameHub {
     entity.protectedUntil = null;
     entity.dirX = 0;
     entity.dirY = 0;
+    resetJumpState(entity, runtime.world, this.jumpPhysics);
     connection.character = {
       ...connection.character,
       hp: 0,
@@ -2444,6 +2639,7 @@ export class GameHub {
     );
     entity.x = arrival.x;
     entity.y = arrival.y;
+    resetJumpState(entity, runtime.world, this.jumpPhysics);
     entity.hp = entity.maxHp;
     entity.mp = entity.maxMp;
     entity.sp = entity.maxSp;
@@ -2638,43 +2834,53 @@ export class GameHub {
       }
       for (const entity of runtime.entities.values()) {
         entity.moveSpeed = this.moveSpeedForEntity(entity);
-        if (entity.dead || (entity.dirX === 0 && entity.dirY === 0)) {
+        if (entity.dead) {
           entity.moveBlockedX = false;
           entity.moveBlockedY = false;
           continue;
         }
-        const previousX = entity.x;
-        const previousY = entity.y;
-        const distance = entity.moveSpeed * dt;
-        const next = moveWithCollision(
-          runtime.world,
-          entity.x,
-          entity.y,
-          entity.dirX * distance,
-          entity.dirY * distance,
-          this.config.characterRadius,
-        );
-        entity.moveBlockedX = entity.dirX !== 0 && next.x === previousX;
-        entity.moveBlockedY = entity.dirY !== 0 && next.y === previousY;
-        entity.x = next.x;
-        entity.y = next.y;
-        if (next.x !== previousX || next.y !== previousY) {
-          const crossed = findWorldTransitionCrossed(
+        if (entity.dirX !== 0 || entity.dirY !== 0) {
+          const previousX = entity.x;
+          const previousY = entity.y;
+          const distance = entity.moveSpeed * dt;
+          const next = moveWithCollision(
             runtime.world,
-            previousX,
-            previousY,
-            next.x,
-            next.y,
+            entity.x,
+            entity.y,
+            entity.dirX * distance,
+            entity.dirY * distance,
+            this.config.characterRadius,
           );
-          const connection = activeConnectionsByEntityId.get(entity.id);
-          if (
-            crossed
-            && connection?.runtime === runtime
-            && !this.isConnectionDead(connection)
-          ) {
-            automaticTransitions.push({ connection, crossed });
+          entity.moveBlockedX = entity.dirX !== 0 && next.x === previousX;
+          entity.moveBlockedY = entity.dirY !== 0 && next.y === previousY;
+          entity.x = next.x;
+          entity.y = next.y;
+          if (next.x !== previousX || next.y !== previousY) {
+            const crossed = findWorldTransitionCrossed(
+              runtime.world,
+              previousX,
+              previousY,
+              next.x,
+              next.y,
+            );
+            const connection = activeConnectionsByEntityId.get(entity.id);
+            if (
+              crossed
+              && connection?.runtime === runtime
+              && !this.isConnectionDead(connection)
+            ) {
+              automaticTransitions.push({ connection, crossed });
+            }
           }
+        } else {
+          entity.moveBlockedX = false;
+          entity.moveBlockedY = false;
         }
+        stepJumpState(entity, runtime.world, {
+          dt,
+          physics: this.jumpPhysics,
+          fixedStepMs: this.fixedStepMs,
+        });
       }
       for (const { connection, crossed } of automaticTransitions) {
         if (
@@ -2863,6 +3069,8 @@ export class GameHub {
           maxSp: entity.maxSp,
           level: entity.level,
           xp: entity.xp,
+          skillXp: entity.skillXp,
+          skillXpPortion: entity.skillXpPortion,
           gold: entity.gold,
           skillPoints: entity.skillPoints,
           learnedSkills: entity.learnedSkills,

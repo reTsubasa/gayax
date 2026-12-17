@@ -58,7 +58,7 @@ test('真实地形格式按 ZoneData 尺寸、7.8125 格宽与反向行序解码
     7.8125,
     3.90625,
   );
-  assert.equal(z, 3.25);
+  assert.equal(z, 1.75);
   assert.equal((10000 - TERRAIN_HEIGHT_BASE) / 20, 0);
 });
 
@@ -104,6 +104,10 @@ test('13 个可玩区域保留原 height/tinfo 字节并生成真实高程预览
   assert.equal(getTerrainHeight(terrain, 0, 0), -500);
   assert.ok(Number.isFinite(getTerrainHeight(terrain, 5000, 10000)));
   assert.equal(publicTerrain(terrain).heightStats.interpolation, 'bilinear');
+  assert.equal(publicTerrain(terrain).patchGrid.vertexWorldSpacingX, 7.8125);
+  assert.equal(publicTerrain(terrain).patchGrid.vertexWorldSpacingY, 7.8125);
+  assert.equal(publicTerrain(terrain).patchGrid.patchWorldSizeX, 500);
+  assert.equal(publicTerrain(terrain).patchGrid.patchWorldSizeY, 500);
 
   const restored321 = getTerrain('321');
   assert.equal(restored321.width, 640);

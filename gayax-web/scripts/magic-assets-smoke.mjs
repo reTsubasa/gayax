@@ -20,6 +20,12 @@ const reportPath = path.join(
 );
 const screenshotName = 'magic-assets-browser-smoke.png';
 const screenshotPath = path.join(outputDir, screenshotName);
+const screenProbeClip = {
+  x: 50,
+  y: 560,
+  width: 300,
+  height: 240,
+};
 
 const diagnostics = {
   consoleErrors: [],
@@ -31,6 +37,132 @@ const serverErrors = [];
 
 function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
+}
+
+async function analyzeScreenProbePixels(
+  page,
+  beforeBuffer,
+  afterBuffer,
+  rect,
+  clip,
+) {
+  return page.evaluate(async ({
+    beforeBase64,
+    afterBase64,
+    effectRect,
+    clipRect,
+  }) => {
+    const loadPixels = async (base64) => {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      const bitmap = await createImageBitmap(
+        new Blob([bytes], { type: 'image/png' }),
+      );
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return context.getImageData(0, 0, canvas.width, canvas.height);
+    };
+    const before = await loadPixels(beforeBase64);
+    const after = await loadPixels(afterBase64);
+    const left = effectRect.x - clipRect.x;
+    const top = effectRect.y - clipRect.y;
+    const right = left + effectRect.width;
+    const bottom = top + effectRect.height;
+    const centerX = (left + right) / 2;
+    const centerY = (top + bottom) / 2;
+    let changedPixels = 0;
+    let darkenedPixels = 0;
+    let outsideRectChangedPixels = 0;
+    let peripheralChangedPixels = 0;
+    let nearBlackCoverPixels = 0;
+    let maximumChannelDelta = 0;
+    let maxDarkenedChannelDelta = 0;
+    let centerLiftTotal = 0;
+    let centerPixelCount = 0;
+    for (let y = 0; y < before.height; y += 1) {
+      for (let x = 0; x < before.width; x += 1) {
+        const offset = (y * before.width + x) * 4;
+        const beforeRgb = [
+          before.data[offset],
+          before.data[offset + 1],
+          before.data[offset + 2],
+        ];
+        const afterRgb = [
+          after.data[offset],
+          after.data[offset + 1],
+          after.data[offset + 2],
+        ];
+        let maxDelta = 0;
+        let minSignedDelta = 0;
+        for (let channel = 0; channel < 3; channel += 1) {
+          const delta = afterRgb[channel] - beforeRgb[channel];
+          maxDelta = Math.max(maxDelta, Math.abs(delta));
+          minSignedDelta = Math.min(minSignedDelta, delta);
+        }
+        if (maxDelta > 12) changedPixels += 1;
+        if (minSignedDelta < -12) darkenedPixels += 1;
+        maximumChannelDelta = Math.max(maximumChannelDelta, maxDelta);
+        maxDarkenedChannelDelta = Math.max(
+          maxDarkenedChannelDelta,
+          -minSignedDelta,
+        );
+        const insideExpandedRect = x >= left - 2
+          && x <= right + 2
+          && y >= top - 2
+          && y <= bottom + 2;
+        if (maxDelta > 12 && !insideExpandedRect) {
+          outsideRectChangedPixels += 1;
+        }
+        const distance = Math.hypot(x - centerX, y - centerY);
+        if (distance <= 28) {
+          const beforeLuminance = (
+            beforeRgb[0] + beforeRgb[1] + beforeRgb[2]
+          ) / 3;
+          const afterLuminance = (
+            afterRgb[0] + afterRgb[1] + afterRgb[2]
+          ) / 3;
+          centerLiftTotal += afterLuminance - beforeLuminance;
+          centerPixelCount += 1;
+        }
+        if (insideExpandedRect && distance > 38 && maxDelta > 12) {
+          peripheralChangedPixels += 1;
+        }
+        if (
+          insideExpandedRect
+          && distance > 38
+          && Math.max(...afterRgb) <= 26
+          && Math.max(...beforeRgb) >= 60
+        ) {
+          nearBlackCoverPixels += 1;
+        }
+      }
+    }
+    return {
+      width: before.width,
+      height: before.height,
+      totalPixels: before.width * before.height,
+      changedPixels,
+      darkenedPixels,
+      outsideRectChangedPixels,
+      peripheralChangedPixels,
+      nearBlackCoverPixels,
+      maximumChannelDelta,
+      maxDarkenedChannelDelta,
+      centerMeanLift: Number(
+        (centerLiftTotal / Math.max(1, centerPixelCount)).toFixed(3),
+      ),
+    };
+  }, {
+    beforeBase64: beforeBuffer.toString('base64'),
+    afterBase64: afterBuffer.toString('base64'),
+    effectRect: rect,
+    clipRect: clip,
+  });
 }
 
 const app = createApplication({
@@ -179,6 +311,23 @@ try {
     enrichedSpec.vfx[0].durationMs = 1200;
     enrichedSpec.vfx[1].delayMs = 600;
     enrichedSpec.vfx[1].durationMs = 2600;
+    const screenProbeSpec = buildCombatFeedback({
+      kind: 'skill',
+      attackerId: 'probe-player',
+      targetId: 'probe-target',
+      skillId: 19,
+      skillName: '单手攻击',
+      effectKind: 'damage',
+      damage: 42,
+    }, { magicVisualResolver: resolver });
+    if (screenProbeSpec.vfx[0]?.magicAsset?.frames?.length > 1) {
+      screenProbeSpec.vfx[0].magicAsset = {
+        ...screenProbeSpec.vfx[0].magicAsset,
+        frames: [screenProbeSpec.vfx[0].magicAsset.frames[0]],
+        loop: false,
+      };
+    }
+    if (screenProbeSpec.vfx[0]) screenProbeSpec.vfx[0].durationMs = 1600;
 
     function styled(tagName, styles, text = null) {
       const element = document.createElement(tagName);
@@ -237,11 +386,15 @@ try {
       ['火焰爆点候选', fireBurst],
       ['治疗光环候选', healAura],
     ]) {
+      const abstractBlackBackdrop = visual.frames[0]?.blendMode === 'screen';
       const card = styled('article', {
         padding: '22px 18px',
         border: '1px solid rgba(231, 203, 143, .28)',
         borderRadius: '16px',
-        backgroundColor: 'rgba(6, 14, 13, .64)',
+        backgroundColor: abstractBlackBackdrop
+          ? '#584b37'
+          : 'rgba(6, 14, 13, .64)',
+        isolation: 'isolate',
         textAlign: 'center',
       });
       const image = styled('img', {
@@ -250,8 +403,10 @@ try {
         height: '144px',
         margin: '0 auto 12px',
         objectFit: 'contain',
-        filter: 'drop-shadow(0 0 16px rgba(255, 196, 104, .42))',
-        mixBlendMode: visual.frames[0]?.blendMode === 'screen'
+        filter: abstractBlackBackdrop
+          ? 'brightness(1.68) saturate(1.46) contrast(1.08)'
+          : 'drop-shadow(0 0 16px rgba(255, 196, 104, .42))',
+        mixBlendMode: abstractBlackBackdrop
           ? 'screen'
           : 'normal',
       });
@@ -269,12 +424,29 @@ try {
           marginTop: '7px',
           color: '#94b8ab',
           fontSize: '12px',
-        }, `${visual.stem} · ${visual.frameCount} 帧`),
+        }, `${visual.stem} · ${visual.frameCount} 帧${abstractBlackBackdrop ? ' · screen' : ''}`),
       );
       grid.append(card);
     }
     content.append(grid);
     stage.append(content);
+
+    const screenProbeBackdrop = styled('div', {
+      position: 'absolute',
+      left: '50px',
+      top: '560px',
+      width: '300px',
+      height: '240px',
+      zIndex: '3',
+      overflow: 'hidden',
+      borderRadius: '18px',
+      background:
+        'linear-gradient(135deg, #b68358 0%, #d0a16d 48%, #679b9c 100%)',
+      boxShadow: '0 16px 36px rgba(0, 0, 0, .34)',
+    });
+    screenProbeBackdrop.dataset.smokeScreenProbe = 'backdrop';
+    stage.append(screenProbeBackdrop);
+
     document.body.append(stage);
 
     const layer = document.createElement('div');
@@ -295,6 +467,31 @@ try {
     }
     stage.append(layer);
 
+    const screenProbeLayer = document.createElement('div');
+    screenProbeLayer.className = 'combat-fx-layer';
+    screenProbeLayer.dataset.smokeLayer = 'screen-probe';
+    const screenProbeSlot = document.createElement('span');
+    screenProbeSlot.className = 'combat-vfx';
+    screenProbeSlot.dataset.combatSlot = 'vfx';
+    screenProbeSlot.dataset.active = 'false';
+    screenProbeLayer.append(screenProbeSlot);
+    stage.append(screenProbeLayer);
+
+    const screenProbeRuntime = createCombatFeedbackRuntime({
+      layer: screenProbeLayer,
+      projectActor: () => ({
+        visible: true,
+        x: 200,
+        y: 683,
+        origin: { x: 200, y: 760 },
+      }),
+    });
+    window.__gayaxScreenProbe = {
+      runtime: screenProbeRuntime,
+      spec: screenProbeSpec,
+      layer: screenProbeLayer,
+    };
+
     const runtime = createCombatFeedbackRuntime({
       layer,
       projectActor(actorId) {
@@ -308,9 +505,10 @@ try {
       },
     });
     const playResult = runtime.play(enrichedSpec);
-    const captureActiveVfx = () => Array.from(
-      layer.querySelectorAll('[data-combat-slot="vfx"][data-active="true"]'),
+    const captureVfxSlots = (selector) => Array.from(
+      layer.querySelectorAll(selector),
     ).map((element) => {
+      const style = getComputedStyle(element);
       const before = getComputedStyle(element, '::before');
       const rect = element.getBoundingClientRect();
       return {
@@ -329,10 +527,13 @@ try {
         pseudoBackgroundSize: before.backgroundSize,
         pseudoBackgroundPosition: before.backgroundPosition,
         pseudoMixBlendMode: before.mixBlendMode,
+        pseudoFilter: before.filter,
         pseudoOpacity: before.opacity,
-        animationName: getComputedStyle(element).animationName,
-        animationDuration: getComputedStyle(element).animationDuration,
-        transform: getComputedStyle(element).transform,
+        parentMixBlendMode: style.mixBlendMode,
+        parentZIndex: style.zIndex,
+        animationName: style.animationName,
+        animationDuration: style.animationDuration,
+        transform: style.transform,
         rect: {
           x: Math.round(rect.x),
           y: Math.round(rect.y),
@@ -341,7 +542,14 @@ try {
         },
       };
     });
+    const captureActiveVfx = () => captureVfxSlots(
+      '[data-combat-slot="vfx"][data-active="true"]',
+    );
+    const capturePendingVfx = () => captureVfxSlots(
+      '[data-combat-slot="vfx"][data-active="false"][data-pending="true"]',
+    );
     const activeVfx = captureActiveVfx();
+    const pendingVfx = capturePendingVfx();
     const screenIsolation = (() => {
       const probe = document.createElement('span');
       probe.className = 'combat-vfx';
@@ -351,6 +559,8 @@ try {
       const result = {
         layerBlendMode: getComputedStyle(layer).mixBlendMode,
         layerZIndex: getComputedStyle(layer).zIndex,
+        layerIsolation: getComputedStyle(layer).isolation,
+        layerContain: getComputedStyle(layer).contain,
         floatBlendMode: getComputedStyle(floatSlot).mixBlendMode,
         vfxBlendMode: getComputedStyle(probe).mixBlendMode,
         vfxZIndex: getComputedStyle(probe).zIndex,
@@ -361,8 +571,10 @@ try {
     })();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const advancedVfx = captureActiveVfx();
+    const advancedPendingVfx = capturePendingVfx();
     const delayedDeadline = performance.now() + 2600;
     let delayedVfx = captureActiveVfx();
+    let delayedPendingVfx = capturePendingVfx();
     while (
       !delayedVfx.some((entry) => (
         entry.type === 'burst' && entry.magicAsset === '0074_02.png'
@@ -371,6 +583,7 @@ try {
     ) {
       await new Promise((resolve) => setTimeout(resolve, 20));
       delayedVfx = captureActiveVfx();
+      delayedPendingVfx = capturePendingVfx();
     }
 
     return {
@@ -450,9 +663,62 @@ try {
       runtime: {
         playResult,
         activeVfx,
+        pendingVfx,
         advancedVfx,
+        advancedPendingVfx,
         delayedVfx,
+        delayedPendingVfx,
         screenIsolation,
+      },
+      screenProbe: {
+        vfxCount: screenProbeSpec.vfx.length,
+        stem: screenProbeSpec.vfx[0]?.magicAsset?.stem ?? null,
+        firstBlend: screenProbeSpec.vfx[0]?.magicAsset?.frames?.[0]?.blendMode
+          ?? null,
+      },
+    };
+  });
+
+  const screenProbeBefore = await page.screenshot({ clip: screenProbeClip });
+  await page.evaluate(() => {
+    const probe = window.__gayaxScreenProbe;
+    probe.runtime.play(probe.spec);
+  });
+  await page.waitForFunction(() => {
+    const element = document.querySelector(
+      '[data-smoke-layer="screen-probe"] [data-combat-slot="vfx"][data-active="true"]',
+    );
+    if (!element || element.dataset.magicBlend !== 'screen') return false;
+    const before = getComputedStyle(element, '::before');
+    return before.backgroundImage.includes('0003_01.png')
+      && Number.parseFloat(before.opacity) >= 0.5;
+  }, null, { timeout: 1500 });
+  const screenProbeState = await page.evaluate(() => {
+    const layer = document.querySelector('[data-smoke-layer="screen-probe"]');
+    const element = layer.querySelector(
+      '[data-combat-slot="vfx"][data-active="true"]',
+    );
+    const style = getComputedStyle(element);
+    const before = getComputedStyle(element, '::before');
+    const layerStyle = getComputedStyle(layer);
+    const rect = element.getBoundingClientRect();
+    return {
+      magicAsset: element.dataset.magicAsset ?? null,
+      magicBlend: element.dataset.magicBlend ?? null,
+      parentMixBlendMode: style.mixBlendMode,
+      parentZIndex: style.zIndex,
+      pseudoBackgroundImage: before.backgroundImage,
+      pseudoMixBlendMode: before.mixBlendMode,
+      pseudoFilter: before.filter,
+      layerZIndex: layerStyle.zIndex,
+      layerMixBlendMode: layerStyle.mixBlendMode,
+      layerIsolation: layerStyle.isolation,
+      layerContain: layerStyle.contain,
+      rect: {
+        x: Number(rect.x.toFixed(1)),
+        y: Number(rect.y.toFixed(1)),
+        width: Number(rect.width.toFixed(1)),
+        height: Number(rect.height.toFixed(1)),
       },
     };
   });
@@ -460,14 +726,14 @@ try {
   await page.evaluate(() => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`
-      [data-smoke-layer="true"] .combat-vfx[data-active="true"] {
+      [data-smoke-layer] .combat-vfx[data-active="true"] {
         animation: none !important;
         opacity: 1 !important;
       }
       [data-smoke-layer="true"] .combat-vfx[data-vfx="projectile"][data-active="true"] {
         transform: translate3d(780px, 586px, 0) translate(-50%, -50%) rotate(-8deg);
       }
-      [data-smoke-layer="true"] .combat-vfx[data-active="true"]::before {
+      [data-smoke-layer] .combat-vfx[data-active="true"]::before {
         animation: none !important;
         opacity: 1 !important;
       }
@@ -477,16 +743,35 @@ try {
       sheet,
     ];
   });
+  await page.waitForFunction(() => {
+    const element = document.querySelector(
+      '[data-smoke-layer="screen-probe"] [data-combat-slot="vfx"][data-active="true"]',
+    );
+    return element && getComputedStyle(element, '::before').animationName === 'none';
+  }, null, { timeout: 1000 });
+  const screenProbeAfter = await page.screenshot({ clip: screenProbeClip });
   await page.screenshot({
     path: screenshotPath,
     fullPage: true,
   });
+  const screenProbePixels = await analyzeScreenProbePixels(
+    page,
+    screenProbeBefore,
+    screenProbeAfter,
+    screenProbeState.rect,
+    screenProbeClip,
+  );
+  browserResult.screenProbe.state = screenProbeState;
+  browserResult.screenProbe.pixels = screenProbePixels;
 
   await page.waitForFunction(() => (
     document.querySelectorAll('#combatFxLayer [data-active="true"], [data-smoke-layer] [data-active="true"]').length === 0
   ), null, { timeout: 4000 });
   const cleanup = await page.evaluate(() => {
     const layer = document.querySelector('[data-smoke-layer="true"]');
+    const screenProbeLayer = document.querySelector(
+      '[data-smoke-layer="screen-probe"]',
+    );
     return {
       activeSlots: layer.querySelectorAll('[data-active="true"]').length,
       magicAssetAttributes: layer.querySelectorAll('[data-magic-asset]').length,
@@ -512,6 +797,19 @@ try {
         naturalWidth: image.naturalWidth,
         naturalHeight: image.naturalHeight,
       })),
+      screenProbe: {
+        activeSlots: screenProbeLayer.querySelectorAll('[data-active="true"]')
+          .length,
+        magicAssetAttributes: screenProbeLayer
+          .querySelectorAll('[data-magic-asset]').length,
+        magicBlendAttributes: screenProbeLayer
+          .querySelectorAll('[data-magic-blend]').length,
+        magicImageVariables: Array.from(
+          screenProbeLayer.querySelectorAll('[data-combat-slot="vfx"]'),
+        ).filter((element) => (
+          element.style.getPropertyValue('--fx-magic-image') !== ''
+        )).length,
+      },
     };
   });
 
@@ -576,7 +874,8 @@ try {
   assert.equal(browserResult.feedback.enrichedVfx[0].magicStem, '0176');
   assert.equal(browserResult.feedback.enrichedVfx[1].magicStem, '0074');
   assert.equal(browserResult.runtime.playResult.vfx, 2);
-  assert.equal(browserResult.runtime.activeVfx.length, 2);
+  assert.equal(browserResult.runtime.activeVfx.length, 1);
+  assert.equal(browserResult.runtime.pendingVfx.length, 1);
   assert.equal(
     browserResult.runtime.activeVfx[0].magicAsset,
     '0176_00.png',
@@ -592,9 +891,10 @@ try {
   assert.equal(browserResult.runtime.activeVfx[0].cssBlendVariable, 'normal');
   assert.equal(browserResult.runtime.activeVfx[0].pseudoMixBlendMode, 'normal');
   assert.equal(
-    browserResult.runtime.activeVfx[1].magicAsset,
-    '0074_01.png',
+    browserResult.runtime.pendingVfx[0].type,
+    'burst',
   );
+  assert.equal(browserResult.runtime.pendingVfx[0].magicAsset, null);
   assert.equal(
     browserResult.runtime.activeVfx.every((entry) => (
       entry.visualSource === 'client-grs-magic-png-resources'
@@ -603,12 +903,67 @@ try {
   );
   assert.equal(browserResult.runtime.screenIsolation.layerBlendMode, 'normal');
   assert.equal(browserResult.runtime.screenIsolation.layerZIndex, 'auto');
+  assert.equal(browserResult.runtime.screenIsolation.layerIsolation, 'auto');
+  assert.equal(browserResult.runtime.screenIsolation.layerContain, 'none');
   assert.equal(browserResult.runtime.screenIsolation.floatBlendMode, 'normal');
   assert.equal(browserResult.runtime.screenIsolation.vfxBlendMode, 'screen');
   assert.ok(
     Number(browserResult.runtime.screenIsolation.vfxZIndex)
       < Number(browserResult.runtime.screenIsolation.floatZIndex),
     '伤害跳字层级必须高于 screen 混合特效',
+  );
+  assert.equal(browserResult.screenProbe.vfxCount, 1);
+  assert.equal(browserResult.screenProbe.stem, '0003');
+  assert.equal(browserResult.screenProbe.firstBlend, 'screen');
+  assert.equal(browserResult.screenProbe.state.magicAsset, '0003_01.png');
+  assert.equal(browserResult.screenProbe.state.magicBlend, 'screen');
+  assert.equal(
+    browserResult.screenProbe.state.parentMixBlendMode,
+    'screen',
+    '0003 黑底帧必须由 VFX 父级与彩色场景做一次 screen 混合',
+  );
+  assert.equal(browserResult.screenProbe.state.parentZIndex, '8');
+  assert.match(
+    browserResult.screenProbe.state.pseudoBackgroundImage,
+    /\/api\/magic-assets\/textures\/0003_01\.png/,
+  );
+  assert.equal(
+    browserResult.screenProbe.state.pseudoMixBlendMode,
+    'normal',
+    '0003::before 自身不能再做第二次混合',
+  );
+  assert.doesNotMatch(
+    browserResult.screenProbe.state.pseudoFilter,
+    /drop-shadow/,
+    '0003::before 不能带矩形投影光边',
+  );
+  assert.equal(browserResult.screenProbe.state.layerZIndex, 'auto');
+  assert.equal(browserResult.screenProbe.state.layerMixBlendMode, 'normal');
+  assert.equal(browserResult.screenProbe.state.layerIsolation, 'auto');
+  assert.equal(browserResult.screenProbe.state.layerContain, 'none');
+  assert.ok(
+    browserResult.screenProbe.pixels.centerMeanLift >= 12,
+    `0003 中心高光没有正确提亮场景：${browserResult.screenProbe.pixels.centerMeanLift}`,
+  );
+  assert.equal(
+    browserResult.screenProbe.pixels.darkenedPixels,
+    0,
+    `0003 screen 混合出现不应有的变暗像素：${browserResult.screenProbe.pixels.darkenedPixels}`,
+  );
+  assert.equal(
+    browserResult.screenProbe.pixels.nearBlackCoverPixels,
+    0,
+    `0003 黑底覆盖了彩色背景：${browserResult.screenProbe.pixels.nearBlackCoverPixels}`,
+  );
+  assert.equal(
+    browserResult.screenProbe.pixels.outsideRectChangedPixels,
+    0,
+    `0003 方图边界外出现矩形光边：${browserResult.screenProbe.pixels.outsideRectChangedPixels}`,
+  );
+  assert.equal(
+    browserResult.screenProbe.pixels.peripheralChangedPixels,
+    0,
+    `0003 黑底区域发生可见变化：${browserResult.screenProbe.pixels.peripheralChangedPixels}`,
   );
   assert.equal(browserResult.runtime.advancedVfx[0].magicAsset, '0176_01.png');
   assert.equal(browserResult.runtime.advancedVfx[0].magicFrameIndex, '1');
@@ -617,16 +972,26 @@ try {
     /\/api\/magic-assets\/textures\/0176_01\.png/,
   );
   assert.equal(
-    browserResult.runtime.advancedVfx[1].magicAsset,
-    '0074_01.png',
-    '延迟爆点在隐藏等待期不能提前推进',
+    browserResult.runtime.advancedPendingVfx[0].type,
+    'burst',
+    '延迟爆点在隐藏等待期应保持待触发槽位',
   );
-  assert.equal(browserResult.runtime.delayedVfx[1].magicAsset, '0074_02.png');
-  assert.equal(browserResult.runtime.delayedVfx[1].magicFrameIndex, '1');
+  assert.equal(browserResult.runtime.advancedPendingVfx[0].magicAsset, null);
+  const delayedBurst = browserResult.runtime.delayedVfx.find((entry) => (
+    entry.type === 'burst'
+  ));
+  const delayedProjectile = browserResult.runtime.delayedVfx.find((entry) => (
+    entry.type === 'projectile'
+  ));
+  assert.ok(delayedBurst, '延迟爆点没有在投影完成后显形');
+  assert.equal(delayedBurst.magicAsset, '0074_02.png');
+  assert.equal(delayedBurst.magicFrameIndex, '1');
   assert.match(
-    browserResult.runtime.delayedVfx[1].pseudoBackgroundImage,
+    delayedBurst.pseudoBackgroundImage,
     /\/api\/magic-assets\/textures\/0074_02\.png/,
   );
+  assert.ok(delayedProjectile, '投射物在爆点显形时应仍处于活跃期');
+  assert.equal(delayedProjectile.magicAsset, '0176_01.png');
   assert.equal(cleanup.activeSlots, 0);
   assert.equal(cleanup.magicAssetAttributes, 0);
   assert.equal(cleanup.magicBlendAttributes, 0);
@@ -634,6 +999,10 @@ try {
   assert.equal(cleanup.magicImageVariables, 0);
   assert.equal(cleanup.magicStyleVariables, 0);
   assert.equal(cleanup.magicFrameIndexAttributes, 0);
+  assert.equal(cleanup.screenProbe.activeSlots, 0);
+  assert.equal(cleanup.screenProbe.magicAssetAttributes, 0);
+  assert.equal(cleanup.screenProbe.magicBlendAttributes, 0);
+  assert.equal(cleanup.screenProbe.magicImageVariables, 0);
   assert.equal(cleanup.decodedImages.length, 4);
   assert.equal(cleanup.decodedImages.every((image) => (
     image.complete && image.naturalWidth > 0 && image.naturalHeight > 0

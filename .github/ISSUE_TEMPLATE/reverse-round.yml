@@ -19,6 +19,14 @@ body:
       placeholder: RR-W### / RR-xx
     validations:
       required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 本轮发现预计落入的目标版本；尚未接线的发现应继续保留为路线图任务
+      placeholder: vX.Y.Z
+    validations:
+      required: true
   - type: textarea
     id: scope
     attributes:

@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 1,
+  "current": "0.2.5",
+  "versioning": "semver",
+  "releases": [
+    {
+      "version": "0.2.5",
+      "date": "2026-12-18",
+      "title": "工作台回归资料归档并清除工程元话语",
+      "summary": "将 /workbench 收回数据与资源归档界面，移除旧 2D 世界入口并统一跳转正式 3D 游戏；清除原版、证据边界、临时规则等用户可见元话语，保留数据来源与检索能力。",
+      "changes": [
+        {
+          "id": "V025-01",
+          "kind": "bugfix",
+          "title": "清理工作台旧游戏入口与工程元话语，统一为中性资料归档文案",
+          "scope": ["ui", "workbench", "copy", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-45-RR-UI-v0.2.5-工作台回归资料归档与工程元话语清理.md",
+            "gayax-web/public/workbench.html",
+            "gayax-web/public/app.js",
+            "gayax-web/test/game-shell.test.js",
+            "gayax-web/test/player-ui-content-isolation.test.js"
+          ]
+        },
+        {
+          "id": "V025-02",
+          "kind": "governance",
+          "title": "恢复 E93 历史回放校验并固定旧版本输入身份",
+          "scope": ["qa", "governance"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-41-RR-15-U07-E93-备份恢复演练租约故障与发布回溯逆向.md",
+            "gayax-web/scripts/replay-e93-historical.mjs"
+          ]
+        },
+        {
+          "id": "V025-03",
+          "kind": "bugfix",
+          "title": "内置 model.dat 派生范围表，解除纯逻辑模块对本地导入目录的依赖",
+          "scope": ["mobs", "combat", "clean-checkout", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-45-RR-UI-v0.2.5-工作台回归资料归档与工程元话语清理.md",
+            "gayax-web/src/model-range-data.js",
+            "gayax-web/src/model-ranges.js",
+            "gayax-web/test/model-ranges.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.4",
+      "date": "2026-12-17",
+      "title": "玩家端残留工程术语清零",
+      "summary": "清除玩家客户端中残留的服务器、地形切片与映射诊断措辞，并封堵接口错误原样上屏与场景解码异常泄漏，确保玩家界面只呈现游戏内语言。",
+      "changes": [
+        {
+          "id": "V024-01",
+          "kind": "bugfix",
+          "title": "清理玩家端残留工程术语并将可见错误改为玩家文案",
+          "scope": ["ui", "client", "copy", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-30-RR-UI-E82-玩家端工程术语清零与服务重启复验.md",
+            "gayax-web/public/index.html",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/character-stage.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/src/server.js",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/test/player-ui-content-isolation.test.js",
+            "gayax-web/test/terrain-3d-api.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.3",
+      "date": "2026-12-17",
+      "title": "NIF 位语义纠正与场景碰撞空间候选索引",
+      "summary": "按 E76/E77 区分 m_bAppCulled 与 m_ePropagate/nocollision，保留位 0 三角网的碰撞候选资格，并在 scene-collision 内应用 ±500 客户端单位空间候选窗口；结果仍仅作诊断，不接入权威移动阻挡。",
+      "changes": [
+        {
+          "id": "V023-01",
+          "kind": "bugfix",
+          "title": "区分 m_bAppCulled 与 m_ePropagate，按 propagate=4/nocollision 过滤并将空间候选索引接入 scene-collision",
+          "scope": ["environment", "collision", "assets", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-24-RR-W003F-原版水平碰撞地形辅助表面与支撑解析逆向.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-25-RR-W003E-原版空间树TOB装载与E74碰撞假设纠正.md",
+            "gayax-web/src/nif-format.js",
+            "gayax-web/src/environment-mesh.js",
+            "gayax-web/src/scene-collision.js",
+            "gayax-web/scripts/import-gayax-environment.js",
+            "gayax-web/scripts/import-gayax-scene-collision.js",
+            "gayax-web/test/environment-assets.test.js",
+            "gayax-web/test/scene-collision.test.js",
+            "gayax-web/test/vegetation-assets.test.js",
+            "gayax-web/docs/SCENE-GROUNDING-COLLISION-QA.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.2",
+      "date": "2026-12-17",
+      "title": "地形 7.8125 网格步长与分块边界修复",
+      "summary": "按客户端与服务端双路径验证的区间步长修复高度采样、G3TP 切片和 3D 地形网格，消除整图压缩、错缝与高程偏差。",
+      "changes": [
+        {
+          "id": "V022-01",
+          "kind": "bugfix",
+          "title": "统一地形步长为 mapWidth/width 与 mapHeight/height，修复采样、切片和渲染网格边界",
+          "scope": ["maps", "terrain", "renderer", "physics"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-23-RR-W003G-v0.2.2-地形7.8125网格权威修复与回归.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-22-RR-W003E-Zone199地形网格与NIF代理碰撞支撑取证.md",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/src/terrain-format.js",
+            "gayax-web/src/terrain-patches.js",
+            "gayax-web/src/terrain.js",
+            "gayax-web/public/world-renderer.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.1",
+      "date": "2026-12-17",
+      "title": "玩家界面文案净化与物品卡元数据隔离",
+      "summary": "玩家端移除逆向与工程化文案，统一物品卡为游戏化信息；工作台、API 元数据与逆向证据保持不变。",
+      "changes": [
+        {
+          "id": "V021-01",
+          "kind": "bugfix",
+          "title": "玩家客户端移除原版、证据与调试编号等内部术语并改为游戏化文案",
+          "scope": ["ui", "client", "copy"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-21-RR-UI-v0.2.1玩家文案净化与物品卡去调试信息.md",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/index.html",
+            "gayax-web/test/player-ui-content-isolation.test.js"
+          ]
+        },
+        {
+          "id": "V021-02",
+          "kind": "bugfix",
+          "title": "统一物品 Card 移除 Item 编号与原表数量，展示玩家可读分类与商店库存",
+          "scope": ["inventory", "npc", "ui"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/test/item-card.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-17",
+      "title": "双轨逆向与首轮可玩基线",
+      "summary": "建立原版逆向知识库、Web 数据工作台和可进入世界的多人 3D 基线。",
+      "changes": [
+        {
+          "id": "V010-01",
+          "kind": "feature",
+          "title": "原始客户端与服务端资料导入、归档和工作台查询",
+          "scope": ["data", "workbench"],
+          "refs": [
+            "Gayax逆向知识库/07-Web重制项目.md",
+            "gayax-web/docs/ARCHITECTURE.md"
+          ]
+        },
+        {
+          "id": "V010-02",
+          "kind": "feature",
+          "title": "登录、角色选择/创建/删除、三国新手村与上次位置续玩",
+          "scope": ["auth", "character", "client"],
+          "refs": ["gayax-web/docs/M10-LOGIN-LOBBY-CREATION.md"]
+        },
+        {
+          "id": "V010-03",
+          "kind": "feature",
+          "title": "原始地图、地形、模型、贴图、动画和 UI 资源渲染链",
+          "scope": ["assets", "renderer", "maps"],
+          "refs": ["gayax-web/docs/SYSTEMS-REFERENCE.md"]
+        },
+        {
+          "id": "V010-04",
+          "kind": "feature",
+          "title": "多人移动、怪物 AI、战斗、装备、技能、任务和经验基线",
+          "scope": ["multiplayer", "combat", "progression"],
+          "refs": [
+            "Gayax逆向知识库/08-原版全量实现路线图.md",
+            "Gayax逆向知识库/09-正向复刻对照与迭代计划.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-12-17",
+      "title": "地图、移动、场景贴地与物品交互保真修复",
+      "summary": "按原版证据修复地图方向、垂直物理、场景落点与统一物品展示，并建立版本追溯门禁。",
+      "changes": [
+        {
+          "id": "V020-01",
+          "kind": "bugfix",
+          "title": "统一 30 张地图的 Y-down 方向、主地图箭头与地图方向 QA",
+          "scope": ["maps", "qa"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-15-RR-W003D-地图方向反例与30图对位QA.md"
+          ]
+        },
+        {
+          "id": "V020-02",
+          "kind": "feature",
+          "title": "背包图标网格、角色纸娃娃装备映射和统一物品 Card",
+          "scope": ["inventory", "npc", "ui"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/test/item-card.test.js"
+          ]
+        },
+        {
+          "id": "V020-03",
+          "kind": "bugfix",
+          "title": "建筑 Pivot/高程落点与 NPC 地面解析修复",
+          "scope": ["environment", "npc", "placement"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-14-RR-W003D-TOB高程Pivot与NPC空刷取证.md"
+          ]
+        },
+        {
+          "id": "V020-04",
+          "kind": "bugfix",
+          "title": "原版移动/跳跃物理与高处下落快照校正修复",
+          "scope": ["movement", "jump", "netcode"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-16-RR-W006D-跳跃评级字段与20比1垂直单位闭环.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-17-RR-W006E-陡坡误离地与垂直快照连续化.md"
+          ]
+        },
+        {
+          "id": "V020-05",
+          "kind": "feature",
+          "title": "界面版本号与 feature/bugfix 版本追溯门禁",
+          "scope": ["release", "ui", "github"],
+          "refs": [
+            "gayax-web/docs/VERSIONING.md",
+            "gayax-web/release-map.json"
+          ]
+        },
+        {
+          "id": "V020-06",
+          "kind": "governance",
+          "title": "行为 PR 的 A 级原版证据定位与对照断言硬门禁",
+          "scope": ["github", "qa", "governance"],
+          "refs": [
+            "Gayax逆向知识库/12-证据优先修复门禁.md",
+            ".github/scripts/verify-pr-metadata.mjs",
+            "gayax-web/test/pr-contract.test.js"
+          ]
+        },
+        {
+          "id": "V020-07",
+          "kind": "bugfix",
+          "title": "跳跃上坡地面采样与严格落地边界对齐原版 FUN_0040d320",
+          "scope": ["movement", "jump", "netcode"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-17-20-RR-W006F-上坡跳跃地面采样与更新顺序取证.md",
+            "gayax-web/public/jump-prediction.js",
+            "gayax-web/src/jump-physics.js",
+            "gayax-web/test/jump-prediction.test.js",
+            "gayax-web/test/jump-server.test.js"
+          ]
+        }
+      ]
+    }
+  ]
+}

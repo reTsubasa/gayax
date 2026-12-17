@@ -19,7 +19,9 @@ export const ART_COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
 export const COMBAT_FLOAT_CAPACITY = 24;
 export const COMBAT_VFX_CAPACITY = 16;
 export const COMBAT_FX_CAPACITY = COMBAT_FLOAT_CAPACITY + COMBAT_VFX_CAPACITY;
-export const COMBAT_FEEDBACK_READABILITY_MODE = 'web-replica-readable-vfx-v2';
+export const COMBAT_FEEDBACK_READABILITY_MODE = 'web-replica-readable-vfx-v3';
+export const WEB_COMBAT_FEEDBACK_TIMELINE_MS = 320;
+export const WEB_COMBAT_FACTOR_PROVENANCE = 'web-readable-accelerated-art-timeline';
 
 const SKILL_VFX_RULES = Object.freeze({
   18: Object.freeze({ style: 'melee-slash', tone: 'physical', label: '近战斩击' }),
@@ -939,6 +941,8 @@ export function createCombatFeedbackRuntime({
       element,
       kind,
       active: false,
+      reserved: false,
+      pendingPhase: null,
       token: 0,
       timer: null,
       frameTimer: null,
@@ -984,7 +988,7 @@ export function createCombatFeedbackRuntime({
     const start = cursorKey === 'float' ? floatCursor : vfxCursor;
     for (let offset = 0; offset < pool.length; offset += 1) {
       const index = (start + offset) % pool.length;
-      if (!pool[index].active) {
+      if (!pool[index].reserved) {
         if (cursorKey === 'float') floatCursor = (index + 1) % pool.length;
         else vfxCursor = (index + 1) % pool.length;
         return pool[index];
@@ -993,7 +997,9 @@ export function createCombatFeedbackRuntime({
     const index = start % pool.length;
     if (cursorKey === 'float') floatCursor = (index + 1) % pool.length;
     else vfxCursor = (index + 1) % pool.length;
-    return pool[index];
+    const reused = pool[index];
+    resetSlot(reused);
+    return reused;
   }
 
   function releaseTimer(slot) {
@@ -1014,8 +1020,11 @@ export function createCombatFeedbackRuntime({
     slot.token += 1;
     slot.frameIndex = 0;
     slot.active = false;
+    slot.reserved = false;
+    slot.pendingPhase = null;
     const { element } = slot;
     element.dataset.active = 'false';
+    delete element.dataset.pending;
     element.dataset.phase = 'a';
     delete element.dataset.actorId;
     delete element.dataset.fromId;
@@ -1031,6 +1040,9 @@ export function createCombatFeedbackRuntime({
     delete element.dataset.artStage;
     delete element.dataset.artVisualId;
     delete element.dataset.artVisualSlot;
+    delete element.dataset.originalDelayMs;
+    delete element.dataset.webDelayMs;
+    delete element.dataset.timingMode;
     if (slot.kind === 'float') {
       if (slot.valueElement) slot.valueElement.textContent = '';
       if (slot.badgeElement) slot.badgeElement.textContent = '';
@@ -1046,22 +1058,79 @@ export function createCombatFeedbackRuntime({
     if (resetPhase) slot.phaseCount = 0;
   }
 
-  function activateSlot(slot, totalDurationMs) {
+  function reserveSlot(slot) {
     releaseTimer(slot);
     releaseFrameTimer(slot);
     slot.token += 1;
-    const token = slot.token;
-    const phase = slot.phaseCount % 2 === 0 ? 'a' : 'b';
+    slot.active = false;
+    slot.reserved = true;
+    slot.pendingPhase = slot.phaseCount % 2 === 0 ? 'a' : 'b';
     slot.phaseCount += 1;
+    slot.element.dataset.active = 'false';
+    slot.element.dataset.phase = slot.pendingPhase;
+    return slot.token;
+  }
+
+  function activateSlot(slot, totalDurationMs, reservedToken = null) {
+    releaseTimer(slot);
+    releaseFrameTimer(slot);
+    if (reservedToken === null) {
+      slot.token += 1;
+    } else if (slot.token !== reservedToken) {
+      return null;
+    }
+    const token = slot.token;
+    const phase = reservedToken === null
+      ? null
+      : slot.pendingPhase;
+    slot.pendingPhase = null;
+    if (phase === null) {
+      const nextPhase = slot.phaseCount % 2 === 0 ? 'a' : 'b';
+      slot.phaseCount += 1;
+      slot.element.dataset.phase = nextPhase;
+    } else {
+      slot.element.dataset.phase = phase;
+    }
     slot.active = true;
+    slot.reserved = true;
     slot.element.dataset.active = 'true';
-    slot.element.dataset.phase = phase;
+    delete slot.element.dataset.pending;
     slot.timer = setTimer(() => {
       if (slot.token !== token) return;
       slot.timer = null;
       resetSlot(slot);
     }, Math.max(16, Math.round(totalDurationMs)));
     return token;
+  }
+
+  function visualTimelineScale(spec, floats, effects) {
+    let latestOriginalMs = 0;
+    for (const float of floats) {
+      if (!isRecord(float)) continue;
+      latestOriginalMs = Math.max(
+        latestOriginalMs,
+        artDelayValue(float.delayMs, 0),
+      );
+    }
+    for (const effect of effects) {
+      if (!isRecord(effect) || !isRecord(effect.art)) continue;
+      latestOriginalMs = Math.max(
+        latestOriginalMs,
+        artDelayValue(effect.delayMs, 0)
+          + artDelayValue(effect.art.startMs, 0),
+      );
+    }
+    if (latestOriginalMs <= WEB_COMBAT_FEEDBACK_TIMELINE_MS) return 1;
+    return WEB_COMBAT_FEEDBACK_TIMELINE_MS / latestOriginalMs;
+  }
+
+  function webVisualDelay(originalDelayMs, scale) {
+    const original = artDelayValue(originalDelayMs, 0);
+    if (original <= 0) return 0;
+    return Math.min(
+      WEB_COMBAT_FEEDBACK_TIMELINE_MS,
+      Math.max(1, Math.round(original * scale)),
+    );
   }
 
   function applyMagicFrame(slot, magicAsset, frameIndex) {
@@ -1123,7 +1192,8 @@ export function createCombatFeedbackRuntime({
 
   function populateFloatSlot(slot, spec, float, projected, viewport) {
     const durationMs = clampDuration(float.durationMs, 950, 250, 5000);
-    const delayMs = artDelayValue(float.delayMs, 0);
+    const originalDelayMs = artDelayValue(float.delayMs, 0);
+    const delayMs = 0;
     const jitter = FLOAT_JITTER[floatSequence % FLOAT_JITTER.length];
     floatSequence += 1;
     const actorId = float.actorId ?? spec.targetId ?? spec.attackerId;
@@ -1147,6 +1217,11 @@ export function createCombatFeedbackRuntime({
     element.dataset.visualSource =
       spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
     element.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
+    element.dataset.originalDelayMs = String(originalDelayMs);
+    element.dataset.webDelayMs = '0';
+    element.dataset.timingMode = originalDelayMs > 0
+      ? WEB_COMBAT_FACTOR_PROVENANCE
+      : 'original-timing';
     if (slot.valueElement) {
       slot.valueElement.textContent = typeof float.text === 'string'
         ? float.text
@@ -1165,10 +1240,19 @@ export function createCombatFeedbackRuntime({
     setCssVariable(element, '--combat-y', `${positioned.y.toFixed(1)}px`);
     setCssVariable(element, '--combat-duration', `${durationMs}ms`);
     setCssVariable(element, '--combat-delay', `${delayMs}ms`);
-    activateSlot(slot, delayMs + durationMs + 80);
+    reserveSlot(slot);
+    activateSlot(slot, durationMs + 80, slot.token);
   }
 
-  function populateVfxSlot(slot, spec, effect, projected, viewport) {
+  function populateVfxSlot(
+    slot,
+    spec,
+    effect,
+    initialProjected,
+    resolveProjected,
+    viewport,
+    timelineScale,
+  ) {
     const type = safeCssToken(effect.type, 'burst');
     const durationMs = clampDuration(
       effect.durationMs,
@@ -1176,13 +1260,14 @@ export function createCombatFeedbackRuntime({
       120,
       ART_VISUAL_MAX_DURATION_MS,
     );
-    const delayMs = effect.art
+    const originalDelayMs = effect.art
       ? artDelayValue(
           artDelayValue(effect.delayMs, 0)
           + artDelayValue(effect.art.startMs, 0),
           0,
         )
       : delayValue(effect.delayMs, 0);
+    const delayMs = webVisualDelay(originalDelayMs, timelineScale);
     const { element } = slot;
     const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;
     element.dataset.vfx = type;
@@ -1226,35 +1311,43 @@ export function createCombatFeedbackRuntime({
       ? magicAsset.source
       : spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
     element.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
+    element.dataset.originalDelayMs = String(originalDelayMs);
+    element.dataset.webDelayMs = String(delayMs);
+    element.dataset.timingMode = originalDelayMs > delayMs
+      ? WEB_COMBAT_FACTOR_PROVENANCE
+      : 'original-timing';
     for (const variable of VFX_CSS_VARIABLES) {
       removeCssVariable(element, variable);
     }
-    if (type === 'projectile') {
-      const from = clampPointToViewport(
-        projected.from,
-        viewport,
-        {
-          marginX: PROJECTILE_VIEWPORT_MARGIN,
-          marginTop: PROJECTILE_VIEWPORT_MARGIN,
-          marginBottom: PROJECTILE_VIEWPORT_MARGIN,
-        },
-      );
-      const to = clampPointToViewport(
-        projected.to,
-        viewport,
-        {
-          marginX: PROJECTILE_VIEWPORT_MARGIN,
-          marginTop: PROJECTILE_VIEWPORT_MARGIN,
-          marginBottom: PROJECTILE_VIEWPORT_MARGIN,
-        },
-      );
-      const angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
-      setCssVariable(element, '--fx-from-x', `${from.x.toFixed(1)}px`);
-      setCssVariable(element, '--fx-from-y', `${from.y.toFixed(1)}px`);
-      setCssVariable(element, '--fx-to-x', `${to.x.toFixed(1)}px`);
-      setCssVariable(element, '--fx-to-y', `${to.y.toFixed(1)}px`);
-      setCssVariable(element, '--fx-angle', `${angle.toFixed(1)}deg`);
-    } else {
+    const positionAt = (projected) => {
+      if (type === 'projectile') {
+        const from = clampPointToViewport(
+          projected.from,
+          viewport,
+          {
+            marginX: PROJECTILE_VIEWPORT_MARGIN,
+            marginTop: PROJECTILE_VIEWPORT_MARGIN,
+            marginBottom: PROJECTILE_VIEWPORT_MARGIN,
+          },
+        );
+        const to = clampPointToViewport(
+          projected.to,
+          viewport,
+          {
+            marginX: PROJECTILE_VIEWPORT_MARGIN,
+            marginTop: PROJECTILE_VIEWPORT_MARGIN,
+            marginBottom: PROJECTILE_VIEWPORT_MARGIN,
+          },
+        );
+        const angle = Math.atan2(to.y - from.y, to.x - from.x)
+          * 180 / Math.PI;
+        setCssVariable(element, '--fx-from-x', `${from.x.toFixed(1)}px`);
+        setCssVariable(element, '--fx-from-y', `${from.y.toFixed(1)}px`);
+        setCssVariable(element, '--fx-to-x', `${to.x.toFixed(1)}px`);
+        setCssVariable(element, '--fx-to-y', `${to.y.toFixed(1)}px`);
+        setCssVariable(element, '--fx-angle', `${angle.toFixed(1)}deg`);
+        return;
+      }
       const positioned = clampPointToViewport(
         { x: projected.x, y: projected.y },
         viewport,
@@ -1266,7 +1359,11 @@ export function createCombatFeedbackRuntime({
       );
       const x = positioned.x;
       const y = positioned.y;
-      const verticalOffset = type === 'heal-aura' ? 26 : type === 'slash' ? 22 : 18;
+      const verticalOffset = type === 'heal-aura'
+        ? 26
+        : type === 'slash'
+          ? 22
+          : 18;
       setCssVariable(element, '--fx-x', `${x.toFixed(1)}px`);
       setCssVariable(element, '--fx-y', `${(y + verticalOffset).toFixed(1)}px`);
       const origin = projected.origin;
@@ -1274,12 +1371,30 @@ export function createCombatFeedbackRuntime({
         ? Math.atan2(y - origin.y, x - origin.x) * 180 / Math.PI
         : -28;
       setCssVariable(element, '--fx-angle', `${angle.toFixed(1)}deg`);
-    }
-    setCssVariable(element, '--fx-delay', `${delayMs}ms`);
+    };
+    positionAt(initialProjected);
+    setCssVariable(element, '--fx-delay', '0ms');
     setCssVariable(element, '--fx-duration', `${durationMs}ms`);
-    const token = activateSlot(slot, delayMs + durationMs + 80);
-    if (magicAsset) {
-      startMagicFrameSequence(slot, magicAsset, token, delayMs);
+    const token = reserveSlot(slot);
+    const reveal = () => {
+      if (slot.token !== token) return;
+      const latestProjected = resolveProjected?.();
+      if (latestProjected) positionAt(latestProjected);
+      const activeToken = activateSlot(
+        slot,
+        durationMs + 80,
+        token,
+      );
+      if (activeToken === null) return;
+      if (magicAsset) {
+        startMagicFrameSequence(slot, magicAsset, activeToken, 0);
+      }
+    };
+    if (delayMs > 0) {
+      slot.element.dataset.pending = 'true';
+      slot.timer = setTimer(reveal, delayMs);
+    } else {
+      reveal();
     }
   }
 
@@ -1299,11 +1414,12 @@ export function createCombatFeedbackRuntime({
     };
   }
 
-  function scheduleAudioCue(rawCue) {
+  function scheduleAudioCue(rawCue, timelineScale = 1) {
     if (!soundPlayer) return;
     const cue = normalizeAudioCue(rawCue);
     if (!cue) return;
     const generation = audioGeneration;
+    const scheduledDelayMs = webVisualDelay(cue.delayMs, timelineScale);
     let timer = null;
     let fired = false;
     const run = () => {
@@ -1320,7 +1436,7 @@ export function createCombatFeedbackRuntime({
       } catch {
       }
     };
-    timer = setTimer(run, cue.delayMs);
+    timer = setTimer(run, scheduledDelayMs);
     if (!fired && timer !== null && timer !== undefined) {
       audioTimers.add(timer);
     }
@@ -1330,8 +1446,18 @@ export function createCombatFeedbackRuntime({
     const result = { floats: 0, vfx: 0, skipped: 0 };
     if (!isRecord(spec)) return result;
 
+    const floats = Array.isArray(spec.floats)
+      ? spec.floats
+      : isRecord(spec.float)
+        ? [spec.float]
+        : [];
+    const effects = Array.isArray(spec.vfx) ? spec.vfx : [];
+    const timelineScale = visualTimelineScale(spec, floats, effects);
+
     if (Array.isArray(spec.audio)) {
-      for (const cue of spec.audio) scheduleAudioCue(cue);
+      for (const cue of spec.audio) {
+        scheduleAudioCue(cue, timelineScale);
+      }
     }
     if (!layer) return result;
     const viewport = layerViewport(layer);
@@ -1340,11 +1466,6 @@ export function createCombatFeedbackRuntime({
       layer.dataset.visualSource = spec.provenance.source;
     }
 
-    const floats = Array.isArray(spec.floats)
-      ? spec.floats
-      : isRecord(spec.float)
-        ? [spec.float]
-        : [];
     for (const float of floats) {
       if (!isRecord(float)) {
         result.skipped += 1;
@@ -1365,7 +1486,6 @@ export function createCombatFeedbackRuntime({
       result.floats += 1;
     }
 
-    const effects = Array.isArray(spec.vfx) ? spec.vfx : [];
     for (const effect of effects) {
       if (!isRecord(effect)) {
         result.skipped += 1;
@@ -1378,43 +1498,69 @@ export function createCombatFeedbackRuntime({
       }
 
       if (type === 'projectile') {
-        const from = project(effect.fromId ?? spec.attackerId);
-        const to = project(
-          effect.toId ?? effect.actorId ?? spec.targetId ?? spec.attackerId,
-        );
-        if (!from || !to) {
-          result.skipped += 1;
-          continue;
-        }
-        const slot = pickSlot(vfxSlots, 'vfx');
-        if (!slot) {
-          result.skipped += 1;
-          continue;
-        }
-        populateVfxSlot(slot, spec, effect, {
-          x: to.x,
-          y: to.y,
-          from: { x: from.x, y: from.y + 20 },
-          to: { x: to.x, y: to.y + 20 },
-        }, viewport);
-      } else {
-        const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;
-        const projected = project(actorId);
+        const resolveProjected = () => {
+          const from = project(effect.fromId ?? spec.attackerId);
+          const to = project(
+            effect.toId ?? effect.actorId ?? spec.targetId ?? spec.attackerId,
+          );
+          if (!from || !to) return null;
+          return {
+            x: to.x,
+            y: to.y,
+            from: { x: from.x, y: from.y + 20 },
+            to: { x: to.x, y: to.y + 20 },
+          };
+        };
+        const projected = resolveProjected();
         if (!projected) {
           result.skipped += 1;
           continue;
         }
-        const from = project(effect.fromId ?? spec.attackerId);
         const slot = pickSlot(vfxSlots, 'vfx');
         if (!slot) {
           result.skipped += 1;
           continue;
         }
-        populateVfxSlot(slot, spec, effect, {
-          x: projected.x,
-          y: projected.y,
-          origin: from,
-        }, viewport);
+        populateVfxSlot(
+          slot,
+          spec,
+          effect,
+          projected,
+          resolveProjected,
+          viewport,
+          timelineScale,
+        );
+      } else {
+        const actorId = effect.actorId ?? spec.targetId ?? spec.attackerId;
+        const resolveProjected = () => {
+          const target = project(actorId);
+          if (!target) return null;
+          const from = project(effect.fromId ?? spec.attackerId);
+          return {
+            x: target.x,
+            y: target.y,
+            origin: from,
+          };
+        };
+        const projected = resolveProjected();
+        if (!projected) {
+          result.skipped += 1;
+          continue;
+        }
+        const slot = pickSlot(vfxSlots, 'vfx');
+        if (!slot) {
+          result.skipped += 1;
+          continue;
+        }
+        populateVfxSlot(
+          slot,
+          spec,
+          effect,
+          projected,
+          resolveProjected,
+          viewport,
+          timelineScale,
+        );
       }
       result.vfx += 1;
     }

@@ -38,6 +38,10 @@ import {
   getCombatArtSound,
 } from './combat-art-assets.js';
 import {
+  getUiIconAtlas,
+  getUiIconManifest,
+} from './ui-icons.js';
+import {
   getVillagePropMeshPackage,
   getVillagePropTexture,
   villagePropAssetSummary,
@@ -100,6 +104,7 @@ import {
   getSkillRuntimeState,
   validateEquipItem,
 } from './gameplay-engine.js';
+import { getReleaseInfo } from './release-info.js';
 import {
   WORLDS,
   publicWorld,
@@ -257,7 +262,7 @@ function validateCharacterSelection(body) {
       throw new AppError(
         500,
         'CHARACTER_INIT_ITEM_MISSING',
-        `初始物品 #${item.itemId} 不在原版 Item 表中`,
+        '角色初始物品配置无效',
       );
     }
   }
@@ -323,7 +328,7 @@ function resolveCharacterOrigin(initialization, body = {}) {
     throw new AppError(
       400,
       'CLIENT_POSITION_NOT_ALLOWED',
-      '新角色出生坐标由服务端新手村锚点决定，不能由客户端指定',
+      '新角色将自动出生在对应国家的新手村',
     );
   }
   if (
@@ -683,7 +688,7 @@ export function createApplication(overrides = {}) {
     if (mapAssetMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getClientMapAsset(mapAssetMatch[1]);
       if (!asset) {
-        throw new AppError(404, 'MAP_ASSET_NOT_FOUND', '客户端地图资源不存在');
+        throw new AppError(404, 'MAP_ASSET_NOT_FOUND', '地图资源暂时无法读取');
       }
       res.writeHead(200, {
         'Content-Type': asset.contentType,
@@ -706,7 +711,7 @@ export function createApplication(overrides = {}) {
         detailAssetMatch[2],
       );
       if (!asset) {
-        throw new AppError(404, 'DETAIL_ASSET_NOT_FOUND', '客户端地表细节资源不存在');
+        throw new AppError(404, 'DETAIL_ASSET_NOT_FOUND', '地表细节暂时无法读取');
       }
       res.writeHead(200, {
         'Content-Type': asset.contentType,
@@ -718,6 +723,35 @@ export function createApplication(overrides = {}) {
       } else {
         createReadStream(asset.filePath).pipe(res);
       }
+      return;
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD')
+      && route === '/api/ui-icons/manifest'
+    ) {
+      const body = JSON.stringify(getUiIconManifest());
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const uiIconAtlasMatch =
+      /^\/api\/ui-icons\/atlases\/([A-Za-z0-9_.-]+)$/.exec(route);
+    if (uiIconAtlasMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = getUiIconAtlas(uiIconAtlasMatch[1]);
+      if (!asset) {
+        throw new AppError(
+          404,
+          'UI_ICON_ATLAS_NOT_FOUND',
+          '图标资源不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
       return;
     }
 
@@ -1212,7 +1246,7 @@ export function createApplication(overrides = {}) {
         throw new AppError(
           400,
           'APPEARANCE_MESH_TEXTURE_INVALID',
-          '装备网格 texture 参数必须是 1..255 的整数',
+          '装备外观读取失败，请稍后重试',
         );
       }
       let asset;
@@ -1333,13 +1367,20 @@ export function createApplication(overrides = {}) {
     }
 
     if (method === 'GET' && route === '/api/health') {
+      const releaseInfo = getReleaseInfo();
       sendJson(res, 200, {
         ok: true,
         service: 'gayax-web',
+        version: releaseInfo.version,
         time: Date.now(),
         worlds: Array.from(worlds.keys()),
         scheduler: hub.schedulerDiagnostics(),
       });
+      return;
+    }
+
+    if (method === 'GET' && route === '/api/version') {
+      sendJson(res, 200, getReleaseInfo());
       return;
     }
 
@@ -1480,7 +1521,7 @@ export function createApplication(overrides = {}) {
       await authenticate(req);
       const mob = getMob(Number(mobMatch[1]));
       if (!mob) {
-        throw new AppError(404, 'MOB_NOT_FOUND', '原版 Mob 表中不存在该怪物');
+        throw new AppError(404, 'MOB_NOT_FOUND', '找不到该怪物');
       }
       sendJson(res, 200, {
         mob,
@@ -1500,7 +1541,7 @@ export function createApplication(overrides = {}) {
       await authenticate(req);
       const skill = getSkill(Number(skillMatch[1]));
       if (!skill) {
-        throw new AppError(404, 'SKILL_NOT_FOUND', '原版 Skill 表中不存在该技能');
+        throw new AppError(404, 'SKILL_NOT_FOUND', '找不到该技能');
       }
       sendJson(res, 200, { skill, runtime: getSkillRuntimeState(skill) });
       return;
@@ -1510,7 +1551,7 @@ export function createApplication(overrides = {}) {
       const auth = await authenticate(req);
       const worldId = url.searchParams.get('worldId');
       if (worldId && !worlds.has(worldId)) {
-        throw new AppError(404, 'WORLD_NOT_FOUND', '服务器不存在');
+        throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       sendJson(res, 200, {
         characters: database
@@ -1532,7 +1573,7 @@ export function createApplication(overrides = {}) {
       const worldId = starterVillage.zoneId;
       const world = worlds.get(worldId);
       if (!world) {
-        throw new AppError(404, 'WORLD_NOT_FOUND', '服务器不存在');
+        throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       const character = database.createCharacter({
         userId: auth.user.id,
@@ -1584,7 +1625,7 @@ export function createApplication(overrides = {}) {
       );
       const world = worlds.get(character.worldId);
       if (!world) {
-        throw new AppError(404, 'WORLD_NOT_FOUND', '角色所在世界不存在');
+        throw new AppError(404, 'WORLD_NOT_FOUND', '找不到角色所在的地图');
       }
       const inventory = database.getInventory(character.id);
       sendJson(res, 200, {
@@ -1650,10 +1691,10 @@ export function createApplication(overrides = {}) {
       const itemId = Number(row.item_key);
       const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
       if (!item) {
-        throw new AppError(400, 'UNKNOWN_ITEM', '物品不在原版 Item 表中');
+        throw new AppError(400, 'UNKNOWN_ITEM', '找不到该物品');
       }
       if (!getItemEquipmentSlots(item).includes(equipSlot)) {
-        throw new AppError(400, 'INVALID_EQUIP_SLOT', '原版物品不支持该装备槽位');
+        throw new AppError(400, 'INVALID_EQUIP_SLOT', '该物品不能装备到这个槽位');
       }
       const inventory = database.getInventory(character.id);
       const validation = validateEquipItem({
@@ -1710,7 +1751,7 @@ export function createApplication(overrides = {}) {
       await authenticate(req);
       const item = getItem(Number(itemMatch[1]));
       if (!item) {
-        throw new AppError(404, 'ITEM_NOT_FOUND', '原版 Item 表中不存在该物品');
+        throw new AppError(404, 'ITEM_NOT_FOUND', '找不到该物品');
       }
       sendJson(res, 200, { item });
       return;
@@ -1725,14 +1766,14 @@ export function createApplication(overrides = {}) {
       try {
         worldId = decodeURIComponent(terrainPatchMatch[1]);
       } catch {
-        throw new AppError(400, 'BAD_PATH', '世界编号格式错误');
+        throw new AppError(400, 'BAD_PATH', '地图编号格式错误');
       }
       const world = worlds.get(worldId);
       if (!world) {
-        throw new AppError(404, 'WORLD_NOT_FOUND', '服务器不存在');
+        throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       if (!world.terrain) {
-        throw new AppError(404, 'TERRAIN_MISSING', '该区域尚未导入真实地形');
+        throw new AppError(404, 'TERRAIN_MISSING', '该区域场景暂时无法使用');
       }
       const range = terrainPatchRange(
         worldId,
@@ -1740,7 +1781,7 @@ export function createApplication(overrides = {}) {
         Number(terrainPatchMatch[3]),
       );
       if (!range) {
-        throw new AppError(400, 'INVALID_TERRAIN_PATCH', '地形切片坐标无效');
+        throw new AppError(400, 'INVALID_TERRAIN_PATCH', '区域位置无效');
       }
       const patch = buildTerrainPatch(
         world.terrain,
@@ -1748,7 +1789,7 @@ export function createApplication(overrides = {}) {
         range.tileY,
       );
       if (!patch) {
-        throw new AppError(404, 'TERRAIN_PATCH_OUT_OF_RANGE', '地形切片超出区域边界');
+        throw new AppError(404, 'TERRAIN_PATCH_OUT_OF_RANGE', '该区域暂时无法载入');
       }
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
@@ -1772,7 +1813,7 @@ export function createApplication(overrides = {}) {
       await authenticate(req);
       const worldId = decodeURIComponent(worldContentMatch[1]);
       if (!worlds.has(worldId)) {
-        throw new AppError(404, 'WORLD_NOT_FOUND', '服务器不存在');
+        throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       const rawLimit = url.searchParams.get('spawnLimit');
       const spawnLimit = rawLimit === null ? 100 : Number(rawLimit);
@@ -1910,7 +1951,7 @@ export function createApplication(overrides = {}) {
       sendJson(res, 500, {
         error: {
           code: 'INTERNAL_ERROR',
-          message: '服务器内部错误',
+          message: '服务暂时不可用，请稍后重试',
         },
       });
     }

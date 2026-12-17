@@ -33,16 +33,14 @@ import {
 } from './character-face-format.js';
 import {
   buildSkeletalPose,
+  buildSkeletalPoseInto,
   computePalettePlanInto,
   convertNifRowMatrixToWebglMatrix,
   createPrimitivePalettePlan,
-  multiplyMatrix4RowOffsets,
+  createSkeletalSamplingScratch,
   prepareSkeletalAnimation,
-  quaternionToRotationMatrix,
-  sampleRotationTrack,
-  sampleScaleTrack,
-  sampleTranslationTrack,
 } from './skeletal-animation.js';
+export { buildSkeletalPoseInto };
 import {
   VILLAGE_PROP_MESH_BASE_PATH,
   VILLAGE_PROP_TEXTURE_BASE_PATH,
@@ -58,6 +56,11 @@ import {
   interiorSceneCameraBvhSummary,
   resolveInteriorSceneCameraOrbit,
 } from './interior-scene-camera.js';
+import {
+  createCameraFollowState,
+  resetCameraFollow,
+  stepCameraFollow,
+} from './movement-feel.js';
 import {
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
   CLIENT_DETAIL_MAX_SOURCE_LAYERS,
@@ -92,6 +95,9 @@ export const TERRAIN_PREPARATION_YIELD_MS = 4;
 export const MAX_ACTOR_INSTANCES = 640;
 export const ACTOR_ANIMATION_CACHE_LIMIT = MAX_ACTOR_INSTANCES;
 export const ACTOR_ANIMATION_CACHE_TTL_MS = 120_000;
+export const MAX_WEBGL_RENDER_PIXELS = 3_600_000;
+export const HIGH_DPI_ANTIALIAS_DPR = 1.5;
+export const MAX_MSAA_RENDER_PIXELS = 1_200_000;
 export const STREAMING_SCAN_INTERVAL_MS = 100;
 export const CHARACTER_PRELOAD_MAINTENANCE_MS = 200;
 export const ENVIRONMENT_PRELOAD_MAINTENANCE_MS = 250;
@@ -123,6 +129,180 @@ export const ENVIRONMENT_MESH_PACKAGE_FORMAT = 'gayax-environment-mesh-v1';
 export const WORLD_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const WORLD_CLIENT_UNIT_SCALE = 1 / WORLD_CLIENT_UNITS_PER_WORLD_UNIT;
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
+export const CLIENT_MAP_LAYER_BLEND_WIDTH = 220;
+
+export function resolveModelGpuUploadState({
+  gpuAvailable = false,
+  batchCount = 0,
+  allBaseTexturesReady = false,
+} = {}) {
+  const geometryReady = Boolean(
+    gpuAvailable
+    && Number(batchCount) > 0,
+  );
+  const complete = geometryReady && allBaseTexturesReady === true;
+  return {
+    gpuBaseTexturesReady: complete,
+    gpuUploadComplete: complete,
+    gpuReady: geometryReady,
+    gpuUploadAttempted: geometryReady,
+  };
+}
+
+export function isModelGpuReady(record) {
+  return Boolean(
+    record?.gpuReady === true
+    && (record.gpu?.batches?.length ?? 0) > 0,
+  );
+}
+
+export function clientMapLayerBlendWeight(
+  insideDistance,
+  blendWidth = CLIENT_MAP_LAYER_BLEND_WIDTH,
+) {
+  const halfWidth = Math.max(0.00001, Math.abs(Number(blendWidth) || 0));
+  const distance = Number(insideDistance);
+  if (!Number.isFinite(distance)) return 0;
+  const blend = Math.max(
+    0,
+    Math.min(1, (distance + halfWidth) / (halfWidth * 2)),
+  );
+  return blend * blend * (3 - (2 * blend));
+}
+
+export function resolveClientMapLayerWeights(
+  position,
+  rects,
+  blendWidth = CLIENT_MAP_LAYER_BLEND_WIDTH,
+) {
+  if (!Array.isArray(rects) || rects.length === 0) return [];
+  const x = Number(position?.x ?? position?.[0]);
+  const y = Number(position?.y ?? position?.[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+  const contributions = [];
+  rects.forEach((rect, index) => {
+    const minX = Number(rect?.minX ?? rect?.[0]);
+    const minY = Number(rect?.minY ?? rect?.[1]);
+    const maxX = Number(rect?.maxX ?? rect?.[2]);
+    const maxY = Number(rect?.maxY ?? rect?.[3]);
+    if (
+      !Number.isFinite(minX)
+      || !Number.isFinite(minY)
+      || !Number.isFinite(maxX)
+      || !Number.isFinite(maxY)
+      || maxX <= minX
+      || maxY <= minY
+    ) {
+      return;
+    }
+    const insideDistance = Math.min(
+      x - minX,
+      maxX - x,
+      y - minY,
+      maxY - y,
+    );
+    const weight = clientMapLayerBlendWeight(insideDistance, blendWidth);
+    if (weight <= 0.00001) return;
+    contributions.push({ index, weight, insideDistance });
+  });
+  return contributions;
+}
+
+export function resolveClientMapActiveLayerIndices(
+  bounds,
+  rects,
+  blendWidth = CLIENT_MAP_LAYER_BLEND_WIDTH,
+) {
+  if (!bounds || !Array.isArray(rects) || rects.length === 0) return [];
+  const minX = Number(bounds.minX);
+  const minZ = Number(bounds.minZ ?? bounds.minY);
+  const maxX = Number(bounds.maxX);
+  const maxZ = Number(bounds.maxZ ?? bounds.maxY);
+  if (
+    !Number.isFinite(minX)
+    || !Number.isFinite(minZ)
+    || !Number.isFinite(maxX)
+    || !Number.isFinite(maxZ)
+    || maxX < minX
+    || maxZ < minZ
+  ) {
+    return [];
+  }
+  const halfWidth = Math.max(0.00001, Math.abs(Number(blendWidth) || 0));
+  const active = [];
+  rects.forEach((rect, index) => {
+    const rectMinX = Number(rect?.minX ?? rect?.[0]);
+    const rectMinY = Number(rect?.minY ?? rect?.[1]);
+    const rectMaxX = Number(rect?.maxX ?? rect?.[2]);
+    const rectMaxY = Number(rect?.maxY ?? rect?.[3]);
+    if (
+      !Number.isFinite(rectMinX)
+      || !Number.isFinite(rectMinY)
+      || !Number.isFinite(rectMaxX)
+      || !Number.isFinite(rectMaxY)
+      || rectMaxX <= rectMinX
+      || rectMaxY <= rectMinY
+    ) {
+      return;
+    }
+    const intersectsBlendBand = (
+      rectMinX <= maxX + halfWidth
+      && rectMaxX >= minX - halfWidth
+      && rectMinY <= maxZ + halfWidth
+      && rectMaxY >= minZ - halfWidth
+    );
+    if (intersectsBlendBand) active.push(index);
+  });
+  return active;
+}
+
+export function resolveRenderSurfaceSize({
+  cssWidth,
+  cssHeight,
+  devicePixelRatio = 1,
+  maxPixels = MAX_WEBGL_RENDER_PIXELS,
+} = {}) {
+  const width = Math.max(1, Math.floor(Number(cssWidth) || 1));
+  const height = Math.max(1, Math.floor(Number(cssHeight) || 1));
+  const requestedDpr = Math.max(1, Number(devicePixelRatio) || 1);
+  const budgetDpr = Math.sqrt(
+    Math.max(1, Number(maxPixels) || MAX_WEBGL_RENDER_PIXELS)
+      / (width * height),
+  );
+  const effectiveDpr = Math.max(
+    0.25,
+    Math.min(2, requestedDpr, budgetDpr),
+  );
+  const pixelWidth = Math.max(1, Math.floor(width * effectiveDpr));
+  const pixelHeight = Math.max(1, Math.floor(height * effectiveDpr));
+  return {
+    cssWidth: width,
+    cssHeight: height,
+    requestedDevicePixelRatio: requestedDpr,
+    effectiveDevicePixelRatio: Number(effectiveDpr.toFixed(4)),
+    pixelWidth,
+    pixelHeight,
+    pixelCount: pixelWidth * pixelHeight,
+    maxPixels: Math.max(1, Number(maxPixels) || MAX_WEBGL_RENDER_PIXELS),
+    budgetLimited: effectiveDpr + 1e-6 < requestedDpr,
+  };
+}
+
+export function resolveContextAntialias({
+  pixelCount,
+  devicePixelRatio = 1,
+  maxMsaaPixels = MAX_MSAA_RENDER_PIXELS,
+  highDpiThreshold = HIGH_DPI_ANTIALIAS_DPR,
+} = {}) {
+  const pixels = Number(pixelCount);
+  return (
+    Number.isFinite(pixels)
+    && pixels > 0
+    && pixels <= Math.max(1, Number(maxMsaaPixels) || MAX_MSAA_RENDER_PIXELS)
+    && Math.max(1, Number(devicePixelRatio) || 1) < highDpiThreshold
+  );
+}
+
 export const ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE = 0.05;
 export const ENVIRONMENT_PRELOAD_DISTANCE = 500;
 export const ENVIRONMENT_PRELOAD_LIMIT = 18;
@@ -184,6 +364,7 @@ export const CHARACTER_ASSET_RETRY_MS = 15_000;
 export const ACTOR_PALETTE_NEAR_INTERVAL_MS = 33;
 export const ACTOR_PALETTE_MEDIUM_INTERVAL_MS = 66;
 export const ACTOR_PALETTE_FAR_INTERVAL_MS = 100;
+export const ACTOR_POSE_UPDATES_PER_FRAME = 2;
 export const ACTOR_PALETTE_NEAR_DISTANCE_CLIENT_UNITS = 1500;
 export const ACTOR_PALETTE_MEDIUM_DISTANCE_CLIENT_UNITS = 5000;
 export const INTERIOR_SCENE_SELF_HIDE_DISTANCE_CLIENT_UNITS = 220;
@@ -208,24 +389,36 @@ export function actorPaletteUpdateIntervalMs(
     nearIntervalMs = ACTOR_PALETTE_NEAR_INTERVAL_MS,
     mediumIntervalMs = ACTOR_PALETTE_MEDIUM_INTERVAL_MS,
     farIntervalMs = ACTOR_PALETTE_FAR_INTERVAL_MS,
+    primary = false,
+    active = true,
   } = {},
 ) {
   const numericDistance = Number(distance);
-  if (!Number.isFinite(numericDistance) || numericDistance < 0) {
-    return nearIntervalMs;
-  }
   const scale = Number.isFinite(Number(clientUnitScale))
     && Number(clientUnitScale) > 0
     ? Number(clientUnitScale)
     : WORLD_CLIENT_UNIT_SCALE;
+  if (!Number.isFinite(numericDistance) || numericDistance < 0) {
+    return primary
+      ? nearIntervalMs
+      : active
+        ? nearIntervalMs
+        : Math.round(nearIntervalMs * 4);
+  }
   const nearDistance = Math.max(0, Number(nearDistanceClientUnits) || 0) * scale;
   const mediumDistance = Math.max(
     nearDistance,
     Math.max(0, Number(mediumDistanceClientUnits) || 0) * scale,
   );
-  if (numericDistance <= nearDistance) return nearIntervalMs;
-  if (numericDistance <= mediumDistance) return mediumIntervalMs;
-  return farIntervalMs;
+  const baseInterval = primary
+    ? nearIntervalMs
+    : numericDistance <= nearDistance
+      ? nearIntervalMs
+      : numericDistance <= mediumDistance
+        ? mediumIntervalMs
+        : farIntervalMs;
+  if (active) return baseInterval;
+  return Math.round(baseInterval * (primary ? 2 : 4));
 }
 
 export function actorPaletteUpdateSlot(
@@ -246,6 +439,42 @@ export function actorPaletteUpdateSlot(
   return Math.floor(
     (safeTimestamp + safePhase * safeInterval) / safeInterval,
   );
+}
+
+export function selectRenderableActorEntries(
+  entries,
+  {
+    limit = MAX_ACTOR_INSTANCES,
+    target = [],
+  } = {},
+) {
+  const source = Array.isArray(entries) ? entries : [];
+  const safeLimit = Math.max(0, Math.floor(Number(limit) || 0));
+  const count = Math.min(source.length, safeLimit);
+  target.length = count;
+  if (count === 0) return target;
+  let selfIndex = -1;
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index]?.kind === 'self') {
+      selfIndex = index;
+      break;
+    }
+  }
+  let cursor = 0;
+  if (selfIndex >= 0) {
+    target[cursor] = source[selfIndex];
+    cursor += 1;
+  }
+  for (
+    let index = 0;
+    cursor < count && index < source.length;
+    index += 1
+  ) {
+    if (index === selfIndex) continue;
+    target[cursor] = source[index];
+    cursor += 1;
+  }
+  return target;
 }
 
 function actorAnimationPhaseFraction(key) {
@@ -272,6 +501,15 @@ function sceneRecordMeta(record) {
   };
   SCENE_RECORD_META_CACHE.set(record, meta);
   return meta;
+}
+
+function sceneRecordAuthoritativeElevation(record) {
+  const value = record?.elevationWorld ?? record?.coordinate?.elevationWorld;
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
 }
 
 function normalizedSceneAssetId(assetId) {
@@ -1045,8 +1283,8 @@ export function terrainLayout(world) {
   if (available) {
     const rawWidth = terrain.width + 1;
     const rawHeight = terrain.height + 1;
-    const vertexSpacingX = mapWidth / rawWidth;
-    const vertexSpacingY = mapHeight / rawHeight;
+    const vertexSpacingX = mapWidth / terrain.width;
+    const vertexSpacingY = mapHeight / terrain.height;
     return {
       available: true,
       aligned: (
@@ -1957,6 +2195,8 @@ function emptyClientBaseMapState() {
   return {
     worldId: null,
     layers: [],
+    rects: [],
+    activeLayerScratch: new Int32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS),
     rectData: new Float32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS * 4),
     texture: null,
     textureWidth: 0,
@@ -2369,6 +2609,7 @@ export function resolveEnvironmentPlacement(
   {
     bounds = null,
     recommendedScale = ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+    anchorToTerrain = false,
   } = {},
 ) {
   const scaleMultiplier = environmentSourceScale(record);
@@ -2390,15 +2631,18 @@ export function resolveEnvironmentPlacement(
     recommendedScale: baseScale,
     scale: baseScale * scaleMultiplier,
     yawRadians: normalizedYawRadians,
-    groundOffset: environmentGroundOffset(
-      bounds,
-      normalizedYawRadians,
-      flags,
-    ),
+    groundOffset: anchorToTerrain
+      ? environmentGroundOffset(
+        bounds,
+        normalizedYawRadians,
+        flags,
+      )
+      : 0,
     placementSource:
       record?.placementSource ?? 'client-tob-gob-tobjects-original-layout',
     collisionApplied: false,
-    elevationAuthoritative: false,
+    terrainAnchored: anchorToTerrain,
+    elevationAuthoritative: !anchorToTerrain,
     rotationAuthoritative: true,
     flags,
     flagsLowByte,
@@ -2419,11 +2663,13 @@ export function buildEnvironmentModelMatrix(
     elevation = 0,
     bounds = null,
     recommendedScale = ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+    anchorToTerrain = false,
   } = {},
 ) {
   const placement = resolveEnvironmentPlacement(record, {
     bounds,
     recommendedScale,
+    anchorToTerrain,
   });
   if (!placement) {
     throw new TypeError('环境实例缺少有效缩放');
@@ -2479,7 +2725,7 @@ export function resolveEnvironmentRenderState(record, modelRecord, elevation = n
   }
   if (
     modelRecord.status === 'ready'
-    && modelRecord.gpu?.batches?.length > 0
+    && isModelGpuReady(modelRecord)
   ) {
     return { mode: 'model', assetId, reason: null };
   }
@@ -2598,6 +2844,79 @@ export function actorWorldPosition(actor) {
     x: finiteNumber(Number(actor?.rx), finiteNumber(Number(actor?.x), 0)),
     y: finiteNumber(Number(actor?.ry), finiteNumber(Number(actor?.y), 0)),
   };
+}
+
+function explicitFiniteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function nonNegativeSequence(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+export function resolveActorVerticalPosition(actor) {
+  const predicted = explicitFiniteNumber(actor?.rz);
+  if (predicted !== null) return predicted;
+  return explicitFiniteNumber(actor?.z);
+}
+
+export function resolveActorJumpMotion(actor) {
+  const prediction = actor?.jumpPrediction
+    && typeof actor.jumpPrediction === 'object'
+    ? actor.jumpPrediction
+    : null;
+  const grounded = typeof prediction?.grounded === 'boolean'
+    ? prediction.grounded
+    : actor?.grounded !== false;
+  const verticalSpeed = explicitFiniteNumber(prediction?.vz)
+    ?? explicitFiniteNumber(actor?.vz)
+    ?? 0;
+  const pendingSeq = nonNegativeSequence(prediction?.pendingSeq);
+  const confirmedSeq = nonNegativeSequence(prediction?.confirmedSeq)
+    ?? nonNegativeSequence(actor?.jumpSeq)
+    ?? 0;
+  return {
+    grounded,
+    vz: verticalSpeed,
+    jumpSeq: pendingSeq ?? confirmedSeq,
+  };
+}
+
+function actorMovementActive(actor) {
+  return Math.hypot(
+    finiteNumber(Number(actor?.dirX), 0),
+    finiteNumber(Number(actor?.dirY), 0),
+  ) > 0.05;
+}
+
+export function resolveJumpActionState({
+  grounded = true,
+  verticalSpeed = 0,
+  elapsedMs = 0,
+  jumpDurationMs = 200,
+  previousAction = null,
+} = {}) {
+  if (grounded !== false) return null;
+  if (previousAction === 'jump_idle') return 'jump_idle';
+  const durationMs = Math.max(0, finiteNumber(jumpDurationMs, 200));
+  if (previousAction === 'jump') {
+    return finiteNumber(elapsedMs) >= durationMs ? 'jump_idle' : 'jump';
+  }
+  return finiteNumber(verticalSpeed) <= 0 ? 'jump_idle' : 'jump';
+}
+
+export function resolveActorLocomotionAction(actor) {
+  const motion = resolveActorJumpMotion(actor);
+  const jumpAction = resolveJumpActionState({
+    grounded: motion.grounded,
+    verticalSpeed: motion.vz,
+  });
+  if (jumpAction) return jumpAction;
+  return actorMovementActive(actor) ? 'move' : 'idle';
 }
 
 function updateActorWorldPosition(target, actor) {
@@ -4437,7 +4756,8 @@ uniform float uFogDistance;
 uniform float uFallback;
 uniform sampler2DArray uBaseMapAtlas;
 uniform vec4 uBaseMapRects[12];
-uniform int uBaseMapLayerCount;
+uniform int uBaseMapActiveLayerIndices[12];
+uniform int uBaseMapActiveLayerCount;
 uniform int uHasClientDetail;
 uniform sampler2DArray uDetailTextures;
 uniform sampler2DArray uDecalTextures;
@@ -4450,181 +4770,205 @@ uniform int uLightingLayerIndices[12];
 out vec4 outColor;
 
 void main() {
-  float height = clamp(vMeta.x, 0.0, 1.0);
-  vec3 lowColor = vec3(0.065, 0.175, 0.15);
-  vec3 midColor = vec3(0.235, 0.345, 0.205);
-  vec3 highColor = vec3(0.54, 0.47, 0.35);
-  vec3 color = height < 0.5
-    ? mix(lowColor, midColor, height * 2.0)
-    : mix(midColor, highColor, (height - 0.5) * 2.0);
-
   vec3 normal = normalize(vNormal);
-  float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
-  vec4 baseMap = vec4(0.0);
-  float baseMask = 0.0;
-  int sourceLayer = -1;
-  vec2 sourceUv = vec2(0.0);
-  for (int layer = 0; layer < 12; layer += 1) {
-    if (layer >= uBaseMapLayerCount) break;
+  const float blendHalfWidth = ${CLIENT_MAP_LAYER_BLEND_WIDTH.toFixed(1)};
+  vec2 worldPosition = vWorldPosition.xz;
+  vec3 detailedBaseColor = vec3(0.0);
+  float weightedBaseMask = 0.0;
+  float layerWeightSum = 0.0;
+  for (int activeIndex = 0; activeIndex < 12; activeIndex += 1) {
+    if (activeIndex >= uBaseMapActiveLayerCount) break;
+    int layer = uBaseMapActiveLayerIndices[activeIndex];
     vec4 rect = uBaseMapRects[layer];
-    vec2 position = vWorldPosition.xz;
-    if (
-      position.x >= rect.x
-      && position.x <= rect.z
-      && position.y >= rect.y
-      && position.y <= rect.w
-    ) {
-      vec2 uv = vec2(
-        (position.x - rect.x) / max(rect.z - rect.x, 0.00001),
-        (rect.w - position.y) / max(rect.w - rect.y, 0.00001)
+    float rectWidth = max(rect.z - rect.x, 0.00001);
+    float rectHeight = max(rect.w - rect.y, 0.00001);
+    float insideDistance = min(
+      min(worldPosition.x - rect.x, rect.z - worldPosition.x),
+      min(worldPosition.y - rect.y, rect.w - worldPosition.y)
+    );
+    if (insideDistance <= -blendHalfWidth) continue;
+    float layerWeight = smoothstep(
+      -blendHalfWidth,
+      blendHalfWidth,
+      insideDistance
+    );
+    if (layerWeight <= 0.00001) continue;
+
+    vec2 uv = clamp(
+      vec2(
+        (worldPosition.x - rect.x) / rectWidth,
+        (worldPosition.y - rect.y) / rectHeight
+      ),
+      vec2(0.0),
+      vec2(0.999999)
+    );
+    vec4 baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
+    vec3 layerColor = baseMap.rgb;
+    if (uHasClientDetail != 0) {
+      vec2 zoneTileCoordinate = uv * 640.0;
+      vec2 tileIndex = min(floor(zoneTileCoordinate), vec2(639.0));
+      ivec2 tileI = ivec2(tileIndex);
+      ivec2 chunk = tileI / 64;
+      ivec2 localTile = tileI - chunk * 64;
+      vec2 tileFraction = zoneTileCoordinate - tileIndex;
+      vec2 detailUv = (vec2(localTile) + tileFraction) * 0.125;
+      ivec2 macroCell = chunk * 8 + ivec2(localTile.x / 8, localTile.y / 8);
+      uvec4 mask = texelFetch(
+        uDetailMask,
+        ivec3(macroCell, layer),
+        0
       );
-      baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
-      baseMask = clamp(baseMap.a, 0.0, 1.0);
-      sourceLayer = layer;
-      sourceUv = uv;
-      break;
+      uvec4 info = texelFetch(
+        uDetailInfo0,
+        ivec3(chunk, layer),
+        0
+      );
+      uint layerDetail3 = 0u;
+      int lightingLayer = uLightingLayerIndices[layer];
+      if (lightingLayer >= 0) {
+        layerColor = texture(
+          uLightingTextures,
+          vec3(uv, float(lightingLayer))
+        ).rgb;
+      } else if (info.r > 0u) {
+        vec3 baseDetail = texture(
+          uDetailTextures,
+          vec3(detailUv, float(info.r - 1u))
+        ).rgb;
+        layerColor *= baseDetail;
+      }
+      ivec4 decalLayers = uDecalLayerIndices[layer];
+      if (mask.r > 0u && info.g > 0u && decalLayers.x >= 0) {
+        vec4 decal = texture(
+          uDecalTextures,
+          vec3(uv, float(decalLayers.x))
+        );
+        vec3 micro = texture(
+          uDetailTextures,
+          vec3(detailUv, float(info.g - 1u))
+        ).rgb;
+        layerColor = mix(
+          layerColor,
+          layerColor * micro,
+          clamp(decal.a, 0.0, 1.0)
+        );
+      }
+      if (mask.g > 0u && info.b > 0u && decalLayers.y >= 0) {
+        vec4 decal = texture(
+          uDecalTextures,
+          vec3(uv, float(decalLayers.y))
+        );
+        vec3 micro = texture(
+          uDetailTextures,
+          vec3(detailUv, float(info.b - 1u))
+        ).rgb;
+        layerColor = mix(
+          layerColor,
+          layerColor * micro,
+          clamp(decal.a, 0.0, 1.0)
+        );
+      }
+      if (mask.b > 0u && info.a > 0u && decalLayers.z >= 0) {
+        vec4 decal = texture(
+          uDecalTextures,
+          vec3(uv, float(decalLayers.z))
+        );
+        vec3 micro = texture(
+          uDetailTextures,
+          vec3(detailUv, float(info.a - 1u))
+        ).rgb;
+        layerColor = mix(
+          layerColor,
+          layerColor * micro,
+          clamp(decal.a, 0.0, 1.0)
+        );
+      }
+      if (mask.a > 0u && decalLayers.w >= 0) {
+        layerDetail3 = texelFetch(
+          uDetailInfo3,
+          ivec3(chunk, layer),
+          0
+        ).r;
+        if (layerDetail3 > 0u) {
+          vec4 decal = texture(
+            uDecalTextures,
+            vec3(uv, float(decalLayers.w))
+          );
+          vec3 micro = texture(
+            uDetailTextures,
+            vec3(detailUv, float(layerDetail3 - 1u))
+          ).rgb;
+          layerColor = mix(
+            layerColor,
+            layerColor * micro,
+            clamp(decal.a, 0.0, 1.0)
+          );
+        }
+      }
     }
+    detailedBaseColor += layerColor * layerWeight;
+    weightedBaseMask += clamp(baseMap.a, 0.0, 1.0) * layerWeight;
+    layerWeightSum += layerWeight;
   }
 
-  vec3 detailedBaseColor = baseMap.rgb;
-  if (uHasClientDetail != 0 && sourceLayer >= 0) {
-    vec2 zoneTileCoordinate = clamp(sourceUv, vec2(0.0), vec2(0.999999))
-      * 640.0;
-    vec2 tileIndex = min(floor(zoneTileCoordinate), vec2(639.0));
-    ivec2 tileI = ivec2(tileIndex);
-    ivec2 chunk = tileI / 64;
-    ivec2 localTile = tileI - chunk * 64;
-    vec2 tileFraction = zoneTileCoordinate - tileIndex;
-    vec2 detailUv = (vec2(localTile) + tileFraction) * 0.125;
-    ivec2 macroCell = chunk * 8 + ivec2(localTile.x / 8, localTile.y / 8);
-    uvec4 mask = texelFetch(
-      uDetailMask,
-      ivec3(macroCell, sourceLayer),
-      0
-    );
-    uvec4 info = texelFetch(
-      uDetailInfo0,
-      ivec3(chunk, sourceLayer),
-      0
-    );
-    uint layerDetail3 = texelFetch(
-      uDetailInfo3,
-      ivec3(chunk, sourceLayer),
-      0
-    ).r;
-    int lightingLayer = uLightingLayerIndices[sourceLayer];
-    bool hasLightingLayer = lightingLayer >= 0;
-    if (hasLightingLayer) {
-      detailedBaseColor = texture(
-        uLightingTextures,
-        vec3(sourceUv, float(lightingLayer))
-      ).rgb;
-    } else if (info.r > 0u) {
-      vec3 baseDetail = texture(
-        uDetailTextures,
-        vec3(detailUv, float(info.r - 1u))
-      ).rgb;
-      detailedBaseColor *= baseDetail;
-    }
-    ivec4 decalLayers = uDecalLayerIndices[sourceLayer];
-    if (mask.r > 0u && info.g > 0u && decalLayers.x >= 0) {
-      vec4 decal = texture(
-        uDecalTextures,
-        vec3(sourceUv, float(decalLayers.x))
-      );
-      vec3 micro = texture(
-        uDetailTextures,
-        vec3(detailUv, float(info.g - 1u))
-      ).rgb;
-      detailedBaseColor = mix(
-        detailedBaseColor,
-        detailedBaseColor * micro,
-        clamp(decal.a, 0.0, 1.0)
-      );
-    }
-    if (mask.g > 0u && info.b > 0u && decalLayers.y >= 0) {
-      vec4 decal = texture(
-        uDecalTextures,
-        vec3(sourceUv, float(decalLayers.y))
-      );
-      vec3 micro = texture(
-        uDetailTextures,
-        vec3(detailUv, float(info.b - 1u))
-      ).rgb;
-      detailedBaseColor = mix(
-        detailedBaseColor,
-        detailedBaseColor * micro,
-        clamp(decal.a, 0.0, 1.0)
-      );
-    }
-    if (mask.b > 0u && info.a > 0u && decalLayers.z >= 0) {
-      vec4 decal = texture(
-        uDecalTextures,
-        vec3(sourceUv, float(decalLayers.z))
-      );
-      vec3 micro = texture(
-        uDetailTextures,
-        vec3(detailUv, float(info.a - 1u))
-      ).rgb;
-      detailedBaseColor = mix(
-        detailedBaseColor,
-        detailedBaseColor * micro,
-        clamp(decal.a, 0.0, 1.0)
-      );
-    }
-    if (mask.a > 0u && layerDetail3 > 0u && decalLayers.w >= 0) {
-      vec4 decal = texture(
-        uDecalTextures,
-        vec3(sourceUv, float(decalLayers.w))
-      );
-      vec3 micro = texture(
-        uDetailTextures,
-        vec3(detailUv, float(layerDetail3 - 1u))
-      ).rgb;
-      detailedBaseColor = mix(
-        detailedBaseColor,
-        detailedBaseColor * micro,
-        clamp(decal.a, 0.0, 1.0)
-      );
-    }
+  float baseCoverage = clamp(layerWeightSum, 0.0, 1.0);
+  float baseMask = 0.0;
+  if (layerWeightSum > 0.00001) {
+    detailedBaseColor /= layerWeightSum;
+    baseMask = clamp(weightedBaseMask / layerWeightSum, 0.0, 1.0)
+      * baseCoverage;
   }
 
-  color = mix(
-    color,
-    vec3(0.37, 0.34, 0.3),
-    smoothstep(0.22, 0.74, slope) * 0.52 * (1.0 - baseMask)
-  );
-  color = mix(
-    color,
-    vec3(0.27, 0.15, 0.14),
-    clamp(vMeta.y, 0.0, 1.0) * 0.24 * (1.0 - baseMask)
-  );
-  color = mix(color, detailedBaseColor, baseMask);
-
-  vec2 gridCoordinates = vWorldPosition.xz / 50.0;
-  vec2 gridWidth = max(fwidth(gridCoordinates), vec2(0.00001));
-  vec2 gridLines = abs(fract(gridCoordinates - 0.5) - 0.5) / gridWidth;
-  float gridLine = 1.0 - min(min(gridLines.x, gridLines.y), 1.0);
-  color += vec3(0.075, 0.085, 0.055) * gridLine * 0.42 * (1.0 - baseMask);
-
-  float contourCoordinates = vWorldPosition.y / 24.0;
-  float contourWidth = max(fwidth(contourCoordinates), 0.00001);
-  float contourLine = 1.0 - min(
-    abs(fract(contourCoordinates - 0.5) - 0.5) / contourWidth,
-    1.0
-  );
-  color += vec3(0.055, 0.062, 0.045) * contourLine * 0.46 * (1.0 - baseMask);
-
-  if (uFallback > 0.5) {
-    vec2 checkerCoordinate = floor(vWorldPosition.xz / 140.0);
-    float checker = mod(checkerCoordinate.x + checkerCoordinate.y, 2.0);
-    vec3 fallbackColor = mix(
-      vec3(0.13, 0.16, 0.18),
-      vec3(0.22, 0.26, 0.28),
-      checker
+  vec3 color = detailedBaseColor;
+  float gridLine = 0.0;
+  if (baseMask < 0.9999) {
+    float height = clamp(vMeta.x, 0.0, 1.0);
+    vec3 lowColor = vec3(0.065, 0.175, 0.15);
+    vec3 midColor = vec3(0.235, 0.345, 0.205);
+    vec3 highColor = vec3(0.54, 0.47, 0.35);
+    color = height < 0.5
+      ? mix(lowColor, midColor, height * 2.0)
+      : mix(midColor, highColor, (height - 0.5) * 2.0);
+    float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
+    color = mix(
+      color,
+      vec3(0.37, 0.34, 0.3),
+      smoothstep(0.22, 0.74, slope) * 0.52 * (1.0 - baseMask)
     );
-    fallbackColor += vec3(0.12, 0.16, 0.18) * gridLine;
-    color = mix(fallbackColor, color, baseMask);
+    color = mix(
+      color,
+      vec3(0.27, 0.15, 0.14),
+      clamp(vMeta.y, 0.0, 1.0) * 0.24 * (1.0 - baseMask)
+    );
+    color = mix(color, detailedBaseColor, baseMask);
+
+    vec2 gridCoordinates = vWorldPosition.xz / 50.0;
+    vec2 gridWidth = max(fwidth(gridCoordinates), vec2(0.00001));
+    vec2 gridLines = abs(fract(gridCoordinates - 0.5) - 0.5) / gridWidth;
+    gridLine = 1.0 - min(min(gridLines.x, gridLines.y), 1.0);
+    color += vec3(0.075, 0.085, 0.055) * gridLine * 0.42
+      * (1.0 - baseMask);
+
+    float contourCoordinates = vWorldPosition.y / 24.0;
+    float contourWidth = max(fwidth(contourCoordinates), 0.00001);
+    float contourLine = 1.0 - min(
+      abs(fract(contourCoordinates - 0.5) - 0.5) / contourWidth,
+      1.0
+    );
+    color += vec3(0.055, 0.062, 0.045) * contourLine * 0.46
+      * (1.0 - baseMask);
+
+    if (uFallback > 0.5) {
+      vec2 checkerCoordinate = floor(vWorldPosition.xz / 140.0);
+      float checker = mod(checkerCoordinate.x + checkerCoordinate.y, 2.0);
+      vec3 fallbackColor = mix(
+        vec3(0.13, 0.16, 0.18),
+        vec3(0.22, 0.26, 0.28),
+        checker
+      );
+      fallbackColor += vec3(0.12, 0.16, 0.18) * gridLine;
+      color = mix(fallbackColor, color, baseMask);
+    }
   }
 
   float diffuse = max(dot(normal, normalize(uSunDirection)), 0.0);
@@ -5053,235 +5397,6 @@ export function fillActorPaletteData(
   return populatedRows;
 }
 
-const skeletalPoseTrackCache = new WeakMap();
-
-function directSkeletalPoseLod(prepared) {
-  return (
-    prepared?.nodes
-    && prepared?.bones
-    && prepared?.nodeNameToIndex instanceof Map
-    && Array.isArray(prepared?.topologicalOrder)
-    && Array.isArray(prepared?.restLocals)
-    && prepared?.restWorld instanceof Float32Array
-  )
-    ? prepared
-    : null;
-}
-
-function resolvedPoseTracks(prepared, lod, action) {
-  let actionCache = skeletalPoseTrackCache.get(prepared);
-  if (!actionCache) {
-    actionCache = new WeakMap();
-    skeletalPoseTrackCache.set(prepared, actionCache);
-  }
-  const cached = actionCache.get(action);
-  if (cached) return cached;
-  const trackByNodeIndex = new Map();
-  let unmatchedTracks = 0;
-  let duplicateTargetTracks = 0;
-  for (const track of action.tracks ?? []) {
-    const nodeIndex = lod.nodeNameToIndex.get(track.target);
-    if (nodeIndex === undefined) {
-      unmatchedTracks += 1;
-      if (lod.duplicateNodeNames?.includes(track.target)) {
-        duplicateTargetTracks += 1;
-      }
-      continue;
-    }
-    trackByNodeIndex.set(nodeIndex, track);
-  }
-  const resolved = {
-    trackByNodeIndex,
-    matchedTracks: trackByNodeIndex.size,
-    unmatchedTracks,
-    duplicateTargetTracks,
-  };
-  actionCache.set(action, resolved);
-  return resolved;
-}
-
-function assertFinitePoseNumber(value, label) {
-  if (!Number.isFinite(value)) {
-    throw new RangeError(`${label} 不是有限数值`);
-  }
-  return value;
-}
-
-function composePoseLocalMatrixInto(
-  target,
-  translation,
-  rotation,
-  scale,
-) {
-  const rotationScale = assertFinitePoseNumber(scale, 'local scale');
-  const rotationValues = rotation.length === 9
-    ? rotation
-    : quaternionToRotationMatrix(rotation);
-  target[0] = rotationValues[0] * rotationScale;
-  target[1] = rotationValues[1] * rotationScale;
-  target[2] = rotationValues[2] * rotationScale;
-  target[3] = translation[0];
-  target[4] = rotationValues[3] * rotationScale;
-  target[5] = rotationValues[4] * rotationScale;
-  target[6] = rotationValues[5] * rotationScale;
-  target[7] = translation[1];
-  target[8] = rotationValues[6] * rotationScale;
-  target[9] = rotationValues[7] * rotationScale;
-  target[10] = rotationValues[8] * rotationScale;
-  target[11] = translation[2];
-  target[12] = 0;
-  target[13] = 0;
-  target[14] = 0;
-  target[15] = 1;
-}
-
-export function buildSkeletalPoseInto(
-  prepared,
-  actionName,
-  timeSeconds,
-  target = null,
-  options = {},
-) {
-  const lod = directSkeletalPoseLod(prepared);
-  if (!lod) {
-    const pose = buildSkeletalPose(
-      prepared,
-      actionName,
-      timeSeconds,
-      options,
-    );
-    if (target?.worldMatrices instanceof Float32Array) {
-      target.worldMatrices.set(pose.worldMatrices);
-      pose.worldMatrices = target.worldMatrices;
-    }
-    return pose;
-  }
-  const actions = prepared.actions ?? prepared.compiled?.actions ?? null;
-  if (!actions) {
-    throw new TypeError('准备对象缺少 actions；请使用 prepareSkeletalAnimation 返回值');
-  }
-  const requestedActionName = actionName ?? null;
-  let resolved = requestedActionName;
-  let action = resolved ? actions[resolved] ?? null : null;
-  let fallbackAction = null;
-  if (!action && options.fallbackAction !== null) {
-    const fallbackName = options.fallbackAction ?? 'idle';
-    if (fallbackName && actions[fallbackName]) {
-      resolved = fallbackName;
-      action = actions[fallbackName];
-      fallbackAction = fallbackName;
-    }
-  }
-  const expectedWorldLength = lod.nodes.length * 16;
-  const worldMatrices = (
-    target?.worldMatrices instanceof Float32Array
-    && target.worldMatrices.length === expectedWorldLength
-  )
-    ? target.worldMatrices
-    : new Float32Array(expectedWorldLength);
-  const pose = target?.pose && typeof target.pose === 'object'
-    ? target.pose
-    : {};
-  const diagnostics = (
-    pose.diagnostics && typeof pose.diagnostics === 'object'
-  )
-    ? pose.diagnostics
-    : {};
-  const requestedTime = assertFinitePoseNumber(timeSeconds, 'timeSeconds');
-  pose.requestedActionName = requestedActionName;
-  pose.requestedTime = requestedTime;
-  pose.worldMatrices = worldMatrices;
-  pose.diagnostics = diagnostics;
-  diagnostics.interpolationApproximation = true;
-
-  if (!action) {
-    worldMatrices.set(lod.restWorld);
-    pose.actionName = null;
-    pose.fallbackAction = null;
-    pose.fallbackReason = requestedActionName
-      ? 'ACTION_NOT_FOUND'
-      : 'BIND_POSE';
-    pose.loop = false;
-    pose.duration = 0;
-    pose.sampledTime = 0;
-    pose.phase = 0;
-    diagnostics.matchedTracks = 0;
-    diagnostics.unmatchedTracks = 0;
-    diagnostics.duplicateTargetTracks = 0;
-    return pose;
-  }
-
-  const loop = options.loop === undefined ? action.loop : Boolean(options.loop);
-  const duration = action.duration;
-  let sampledTime = 0;
-  let phase = 0;
-  if (duration > 0) {
-    if (loop) {
-      sampledTime = ((requestedTime % duration) + duration) % duration;
-      phase = sampledTime / duration;
-    } else {
-      sampledTime = Math.max(0, Math.min(duration, requestedTime));
-      phase = sampledTime / duration;
-    }
-  }
-  const trackResolution = resolvedPoseTracks(prepared, lod, action);
-  const localScratch = (
-    target?.localMatrix instanceof Float32Array
-    && target.localMatrix.length >= 16
-  )
-    ? target.localMatrix
-    : new Float32Array(16);
-  for (const nodeIndex of lod.topologicalOrder) {
-    const node = lod.nodes[nodeIndex];
-    const track = trackResolution.trackByNodeIndex.get(nodeIndex);
-    let localMatrix = lod.restLocals[nodeIndex];
-    if (track) {
-      const rotation = track.rotation
-        ? sampleRotationTrack(track.rotation, sampledTime)
-        : null;
-      const translation = track.translation
-        ? sampleTranslationTrack(track.translation, sampledTime)
-        : null;
-      const scale = track.scale
-        ? sampleScaleTrack(track.scale, sampledTime)
-        : null;
-      composePoseLocalMatrixInto(
-        localScratch,
-        translation ?? node.translation,
-        rotation ?? node.rotation,
-        scale ?? node.scale,
-      );
-      localMatrix = localScratch;
-    }
-    if (node.parent < 0) {
-      worldMatrices.set(localMatrix, nodeIndex * 16);
-    } else {
-      multiplyMatrix4RowOffsets(
-        worldMatrices,
-        node.parent * 16,
-        localMatrix,
-        0,
-        worldMatrices,
-        nodeIndex * 16,
-      );
-    }
-  }
-  for (let index = 0; index < worldMatrices.length; index += 1) {
-    assertFinitePoseNumber(worldMatrices[index], `worldMatrices[${index}]`);
-  }
-  pose.actionName = resolved;
-  pose.fallbackAction = fallbackAction;
-  pose.fallbackReason = fallbackAction ? 'ACTION_NOT_FOUND' : null;
-  pose.loop = loop;
-  pose.duration = duration;
-  pose.sampledTime = sampledTime;
-  pose.phase = phase;
-  diagnostics.matchedTracks = trackResolution.matchedTracks;
-  diagnostics.unmatchedTracks = trackResolution.unmatchedTracks;
-  diagnostics.duplicateTargetTracks = trackResolution.duplicateTargetTracks;
-  return pose;
-}
-
 function createCharacterModelGpu(gl, renderData, preparedAnimation = null) {
   if (!gl || !renderData?.batches?.length) return null;
   const batches = [];
@@ -5456,7 +5571,7 @@ function createGlResources(gl) {
     'uFogDistance',
     'uFallback',
     'uBaseMapAtlas',
-    'uBaseMapLayerCount',
+    'uBaseMapActiveLayerCount',
     'uHasClientDetail',
     'uDetailTextures',
     'uDecalTextures',
@@ -5468,6 +5583,10 @@ function createGlResources(gl) {
   terrainUniforms.uBaseMapRects = gl.getUniformLocation(
     terrainProgram,
     'uBaseMapRects[0]',
+  );
+  terrainUniforms.uBaseMapActiveLayerIndices = gl.getUniformLocation(
+    terrainProgram,
+    'uBaseMapActiveLayerIndices[0]',
   );
   terrainUniforms.uDecalLayerIndices = gl.getUniformLocation(
     terrainProgram,
@@ -5751,8 +5870,33 @@ export function createWorldRenderer({
       : WORLD_CLIENT_UNIT_SCALE;
   const sceneDefaultCamera = createDefaultCamera(sceneClientUnitScale);
   const sceneFogDistance = SCENE_FOG_DISTANCE;
+  const initialDevicePixelRatio = Math.max(
+    1,
+    Number(globalThis.devicePixelRatio) || 1,
+  );
+  const initialSurface = resolveRenderSurfaceSize({
+    cssWidth: Math.max(
+      1,
+      Math.floor(canvas.clientWidth || canvas.width || 1),
+    ),
+    cssHeight: Math.max(
+      1,
+      Math.floor(canvas.clientHeight || canvas.height || 1),
+    ),
+    devicePixelRatio: initialDevicePixelRatio,
+  });
+  const contextAntialias = resolveContextAntialias({
+    pixelCount: initialSurface.pixelCount,
+    devicePixelRatio: initialDevicePixelRatio,
+  });
+  if (canvas.width !== initialSurface.pixelWidth) {
+    canvas.width = initialSurface.pixelWidth;
+  }
+  if (canvas.height !== initialSurface.pixelHeight) {
+    canvas.height = initialSurface.pixelHeight;
+  }
   const gl = canvas.getContext('webgl2', {
-    antialias: true,
+    antialias: contextAntialias,
     alpha: false,
     depth: true,
     powerPreference: 'high-performance',
@@ -5766,6 +5910,10 @@ export function createWorldRenderer({
   let resources = createGlResources(gl);
   let contextLost = false;
   let disposed = false;
+  let renderSurfaceState = {
+    ...initialSurface,
+    antialias: contextAntialias,
+  };
   let world = null;
   let layout = null;
   let ready = false;
@@ -5793,10 +5941,12 @@ export function createWorldRenderer({
   let lastCameraEye = [0, 0, 0];
   let cameraInitialized = false;
   let cameraTarget = [0, 0, 0];
+  let cameraFollowState = null;
   let camera = { ...sceneDefaultCamera };
   let spawnFacingYaw = 0;
   let entryCameraFraming = null;
   let equipmentViewActive = false;
+  let lastActorFrameDetail = null;
   let cameraBeforeEquipmentView = null;
   let lastCameraDistance = sceneDefaultCamera.distance;
   let lastInteriorCameraOcclusion = null;
@@ -5838,6 +5988,7 @@ export function createWorldRenderer({
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
   let clientBaseMapState = emptyClientBaseMapState();
+  const clientMapActiveLayersByEntry = new WeakMap();
   const clientDetailDdsCache = new Map();
   let clientDetailState = emptyClientDetailState();
   const characterTextureImageCache = new Map();
@@ -5943,6 +6094,7 @@ export function createWorldRenderer({
     selfAttachmentMeshes: 0,
     selfAttachmentLoading: 0,
     selfAttachmentErrors: 0,
+    selfEquipmentHighlight: 0,
     attachmentLoading: 0,
     attachmentLoadingByKind: {},
     attachmentErrors: {},
@@ -6098,7 +6250,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取角色模型');
+      const error = new Error('当前环境无法读取角色模型');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -6139,7 +6291,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取传送门模型');
+      const error = new Error('当前环境无法读取传送门模型');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -6183,7 +6335,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取陈设模型');
+      const error = new Error('当前环境无法读取陈设模型');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -6226,7 +6378,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取环境建筑模型');
+      const error = new Error('当前环境无法读取环境建筑模型');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -6279,7 +6431,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取室内场景模型');
+      const error = new Error('当前环境无法读取室内场景模型');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -6307,7 +6459,7 @@ export function createWorldRenderer({
       );
       if (result == null) {
         const error = new Error(
-          `装备网格 ${attachment.modelId} 未返回数据`,
+          `装备外观 ${attachment.modelId} 未返回数据`,
         );
         error.code = 'APPEARANCE_MESH_EMPTY';
         throw error;
@@ -6315,7 +6467,7 @@ export function createWorldRenderer({
       if (typeof result.json === 'function') {
         if (result.ok === false) {
           const error = new Error(
-            `装备网格 ${attachment.modelId} 读取失败 (${result.status})`,
+            `装备外观 ${attachment.modelId} 读取失败 (${result.status})`,
           );
           error.code = result.status === 404
             ? 'APPEARANCE_MESH_NOT_FOUND'
@@ -6330,14 +6482,14 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取装备网格');
+      const error = new Error('当前环境无法读取装备外观');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
     const response = await globalThis.fetch(url);
     if (!response.ok) {
       const error = new Error(
-        `装备网格 ${attachment.modelId} 读取失败 (${response.status})`,
+        `装备外观 ${attachment.modelId} 读取失败 (${response.status})`,
       );
       error.code = response.status === 404
         ? 'APPEARANCE_MESH_NOT_FOUND'
@@ -6463,7 +6615,7 @@ export function createWorldRenderer({
             : texture.kind === 'appearance-nif-texture'
               ? '装备原生贴图'
             : texture.kind === 'base-map'
-              ? '原版底图'
+              ? '区域地图'
               : texture.kind === 'face'
                 ? '脸部纹理'
                 : '角色纹理';
@@ -6732,6 +6884,9 @@ export function createWorldRenderer({
       ? null
       : String(worldInput.id);
     clientBaseMapState.layers = resolveClientBaseMapLayers(worldInput);
+    clientBaseMapState.rects = clientBaseMapState.layers.map(
+      (layer) => layer.rect,
+    );
     clientBaseMapState.rectData = buildClientBaseMapRectData(
       clientBaseMapState.layers,
     );
@@ -6817,7 +6972,7 @@ export function createWorldRenderer({
       promise: null,
     };
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取地表细节纹理');
+      const error = new Error('当前环境无法读取地表细节纹理');
       error.code = 'FETCH_UNAVAILABLE';
       record.status = 'error';
       record.error = error;
@@ -7477,7 +7632,7 @@ export function createWorldRenderer({
     }
     if (
       record.gpu
-      && (record.gpuUploadComplete || record.gpuBaseTexturesReady)
+      && (record.gpuUploadComplete || record.gpuUploadAttempted)
     ) {
       return record.gpu;
     }
@@ -7495,25 +7650,32 @@ export function createWorldRenderer({
     for (let index = 0; index < renderBatches.length; index += 1) {
       const batch = renderBatches[index];
       const gpuBatch = gpuBatches[index] ?? null;
-      if (gpuBatch?.baseTexture) continue;
+      if (!gpuBatch) {
+        allReady = false;
+        continue;
+      }
+      if (gpuBatch.baseTexture) continue;
       const texture = ensureCharacterTextureGpu(batch);
-      if (texture && gpuBatch) {
+      if (texture) {
         gpuBatch.baseTexture = texture;
-      } else if (!texture) {
+      } else {
         allReady = false;
       }
     }
-    record.gpuBaseTexturesReady = allReady;
-    record.gpuUploadComplete = Boolean(record.gpu);
-    record.gpuReady = Boolean(record.gpu?.batches?.length);
+    Object.assign(record, resolveModelGpuUploadState({
+      gpuAvailable: Boolean(record.gpu),
+      batchCount: gpuBatches.length,
+      allBaseTexturesReady: allReady,
+    }));
     record.gpuUploadError = null;
     return record.gpu;
   }
 
   function hasCompleteModelGpu(record) {
     return Boolean(
-      record?.gpu
-      && (record.gpuUploadComplete || record.gpuBaseTexturesReady),
+      isModelGpuReady(record)
+      && record.gpuUploadComplete
+      && record.gpuBaseTexturesReady,
     );
   }
 
@@ -7530,6 +7692,7 @@ export function createWorldRenderer({
       || disposed
       || (record?.status !== 'ready' && record?.status !== 'partial')
       || hasCompleteModelGpu(record)
+      || (record.gpuUploadAttempted && isModelGpuReady(record))
       || gpuUploadQueuedRecords.has(record)
     ) {
       return false;
@@ -7580,6 +7743,7 @@ export function createWorldRenderer({
         || disposed
         || (job.record?.status !== 'ready' && job.record?.status !== 'partial')
         || hasCompleteModelGpu(job.record)
+        || (job.record?.gpuUploadAttempted && isModelGpuReady(job.record))
       ) {
         gpuUploadStats.skipped += 1;
         continue;
@@ -7670,7 +7834,7 @@ export function createWorldRenderer({
             );
             if (modelRenderData.batches.length === 0) {
               const error = new Error(
-                `装备网格 ${attachment.modelId} 没有可渲染三角形`,
+                `装备外观 ${attachment.modelId} 没有可渲染三角形`,
               );
               error.code = 'EMPTY_EQUIPMENT_MESH';
               throw error;
@@ -8131,6 +8295,9 @@ export function createWorldRenderer({
   function refreshInteriorSceneTextures(record) {
     record.status = 'loading';
     record.error = null;
+    record.gpuBaseTexturesReady = false;
+    record.gpuUploadComplete = false;
+    record.gpuUploadAttempted = false;
     record.promise = (async () => {
       const textureRecords = await Promise.all(
         record.renderData.textures.map((texture) => (
@@ -8361,7 +8528,7 @@ export function createWorldRenderer({
       return result;
     }
     if (typeof globalThis.fetch !== 'function') {
-      const error = new Error('当前环境缺少 fetch，无法读取角色动画');
+      const error = new Error('当前环境无法读取角色动画');
       error.code = 'FETCH_UNAVAILABLE';
       throw error;
     }
@@ -9381,37 +9548,48 @@ export function createWorldRenderer({
   }
 
   function getCharacterAssetState() {
-    const models = Array.from(characterModelCache.values(), (record) => ({
-      id: record.modelId,
-      status: record.status,
-      assetId: record.assetId ?? null,
-      variant: record.variant ?? null,
-      requestUrl: record.requestUrl,
-      error: record.error
-        ? {
-          code: record.error.code ?? 'CHARACTER_ASSET_ERROR',
-          message: record.error.message,
-        }
-        : null,
-      errorMessage: record.error?.message ?? null,
-      primitiveCount: record.renderData?.primitiveCount ?? 0,
-      batchCount: record.renderData?.batches?.length ?? 0,
-      vertexCount: record.renderData?.vertexCount ?? 0,
-      triangleCount: record.renderData?.triangleCount ?? 0,
-      textureCount: record.renderData?.textures?.length ?? 0,
-      hasGpu: Boolean(record.gpu),
-      animationStatus: record.animationStatus ?? 'not-requested',
-      animationActions: record.animationActions ?? [],
-      animationPrepared: Boolean(record.animationPrepared),
-      animationError: record.animationError
-        ? {
-          code: record.animationError.code ?? 'CHARACTER_ANIMATION_ERROR',
-          message: record.animationError.message,
-        }
-        : null,
-      animationDiagnostics: record.animationDiagnostics ?? null,
-      failedAt: record.failedAt || null,
-    }));
+    const models = Array.from(characterModelCache.values(), (record) => {
+      const modelHeightClientUnits = Number(
+        record.renderData?.bounds?.size?.[1],
+      );
+      return {
+        id: record.modelId,
+        status: record.status,
+        assetId: record.assetId ?? null,
+        variant: record.variant ?? null,
+        requestUrl: record.requestUrl,
+        error: record.error
+          ? {
+            code: record.error.code ?? 'CHARACTER_ASSET_ERROR',
+            message: record.error.message,
+          }
+          : null,
+        errorMessage: record.error?.message ?? null,
+        primitiveCount: record.renderData?.primitiveCount ?? 0,
+        batchCount: record.renderData?.batches?.length ?? 0,
+        vertexCount: record.renderData?.vertexCount ?? 0,
+        triangleCount: record.renderData?.triangleCount ?? 0,
+        textureCount: record.renderData?.textures?.length ?? 0,
+        modelHeightClientUnits: Number.isFinite(modelHeightClientUnits)
+          ? modelHeightClientUnits
+          : null,
+        modelHeightWorldUnits: Number.isFinite(modelHeightClientUnits)
+          ? modelHeightClientUnits * sceneClientUnitScale
+          : null,
+        hasGpu: Boolean(record.gpu),
+        animationStatus: record.animationStatus ?? 'not-requested',
+        animationActions: record.animationActions ?? [],
+        animationPrepared: Boolean(record.animationPrepared),
+        animationError: record.animationError
+          ? {
+            code: record.animationError.code ?? 'CHARACTER_ANIMATION_ERROR',
+            message: record.animationError.message,
+          }
+          : null,
+        animationDiagnostics: record.animationDiagnostics ?? null,
+        failedAt: record.failedAt || null,
+      };
+    });
     const animations = Array.from(characterAnimationCache.values(), (record) => ({
       id: record.characterId,
       status: record.status,
@@ -9503,6 +9681,7 @@ export function createWorldRenderer({
       clientDetail: clientDetailAssetState(),
       actorCache: actorRenderCache.getStats(),
       render: { ...lastCharacterRenderStats },
+      renderSurface: { ...renderSurfaceState },
     };
   }
 
@@ -9581,12 +9760,17 @@ export function createWorldRenderer({
       1,
       Math.floor(rect?.height || canvas.clientHeight || canvas.height || 1),
     );
-    const devicePixelRatio = Math.min(
-      2,
-      Math.max(1, Number(globalThis.devicePixelRatio) || 1),
-    );
-    const pixelWidth = Math.max(1, Math.floor(cssWidth * devicePixelRatio));
-    const pixelHeight = Math.max(1, Math.floor(cssHeight * devicePixelRatio));
+    const surface = resolveRenderSurfaceSize({
+      cssWidth,
+      cssHeight,
+      devicePixelRatio: globalThis.devicePixelRatio,
+    });
+    const pixelWidth = surface.pixelWidth;
+    const pixelHeight = surface.pixelHeight;
+    renderSurfaceState = {
+      ...surface,
+      antialias: contextAntialias,
+    };
     viewportCssWidth = cssWidth;
     viewportCssHeight = cssHeight;
     camera.fovY = horizontalFovToVerticalFov(
@@ -9657,6 +9841,10 @@ export function createWorldRenderer({
   }
 
   function actorElevation(actor, kind, location) {
+    const explicit = resolveActorVerticalPosition(actor);
+    if (explicit !== null) {
+      return explicit;
+    }
     const sampled = sampleTerrainHeight(location.x, location.y);
     if (sampled !== null) {
       elevationCache.set(actor.id, sampled);
@@ -9664,9 +9852,6 @@ export function createWorldRenderer({
     }
     if (elevationCache.has(actor.id)) {
       return elevationCache.get(actor.id);
-    }
-    if (!layout?.available && Number.isFinite(Number(actor?.z))) {
-      return Number(actor.z);
     }
     return sampleTerrainHeight(cameraTarget[0], cameraTarget[2])
       ?? (Number.isFinite(Number(cameraTarget[1]))
@@ -9685,15 +9870,20 @@ export function createWorldRenderer({
     return mat4Multiply(projection, view);
   }
 
-  function updateCamera(deltaSeconds) {
+  function updateCamera(deltaSeconds, timestamp = null) {
     const selfLocation = fallbackLocation();
-    let elevation = sampleTerrainHeight(selfLocation.x, selfLocation.y);
+    const selfActor = currentSelf();
+    const explicitElevation = resolveActorVerticalPosition(selfActor);
+    let elevation = explicitElevation;
+    if (explicitElevation === null) {
+      elevation = sampleTerrainHeight(selfLocation.x, selfLocation.y);
+    }
     if (elevation === null) {
       elevation = elevationCache.has(selfId)
         ? elevationCache.get(selfId)
         : 0;
     }
-    if (selfId !== null) {
+    if (selfId !== null && explicitElevation === null) {
       elevationCache.set(selfId, elevation);
     }
     // heightOffset is the focus height above ground; the orbit collision
@@ -9703,7 +9893,27 @@ export function createWorldRenderer({
       elevation + camera.heightOffset,
       selfLocation.y,
     ];
-    cameraTarget = desiredTarget;
+    const selfAirborne = Boolean(
+      selfActor
+      && (
+        selfActor.grounded === false
+        || selfActor.jumpPrediction?.grounded === false
+      ),
+    );
+    if (!cameraFollowState) cameraFollowState = createCameraFollowState();
+    if (!cameraInitialized || timestamp === null) {
+      resetCameraFollow(cameraFollowState, {
+        target: desiredTarget,
+        at: Number.isFinite(timestamp) ? timestamp : 0,
+      });
+    } else {
+      stepCameraFollow(cameraFollowState, {
+        timestamp,
+        target: desiredTarget,
+        immediateAxes: selfAirborne ? [1] : [],
+      });
+    }
+    cameraTarget = [...cameraFollowState.position];
     cameraInitialized = true;
 
     const collision = resolveCameraOrbitCollision({
@@ -9927,10 +10137,18 @@ export function createWorldRenderer({
           if (requestGeneration !== generation || disposed) {
             throw stalePatchRequestError();
           }
-          const patch = decodeTerrainPatch(buffer);
+          let patch;
+          try {
+            patch = decodeTerrainPatch(buffer);
+          } catch (error) {
+            throw new Error(
+              '区域场景数据异常，请稍后重试',
+              { cause: error },
+            );
+          }
           if (patch.tileX !== tileX || patch.tileY !== tileY) {
             throw new Error(
-              `地形切片坐标不符：请求 ${tileX},${tileY}，响应 ${patch.tileX},${patch.tileY}`,
+              '区域地形载入异常，请稍后重试',
             );
           }
           const mesh = buildTerrainPatchMesh(patch, layout);
@@ -10193,6 +10411,7 @@ export function createWorldRenderer({
       selfAttachmentMeshes: 0,
       selfAttachmentLoading: 0,
       selfAttachmentErrors: 0,
+      selfEquipmentHighlight: 0,
       attachmentLoading: 0,
       attachmentLoadingByKind: {},
       attachmentErrors: {},
@@ -10291,7 +10510,7 @@ export function createWorldRenderer({
       };
     }
     if (!layout.aligned) {
-      throw new Error('真实地形尺寸无法按 64 格流式切片');
+      throw new Error('当前地形无法按区域分块加载');
     }
 
     const selfLocation = fallbackLocation();
@@ -10457,6 +10676,18 @@ export function createWorldRenderer({
       fovY: camera.fovY,
       near: camera.near,
       far: camera.far,
+      target: [...cameraTarget],
+      eye: [...lastCameraEye],
+      follow: cameraFollowState
+        ? {
+          position: [...cameraFollowState.position],
+          target: [...cameraFollowState.target],
+          velocity: [...cameraFollowState.velocity],
+          lagDistance: cameraFollowState.lagDistance,
+          snapped: cameraFollowState.snapped,
+          at: cameraFollowState.at,
+        }
+        : null,
       interiorOcclusion,
       entryFraming: entryCameraFraming
         ? {
@@ -10625,22 +10856,15 @@ export function createWorldRenderer({
       );
     }
     if (entries.length <= MAX_ACTOR_INSTANCES) {
-      return entries;
+      return selectRenderableActorEntries(entries, {
+        limit: entries.length,
+        target: cache.limitedEntries,
+      });
     }
     entries.sort((left, right) => left.distance - right.distance);
-    const limited = cache.limitedEntries;
-    limited.length = MAX_ACTOR_INSTANCES;
-    for (let index = 0; index < MAX_ACTOR_INSTANCES; index += 1) {
-      limited[index] = entries[index];
-    }
-    const selfIndex = entries.findIndex((item) => item.kind === 'self');
-    if (
-      selfIndex >= MAX_ACTOR_INSTANCES
-      && selfIndex >= 0
-    ) {
-      limited[limited.length - 1] = entries[selfIndex];
-    }
-    return limited;
+    return selectRenderableActorEntries(entries, {
+      target: cache.limitedEntries,
+    });
   }
 
   function drawSky(timestamp) {
@@ -10679,9 +10903,23 @@ export function createWorldRenderer({
     return Boolean(
       record
       && (record.status === 'ready' || record.status === 'partial')
-      && record.gpu?.batches?.length > 0
+      && isModelGpuReady(record)
       && record.readyTextureCount > 0
     );
+  }
+
+  function clientMapActiveLayersForEntry(entry) {
+    if (!entry?.renderBounds || clientBaseMapState.rects.length === 0) {
+      return [];
+    }
+    const cached = clientMapActiveLayersByEntry.get(entry);
+    if (cached) return cached;
+    const active = resolveClientMapActiveLayerIndices(
+      entry.renderBounds,
+      clientBaseMapState.rects,
+    );
+    clientMapActiveLayersByEntry.set(entry, active);
+    return active;
   }
 
   function drawTerrain(cameraEye, viewProjection) {
@@ -10714,10 +10952,12 @@ export function createWorldRenderer({
       resources.terrainUniforms.uBaseMapAtlas,
       0,
     );
-    gl.uniform1i(
-      resources.terrainUniforms.uBaseMapLayerCount,
-      baseMapHasTexture ? clientBaseMapState.layers.length : 0,
-    );
+    if (resources.terrainUniforms.uBaseMapActiveLayerCount) {
+      gl.uniform1i(
+        resources.terrainUniforms.uBaseMapActiveLayerCount,
+        0,
+      );
+    }
     if (resources.terrainUniforms.uBaseMapRects) {
       gl.uniform4fv(
         resources.terrainUniforms.uBaseMapRects,
@@ -10820,6 +11060,28 @@ export function createWorldRenderer({
       } else {
         stats.invalidBounds += 1;
       }
+      const activeBaseMapLayers = baseMapHasTexture
+        ? clientMapActiveLayersForEntry(entry)
+        : [];
+      if (
+        resources.terrainUniforms.uBaseMapActiveLayerIndices
+        && activeBaseMapLayers.length > 0
+      ) {
+        clientBaseMapState.activeLayerScratch.fill(0);
+        activeBaseMapLayers.forEach((layerIndex, index) => {
+          clientBaseMapState.activeLayerScratch[index] = layerIndex;
+        });
+        gl.uniform1iv(
+          resources.terrainUniforms.uBaseMapActiveLayerIndices,
+          clientBaseMapState.activeLayerScratch,
+        );
+      }
+      if (resources.terrainUniforms.uBaseMapActiveLayerCount) {
+        gl.uniform1i(
+          resources.terrainUniforms.uBaseMapActiveLayerCount,
+          activeBaseMapLayers.length,
+        );
+      }
       gl.bindVertexArray(entry.gpu.vao);
       gl.uniform1f(
         resources.terrainUniforms.uFallback,
@@ -10874,7 +11136,7 @@ export function createWorldRenderer({
     );
     if (
       renderState.mode === 'model'
-      && record?.gpu?.batches?.length > 0
+      && isModelGpuReady(record)
       && record.drawableBatches > 0
     ) {
       const sourceBounds =
@@ -10977,7 +11239,13 @@ export function createWorldRenderer({
     return preparedFrustumValid ? preparedFrustumPlanes : null;
   }
 
-  function cachedSceneModelRenderData(entry, modelRecord, elevation, assetId) {
+  function cachedSceneModelRenderData(
+    entry,
+    modelRecord,
+    elevation,
+    assetId,
+    anchorToTerrain = false,
+  ) {
     const bounds = modelRecord.renderData.bounds;
     const cached = entry.renderCache;
     if (
@@ -10985,6 +11253,7 @@ export function createWorldRenderer({
       && cached.modelRecord === modelRecord
       && cached.modelBounds === bounds
       && cached.elevation === elevation
+      && cached.anchorToTerrain === anchorToTerrain
     ) {
       cached.entry.gpu = modelRecord.gpu;
       return cached;
@@ -10996,6 +11265,7 @@ export function createWorldRenderer({
       recommendedScale:
         modelRecord.recommendedScale
         ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+      anchorToTerrain,
     });
     const {
       center: worldCenter,
@@ -11019,6 +11289,7 @@ export function createWorldRenderer({
       modelRecord,
       modelBounds: bounds,
       elevation,
+      anchorToTerrain,
       placement,
       matrix,
       transform,
@@ -11097,6 +11368,7 @@ export function createWorldRenderer({
     maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
     spatialIndex = null,
     maxDrawDistance = null,
+    anchorToTerrain = false,
   }) {
     const indexExclusionsMatch = failedAssetIds === null
       ? spatialIndex?.excludeSource === null
@@ -11115,6 +11387,7 @@ export function createWorldRenderer({
         drawDistanceFor,
         maxOnDemandRequests,
         maxDrawDistance: Number(maxDrawDistance),
+        anchorToTerrain,
       });
     }
     return collectSceneModelEntriesByScan(records, {
@@ -11124,6 +11397,7 @@ export function createWorldRenderer({
       drawDistanceFor,
       failedAssetIds,
       maxOnDemandRequests,
+      anchorToTerrain,
     });
   }
 
@@ -11134,6 +11408,7 @@ export function createWorldRenderer({
     drawDistanceFor,
     failedAssetIds = null,
     maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
+    anchorToTerrain = false,
   }) {
     const stats = emptyEnvironmentRenderStats();
     stats.total = records.length;
@@ -11176,7 +11451,10 @@ export function createWorldRenderer({
         stats.culledByDistance += 1;
         continue;
       }
-      const elevation = sampleTerrainHeight(x, y);
+      const elevation = anchorToTerrain
+        ? sampleTerrainHeight(x, y)
+        : sceneRecordAuthoritativeElevation(record)
+          ?? sampleTerrainHeight(x, y);
       const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
         ? environmentModelCache.get(assetId) ?? null
         : null;
@@ -11198,7 +11476,7 @@ export function createWorldRenderer({
       if (
         renderState.mode !== 'model'
         || modelRecord?.status !== 'ready'
-        || !(modelRecord.gpu?.batches?.length > 0)
+        || !isModelGpuReady(modelRecord)
       ) {
         stats.skipped += 1;
         if (modelRecord?.status === 'loading') stats.loading += 1;
@@ -11224,6 +11502,7 @@ export function createWorldRenderer({
         recommendedScale:
           modelRecord.recommendedScale
           ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+        anchorToTerrain,
       });
       const {
         center: worldCenter,
@@ -11284,6 +11563,7 @@ export function createWorldRenderer({
     drawDistanceFor,
     maxOnDemandRequests = Number.MAX_SAFE_INTEGER,
     maxDrawDistance,
+    anchorToTerrain = false,
   }) {
     const stats = emptyEnvironmentRenderStats();
     stats.total = spatialIndex.totalCount;
@@ -11340,7 +11620,10 @@ export function createWorldRenderer({
         stats.culledByDistance += 1;
         continue;
       }
-      const elevation = sampleTerrainHeight(x, y);
+      const elevation = anchorToTerrain
+        ? sampleTerrainHeight(x, y)
+        : sceneRecordAuthoritativeElevation(record)
+          ?? sampleTerrainHeight(x, y);
       const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
         ? environmentModelCache.get(assetId) ?? null
         : null;
@@ -11362,7 +11645,7 @@ export function createWorldRenderer({
       if (
         renderState.mode !== 'model'
         || modelRecord?.status !== 'ready'
-        || !(modelRecord.gpu?.batches?.length > 0)
+        || !isModelGpuReady(modelRecord)
       ) {
         stats.skipped += 1;
         if (modelRecord?.status === 'loading') stats.loading += 1;
@@ -11386,6 +11669,7 @@ export function createWorldRenderer({
         modelRecord,
         elevation,
         assetId,
+        anchorToTerrain,
       );
       const distanceToEye = Math.hypot(
         renderData.centerX - cameraEye[0],
@@ -11502,6 +11786,7 @@ export function createWorldRenderer({
         VEGETATION_GRASS_DRAW_DISTANCE,
       ),
       spatialIndex,
+      anchorToTerrain: true,
     });
     pendingVegetationBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -11536,6 +11821,7 @@ export function createWorldRenderer({
       maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT,
       maxDrawDistance: SCATTER_DRAW_DISTANCE,
       spatialIndex,
+      anchorToTerrain: true,
     });
     pendingScatterBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -11601,7 +11887,7 @@ export function createWorldRenderer({
       if (
         renderState.mode === 'model'
         && record?.status === 'ready'
-        && record.gpu?.batches?.length > 0
+        && isModelGpuReady(record)
       ) {
         const bounds = record.renderData.bounds;
         const { placement, matrix } = buildVillagePropModelMatrix(prop, {
@@ -11705,7 +11991,7 @@ export function createWorldRenderer({
           priority: 20,
           source: 'draw',
         });
-        if (record.gpu?.batches?.length > 0) {
+        if (isModelGpuReady(record)) {
           const bounds = record.renderData.bounds;
           const { placement, matrix } = buildPortalModelMatrix({
             portal,
@@ -11960,12 +12246,14 @@ export function createWorldRenderer({
     idle: ['idle', 'move'],
     move: ['move', 'walk', 'idle'],
     walk: ['walk', 'move', 'idle'],
+    jump: ['jump', 'move', 'idle'],
+    jump_idle: ['jump_idle', 'jump', 'move', 'idle'],
     attack: ['attack', 'cast', 'idle'],
     cast: ['cast', 'attack', 'idle'],
     hit: ['hit', 'attack', 'idle'],
     death: ['death', 'idle'],
   });
-  const ONE_SHOT_ANIMATION_ACTIONS = new Set(['attack', 'cast', 'hit']);
+  const ONE_SHOT_ANIMATION_ACTIONS = new Set(['attack', 'cast', 'hit', 'jump']);
 
   function resolvePreparedAction(prepared, requested) {
     if (!prepared?.actions) return null;
@@ -11976,11 +12264,11 @@ export function createWorldRenderer({
     return null;
   }
 
-  function actorMovementActive(actor) {
-    return Math.hypot(
-      finiteNumber(Number(actor?.dirX), 0),
-      finiteNumber(Number(actor?.dirY), 0),
-    ) > 0.05;
+  function resolvePreparedEvidenceClass(prepared, action) {
+    const evidenceClass = prepared?.actions?.[action]?.source?.mapping?.evidenceClass;
+    return typeof evidenceClass === 'string' && evidenceClass
+      ? evidenceClass
+      : null;
   }
 
   function releaseActorAnimationCacheEntry(key, cache, reason) {
@@ -12086,6 +12374,7 @@ export function createWorldRenderer({
       lastPoseSlot: null,
       lastPaletteIntervalMs: 0,
       lastPosePrepared: null,
+      lastPose: null,
       poseTarget: null,
       paletteScratch: new Float32Array(16),
       palettePhaseFraction: actorAnimationPhaseFraction(key),
@@ -12098,6 +12387,9 @@ export function createWorldRenderer({
         explicitActive: false,
         locomotionAction: null,
         locomotionStartedAt: 0,
+        jumpPhase: null,
+        jumpPhaseStartedAt: 0,
+        jumpSequence: null,
       },
     };
     actorAnimationCache.set(key, cache);
@@ -12166,13 +12458,44 @@ export function createWorldRenderer({
           requestedAction: requested,
           fallbackAction: resolved && resolved !== requested ? resolved : null,
           oneShot,
+          locomotionActive: false,
+          evidenceClass: resolvePreparedEvidenceClass(prepared, resolved),
           startedAt: state.explicitStartedAt,
           cache,
         };
       }
     }
 
-    const desired = actorMovementActive(actor) ? 'move' : 'idle';
+    const jumpMotion = resolveActorJumpMotion(actor);
+    const jumpDurationMs = Math.max(
+      0,
+      Number(prepared?.actions?.jump?.duration) || 0,
+    ) * 1000 || 200;
+    const jumpSequenceChanged = state.jumpSequence !== jumpMotion.jumpSeq;
+    state.jumpSequence = jumpMotion.jumpSeq;
+    const jumpAction = jumpMotion.grounded
+      ? null
+      : jumpSequenceChanged
+        ? (jumpMotion.vz <= 0 ? 'jump_idle' : 'jump')
+        : resolveJumpActionState({
+          grounded: false,
+          verticalSpeed: jumpMotion.vz,
+          elapsedMs: Math.max(0, timestamp - state.jumpPhaseStartedAt),
+          jumpDurationMs,
+          previousAction: state.jumpPhase,
+        });
+    let desired;
+    if (jumpAction) {
+      if (state.jumpPhase !== jumpAction) {
+        state.jumpPhase = jumpAction;
+        state.jumpPhaseStartedAt = timestamp;
+      }
+      desired = jumpAction;
+    } else {
+      state.jumpPhase = null;
+      state.jumpPhaseStartedAt = 0;
+      desired = actorMovementActive(actor) ? 'move' : 'idle';
+    }
     if (state.locomotionAction !== desired) {
       state.locomotionAction = desired;
       state.locomotionStartedAt = timestamp;
@@ -12187,6 +12510,8 @@ export function createWorldRenderer({
       requestedAction: desired,
       fallbackAction: resolved && resolved !== desired ? resolved : null,
       oneShot: false,
+      locomotionActive: desired !== 'idle',
+      evidenceClass: resolvePreparedEvidenceClass(prepared, resolved),
       startedAt: state.locomotionStartedAt,
       cache,
     };
@@ -12228,6 +12553,7 @@ export function createWorldRenderer({
         worldMatrices: null,
         localMatrix: new Float32Array(16),
         pose: {},
+        samplingScratch: createSkeletalSamplingScratch(),
       };
       cache.poseTarget = target;
     }
@@ -12253,6 +12579,9 @@ export function createWorldRenderer({
     if (!target.pose || typeof target.pose !== 'object') {
       target.pose = {};
     }
+    if (!target.samplingScratch) {
+      target.samplingScratch = createSkeletalSamplingScratch();
+    }
     return target;
   }
 
@@ -12274,11 +12603,11 @@ export function createWorldRenderer({
     }
     const cache = poseState.cache;
     const frameTime = Number.isFinite(timestamp) ? timestamp : 0;
-    const intervalMs = updateOptions.primary
-      ? ACTOR_PALETTE_NEAR_INTERVAL_MS
-      : actorPaletteUpdateIntervalMs(updateOptions.distance, {
-        clientUnitScale: sceneClientUnitScale,
-      });
+    const intervalMs = actorPaletteUpdateIntervalMs(updateOptions.distance, {
+      clientUnitScale: sceneClientUnitScale,
+      primary: updateOptions.primary === true,
+      active: updateOptions.active !== false,
+    });
     const slot = actorPaletteUpdateSlot(
       frameTime,
       intervalMs,
@@ -12366,6 +12695,7 @@ export function createWorldRenderer({
         runtimePathEvaluations: 0,
         runtimeUvEvaluations: 0,
         runtimeAlphaEvaluations: 0,
+        drawCalls: 0,
       };
     }
     const overlayEntries = new Set();
@@ -12376,6 +12706,7 @@ export function createWorldRenderer({
     let runtimePathEvaluations = 0;
     let runtimeUvEvaluations = 0;
     let runtimeAlphaEvaluations = 0;
+    let drawCalls = 0;
     const palette = activePalette;
     const uniforms = resources.characterModelUniforms;
     gl.useProgram(resources.characterModelProgram);
@@ -12401,9 +12732,12 @@ export function createWorldRenderer({
       materialOpacity: undefined,
       skinned: undefined,
       paletteRow: undefined,
-      dynamicColor: undefined,
+      dynamicColor: DEFAULT_ACTOR_DYNAMIC_COLOR,
       blendSource: undefined,
       blendDestination: undefined,
+      highlight: undefined,
+      modelMatrix: undefined,
+      uvTransform: NIF_UV_IDENTITY_TRANSFORM,
     };
     const blendConstants = {
       ONE: gl.ONE,
@@ -12490,6 +12824,21 @@ export function createWorldRenderer({
       gl.bindVertexArray(vao);
       drawState.vao = vao;
     };
+    const bindHighlight = (highlight) => {
+      if (drawState.highlight === highlight) return;
+      gl.uniform1f(uniforms.uHighlight, highlight);
+      drawState.highlight = highlight;
+    };
+    const bindModel = (matrix) => {
+      if (drawState.modelMatrix === matrix) return;
+      gl.uniformMatrix4fv(uniforms.uModel, false, matrix);
+      drawState.modelMatrix = matrix;
+    };
+    const bindUvTransform = (transform) => {
+      if (drawState.uvTransform === transform) return;
+      gl.uniform4fv(uniforms.uUvTransform, transform);
+      drawState.uvTransform = transform;
+    };
     for (const entry of entries) {
       const {
         gpu,
@@ -12505,12 +12854,11 @@ export function createWorldRenderer({
         ?? entry.record?.runtimeAnimationIndex
         ?? entry.gpu?.runtimeAnimationIndex
         ?? null;
-      gl.uniformMatrix4fv(uniforms.uModel, false, transform.matrix);
-      gl.uniform1f(uniforms.uHighlight, transform.highlight);
+      bindModel(transform.matrix);
+      bindHighlight(transform.highlight);
+      bindUvTransform(NIF_UV_IDENTITY_TRANSFORM);
       bindPalette(paletteTexture);
       for (const batch of gpu.batches) {
-        gl.uniformMatrix4fv(uniforms.uModel, false, transform.matrix);
-        gl.uniform4fv(uniforms.uUvTransform, NIF_UV_IDENTITY_TRANSFORM);
         const batchBlended = Boolean(batch.alphaBlend);
         const basePassMatches = batchBlended === includeBlended;
         const baseCutoff = Number.isFinite(Number(batch.alphaCutoff))
@@ -12537,18 +12885,24 @@ export function createWorldRenderer({
             );
           }
           bindVao(batch.vao);
-          gl.uniform1f(uniforms.uSkinned, 0);
-          gl.uniform1i(uniforms.uPaletteRow, 0);
+          if (drawState.skinned !== 0) {
+            gl.uniform1f(uniforms.uSkinned, 0);
+            drawState.skinned = 0;
+          }
+          if (drawState.paletteRow !== 0) {
+            gl.uniform1i(uniforms.uPaletteRow, 0);
+            drawState.paletteRow = 0;
+          }
           const materialDynamicColor = batch.materialOnly
             ? batch.materialColor ?? batch.texture?.materialColor ?? [1, 1, 1]
             : DEFAULT_ACTOR_DYNAMIC_COLOR;
-          gl.uniform3fv(
-            uniforms.uDynamicColor,
-            materialDynamicColor,
-          );
-          drawState.skinned = 0;
-          drawState.paletteRow = 0;
-          drawState.dynamicColor = materialDynamicColor;
+          if (!sameColor(drawState.dynamicColor, materialDynamicColor)) {
+            gl.uniform3fv(
+              uniforms.uDynamicColor,
+              materialDynamicColor,
+            );
+            drawState.dynamicColor = materialDynamicColor;
+          }
           bindTexture0(baseTexture);
           gl.drawElements(
             gl.TRIANGLES,
@@ -12556,6 +12910,7 @@ export function createWorldRenderer({
             gl.UNSIGNED_SHORT,
             0,
           );
+          drawCalls += 1;
           continue;
         }
         if (
@@ -12630,13 +12985,8 @@ export function createWorldRenderer({
               cameraEye,
             )
             : null;
-          gl.uniformMatrix4fv(
-            uniforms.uModel,
-            false,
-            runtimeResult?.modelMatrix ?? transform.matrix,
-          );
-          gl.uniform4fv(
-            uniforms.uUvTransform,
+          bindModel(runtimeResult?.modelMatrix ?? transform.matrix);
+          bindUvTransform(
             runtimeResult?.uvTransform ?? NIF_UV_IDENTITY_TRANSFORM,
           );
           const subOpacity = Number.isFinite(Number(sub.materialOpacity))
@@ -12690,6 +13040,7 @@ export function createWorldRenderer({
               gl.UNSIGNED_SHORT,
               sub.indexOffset * 2,
             );
+            drawCalls += 1;
           }
           if (overlayDrawTexture) {
             applyAlphaState(
@@ -12711,6 +13062,7 @@ export function createWorldRenderer({
               gl.UNSIGNED_SHORT,
               sub.indexOffset * 2,
             );
+            drawCalls += 1;
           }
           if (runtimeResult) {
             runtimePrimitiveEvaluations += 1;
@@ -12732,12 +13084,27 @@ export function createWorldRenderer({
       runtimePathEvaluations,
       runtimeUvEvaluations,
       runtimeAlphaEvaluations,
+      drawCalls,
     };
   }
 
   function drawActors(cameraEye, viewProjection, timestamp) {
     const actors = renderableActors();
     const drawDistance = characterAssetViewDistance(sceneClientUnitScale);
+    const frameDetail = {
+      considered: actors.length,
+      drawCandidates: 0,
+      poseUpdates: 0,
+      poseUpdateMs: 0,
+      poseBudgetDeferred: 0,
+      paletteChanged: 0,
+      mainPassMs: 0,
+      blendedPassMs: 0,
+      attachmentEntries: 0,
+      mainDrawCalls: 0,
+      blendedDrawCalls: 0,
+    };
+    lastActorFrameDetail = frameDetail;
     const stats = {
       total: 0,
       considered: actors.length,
@@ -12762,6 +13129,7 @@ export function createWorldRenderer({
       selfAttachmentMeshes: 0,
       selfAttachmentLoading: 0,
       selfAttachmentErrors: 0,
+      selfEquipmentHighlight: 0,
       attachmentLoading: 0,
       attachmentLoadingByKind: {},
       attachmentErrors: {},
@@ -12832,9 +13200,22 @@ export function createWorldRenderer({
         ...item,
         elevation,
         resolved,
+        posePriority: item.kind === 'self'
+          ? 0
+          : highlightedId && (
+            item.actor.id === highlightedId || item.id === highlightedId
+          )
+            ? 1
+            : 2,
       });
     }
     stats.total = drawCandidates.length;
+    if (highlightedId) {
+      drawCandidates.sort((left, right) => (
+        left.posePriority - right.posePriority
+        || left.distance - right.distance
+      ));
+    }
     requestMissingActorModels(drawCandidates, {
       hasModel: (id) => characterModelCache.has(id),
       requestModel: requestCharacterModel,
@@ -12843,6 +13224,7 @@ export function createWorldRenderer({
     const realEntries = [];
     const attachmentEntries = [];
     const faceRecordsByFile = new Map();
+    let poseUpdatesRemaining = ACTOR_POSE_UPDATES_PER_FRAME;
     for (const item of drawCandidates) {
       if (realEntries.length + proxyEntries.length >= MAX_ACTOR_INSTANCES) {
         break;
@@ -12856,7 +13238,7 @@ export function createWorldRenderer({
           source: 'draw',
         });
       }
-      if (record?.status === 'ready' && record.gpu?.batches?.length > 0) {
+      if (record?.status === 'ready' && isModelGpuReady(record)) {
         const bounds = record.renderData.bounds;
         const elevation = item.elevation;
         const scale = actorModelScale(item.actor, item.kind, bounds)
@@ -12894,26 +13276,59 @@ export function createWorldRenderer({
           animationKey,
         );
         let paletteTexture = null;
+        let poseUpdateDeferred = false;
         if (record.gpu?.animation?.hasActions && poseState.action) {
-          try {
-            paletteTexture = updateActorPaletteTexture(
-              record.gpu,
-              poseState,
-              timestamp,
-              {
-                distance: distanceToEye,
-                primary: item.kind === 'self' || highlight > 0.5,
-              },
+          if (poseUpdatesRemaining > 0) {
+            const previousPoseAt = poseState.cache.lastPoseAt;
+            const poseUpdateStartedAt = performance.now();
+            let poseBudgetConsumed = false;
+            const animationActive = (
+              poseState.oneShot
+              || poseState.locomotionActive
+              || poseState.cache.state.explicitActive
+              || actorMovementActive(item.actor)
             );
-          } catch (error) {
-            const message = error?.message || String(error);
-            stats.animationErrors[message] = (
-              stats.animationErrors[message] ?? 0
-            ) + 1;
+            try {
+              paletteTexture = updateActorPaletteTexture(
+                record.gpu,
+                poseState,
+                timestamp,
+                {
+                  distance: distanceToEye,
+                  primary: item.kind === 'self' || highlight > 0.5,
+                  active: animationActive,
+                },
+              );
+            } catch (error) {
+              const message = error?.message || String(error);
+              stats.animationErrors[message] = (
+                stats.animationErrors[message] ?? 0
+              ) + 1;
+              poseUpdatesRemaining -= 1;
+              frameDetail.poseUpdates += 1;
+              poseBudgetConsumed = true;
+            }
+            frameDetail.poseUpdateMs += performance.now() - poseUpdateStartedAt;
+            if (
+              !poseBudgetConsumed
+              && poseState.cache.lastPoseAt !== previousPoseAt
+            ) {
+              poseUpdatesRemaining -= 1;
+              frameDetail.poseUpdates += 1;
+              frameDetail.paletteChanged += 1;
+            }
+          } else {
+            paletteTexture = poseState.cache.texture ?? null;
+            poseUpdateDeferred = poseState.cache.lastPose === null;
+            frameDetail.poseBudgetDeferred += 1;
           }
         }
         let poseWorldMatrices = poseState.cache.lastPose?.worldMatrices ?? null;
-        if (!poseWorldMatrices && record.animationPrepared) {
+        if (
+          !poseWorldMatrices
+          && record.animationPrepared
+          && !poseUpdateDeferred
+        ) {
           try {
             const poseTarget = ensureActorPoseTarget(
               poseState.cache,
@@ -12956,6 +13371,21 @@ export function createWorldRenderer({
           const fallbackKey = `${poseState.requestedAction}->${poseState.fallbackAction}`;
           stats.animationFallbacks[fallbackKey] = (
             stats.animationFallbacks[fallbackKey] ?? 0
+          ) + 1;
+        }
+        if (
+          poseState.requestedAction === 'jump'
+          || poseState.requestedAction === 'jump_idle'
+        ) {
+          const evidenceKey = [
+            `${poseState.requestedAction}->${poseState.action ?? 'none'}`,
+            poseState.fallbackAction ? 'fallback' : 'mapping',
+            poseState.evidenceClass ?? (
+              poseState.fallbackAction ? 'unavailable' : 'B-inferred'
+            ),
+          ].join(':');
+          stats.animationFallbacks[evidenceKey] = (
+            stats.animationFallbacks[evidenceKey] ?? 0
           ) + 1;
         }
         const appearanceResolution = actorRenderCache.resolveAppearance(
@@ -13044,7 +13474,7 @@ export function createWorldRenderer({
             priority: 10,
             source: 'draw',
           });
-          if (!equipmentRecord.gpu?.batches?.length) continue;
+          if (!isModelGpuReady(equipmentRecord)) continue;
           const attachmentMatrix = poseWorldMatrices
             ? buildWeaponAttachmentMatrix(
               matrix,
@@ -13103,7 +13533,12 @@ export function createWorldRenderer({
             appearanceColors: null,
             transform: {
               matrix: attachmentMatrix,
-              highlight,
+              highlight: item.kind === 'self'
+                ? Math.max(
+                  highlight,
+                  equipmentViewActive ? 0.82 : 0.64,
+                )
+                : highlight,
             },
             paletteTexture: null,
             distanceToEye: attachmentDistanceToEye,
@@ -13111,6 +13546,9 @@ export function createWorldRenderer({
           });
           stats.attachmentMeshes += 1;
           if (item.kind === 'self') stats.selfAttachmentMeshes += 1;
+          if (item.kind === 'self') {
+            stats.selfEquipmentHighlight = equipmentViewActive ? 0.82 : 0.64;
+          }
           if (attachmentKind === 'nonWeapon') {
             actorHasReadyNonWeapon = true;
             stats.nonWeaponAttachmentMeshes += 1;
@@ -13154,6 +13592,8 @@ export function createWorldRenderer({
         stats.faceLoading += 1;
       }
     }
+    frameDetail.drawCandidates = drawCandidates.length;
+    frameDetail.attachmentEntries = attachmentEntries.length;
     lastCharacterRenderStats = stats;
 
     gl.enable(gl.DEPTH_TEST);
@@ -13163,6 +13603,7 @@ export function createWorldRenderer({
     gl.disable(gl.CULL_FACE);
     drawProxyActors(proxyEntries, cameraEye, viewProjection);
     const characterEntries = [...realEntries, ...attachmentEntries];
+    const mainPassStartedAt = performance.now();
     const mainPassStats = drawCharacterModelPass(
       characterEntries,
       false,
@@ -13170,6 +13611,8 @@ export function createWorldRenderer({
       viewProjection,
       timestamp,
     );
+    frameDetail.mainPassMs = performance.now() - mainPassStartedAt;
+    frameDetail.mainDrawCalls = mainPassStats.drawCalls;
     stats.runtimePrimitiveEvaluations +=
       mainPassStats.runtimePrimitiveEvaluations;
     stats.runtimeBillboardEvaluations +=
@@ -13185,6 +13628,7 @@ export function createWorldRenderer({
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
+      const blendedPassStartedAt = performance.now();
       const blendedPassStats = drawCharacterModelPass(
         blended,
         true,
@@ -13192,6 +13636,8 @@ export function createWorldRenderer({
         viewProjection,
         timestamp,
       );
+      frameDetail.blendedPassMs = performance.now() - blendedPassStartedAt;
+      frameDetail.blendedDrawCalls = blendedPassStats.drawCalls;
       stats.appearanceOverlayActors = blendedPassStats.overlayActors;
       stats.appearanceOverlayLayers = blendedPassStats.overlayLayers;
       stats.appearanceOverlayDrawCalls = blendedPassStats.overlayDrawCalls;
@@ -13405,7 +13851,7 @@ export function createWorldRenderer({
     frameMaintenance.next(timestamp);
     pumpGpuUploadQueue();
     const maintenanceMs = Math.max(0, monotonicNow() - maintenanceStartedAt);
-    const frame = updateCamera(deltaSeconds);
+    const frame = updateCamera(deltaSeconds, timestamp);
     const timings = {
       totalStart: performance.now(),
       maintenance: Number(maintenanceMs.toFixed(2)),
@@ -13437,6 +13883,21 @@ export function createWorldRenderer({
     measure('scatterBlended', () => drawScatterBlendedPass(frame.eye, frame.viewProjection));
     measure('propsBlended', () => drawVillagePropBlendedPass(frame.eye, frame.viewProjection));
     measure('portalsBlended', () => drawPortalBlendedPass(frame.eye, frame.viewProjection));
+    if (lastActorFrameDetail) {
+      timings.actorPose = Number(
+        lastActorFrameDetail.poseUpdateMs.toFixed(2),
+      );
+      timings.actorMain = Number(
+        lastActorFrameDetail.mainPassMs.toFixed(2),
+      );
+      timings.actorBlended = Number(
+        lastActorFrameDetail.blendedPassMs.toFixed(2),
+      );
+      timings.actorPoseUpdates = lastActorFrameDetail.poseUpdates;
+      timings.actorPoseBudgetDeferred = lastActorFrameDetail.poseBudgetDeferred;
+      timings.actorMainDrawCalls = lastActorFrameDetail.mainDrawCalls;
+      timings.actorBlendedDrawCalls = lastActorFrameDetail.blendedDrawCalls;
+    }
     gl.bindVertexArray(null);
     timings.total = Number((performance.now() - timings.totalStart).toFixed(2));
     delete timings.totalStart;
@@ -13455,36 +13916,42 @@ export function createWorldRenderer({
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     for (const record of equipmentMeshCache.values()) {
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     for (const record of portalModelCache.values()) {
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     for (const record of villagePropModelCache.values()) {
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     for (const record of environmentModelCache.values()) {
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     for (const record of interiorSceneModelCache.values()) {
       record.gpu = null;
       record.gpuBaseTexturesReady = false;
       record.gpuUploadComplete = false;
+      record.gpuUploadAttempted = false;
       record.gpuReady = false;
     }
     pendingPortalBlendedEntries = [];
@@ -13715,6 +14182,7 @@ export function createWorldRenderer({
     getInteriorSceneAssetState: interiorSceneAssetState,
     getClientBaseMapAssetState: clientBaseMapAssetState,
     getClientDetailAssetState: clientDetailAssetState,
+    getRenderSurfaceState: () => ({ ...renderSurfaceState }),
     getRenderStats: () => ({ ...lastCharacterRenderStats }),
     getFrameTimings: () => (
       lastFrameTimings ? { ...lastFrameTimings } : null

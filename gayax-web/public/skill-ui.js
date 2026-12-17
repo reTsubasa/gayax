@@ -71,7 +71,7 @@ export function resolveSkillPresentation(skillIdValue, {
       effect,
       castable: true,
       glyph,
-      statusLabel: '主动 · 临时效果映射',
+      statusLabel: '主动技能',
       detailLabel: `消耗 ${effect.mpCost} MP · 冷却 ${(effect.cooldownMs / 1000).toFixed(1)} 秒`,
       castLabel: '施放',
     };
@@ -80,32 +80,32 @@ export function resolveSkillPresentation(skillIdValue, {
   const presentationByCategory = {
     passive: {
       glyph: '被',
-      statusLabel: '被动技巧 · 属性效果未接入',
-      detailLabel: '仅学习记录，不猜测属性公式或主动伤害',
+      statusLabel: '被动技能',
+      detailLabel: '掌握后生效',
       castLabel: null,
     },
     'skill-family': {
       glyph: '系',
-      statusLabel: '技能系谱 · 仅学习记录',
-      detailLabel: '技能系谱没有独立施放效果',
+      statusLabel: '技能系谱',
+      detailLabel: '技能系谱条目',
       castLabel: null,
     },
     'unresolved-active': {
-      glyph: '待',
-      statusLabel: '原版效果待确认',
-      detailLabel: '暂不可施放，不应用默认伤害',
+      glyph: '技',
+      statusLabel: '主动技能',
+      detailLabel: '尚未开放',
       castLabel: null,
     },
     'system-only': {
       glyph: '锁',
-      statusLabel: '系统专用 · 不开放',
-      detailLabel: '不能学习或施放',
+      statusLabel: '系统技能',
+      detailLabel: '暂不可学习或施放',
       castLabel: null,
     },
     unresolved: {
-      glyph: '待',
-      statusLabel: '效果待确认',
-      detailLabel: '暂不可施放，不应用默认伤害',
+      glyph: '技',
+      statusLabel: '未开放技能',
+      detailLabel: '效果尚未开放',
       castLabel: null,
     },
   };

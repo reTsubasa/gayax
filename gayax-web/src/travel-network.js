@@ -360,6 +360,30 @@ function nodeDescription(zone, role, countryName) {
   }
 }
 
+function playerNodeDescription(zone, role, countryName, starter) {
+  if (starter) {
+    return `${countryName ?? starter.countryName}的新手村${starter.villageName}。`;
+  }
+  switch (role) {
+    case 'capital':
+      return `${countryName ?? '各国'}的首都与中转之地：${zone.name}。`;
+    case 'field':
+      return `${countryName ?? '未知国度'}的野外区域：${zone.name}。`;
+    case 'dungeon':
+      return `${countryName ?? '海外'}的副本与祭坛：${zone.name}。`;
+    case 'hub':
+      return `自由贸易之城：${zone.name}。`;
+    case 'border':
+      return '连接三大国度与自由城的边境枢纽。';
+    case 'island':
+      return '横跨海域、通往赤漠岛的岛上传送节点。';
+    case 'lair':
+      return '通往艾卡德巢穴的入口。';
+    default:
+      return zone.name;
+  }
+}
+
 function createNode(zoneId) {
   const zone = getZone(zoneId);
   if (!zone?.server) {
@@ -428,6 +452,12 @@ function createNode(zoneId) {
       zone,
       roleSpec.role,
       nation?.name ?? null,
+    ),
+    playerDescription: playerNodeDescription(
+      zone,
+      roleSpec.role,
+      nation?.name ?? null,
+      starter,
     ),
     bounds: clone(zone.server.bounds),
     clientKind: zone.kind,
@@ -753,7 +783,7 @@ export function validateTravel(
   if (!to) {
     return failure(
       'DESTINATION_ZONE_NOT_PLAYABLE',
-      '目标地图不在当前可玩 Zone 网络中',
+      '目标地图当前不可前往',
       { from: clone(from) },
     );
   }
@@ -800,9 +830,7 @@ export function validateTravel(
     ok: true,
     allowed: true,
     code: 'OK',
-    message: direction.ticket.required
-      ? `目标地图与当前地图直接相连；原版票券 ${direction.ticket.needItemId} 条件已记录，Web 临时放行且不扣除票券`
-      : '目标地图与当前地图直接相连',
+    message: '目标地图与当前地图直接相连',
     from: clone(from),
     to: clone(to),
     edge: clone(edge),

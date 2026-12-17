@@ -408,7 +408,7 @@ test('全量角色与怪物归档包含 106 NIF、158 PNG 与 163 DDS 且哈希�
     animationSequences: 2176,
     animationTracks: 90056,
     animationBundles: 95,
-    animationActions: 590,
+    animationActions: 621,
     skinnedModels: 106,
     skinnedVerticesPerAllLods: 253918,
   });
@@ -425,7 +425,7 @@ test('全量角色与怪物归档包含 106 NIF、158 PNG 与 163 DDS 且哈希�
     animationPackages: 95,
     animationEntries: 2176,
     animationBundles: 95,
-    animationBytes: 41464082,
+    animationBytes: 42246421,
   });
   assert.equal(metadata.characters[0].id, 'p0001');
   assert.equal(metadata.characters[0].defaultModelId, 'p0001-hq');
