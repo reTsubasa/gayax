@@ -30,6 +30,14 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     const gameHtml = await gameResponse.text();
     assert.match(gameHtml, /Gayax Online/);
     assert.match(gameHtml, /id="gameCanvas"/);
+    assert.match(gameHtml, /id="zoneMapCard"/);
+    assert.match(gameHtml, /id="zoneMapCanvas"[\s\S]*?role="img"/);
+    assert.match(gameHtml, /id="zoneMapSource"/);
+    assert.match(
+      gameHtml,
+      /id="zoneAnnouncement"[\s\S]*?role="status"[\s\S]*?aria-live="polite"/,
+    );
+    assert.doesNotMatch(gameHtml, /minimap-wrap|minimapCanvas/);
     assert.match(gameHtml, /id="characterRace"/);
     assert.match(gameHtml, /id="characterClass"/);
     assert.match(gameHtml, /id="characterAllocation"/);
@@ -52,8 +60,12 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameHtml, /id="portalLabelLayer"/);
     assert.match(gameHtml, /id="portalPrompt"/);
     assert.match(gameHtml, /id="portalTravelButton"/);
-    assert.match(gameHtml, /原版区域衔接/);
-    assert.match(gameHtml, /走入触发区自动换图/);
+    assert.match(gameHtml, /<kbd>Space<\/kbd>\s*跳跃/);
+    assert.doesNotMatch(gameHtml, /<kbd>Space<\/kbd>\s*普通攻击/);
+    assert.doesNotMatch(gameHtml, /1\s*\/\s*Space/);
+    assert.match(gameHtml, /按 1 或点击攻击/);
+    assert.match(gameHtml, /区域通道/);
+    assert.match(gameHtml, /走入通道即可自动前往/);
     assert.match(gameHtml, /id="deathOverlay"/);
     assert.match(gameHtml, /id="deathOverlayCard"[\s\S]*?role="dialog"/);
     assert.match(gameHtml, /id="deathCause"/);
@@ -69,26 +81,27 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     const workbenchResponse = await fetch(`${baseUrl}/workbench`);
     assert.equal(workbenchResponse.status, 200);
     const workbenchHtml = await workbenchResponse.text();
-    assert.match(workbenchHtml, /原版数据工作台/);
-    assert.match(workbenchHtml, /原版系统资料库/);
-    assert.match(workbenchHtml, /NPC \/ 商店 \/ 任务证据归档/);
+    assert.match(workbenchHtml, /Gayax · 数据工作台/);
+    assert.match(workbenchHtml, /系统资料库/);
+    assert.match(workbenchHtml, /NPC、商店与任务资料/);
     assert.match(workbenchHtml, /id="npcEconomyOverview"/);
     assert.match(workbenchHtml, /id="npcEconomyPanel"/);
-    assert.match(workbenchHtml, /原版角色与怪物模型贴图动画/);
+    assert.match(workbenchHtml, /角色与怪物模型、贴图与动画/);
     assert.match(workbenchHtml, /id="characterStarterVillage"/);
-    assert.match(workbenchHtml, /主客户端与工作台均按种族所属国家自动映射 CreateLocID 1\/3\/5/);
+    assert.match(workbenchHtml, /所属国家决定初始新手村，创建后不可手动切换/);
     assert.match(workbenchHtml, /id="characterAssetsGallery"/);
-    assert.match(workbenchHtml, /原版装备外观与换装协议/);
+    assert.match(workbenchHtml, /装备外观与换装资料/);
     assert.match(workbenchHtml, /id="appearanceAssetsOverview"/);
     assert.match(workbenchHtml, /id="appearanceAssetsProtocol"/);
     assert.match(workbenchHtml, /id="appearanceAssetsGallery"/);
     assert.match(workbenchHtml, /id="appearanceAssetsTableBody"/);
-    assert.match(
+    assert.match(workbenchHtml, /角色创建、选择与进入世界请在 3D 游戏中完成/);
+    assert.match(workbenchHtml, /<form id="characterForm" class="character-form" hidden>/);
+    assert.doesNotMatch(workbenchHtml, /id="gameView"|id="gameCanvas"/);
+    assert.doesNotMatch(
       workbenchHtml,
-      /E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑\/职业施法、怪物技能与动态阻挡尚未恢复/,
+      /原版|证据与边界|临时规则|反汇编|web-replica-temporary|服务端|服务器|客户端|\bORIGINAL\b|\bCLIENT\b|\bEVIDENCE\b|\bBOUNDARY\b|\bTEMPORARY\b|\bREPLICA\b/,
     );
-    assert.doesNotMatch(workbenchHtml, /尚未接入血量、AI、战斗、动态阻挡与原外观模型/);
-    assert.doesNotMatch(workbenchHtml, /主动 AI、怪物技能与动态阻挡尚未接入/);
     assert.match(workbenchHtml, /\/app\.js/);
     assert.match(workbenchHtml, /href="\/"/);
     const workbenchScript = await (await fetch(`${baseUrl}/app.js`)).text();
@@ -96,7 +109,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchScript, /character-assets\/manifest/);
     assert.match(workbenchScript, /KF 关键帧解码/);
     assert.match(workbenchScript, /骨骼蒙皮归档/);
-    assert.match(workbenchScript, /WebGL2 中采样骨骼调色板/);
+    assert.match(workbenchScript, /WebGL2 中按骨骼调色板播放动画/);
     assert.match(workbenchScript, /function getWorkbenchStarterVillages/);
     assert.match(workbenchScript, /function syncWorkbenchStarterVillage/);
     assert.match(workbenchScript, /item\.realmId === race\.realmId/);
@@ -106,26 +119,25 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       /当前仍为静态绑定姿态，蒙皮与 KF 动画尚未接入|当前为静态绑定姿态网格与贴图，蒙皮和 KF 动画尚未接入/,
     );
     assert.match(workbenchScript, /function renderNpcEconomyArchive/);
-    assert.match(workbenchScript, /Merchant 21 · 原版 Goods 货架/);
-    assert.match(workbenchScript, /NPCSay 原文归档/);
-    assert.match(workbenchScript, /NewQuest \/ NewQuestStep 证据与临时任务/);
-    assert.match(workbenchScript, /QuesterID 1–10/);
-    assert.match(workbenchScript, /web-replica-temporary/);
-    assert.match(
+    assert.match(workbenchScript, /商店 21 货架/);
+    assert.match(workbenchScript, /NPC 台词资料/);
+    assert.match(workbenchScript, /任务编号 1–10/);
+    assert.match(workbenchScript, /function enterWorld\(character, button\)/);
+    assert.match(workbenchScript, /location\.assign\('\/'\)/);
+    assert.doesNotMatch(
       workbenchScript,
-      /E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑\/职业施法、怪物技能与动态阻挡尚未恢复/,
+      /原版|证据与边界|临时规则|反汇编|web-replica-temporary|服务端|服务器|客户端|\bORIGINAL\b|\bCLIENT\b|\bEVIDENCE\b|\bBOUNDARY\b|\bTEMPORARY\b|\bREPLICA\b/,
     );
     assert.match(workbenchScript, /PatrolNode \$\{summary\.patrol\.counts\.paths\} 路径/);
     assert.match(workbenchScript, /巡逻刷点 \$\{summary\.patrol\.references\.matchedSpawnGroups\}/);
     assert.match(workbenchScript, /map\.patrolPaths/);
     assert.match(workbenchScript, /map\.patrolNodes/);
     assert.match(workbenchScript, /function renderZoneArchiveSection/);
-    assert.match(workbenchScript, /全部 \$\{total\} 个客户端 Zone 档案/);
+    assert.match(workbenchScript, /全部 \$\{total\} 个区域档案/);
     assert.match(workbenchScript, /100–104→199/);
-    assert.match(workbenchScript, /旧版拆分并入/);
-    assert.match(workbenchScript, /仅服务端市场/);
-    assert.match(workbenchScript, /客户端名称占位/);
-    assert.match(workbenchScript, /当前刷点 0/);
+    assert.match(workbenchScript, /并入大区/);
+    assert.match(workbenchScript, /市场区域/);
+    assert.match(workbenchScript, /名称记录/);
     assert.match(workbenchScript, /zone-archive-table/);
     assert.doesNotMatch(
       workbenchScript,
@@ -139,22 +151,19 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       workbenchScript,
       /当前 Web 角色仍使用开发默认值|装备属性叠加与战斗结算尚未接入|没有接入角色升级结算|派生资源未接入升级结算/,
     );
-    assert.match(workbenchScript, /CharBaseStatus 八行/);
-    assert.match(workbenchScript, /CreateLocID 1\/3\/5/);
+    assert.match(workbenchScript, /8 个种族的基础属性/);
+    assert.match(workbenchScript, /三国新手村配置/);
     assert.match(workbenchScript, /function renderAppearanceAssets/);
     assert.match(workbenchScript, /appearance-assets\/manifest/);
     assert.match(
       workbenchScript,
       /summary\.itemNifs \?\? 0\} NIF \/ \$\{summary\.textures \?\? 0\} PNG/,
     );
-    assert.match(workbenchScript, /entry\.code/);
-    assert.match(workbenchScript, /webIntegration\.unresolved/);
+    assert.match(workbenchScript, /资源概览/);
     assert.match(workbenchScript, /baseLookcodePresets/);
     assert.match(workbenchScript, /basePresetArchive\.recordCount/);
-    assert.match(workbenchScript, /runtimeApplied=/);
-    assert.match(workbenchScript, /web-replica-temporary/);
-    assert.match(workbenchScript, /runtime\.evidenceNote/);
-    assert.match(workbenchScript, /被动技巧 · 仅学习记录，属性公式未猜测/);
+    assert.match(workbenchScript, /被动技巧 · 学习后生效/);
+    assert.match(workbenchScript, /主动技能 · 可施放/);
     const workbenchCss = await (await fetch(`${baseUrl}/styles.css`)).text();
     assert.match(workbenchCss, /\.npc-economy-grid/);
     assert.match(workbenchCss, /\.npc-economy-table-wrap/);
@@ -168,6 +177,9 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(workbenchCss, /\.zone-archive-status/);
     assert.match(workbenchCss, /\.zone-resource-tag/);
     const gameScript = await (await fetch(`${baseUrl}/game-app.js`)).text();
+    const zoneMapUxScript = await (
+      await fetch(`${baseUrl}/zone-map-ux.js`)
+    ).text();
     const combatFeedbackScript = await (
       await fetch(`${baseUrl}/combat-feedback.js`)
     ).text();
@@ -175,6 +187,17 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     const skillUiScript = await (await fetch(`${baseUrl}/skill-ui.js`)).text();
     const rendererScript = await (await fetch(`${baseUrl}/world-renderer.js`)).text();
     assert.match(skillUiScript, /export function resolveSkillPresentation/);
+    assert.match(gameScript, /from '\.\/zone-map-ux\.js'/);
+    assert.match(gameScript, /function initializeZoneMap\(world, travel\)/);
+    assert.match(gameScript, /function drawZoneMap\(\)/);
+    assert.match(gameScript, /function announceZoneEntry\(payload/);
+    assert.match(gameScript, /resolveZoneMapArrow\(/);
+    assert.match(gameScript, /worldRectToZoneMapCanvasRect\(/);
+    assert.doesNotMatch(gameScript, /drawMinimap|minimapCanvas/);
+    assert.match(zoneMapUxScript, /export function resolveZoneMapSource\(/);
+    assert.match(zoneMapUxScript, /export function worldToZoneMapCanvasPoint\(/);
+    assert.match(zoneMapUxScript, /export function resolveZoneMapArrow\(/);
+    assert.match(zoneMapUxScript, /export function resolveZoneEntryAnnouncement\(/);
     assert.match(combatFeedbackScript, /export function buildCombatFeedback\(/);
     assert.match(combatFeedbackScript, /export function createCombatFeedbackRuntime\(/);
     assert.match(combatFeedbackScript, /web-replica-temporary/);
@@ -193,6 +216,30 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       /computePrimitivePalette\(\s*prepared,\s*pose,/,
     );
     assert.match(gameScript, /function isLegacyCharacter/);
+    assert.match(gameScript, /jumpSeq:\s*0/);
+    assert.match(gameScript, /function sendJumpInput\(\)/);
+    assert.match(gameScript, /sendEnvelope\('input\.jump', \{ seq \}\)/);
+    assert.match(
+      gameScript,
+      /function terrainHeightForActor\(actor, position = null\)[\s\S]*?finiteNumberOrNull\(position\?\.x\)[\s\S]*?finiteNumberOrNull\(actor\?\.prediction\?\.x\)/,
+    );
+    assert.match(
+      gameScript,
+      /function updateSelfPrediction\(actor, timestamp\)[\s\S]*?stepPrediction\(actor\.prediction,[\s\S]*?stepJumpPrediction\(actor\.jumpPrediction,\s*\{[\s\S]*?groundZ: terrainHeightForActor\(actor\)[\s\S]*?syncSelfJumpRenderState\(actor\)/,
+    );
+    assert.match(
+      gameScript,
+      /self\.z = nextZ \?\? jumpGroundForActor\(self, \{[\s\S]*?x: self\.x,[\s\S]*?y: self\.y/,
+    );
+    assert.match(
+      gameScript,
+      /const groundZ = jumpGroundForActor\(self\);[\s\S]*?self\.z = groundZ;[\s\S]*?resetSelfJumpPrediction\(self, predictionClockTimestamp\(\), \{[\s\S]*?z: groundZ/,
+    );
+    assert.match(
+      gameScript,
+      /if \(command\.type === 'jump'\)[\s\S]*?event\.preventDefault\(\);[\s\S]*?sendJumpInput\(\);/,
+    );
+    assert.doesNotMatch(gameScript, /command\.type === 'basic-attack'/);
     assert.match(gameScript, /from '\.\/combat-feedback\.js'/);
     assert.match(gameScript, /const feedback = buildCombatFeedback\(payload/);
     assert.match(gameScript, /if \(feedback\) combatFeedback\.play\(feedback\);/);
@@ -217,7 +264,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /function deleteSelectedCharacter\(event\)/);
     assert.match(gameScript, /method: 'DELETE'/);
     assert.match(gameScript, /function updateCharacterPreviewStage\(/);
-    assert.match(gameScript, /进入旧版档案/);
+    assert.doesNotMatch(gameScript, /旧版档案/);
     assert.match(gameScript, /function updateRosterSelectionUi\(\)/);
     assert.match(
       gameScript,
@@ -250,7 +297,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /if \(!presentation\.castable\)/);
     assert.match(
       gameScript,
-      /被动技巧、技能系谱与未确认技能保留学习记录，不猜测属性公式或默认伤害/,
+      /满足职业与等级要求后即可学习技能。/,
     );
     assert.doesNotMatch(
       gameScript,
@@ -264,7 +311,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /function updatePortalPrompt\(/);
     assert.match(gameScript, /function updatePortalLabels\(/);
     assert.doesNotMatch(gameScript, /event\.code === 'KeyF'/);
-    assert.match(gameScript, /进入衔接区自动前往 \$\{nearby\.destinationName\}/);
+    assert.match(gameScript, /前往 \$\{nearby\.destinationName\}/);
     assert.match(gameScript, /payload\.goldDelta \?\? payload\.earned \?\? 0/);
     assert.match(gameScript, /if \(merchant && quester\) return '交易 \/ 任务 \/ 对话';/);
     assert.match(gameScript, /if \(merchant\) return '交易 \/ 对话';/);
@@ -297,8 +344,8 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameScript, /function restoreAliveState\(/);
     assert.match(gameScript, /灵魂正在返回当前地图的安全复活点/);
     assert.match(gameScript, /当前地图的安全复活点重新苏醒/);
-    assert.match(gameScript, /张可玩地图均已互通，可通过相邻传送阵逐站抵达任意地图/);
-    assert.match(gameScript, /个可玩节点已互通 · \$\{stats\.edges \?\? 0\} 条相邻传送路线/);
+    assert.match(gameScript, /传送只能前往与当前区域直接相连的地图/);
+    assert.match(gameScript, /已开放 \$\{overview\.nodes\.length\} 个区域，可沿相邻传送路线游览大陆。/);
     assert.match(gameScript, /function createTravelRouteSection\(/);
     assert.match(gameScript, /button\.dataset\.routeWorld = node\.id/);
     assert.match(gameScript, /nextButton\.dataset\.travelWorld = firstHop\.to/);
@@ -334,8 +381,10 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       gameScript,
       /if \(!state\.gameActive \|\| !state\.gameReady \|\| state\.npcDialog\) return;/,
     );
-    assert.match(gameScript, /缺少 NewQuest\/NewQuestStep 数据表与任务定义/);
-    assert.doesNotMatch(gameScript, /原版任务表未提取/);
+    assert.doesNotMatch(
+      gameScript,
+      /证据与边界|反汇编已恢复|Merchant 容量|当前按 Item\.cost|QuesterID|NPCSay|NPCSpawn|quest\.evidenceNote|shop\.ruleNote|edgeEvidenceTag/,
+    );
 
     const gameCssResponse = await fetch(`${baseUrl}/game.css`);
     assert.equal(gameCssResponse.status, 200);
@@ -343,6 +392,13 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     assert.match(gameCss, /\.lobby-stage-frame\s*\{/);
     assert.match(gameCss, /\.character-preview-stage\s*\{/);
     assert.match(gameCss, /\.character-card-select\s*\{/);
+    assert.match(gameCss, /\.zone-map-card\s*\{/);
+    assert.match(gameCss, /#zoneMapCanvas\s*\{/);
+    assert.match(gameCss, /\.zone-entry-announcement\s*\{/);
+    assert.match(
+      gameCss,
+      /\.zone-entry-announcement\.is-visible\s*\{/,
+    );
     assert.match(
       gameCss,
       /\.nameplate\.is-visible\s*\{[^}]*pointer-events:\s*auto;/,
@@ -359,7 +415,7 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
     );
     assert.match(
       gameCss,
-      /@media \(max-width: 620px\)[\s\S]*\.npc-offer-actions input\s*\{\s*min-height: 2\.75rem;\s*font-size: 1rem;\s*\}/,
+      /@media \(max-width: 620px\)[\s\S]*\.item-card-quantity input,\s*\.item-card-action,\s*\.item-card-close\s*\{\s*min-height: 2\.75rem;\s*font-size: 1rem;\s*\}/,
     );
     assert.match(
       gameCss,

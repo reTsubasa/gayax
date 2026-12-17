@@ -18,6 +18,14 @@ body:
       placeholder: RF-W### / RF-xx；RR-xx / Issue #N
     validations:
       required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 该实现切片计划发布的版本，例如 v0.2.0；必须同步写入 CHANGELOG 与 release-map
+      placeholder: vX.Y.Z
+    validations:
+      required: true
   - type: textarea
     id: original_basis
     attributes:

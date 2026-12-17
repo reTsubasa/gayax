@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildClientWorldBaseMaps } from '../src/client-map-placement.js';
+import {
+  CLIENT_BASE_MAP_IMAGE_ORIENTATION,
+  CLIENT_BASE_MAP_PLACEMENT_POLICY,
+  buildClientWorldBaseMaps,
+} from '../src/client-map-placement.js';
 
 const ZONES = [
   { id: '100', name: '100', server: { bounds: { minX: -5000, minY: 45000, maxX: 0, maxY: 50000, width: 5000, height: 5000 } } },
@@ -35,21 +39,29 @@ function map(id) {
   };
 }
 
-test('现代大区底图按旧子区全局 bounds 北向拼合且保留未覆盖空洞', () => {
+test('现代大区底图按旧子区全局 bounds 的 Y-down 坐标拼合且保留未覆盖空洞', () => {
   const ids = ['100', '101', '102', '103', '104', '500', '501', '502', '503', '410'];
   const worlds = buildClientWorldBaseMaps(ZONES, ids.map(map));
   const world199 = worlds.find((entry) => entry.worldZoneId === '199');
   assert.equal(world199.kind, 'legacy-subzone-mosaic');
+  assert.equal(world199.policy, CLIENT_BASE_MAP_PLACEMENT_POLICY);
   assert.equal(world199.mappingBasis, 'B-inferred');
+  assert.equal(CLIENT_BASE_MAP_IMAGE_ORIENTATION, 'world-y-down');
+  assert.match(world199.evidence.orientation, /世界 Y 增大对应图像底部/);
+  assert.doesNotMatch(world199.evidence.orientation, /北向朝上/);
   assert.deepEqual(
     world199.layers.map((layer) => [layer.sourceZoneId, layer.localRect]),
     [
-      ['100', { x: 5000, y: 0, width: 5000, height: 5000 }],
-      ['101', { x: 0, y: 2500, width: 5000, height: 5000 }],
-      ['102', { x: 5000, y: 5000, width: 5000, height: 5000 }],
-      ['103', { x: 5000, y: 10000, width: 5000, height: 5000 }],
-      ['104', { x: 5000, y: 15000, width: 5000, height: 5000 }],
+      ['100', { x: 5000, y: 15000, width: 5000, height: 5000 }],
+      ['101', { x: 0, y: 12500, width: 5000, height: 5000 }],
+      ['102', { x: 5000, y: 10000, width: 5000, height: 5000 }],
+      ['103', { x: 5000, y: 5000, width: 5000, height: 5000 }],
+      ['104', { x: 5000, y: 0, width: 5000, height: 5000 }],
     ],
+  );
+  assert.deepEqual(
+    world199.layers.map((layer) => layer.worldRect.minY),
+    [15000, 12500, 10000, 5000, 0],
   );
   assert.equal(world199.coverage.coverageRatio, 0.625);
   assert.equal(world199.coverage.outsideWorldRecords, 0);
@@ -59,16 +71,17 @@ test('现代大区底图按旧子区全局 bounds 北向拼合且保留未覆盖
   assert.deepEqual(
     world599.layers.map((layer) => layer.localRect),
     [
-      { x: 0, y: 0, width: 5000, height: 5000 },
-      { x: 5000, y: 0, width: 5000, height: 5000 },
       { x: 0, y: 5000, width: 5000, height: 5000 },
       { x: 5000, y: 5000, width: 5000, height: 5000 },
+      { x: 0, y: 0, width: 5000, height: 5000 },
+      { x: 5000, y: 0, width: 5000, height: 5000 },
     ],
   );
   assert.equal(world599.coverage.coverageRatio, 1);
 
   const world410 = worlds.find((entry) => entry.worldZoneId === '410');
   assert.equal(world410.kind, 'standalone-base-map');
+  assert.equal(world410.policy, 'standalone-zone-bounds-y-down');
   assert.deepEqual(world410.layers[0].localRect, {
     x: 0,
     y: 0,

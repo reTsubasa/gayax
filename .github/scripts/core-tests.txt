@@ -2,8 +2,15 @@
 test/character-face-format.test.js
 test/combat-approach.test.js
 test/frame-pacing.test.js
+test/input-keymap.test.js
+test/item-card.test.js
+test/jump-prediction.test.js
 test/map-connectivity-ux.test.js
 test/mob-ai.test.js
 test/mob-ai-exact.test.js
 test/mob-presentation-spacing.test.js
+test/movement-feel.test.js
+test/pr-contract.test.js
+test/release-info.test.js
 test/terrain-culling.test.js
+test/zone-map-ux.test.js

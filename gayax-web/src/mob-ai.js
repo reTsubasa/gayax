@@ -3,6 +3,12 @@ import {
   scaleMobRange,
 } from './mob-ai-exact.js';
 import {
+  describeAttackableDistance,
+  getAttackableDistance,
+  hasActorRangeMetadata,
+  MODEL_RANGE_SOURCE,
+} from './model-ranges.js';
+import {
   assignMoveSpeedProfile,
   resolveMobMoveSpeed,
 } from './movement.js';
@@ -37,7 +43,10 @@ export const MOB_AI_RULES = Object.freeze({
   maxStepSeconds: 0.25,
   exactMetScaling: true,
   lowLevelPassiveThreshold: 20,
+  modelRangeSource: MODEL_RANGE_SOURCE,
 });
+
+const DEFAULT_RANGE_TARGET = Object.freeze({ model: null, height: 100 });
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -164,6 +173,11 @@ export function resolveMobAiProfile(entity, rules = MOB_AI_RULES) {
     : rawAggro > 0
       ? clamp(rawAggro, rules.minAggroRadius, rules.maxAggroRadius)
       : 0;
+  const aggroDetectionRadius = exactAggroRange !== null
+    ? Math.max(0, exactAggroRange)
+    : rawAggro > 0
+      ? rawAggro
+      : 0;
   const rawChase = finitePositive(entity.chaseRange, null);
   let chaseRadius = useExactMetScaling
     ? scaleMobRange({
@@ -192,10 +206,21 @@ export function resolveMobAiProfile(entity, rules = MOB_AI_RULES) {
     speedMod: entity.speedMod,
     defaultRunSpeed: rules.defaultMoveSpeed,
   });
-  const rawAttackRange = Number(entity.attackRange);
-  const attackRange = Number.isFinite(rawAttackRange) && rawAttackRange >= 0
+  const rawAttackRange = finiteNumber(entity.attackRange);
+  const explicitAttackRange = !hasActorRangeMetadata(entity)
+    && rawAttackRange !== null
+    && rawAttackRange >= 0
     ? rawAttackRange
-    : 55;
+    : null;
+  const attackRangeDetails = describeAttackableDistance(
+    entity,
+    DEFAULT_RANGE_TARGET,
+  );
+  const attackRange = explicitAttackRange
+    ?? attackRangeDetails.value;
+  const attackRangeSource = explicitAttackRange === null
+    ? attackRangeDetails.source
+    : 'explicit-actor-range';
   const rawAttackDelay = Number(entity.attackDelayMs);
   const attackDelayMs = Number.isFinite(rawAttackDelay) && rawAttackDelay >= 0
     ? rawAttackDelay
@@ -206,11 +231,14 @@ export function resolveMobAiProfile(entity, rules = MOB_AI_RULES) {
   return {
     ...speedProfile,
     aggroRadius,
+    aggroDetectionRadius,
     chaseRadius,
     territoryRadius,
     leashRadius,
     moveSpeed: speedProfile.worldUnitsPerSecond,
     attackRange,
+    attackRangeSource,
+    attackRangeDetails,
     attackDelayMs,
     canMove,
   };
@@ -448,7 +476,7 @@ function isEligibleTarget(target, entity, context) {
 }
 
 function selectTarget(entity, profile, players, context) {
-  if (profile.aggroRadius <= 0) return null;
+  if (profile.aggroDetectionRadius <= 0) return null;
   if (isLowLevelPassiveMob(entity, context.rules)) return null;
   let selected = null;
   let selectedDistance = Infinity;
@@ -456,7 +484,7 @@ function selectTarget(entity, profile, players, context) {
     if (!isEligibleTarget(player, entity, context)) continue;
     const currentDistance = distance(entity, player);
     if (
-      currentDistance <= profile.aggroRadius
+      currentDistance <= profile.aggroDetectionRadius
       && currentDistance < selectedDistance
     ) {
       selected = player;
@@ -464,6 +492,13 @@ function selectTarget(entity, profile, players, context) {
     }
   }
   return selected;
+}
+
+function resolveEngagedAttackRange(entity, target, profile) {
+  if (hasActorRangeMetadata(entity) || hasActorRangeMetadata(target)) {
+    return getAttackableDistance(entity, target);
+  }
+  return profile.attackRange;
 }
 
 function handleEngagedTarget(
@@ -489,7 +524,8 @@ function handleEngagedTarget(
   }
 
   setFacing(entity, target.x - entity.x, target.y - entity.y);
-  if (targetDistance <= profile.attackRange) {
+  const attackRange = resolveEngagedAttackRange(entity, target, profile);
+  if (targetDistance <= attackRange) {
     entity.aiState = MOB_AI_STATES.attack;
     if (isAttackReady(entity, profile, now)) {
       return {

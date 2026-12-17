@@ -1331,24 +1331,47 @@ function parseUvData(reader) {
       continue;
     }
     const interpolation = reader.u32(`keyGroups[${groupIndex}].interpolation`);
+    if (![0, 1, 2, 3, 5].includes(interpolation)) {
+      throw new NifError(
+        `块 #${reader.blockIndex} UV 关键帧插值类型无效：${interpolation}`,
+      );
+    }
     const values = Array.from({ length: numKeys }, (_, keyIndex) => {
-      const value = [
-        reader.f32(`keyGroups[${groupIndex}].keys[${keyIndex}][0]`),
-        reader.f32(`keyGroups[${groupIndex}].keys[${keyIndex}][1]`),
-        reader.f32(`keyGroups[${groupIndex}].keys[${keyIndex}][2]`),
-        reader.f32(`keyGroups[${groupIndex}].keys[${keyIndex}][3]`),
+      const label = `keyGroups[${groupIndex}].keys[${keyIndex}]`;
+      const key = [
+        reader.f32(`${label}[0]`),
+        reader.f32(`${label}[1]`),
       ];
+      if (interpolation === 2) {
+        key.push(
+          reader.f32(`${label}[2]`),
+          reader.f32(`${label}[3]`),
+        );
+      } else if (interpolation === 3) {
+        key.push(
+          reader.f32(`${label}[2]`),
+          reader.f32(`${label}[3]`),
+          reader.f32(`${label}[4]`),
+        );
+      }
       assertFiniteArray(
-        value,
+        key,
         `块 #${reader.blockIndex} keyGroups[${groupIndex}].keys[${keyIndex}]`,
       );
-      return value;
+      return key;
     });
     totalKeyCount += numKeys;
     keyGroups.push({
       index: groupIndex,
       numKeys,
       interpolation,
+      interpolationKind: interpolation === 1
+        ? 'linear'
+        : interpolation === 2
+          ? 'quadratic'
+          : interpolation === 3
+            ? 'tbc'
+            : `type-${interpolation}`,
       values,
     });
   }
@@ -2107,6 +2130,36 @@ function resolveTextureInfo(blocks, texturingProperty) {
   return { slots, base };
 }
 
+function collectExtraDataStrings(blocks, extraDataRef) {
+  const strings = [];
+  const visited = new Set();
+  let currentRef = Number.isInteger(extraDataRef)
+    ? extraDataRef
+    : NIF_NULL_REF;
+  while (currentRef !== NIF_NULL_REF) {
+    if (
+      currentRef < 0
+      || currentRef >= blocks.length
+      || visited.has(currentRef)
+    ) {
+      break;
+    }
+    visited.add(currentRef);
+    const block = blocks[currentRef];
+    if (!block) break;
+    if (
+      block.type === 'NiStringExtraData'
+      && typeof block.stringData === 'string'
+    ) {
+      strings.push(block.stringData);
+    }
+    currentRef = Number.isInteger(block.nextExtraDataRef)
+      ? block.nextExtraDataRef
+      : NIF_NULL_REF;
+  }
+  return strings;
+}
+
 export function collectSceneLods(parsed) {
   if (!parsed?.blocks?.length) {
     throw new TypeError('collectSceneLods 需要 parseNif 的返回值');
@@ -2143,6 +2196,10 @@ export function collectSceneLods(parsed) {
     const nodeName = block.name || block.type;
     const nodePath = [...ancestorNames, nodeName];
     const nodePathTypes = [...ancestorBlockTypes, block.type];
+    const extraDataStrings = collectExtraDataStrings(
+      blocks,
+      block.extraDataRef,
+    );
     const effectivePropertyRefs = [
       ...(block.propertyRefs ?? []),
       ...inheritedPropertyRefs,
@@ -2152,6 +2209,8 @@ export function collectSceneLods(parsed) {
       name: nodeName,
       type: block.type,
       flags: block.flags,
+      extraDataRef: block.extraDataRef ?? NIF_NULL_REF,
+      extraDataStrings,
       controllerRef: block.controllerRef,
       properties: effectivePropertyRefs,
       localMatrix,
@@ -2231,6 +2290,11 @@ export function collectSceneLods(parsed) {
           name: root.name || root.type,
           type: root.type,
           flags: root.flags,
+          extraDataRef: root.extraDataRef ?? NIF_NULL_REF,
+          extraDataStrings: collectExtraDataStrings(
+            blocks,
+            root.extraDataRef,
+          ),
           controllerRef: root.controllerRef,
           properties: root.propertyRefs ?? [],
           localMatrix: nifTransformToMatrix4(root),
@@ -2315,6 +2379,11 @@ export function collectSceneLods(parsed) {
         blockIndex: shape.index,
         name: shape.name,
         flags: shape.flags,
+        extraDataRef: shape.extraDataRef ?? NIF_NULL_REF,
+        extraDataStrings: collectExtraDataStrings(
+          blocks,
+          shape.extraDataRef,
+        ),
         nodePath: shapeEntry.nodePath ?? [],
         ancestorNames: shapeEntry.ancestorNames ?? [],
         ancestorBlockTypes: shapeEntry.ancestorBlockTypes ?? [],

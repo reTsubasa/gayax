@@ -121,6 +121,8 @@ function mapCharacter(row) {
     y: row.y,
     level: row.level,
     xp: row.xp,
+    skillXp: row.skill_xp ?? 0,
+    skillXpPortion: row.skill_xp_portion ?? 40,
     hp: row.hp,
     maxHp: row.max_hp,
     mp: row.mp,
@@ -193,6 +195,8 @@ export class GameDatabase {
         y REAL NOT NULL,
         level INTEGER NOT NULL DEFAULT 1,
         xp INTEGER NOT NULL DEFAULT 0,
+        skill_xp INTEGER NOT NULL DEFAULT 0,
+        skill_xp_portion INTEGER NOT NULL DEFAULT 40,
         hp INTEGER NOT NULL DEFAULT 100,
         max_hp INTEGER NOT NULL DEFAULT 100,
         mp INTEGER NOT NULL DEFAULT 0,
@@ -268,6 +272,8 @@ export class GameDatabase {
       ['sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['max_sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_points', 'INTEGER NOT NULL DEFAULT 1'],
+      ['skill_xp', 'INTEGER NOT NULL DEFAULT 0'],
+      ['skill_xp_portion', 'INTEGER NOT NULL DEFAULT 40'],
       ['learned_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
       ['initial_state_json', 'TEXT'],
     ];
@@ -726,11 +732,19 @@ export class GameDatabase {
   }
 
   saveCharacterRuntime(characterId, state) {
+    const skillXp = Number.isSafeInteger(state.skillXp)
+      ? Math.max(0, state.skillXp)
+      : null;
+    const skillXpPortion = Number.isSafeInteger(state.skillXpPortion)
+      ? Math.min(100, Math.max(0, state.skillXpPortion))
+      : null;
     this.db
       .prepare(
         `UPDATE characters
          SET world_id = ?, x = ?, y = ?, hp = ?, max_hp = ?, mp = ?, max_mp = ?,
              sp = ?, max_sp = ?, level = ?, xp = ?, gold = ?, skill_points = ?,
+             skill_xp = COALESCE(?, skill_xp),
+             skill_xp_portion = COALESCE(?, skill_xp_portion),
              learned_skills_json = ?, version = version + 1, saved_at = ?
          WHERE id = ?`,
       )
@@ -748,6 +762,8 @@ export class GameDatabase {
         state.xp,
         state.gold,
         state.skillPoints,
+        skillXp,
+        skillXpPortion,
         JSON.stringify(state.learnedSkills ?? []),
         Date.now(),
         characterId,
@@ -1092,11 +1108,19 @@ export class GameDatabase {
   }
 
   updateCharacterRuntimeInTransaction(characterId, state, now) {
+    const skillXp = Number.isSafeInteger(state.skillXp)
+      ? Math.max(0, state.skillXp)
+      : null;
+    const skillXpPortion = Number.isSafeInteger(state.skillXpPortion)
+      ? Math.min(100, Math.max(0, state.skillXpPortion))
+      : null;
     const result = this.db
       .prepare(
         `UPDATE characters
          SET world_id = ?, x = ?, y = ?, hp = ?, max_hp = ?, mp = ?, max_mp = ?,
              sp = ?, max_sp = ?, level = ?, xp = ?, gold = ?, skill_points = ?,
+             skill_xp = COALESCE(?, skill_xp),
+             skill_xp_portion = COALESCE(?, skill_xp_portion),
              learned_skills_json = ?, version = version + 1, saved_at = ?
          WHERE id = ?`,
       )
@@ -1114,6 +1138,8 @@ export class GameDatabase {
         state.xp,
         state.gold,
         state.skillPoints,
+        skillXp,
+        skillXpPortion,
         JSON.stringify(state.learnedSkills ?? []),
         now,
         characterId,

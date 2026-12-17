@@ -54,8 +54,19 @@ const ANIMATION_SCHEMA = 1;
 const ANIMATION_FORMAT = 'gayax-kf-skeletal-animation-v1';
 const ANIMATION_LIBRARY_FORMAT = 'gayax-kf-skeletal-animation-v1';
 const MAX_VERTEX_INFLUENCES = 4;
-const ACTION_KEYS = ['idle', 'move', 'walk', 'attack', 'cast', 'hit', 'death'];
-const LOOP_ACTIONS = new Set(['idle', 'move', 'walk']);
+const ACTION_KEYS = [
+  'idle',
+  'move',
+  'walk',
+  'jump',
+  'jump_idle',
+  'attack',
+  'cast',
+  'hit',
+  'death',
+];
+const LOOP_ACTIONS = new Set(['idle', 'move', 'walk', 'jump_idle']);
+const INFERRED_SEQUENCE_ACTION_KEYS = new Set(['jump', 'jump_idle']);
 const PLAYER_FALLBACK_BY_CHARACTER = Object.freeze({
   p0023: 'p0016',
 });
@@ -68,6 +79,8 @@ const ENTRY_ACTION_PRIORITIES = Object.freeze({
   idle: Object.freeze({ 1: 0 }),
   move: Object.freeze({ 17: 0, 9: 1 }),
   walk: Object.freeze({ 9: 0 }),
+  jump: Object.freeze({ 18: 0 }),
+  jump_idle: Object.freeze({ 19: 0 }),
   attack: Object.freeze({ 21: 0 }),
   cast: Object.freeze({ 113: 0, 114: 1 }),
   hit: Object.freeze({ 89: 0 }),
@@ -267,21 +280,34 @@ function findRigidAncestorNode(skeleton, parentNodeRefs, shapeBlockIndex) {
 
 function sequenceActionMatches(category, sequenceName) {
   const normalized = sequenceName.trim().toLowerCase();
+  const result = [];
+  const append = (key) => {
+    if (!result.includes(key)) result.push(key);
+  };
+  if (normalized === 'jump') {
+    append('jump');
+  }
+  if (
+    normalized === 'jump_idle'
+    || normalized === 'jumpidle'
+    || (category === 'player' && normalized === 'float')
+  ) {
+    append('jump_idle');
+  }
   if (category === 'player') {
-    const result = [];
     if (
       normalized === 'stand_idle_1'
       || normalized === 'stand_idle_2'
       || normalized === 'stand_idle'
       || normalized === 'stand_idle_1l'
     ) {
-      result.push('idle');
+      append('idle');
     }
     if (normalized === 'run_f' || normalized === 'run') {
-      result.push('move');
+      append('move');
     }
     if (normalized === 'walk_fa' || normalized === 'walk') {
-      result.push('walk');
+      append('walk');
     }
     if (
       normalized === 'swing_a_1'
@@ -289,7 +315,7 @@ function sequenceActionMatches(category, sequenceName) {
       || normalized === 'swing_a'
       || normalized === 'swing_udb'
     ) {
-      result.push('attack');
+      append('attack');
     }
     if (
       normalized === 'cast_se_1'
@@ -300,42 +326,41 @@ function sequenceActionMatches(category, sequenceName) {
       || normalized === 'cast_1'
       || normalized === 'cast_2'
     ) {
-      result.push('cast');
+      append('cast');
     }
     if (normalized === 'hit_a' || normalized === 'hit') {
-      result.push('hit');
+      append('hit');
     }
     if (
       normalized === 'to_die'
       || normalized === 'die_2'
       || normalized === 'die_3'
     ) {
-      result.push('death');
+      append('death');
     }
     return result;
   }
-  const result = [];
   if (/^(wait|stand_idle[_ ]?[12]?|standidle[_ ]?[12]?|idle|mob_idle)$/.test(normalized)) {
-    result.push('idle');
+    append('idle');
   }
   if (/^(run(?:_f)?|walk(?:_fa)?|walt)$/.test(normalized)) {
-    result.push('move');
+    append('move');
   }
   if (
     /^(attack|attack_?1|attack3|swing_(?:a|udb|ubd)|atack|ataack)$/.test(normalized)
   ) {
-    result.push('attack');
+    append('attack');
   }
   if (/^(cast_(?:se|sc|sa)|cast_?[12])$/.test(normalized)) {
-    result.push('cast');
+    append('cast');
   } else if (/^cast_r$/.test(normalized)) {
-    result.push('cast');
+    append('cast');
   }
   if (/^(hit|hit_a)$/.test(normalized)) {
-    result.push('hit');
+    append('hit');
   }
   if (/^(death|deatht|to_die|die|dei)$/.test(normalized)) {
-    result.push('death');
+    append('death');
   }
   return result;
 }
@@ -350,6 +375,33 @@ function entryActionPriorities(entryName) {
     if (priority !== undefined) result.push({ key, priority });
   }
   return result;
+}
+
+function resolveEntryActionCandidates(entryName, category, sequenceName) {
+  const candidates = new Map();
+  for (const entry of entryActionPriorities(entryName)) {
+    candidates.set(entry.key, {
+      ...entry,
+      mappingBasis: 'entry-priority',
+    });
+  }
+  for (const key of sequenceActionMatches(category, sequenceName)) {
+    if (!ACTION_KEYS.includes(key)) continue;
+    const existing = candidates.get(key);
+    if (existing) {
+      if (!existing.mappingBasis.includes('sequence-name')) {
+        existing.mappingBasis = `${existing.mappingBasis}+sequence-name`;
+      }
+      continue;
+    }
+    if (!INFERRED_SEQUENCE_ACTION_KEYS.has(key)) continue;
+    candidates.set(key, {
+      key,
+      priority: Number.MAX_SAFE_INTEGER,
+      mappingBasis: 'sequence-name',
+    });
+  }
+  return [...candidates.values()];
 }
 
 function categoryForPackage(packageId) {
@@ -392,7 +444,11 @@ function loadAnimationPackages(clientDir) {
         );
       }
       const sequence = parsed.sequences[0];
-      const actionPriorities = entryActionPriorities(entry.name);
+      const actionPriorities = resolveEntryActionCandidates(
+        entry.name,
+        category,
+        sequence.name,
+      );
       const actionKeys = actionPriorities.map((entry) => entry.key);
       const compactTracks = actionKeys.length > 0 ? compactSequence(sequence) : null;
       const item = {
@@ -441,6 +497,8 @@ function loadAnimationPackages(clientDir) {
           sourceTrackCount: sequence.trackCount,
           entrySha256: item.sha256,
           loop: LOOP_ACTIONS.has(key),
+          mappingBasis: actionPriorities
+            .find((entry) => entry.key === key)?.mappingBasis ?? null,
           tracks: compactTracks,
         });
       }
@@ -522,6 +580,15 @@ function chooseActions(characterId, category, packages) {
       evidence[key] = { missing: true };
       continue;
     }
+    const inferredJump = INFERRED_SEQUENCE_ACTION_KEYS.has(key);
+    const mapping = inferredJump
+      ? {
+        evidenceClass: 'B-inferred',
+        basis: selected.mappingBasis ?? 'entry-priority',
+        note:
+          '原版 ap018/ap019 跳跃动作按序号与序列名推断接入，尚未完成客户端状态机与常量表 A 级证据闭合。',
+      }
+      : null;
     actions[key] = {
       key,
       loop: LOOP_ACTIONS.has(key),
@@ -535,6 +602,7 @@ function chooseActions(characterId, category, packages) {
         duration: selected.duration,
         entrySha256: selected.entrySha256,
         fallback: own ? null : `${fallbackId}-shared-player-skeleton`,
+        ...(mapping ? { mapping } : {}),
       },
       sourceTrackCount: selected.sourceTrackCount,
       tracks: selected.tracks,
@@ -546,6 +614,11 @@ function chooseActions(characterId, category, packages) {
       duration: selected.duration,
       trackCount: selected.sourceTrackCount,
       fallback: !own,
+      ...(mapping ? {
+        grade: mapping.evidenceClass,
+        mappingBasis: mapping.basis,
+        note: mapping.note,
+      } : {}),
     };
   }
   return { actions, evidence };
@@ -1246,5 +1319,6 @@ export {
   compactRotation,
   compactSequence,
   loadAnimationPackages,
+  resolveEntryActionCandidates,
   sequenceActionMatches,
 };

@@ -820,6 +820,14 @@ test('战斗反馈可选注入原版 PNG 候选，运行时设置图片并在结
   assert.equal(projectile.style.getPropertyValue('--fx-magic-size'), 'contain');
   assert.equal(projectile.style.getPropertyValue('--fx-magic-position'), 'center');
   assert.equal(projectile.style.getPropertyValue('--fx-magic-blend'), 'normal');
+  assert.equal(burst.dataset.pending, 'true');
+  assert.equal(burst.dataset.active, 'false');
+  const revealJob = Array.from(fixture.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 230
+  ));
+  assert.ok(revealJob, '延迟爆点必须预约在隐藏槽中，到点后重新投影再显形');
+  revealJob[1].cancelled = true;
+  revealJob[1].callback();
   assert.equal(burst.dataset.magicAsset, '0074_01.png');
   assert.equal(
     burst.style.getPropertyValue('--fx-magic-image'),
@@ -830,19 +838,21 @@ test('战斗反馈可选注入原版 PNG 候选，运行时设置图片并在结
     !job.cancelled && job.delay === 120
   ));
   assert.ok(frameTimer, '多帧原版 PNG 必须按帧时长推进');
-  const delayedFrameTimer = Array.from(fixture.jobs.entries()).find(([, job]) => (
-    !job.cancelled && job.delay === 350
+  const burstFrameTimer = Array.from(fixture.jobs.entries()).find(([id, job]) => (
+    id !== frameTimer[0]
+    && !job.cancelled
+    && job.delay === 120
   ));
   assert.ok(
-    delayedFrameTimer,
-    '延迟 230ms 的爆点必须在出现首帧后再推进到下一帧',
+    burstFrameTimer,
+    '延迟爆点显形后才开始下一帧计时，不能在隐藏等待期提前推进',
   );
   assert.equal(
     Array.from(fixture.jobs.values()).filter((job) => (
       !job.cancelled && job.delay === 120
     )).length,
-    1,
-    '只有无延迟投射物应在 120ms 推进，爆点帧计时器不得在隐藏等待期提前触发',
+    2,
+    '投射物立即推进，爆点显形后也各自保留独立帧计时器',
   );
   frameTimer[1].cancelled = true;
   frameTimer[1].callback();
@@ -853,8 +863,8 @@ test('战斗反馈可选注入原版 PNG 候选，运行时设置图片并在结
     'url("/api/magic-assets/textures/0176_01.png")',
   );
   assert.equal(burst.dataset.magicAsset, '0074_01.png');
-  delayedFrameTimer[1].cancelled = true;
-  delayedFrameTimer[1].callback();
+  burstFrameTimer[1].cancelled = true;
+  burstFrameTimer[1].callback();
   assert.equal(burst.dataset.magicAsset, '0074_02.png');
   assert.equal(burst.dataset.magicFrameIndex, '1');
   assert.equal(
@@ -993,7 +1003,23 @@ test('战斗反馈可选注入原版 PNG 候选，运行时设置图片并在结
   assert.match(css, /background-image:\s*var\(--fx-magic-image\)/);
   assert.match(css, /background-size:\s*var\(--fx-magic-size/);
   assert.match(css, /background-position:\s*var\(--fx-magic-position/);
-  assert.match(css, /mix-blend-mode:\s*var\(--fx-magic-blend/);
+  assert.match(
+    css,
+    /\.combat-vfx\[data-magic-asset\]::before\s*\{[^}]*mix-blend-mode:\s*normal;/s,
+  );
+  assert.match(
+    css,
+    /\.combat-vfx\[data-active="true"\]\[data-magic-blend="screen"\]\s*\{[^}]*mix-blend-mode:\s*screen;/s,
+  );
+  const screenRuleStart = css.indexOf(
+    '.combat-vfx[data-magic-asset][data-magic-blend="screen"]::before {',
+  );
+  const screenRuleEnd = css.indexOf('}', screenRuleStart);
+  assert.ok(screenRuleStart >= 0 && screenRuleEnd > screenRuleStart);
+  assert.doesNotMatch(
+    css.slice(screenRuleStart, screenRuleEnd + 1),
+    /drop-shadow/,
+  );
   assert.match(css, /\.combat-vfx\[data-vfx="projectile"\]\[data-magic-asset\]\s*\{[^}]*width:\s*6\.2rem/s);
   assert.match(css, /\.combat-vfx\[data-vfx="burst"\]\[data-magic-asset\]\s*\{[^}]*width:\s*9\.6rem/s);
 });

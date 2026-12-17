@@ -164,6 +164,13 @@ function summarizeFrameWindow(rawFrames) {
     'vegetation',
     'scatter',
     'actors',
+    'actorPose',
+    'actorMain',
+    'actorBlended',
+    'actorPoseUpdates',
+    'actorPoseBudgetDeferred',
+    'actorMainDrawCalls',
+    'actorBlendedDrawCalls',
     'environmentBlended',
     'vegetationBlended',
     'scatterBlended',
@@ -260,6 +267,7 @@ async function readRuntimeState(page) {
       baseMap: assets.baseMap ?? null,
       clientDetail: assets.clientDetail ?? null,
       render: assets.render ?? null,
+      renderSurface: assets.renderSurface ?? null,
       movement: assets.movement ?? null,
       camera: assets.camera ?? null,
       gpu: gl ? {
@@ -621,6 +629,7 @@ function buildMarkdown(report) {
     `- 时间：\`${report.startedAt}\` → \`${report.finishedAt}\``,
     `- 场景：\`${report.setup.starterVillageId}\` / Zone \`199\` / \`${report.setup.characterName}\``,
     `- GPU：\`${report.runtime.gpu?.renderer ?? 'unknown'}\``,
+    `- 渲染面：CSS \`${report.runtime.renderSurface?.cssWidth ?? '-'}×${report.runtime.renderSurface?.cssHeight ?? '-'}\`，像素 \`${report.runtime.renderSurface?.pixelWidth ?? '-'}×${report.runtime.renderSurface?.pixelHeight ?? '-'}\`（\`${report.runtime.renderSurface?.pixelCount ?? '-'}\` / 预算 \`${report.runtime.renderSurface?.maxPixels ?? '-'}\`），MSAA \`${report.runtime.renderSurface?.antialias ?? '-'}\``,
     `- 启动参数：\`${report.environment.launchArgs.join(' ')}\``,
     '',
     '## 静置采样',
@@ -630,6 +639,7 @@ function buildMarkdown(report) {
     `- 原始 rAF 间隔 \`${idle.rawRafFrameCount}\` 帧，p50 / p95 / max：\`${idle.rawRafGapMs.p50} / ${idle.rawRafGapMs.p95} / ${idle.rawRafGapMs.max} ms\`，原始 \`${idle.rawRafAverageFps}\` FPS`,
     `- 主循环 total p50 / p95 / max：\`${idle.loopSummary.loopTotalMs.p50} / ${idle.loopSummary.loopTotalMs.p95} / ${idle.loopSummary.loopTotalMs.max} ms\``,
     `- 渲染 total p50 / p95 / max：\`${idle.renderSummary.total.p50} / ${idle.renderSummary.total.p95} / ${idle.renderSummary.total.max} ms\``,
+    `- 角色渲染 telemetry：pose \`${idle.renderSummary.actorPose.p95} ms / 帧更新 ${idle.renderSummary.actorPoseUpdates.p95}\`，main \`${idle.renderSummary.actorMain.p95} ms\`，blended \`${idle.renderSummary.actorBlended.p95} ms\``,
     `- 慢帧数：\`${idle.slowFrameCount}\``,
     ...idleSlowFrames.map(formatSlowFrame),
     '',
@@ -844,6 +854,23 @@ try {
       && report.runtime.render?.fallback === 0
       && report.runtime.environment?.real > 0
       && report.runtime.environment?.loading === 0
+    ),
+    renderSurfaceBudgetTelemetryExposed: (
+      report.runtime.renderSurface?.cssWidth === 1440
+      && report.runtime.renderSurface?.cssHeight === 900
+      && report.runtime.renderSurface?.pixelWidth === 1440
+      && report.runtime.renderSurface?.pixelHeight === 900
+      && report.runtime.renderSurface?.pixelCount === 1_296_000
+      && report.runtime.renderSurface?.pixelCount
+        <= report.runtime.renderSurface?.maxPixels
+      && report.runtime.renderSurface?.antialias === false
+    ),
+    actorPoseBudgetTelemetryEnforced: (
+      Number.isFinite(idle.lastFrame?.render?.actorPoseUpdates)
+      && idle.lastFrame.render.actorPoseUpdates <= 2
+      && Number.isFinite(idle.lastFrame?.render?.actorPoseBudgetDeferred)
+      && Number.isFinite(movement.frames.lastFrame?.render?.actorPoseUpdates)
+      && movement.frames.lastFrame.render.actorPoseUpdates <= 2
     ),
     clientDetailLightingUploaded: (
       report.runtime.clientDetail?.worldId === '199'

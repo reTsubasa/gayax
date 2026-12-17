@@ -1,5 +1,6 @@
 import {
   GAYAX_CONTENT,
+  GAYAX_LEGACY_PROGRESSION_TABLES,
   getItem,
   getItemEquipmentSlots,
   getMob,
@@ -13,6 +14,12 @@ import {
 } from './character-init.js';
 import { computeResourcePool } from './character-init-format.js';
 import { MOB_AI_RULES } from './mob-ai.js';
+import {
+  describeAttackableDistance,
+  hasActorRangeMetadata,
+  MODEL_RANGE_EVIDENCE,
+  MODEL_RANGE_SOURCE,
+} from './model-ranges.js';
 
 export const GAMEPLAY_RULES_SOURCE = 'web-replica-temporary';
 
@@ -40,7 +47,7 @@ const ONE_HANDED_CONFLICTS = Object.freeze(['weapon_2hand', 'weapon_range']);
 const LEARN_SKILL_COST = 1;
 const BASE_UNARMED_DAMAGE = Object.freeze({ min: 3, max: 6 });
 const DEFAULT_ATTACK_DELAY_MS = 800;
-const DEFAULT_ATTACK_RANGE = 55;
+const DEFAULT_RANGE_TARGET = Object.freeze({ model: null, height: 100 });
 const MOB_ATTACK_SCALE = 0.08;
 const MOB_ARMOR_SCALE = 0.05;
 const MOB_DELAY_MS_SCALE = 20;
@@ -327,6 +334,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     skills: 'Skill.classes.<class>.minLearnLevel / maxSkillLevel',
     mobAiFields:
       'Mob.stats.met / aggroRange / chaseRange / helpRange / runSpeed / wimpyRate / positionType + SpawnGroup.territoryRadius',
+    modelRanges: MODEL_RANGE_EVIDENCE.modelTable,
+    modelRangeDivisors: MODEL_RANGE_EVIDENCE.modelDivisors,
+    attackableDistance: MODEL_RANGE_EVIDENCE.attackableDistance,
     equipmentWeight:
       'PC itemsWeight = sum of equipped item.weight; weightPenalty = round(-100 * (itemsWeight - curSTR) / curSTR) when itemsWeight >= curSTR',
     movementSpeed:
@@ -402,6 +412,8 @@ export const GAMEPLAY_RULES = Object.freeze({
       'starter village spawn radius 150 suppresses aggro and forces evade; no original safe-zone rule was recovered',
     playerDeathAndRespawn:
       'runtime-only death lock, 3000ms auto respawn at current world spawn, full resources, 2500ms spawn protection; original death penalties are not recovered',
+    missingActorHeight:
+      'non-empty test/runtime actors without an explicit raw height percent use 100 (1.0 scale) solely as a compatibility fallback',
   }),
   mobAi: MOB_AI_RULES,
   skillEffects: Object.freeze(
@@ -807,9 +819,25 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
         DEFAULT_ATTACK_DELAY_MS,
         4000,
       );
-  const attackRange = weaponRanges.length > 0
-    ? clamp(Math.round(Math.max(...weaponRanges)), DEFAULT_ATTACK_RANGE, 1200)
-    : DEFAULT_ATTACK_RANGE;
+  const weaponAttackRange = weaponRanges.length > 0
+    ? Math.max(...weaponRanges)
+    : 0;
+  const model = character?.model
+    ?? character?.initialState?.model
+    ?? null;
+  const rawHeight = character?.height
+    ?? character?.initialState?.height
+    ?? null;
+  const attackRangeDetails = describeAttackableDistance(
+    {
+      model,
+      height: rawHeight,
+      weaponAttackRange,
+    },
+    DEFAULT_RANGE_TARGET,
+  );
+  const height = attackRangeDetails.attackerHeight;
+  const attackRange = attackRangeDetails.value;
   const magicMin = 4 + Math.floor(stats.MET / 20);
   const magicMax = magicMin + Math.ceil(stats.MET / 30);
 
@@ -860,6 +888,9 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
     maxDamage: attackMax,
     magicMin,
     magicMax,
+    model,
+    height,
+    weaponAttackRange,
     range: attackRange,
     attackRange,
     attackDelayMs,
@@ -881,6 +912,9 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
       weaponDamageMax,
       rawAttackDelay,
       weaponRanges: [...weaponRanges],
+      weaponAttackRange,
+      attackableDistance: attackRangeDetails,
+      modelRangeSource: MODEL_RANGE_SOURCE,
       baseResourcePool: basePool.values,
       resourceFactors: basePool.factors,
       baseAC,
@@ -890,6 +924,7 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
         'current-ac-from-defense-skill-15',
         'character-isolation-from-defense-factor',
         'character-critical-modifier-hooks',
+        'model-dat-attackable-distance',
       ],
       temporaryRules: [
         'unarmed-damage',
@@ -1024,9 +1059,29 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
     : 1500;
   const aggroRange = Number(mob.aggroRange);
   const chaseRange = Number(mob.chaseRange);
-  const attackRange = Number.isFinite(aggroRange) && aggroRange > 0
-    ? clamp(Math.round(aggroRange), 30, 300)
-    : 55;
+  const modelValue = mob.model;
+  const numericModel = modelValue === null
+    || modelValue === undefined
+    || modelValue === ''
+    ? Number.NaN
+    : Number(modelValue);
+  const model = Number.isFinite(numericModel)
+    ? Math.trunc(numericModel)
+    : null;
+  const weaponAttackRange = finiteNonNegative(
+    mob.weaponAttackRange ?? mob.weaponRange,
+    0,
+  );
+  const attackRangeDetails = describeAttackableDistance(
+    {
+      model,
+      height: mob.height,
+      weaponAttackRange,
+    },
+    DEFAULT_RANGE_TARGET,
+  );
+  const height = attackRangeDetails.attackerHeight;
+  const attackRange = attackRangeDetails.value;
   const money = Number.isFinite(Number(mob.money))
     ? Math.max(0, Math.round(Number(mob.money)))
     : 0;
@@ -1047,6 +1102,9 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
     attackMax,
     minDamage: attackMin,
     maxDamage: attackMax,
+    model,
+    height,
+    weaponAttackRange,
     range: attackRange,
     attackRange,
     aggroRange: Number.isFinite(aggroRange) ? aggroRange : null,
@@ -1074,6 +1132,8 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
       weaponDamage: { min: weaponDamageMin, max: weaponDamageMax },
       handDamage: { min: rawDamageMin, max: rawDamageMax },
       delay: rawDelay,
+      model,
+      height,
     },
     diagnostics: {
       damageFormula:
@@ -1094,6 +1154,8 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
         strRangeMaxDamage,
         dexRangeMinDamage,
       },
+      attackableDistance: attackRangeDetails,
+      modelRangeSource: MODEL_RANGE_SOURCE,
       delayMsScale: MOB_DELAY_MS_SCALE,
       clampedAnomalies: {
         nonPositiveHp: !(Number.isFinite(rawHp) && rawHp > 0),
@@ -1233,7 +1295,7 @@ export function validateEquipItem({
   }
   const supportedSlots = getItemEquipmentSlots(item);
   if (slot && !supportedSlots.includes(slot)) {
-    addReason('INVALID_EQUIP_SLOT', '原版物品不支持该装备槽位');
+    addReason('INVALID_EQUIP_SLOT', '该物品不能装备到这个槽位');
   }
 
   const legacy = character.creationSource === 'legacy-web-profile'
@@ -1241,7 +1303,7 @@ export function validateEquipItem({
   if (legacy) {
     warnings.push({
       code: 'LEGACY_CHARACTER_RESTRICTIONS_SKIPPED',
-      message: '旧版占位档案缺少原版种族/职业状态，仅保留槽位与武器互斥校验',
+      message: '角色资料不完整，暂时无法更换装备',
     });
   } else {
     const context = normalizeCharacterContext(character);
@@ -1423,10 +1485,12 @@ function skillRequirementFailure(skill, context) {
 
 function publicLearnableSkill(skill, classEntry) {
   const runtime = getSkillRuntimeState(skill);
+  const iconId = Number(skill.iconId);
   return {
     id: Number(skill.id),
     skillId: Number(skill.id),
     name: skill.name,
+    ...(Number.isSafeInteger(iconId) ? { iconId } : {}),
     minLearnLevel: classEntry.minLearnLevel,
     maxSkillLevel: classEntry.maxSkillLevel,
     nextLevel: 1,
@@ -1649,6 +1713,39 @@ function randomBetween(min, max, random) {
   };
 }
 
+function resolveBasicAttackRange(attacker, target) {
+  const formulaDetails = describeAttackableDistance(attacker, target);
+  const rawExplicit = attacker.attackRange ?? attacker.range;
+  const explicitRange = rawExplicit === null
+    || rawExplicit === undefined
+    || rawExplicit === ''
+    ? null
+    : Number(rawExplicit);
+  const useFormula = hasActorRangeMetadata(attacker)
+    || hasActorRangeMetadata(target)
+    || explicitRange === null
+    || !Number.isFinite(explicitRange);
+  if (useFormula) {
+    return {
+      range: formulaDetails.value,
+      source: formulaDetails.source,
+      details: formulaDetails,
+    };
+  }
+  const range = Math.max(0, explicitRange);
+  return {
+    range,
+    source: 'explicit-actor-range',
+    details: {
+      ...formulaDetails,
+      value: range,
+      source: 'explicit-actor-range',
+      formulaSource: formulaDetails.source,
+      formulaValue: formulaDetails.value,
+    },
+  };
+}
+
 export function resolveBasicAttack({
   attacker,
   target,
@@ -1668,14 +1765,8 @@ export function resolveBasicAttack({
       ?? DEFAULT_ATTACK_DELAY_MS,
     ) || DEFAULT_ATTACK_DELAY_MS,
   );
-  const range = Math.max(
-    0,
-    Number(
-      attacker.attackRange
-      ?? attacker.range
-      ?? DEFAULT_ATTACK_RANGE,
-    ) || DEFAULT_ATTACK_RANGE,
-  );
+  const rangeResolution = resolveBasicAttackRange(attacker, target);
+  const { range } = rangeResolution;
   const rawLastAttackAt = attacker.lastAttackAt ?? attacker.lastAttackTime;
   const lastAttackAt =
     rawLastAttackAt === null
@@ -1697,6 +1788,8 @@ export function resolveBasicAttack({
       remainingCooldownMs,
       cooldownMs,
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
@@ -1711,6 +1804,8 @@ export function resolveBasicAttack({
       message: '必须提供双方坐标或 distance',
       cooldownMs,
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
@@ -1724,6 +1819,8 @@ export function resolveBasicAttack({
       message: '目标超出攻击距离',
       distance: round(distance, 3),
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       cooldownMs,
       source: GAMEPLAY_RULES_SOURCE,
     };
@@ -1738,6 +1835,8 @@ export function resolveBasicAttack({
       message: '该目标不可攻击',
       distance: round(distance, 3),
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       cooldownMs,
       source: GAMEPLAY_RULES_SOURCE,
     };
@@ -1755,6 +1854,8 @@ export function resolveBasicAttack({
       targetHpAfter: 0,
       distance: round(distance, 3),
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       cooldownMs,
       source: GAMEPLAY_RULES_SOURCE,
     };
@@ -1774,6 +1875,8 @@ export function resolveBasicAttack({
       defeated: false,
       distance: round(distance, 3),
       range,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
       cooldownMs,
       nextAttackAt: Number(now) + cooldownMs,
       missRoll,
@@ -1831,6 +1934,8 @@ export function resolveBasicAttack({
     targetHpBefore: hpBefore,
     distance: round(distance, 3),
     range,
+    rangeSource: rangeResolution.source,
+    rangeDetails: rangeResolution.details,
     cooldownMs,
     nextAttackAt: Number(now) + cooldownMs,
     missRoll,
@@ -1929,7 +2034,7 @@ export function prepareSkillCast({
       ok: false,
       accepted: false,
       code: 'SKILL_LEVEL_INVALID',
-      message: '技能等级超过原版职业上限',
+      message: '技能等级已达到职业上限',
       skillId: Number(skill.id),
       source: GAMEPLAY_RULES_SOURCE,
     };
@@ -1941,10 +2046,10 @@ export function prepareSkillCast({
       accepted: false,
       code: 'SKILL_EFFECT_UNRESOLVED',
       message: runtime.category === 'passive'
-        ? '该被动技巧的原版属性效果尚未恢复，不能作为主动技能施放'
+        ? '被动技能不能主动施放'
         : runtime.category === 'skill-family'
           ? '该技能系谱没有独立的主动效果映射，不能直接施放'
-          : '该技能的原版施放效果尚未确认，不能施放',
+          : '该技能目前无法施放',
       skillId: Number(skill.id),
       skillName: skill.name,
       skillCategory: runtime.category,
@@ -2255,6 +2360,181 @@ export function castSkill({
   });
 }
 
+export function splitExperienceReward({
+  totalXp = 0,
+  skillExpPortion = DEFAULT_SKILL_EXP_PORTION,
+} = {}) {
+  const normalizedTotalXp = Math.max(
+    0,
+    Math.trunc(finiteNumberOr(totalXp, 0)),
+  );
+  const normalizedSkillExpPortion = clamp(
+    finiteNumberOr(skillExpPortion, DEFAULT_SKILL_EXP_PORTION),
+    0,
+    100,
+  );
+  const skillXp = normalizedTotalXp > 0
+    ? clamp(
+        Math.round(
+          0.5 + 0.01 * normalizedSkillExpPortion * normalizedTotalXp,
+        ),
+        0,
+        normalizedTotalXp,
+      )
+    : 0;
+  const xp = normalizedTotalXp - skillXp;
+  return {
+    totalXp: normalizedTotalXp,
+    xp,
+    levelXp: xp,
+    skillXp,
+    skillExpPortion: normalizedSkillExpPortion,
+  };
+}
+
+export function experienceProgress({
+  level = 1,
+  xp = 0,
+  xpTable = GAYAX_CONTENT.levelTables.expGuideline,
+} = {}) {
+  const safeLevel = Math.max(1, Math.trunc(finiteNumberOr(level, 1)));
+  const safeXp = Math.max(0, Math.trunc(finiteNumberOr(xp, 0)));
+  const table = Array.isArray(xpTable) ? xpTable : [];
+  const maxTableLevel = table.reduce(
+    (maximum, row) => Math.max(maximum, Math.trunc(Number(row?.level) || 0)),
+    0,
+  );
+  const effectiveMaxLevel = maxTableLevel > 0
+    ? Math.min(PLAYER_MAX_LEVEL, maxTableLevel)
+    : PLAYER_MAX_LEVEL;
+  if (safeLevel >= effectiveMaxLevel) {
+    return {
+      level: safeLevel,
+      xp: safeXp,
+      xpInLevel: 0,
+      xpRequired: 0,
+      xpRemaining: 0,
+      xpPercent: 100,
+      levelCapReached: true,
+      effectiveMaxLevel,
+      source: 'imports/gayax-content.json:levelTables.expGuideline',
+    };
+  }
+  const row = findLevelRow(table, safeLevel);
+  const required = xpRequiredFor(row, null);
+  if (required === null || required <= 0) {
+    return {
+      level: safeLevel,
+      xp: safeXp,
+      xpInLevel: safeXp,
+      xpRequired: 0,
+      xpRemaining: 0,
+      xpPercent: 0,
+      levelCapReached: false,
+      effectiveMaxLevel,
+      source: 'imports/gayax-content.json:levelTables.expGuideline',
+      dataAvailable: false,
+    };
+  }
+  return {
+    level: safeLevel,
+    xp: safeXp,
+    xpInLevel: safeXp,
+    xpRequired: required,
+    xpRemaining: Math.max(0, required - safeXp),
+    xpPercent: round(clamp((safeXp / required) * 100, 0, 100), 2),
+    levelCapReached: false,
+    effectiveMaxLevel,
+    source: 'imports/gayax-content.json:levelTables.expGuideline',
+  };
+}
+
+export function skillExperienceProgress({
+  skillXp = 0,
+  skillTable = GAYAX_LEGACY_PROGRESSION_TABLES.skillDef,
+} = {}) {
+  const safeTotal = Math.max(
+    0,
+    Math.trunc(finiteNumberOr(skillXp, 0)),
+  );
+  const rows = (Array.isArray(skillTable) ? skillTable : [])
+    .map((row) => ({
+      level: Math.trunc(Number(row?.level)),
+      point: Math.trunc(Number(row?.point)),
+      sum: Math.trunc(Number(row?.sum)),
+    }))
+    .filter((row) => (
+      Number.isSafeInteger(row.level)
+      && row.level >= 1
+      && Number.isSafeInteger(row.point)
+      && row.point > 0
+      && Number.isSafeInteger(row.sum)
+      && row.sum >= 0
+    ))
+    .sort((left, right) => left.level - right.level);
+  if (rows.length === 0) {
+    const fallbackRequired = 21;
+    return {
+      skillXp: safeTotal,
+      skillLevel: 1,
+      skillLevelCap: 1,
+      skillXpInLevel: safeTotal,
+      skillXpRequired: fallbackRequired,
+      skillXpTotalRequired: fallbackRequired,
+      skillXpRemaining: Math.max(0, fallbackRequired - safeTotal),
+      skillXpPercent: round(
+        clamp((safeTotal / fallbackRequired) * 100, 0, 100),
+        2,
+      ),
+      skillLevelCapReached: false,
+      derivedMastery: true,
+      source: 'character-init-default-required_skillexp',
+    };
+  }
+  let currentRow = rows[0];
+  for (const row of rows) {
+    if (row.sum <= safeTotal) {
+      currentRow = row;
+    } else {
+      break;
+    }
+  }
+  const targetTotal = currentRow.sum + currentRow.point;
+  const levelCapReached = safeTotal >= targetTotal;
+  if (levelCapReached) {
+    return {
+      skillXp: safeTotal,
+      skillLevel: currentRow.level,
+      skillLevelCap: rows.at(-1).level,
+      skillXpInLevel: 0,
+      skillXpRequired: 0,
+      skillXpTotalRequired: targetTotal,
+      skillXpRemaining: 0,
+      skillXpPercent: 100,
+      skillLevelCapReached: currentRow.level >= rows.at(-1).level,
+      derivedMastery: true,
+      source: 'derived:imports/gayax-content.json:legacyProgressionTables.skillDef',
+    };
+  }
+  const inLevel = safeTotal - currentRow.sum;
+  return {
+    skillXp: safeTotal,
+    skillLevel: currentRow.level,
+    skillLevelCap: rows.at(-1).level,
+    skillXpInLevel: inLevel,
+    skillXpRequired: currentRow.point,
+    skillXpTotalRequired: targetTotal,
+    skillXpRemaining: Math.max(0, currentRow.point - inLevel),
+    skillXpPercent: round(
+      clamp((inLevel / currentRow.point) * 100, 0, 100),
+      2,
+    ),
+    skillLevelCapReached: false,
+    derivedMastery: true,
+    source: 'derived:imports/gayax-content.json:legacyProgressionTables.skillDef',
+  };
+}
+
 export function resolveKillRewards({
   mob: mobOrId,
   playerLevel = 1,
@@ -2352,21 +2632,12 @@ export function resolveKillRewards({
     ? Math.round(0.01 * normalizedZoneExpMod * baseXp)
     : 0;
   const totalXp = Math.max(0, baseXp + campBonusXp + zoneBonusXp);
-  const normalizedSkillExpPortion = clamp(
-    finiteNumberOr(skillExpPortion, DEFAULT_SKILL_EXP_PORTION),
-    0,
-    100,
-  );
-  const skillXp = totalXp > 0
-    ? clamp(
-        Math.round(
-          0.5 + 0.01 * normalizedSkillExpPortion * totalXp,
-        ),
-        0,
-        totalXp,
-      )
-    : 0;
-  const xp = totalXp - skillXp;
+  const split = splitExperienceReward({
+    totalXp,
+    skillExpPortion,
+  });
+  const { xp, skillXp } = split;
+  const normalizedSkillExpPortion = split.skillExpPortion;
   const rawMoney = Number(mob.money);
   const gold = Number.isFinite(rawMoney) ? Math.max(0, Math.round(rawMoney)) : 0;
   const drops = [];
@@ -2520,7 +2791,10 @@ function recomputeResourcesAtLevel(character, level, combatStats, tables) {
 export function applyXpAndLevels({
   character,
   xpGain,
+  skillXpGain = 0,
+  skillExpPortion = DEFAULT_SKILL_EXP_PORTION,
   xpTable = GAYAX_CONTENT.levelTables.expGuideline,
+  skillTable = GAYAX_LEGACY_PROGRESSION_TABLES.skillDef,
   hpTable = GAYAX_CONTENT.levelTables.hp,
   mpTable = GAYAX_CONTENT.levelTables.mp,
   spTable = GAYAX_CONTENT.levelTables.sp,
@@ -2536,6 +2810,29 @@ export function applyXpAndLevels({
   );
   const startLevel = Math.min(PLAYER_MAX_LEVEL, rawStartLevel);
   const startXp = finiteInteger(character.xp, '当前经验', { min: 0, fallback: 0 });
+  const safeSkillXpGain = finiteInteger(
+    skillXpGain,
+    '技能经验增量',
+    { min: 0, fallback: 0 },
+  );
+  const startSkillXp = finiteInteger(
+    character.skillXp ?? character.skillexp,
+    '当前技能经验',
+    { min: 0, fallback: 0 },
+  );
+  const skillXp = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    startSkillXp + safeSkillXpGain,
+  );
+  const normalizedSkillExpPortion = clamp(
+    finiteNumberOr(skillExpPortion, DEFAULT_SKILL_EXP_PORTION),
+    0,
+    100,
+  );
+  const skillExperience = skillExperienceProgress({
+    skillXp,
+    skillTable,
+  });
   if (!Array.isArray(xpTable)) {
     throw new RangeError('经验表必须是行数组');
   }
@@ -2604,11 +2901,27 @@ export function applyXpAndLevels({
     const hp = clamp(Math.max(0, Math.round(Number(character.hp ?? maxHp))), 0, maxHp);
     const mp = clamp(Math.max(0, Math.round(Number(character.mp ?? maxMp))), 0, maxMp);
     const sp = clamp(Math.max(0, Math.round(Number(character.sp ?? maxSp))), 0, maxSp);
+    const xpProgress = experienceProgress({
+      level,
+      xp: remainingXp,
+      xpTable,
+    });
     return {
       ok: true,
       level,
       xp: remainingXp,
+      xpRequired: xpProgress.xpRequired,
+      xpPercent: xpProgress.xpPercent,
+      xpProgress,
       xpGain: gain,
+      skillXp,
+      skillXpGain: safeSkillXpGain,
+      skillXpPortion: normalizedSkillExpPortion,
+      skillLevel: skillExperience.skillLevel,
+      skillXpInLevel: skillExperience.skillXpInLevel,
+      skillXpRequired: skillExperience.skillXpRequired,
+      skillXpPercent: skillExperience.skillXpPercent,
+      skillExperience,
       xpDiscardedAtCap: startLevel >= PLAYER_MAX_LEVEL
         ? startXp + gain
         : Math.max(0, startXp + gain - remainingXp),
@@ -2625,7 +2938,8 @@ export function applyXpAndLevels({
         effectiveMaxLevel: maxLevel,
         skillPointRule: 'original-player-level-up-awards-no-skill-point',
         originalAutoSkillUnlockApplied: false,
-        skillExperiencePersistence: 'not-integrated',
+        skillExperiencePersistence: 'character-wide-pool',
+        skillExperienceSource: skillExperience.source,
         tables: {
           xp: xpTable === GAYAX_CONTENT.levelTables.expGuideline
             ? 'imports/gayax-content.json:levelTables.expGuideline'
@@ -2648,11 +2962,27 @@ export function applyXpAndLevels({
       sp: spTable,
     },
   );
+  const xpProgress = experienceProgress({
+    level,
+    xp: remainingXp,
+    xpTable,
+  });
   return {
     ok: true,
     level,
     xp: remainingXp,
+    xpRequired: xpProgress.xpRequired,
+    xpPercent: xpProgress.xpPercent,
+    xpProgress,
     xpGain: gain,
+    skillXp,
+    skillXpGain: safeSkillXpGain,
+    skillXpPortion: normalizedSkillExpPortion,
+    skillLevel: skillExperience.skillLevel,
+    skillXpInLevel: skillExperience.skillXpInLevel,
+    skillXpRequired: skillExperience.skillXpRequired,
+    skillXpPercent: skillExperience.skillXpPercent,
+    skillExperience,
     xpDiscardedAtCap: level >= PLAYER_MAX_LEVEL
       ? Math.max(0, startXp + gain - totalXpProcessed)
       : 0,
@@ -2685,7 +3015,8 @@ export function applyXpAndLevels({
       fullRestoreOnLevelUp: true,
       skillPointRule: 'original-player-level-up-awards-no-skill-point',
       originalAutoSkillUnlockApplied: false,
-      skillExperiencePersistence: 'not-integrated',
+      skillExperiencePersistence: 'character-wide-pool',
+      skillExperienceSource: skillExperience.source,
     },
   };
 }

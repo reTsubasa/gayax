@@ -13,6 +13,14 @@ body:
       placeholder: RR-xx / RF-xx / RR-W### / RF-W###
     validations:
       required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 该缺陷计划在哪个版本收口，例如 v0.2.1；必须同步写入 CHANGELOG 与 release-map
+      placeholder: vX.Y.Z
+    validations:
+      required: true
   - type: textarea
     id: expected
     attributes:

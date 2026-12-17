@@ -57,8 +57,8 @@ test('客户端切片双线性高度采样与服务端权威采样逐点一致',
   const built = buildTerrainPatch(terrain, 1, 1);
   const patch = decodeTerrainPatch(built.buffer);
   const heights = getTerrainHeights(terrain);
-  const spacingX = terrain.mapWidth / (terrain.width + 1);
-  const spacingY = terrain.mapHeight / (terrain.height + 1);
+  const spacingX = terrain.mapWidth / terrain.width;
+  const spacingY = terrain.mapHeight / terrain.height;
   const originX = 64 * spacingX;
   const originY = 64 * spacingY;
   for (const [localX, localY] of [

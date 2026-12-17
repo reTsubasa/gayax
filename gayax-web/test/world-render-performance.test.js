@@ -10,6 +10,7 @@ import {
   ACTOR_PALETTE_FAR_INTERVAL_MS,
   ACTOR_PALETTE_MEDIUM_INTERVAL_MS,
   ACTOR_PALETTE_NEAR_INTERVAL_MS,
+  ACTOR_POSE_UPDATES_PER_FRAME,
   actorPaletteUpdateIntervalMs,
   actorPaletteUpdateSlot,
   buildSkeletalPoseInto,
@@ -27,21 +28,29 @@ import {
   ENVIRONMENT_PRELOAD_RESCAN_MS,
   EQUIPMENT_FOCUS_SPEC,
   GPU_UPLOAD_MAX_MODELS_PER_FRAME,
+  HIGH_DPI_ANTIALIAS_DPR,
   entryHasBlendedPass,
   environmentPreloadScanKey,
+  isModelGpuReady,
   isSceneBoundsInFrustum,
   isWorldSphereInFrustum,
   isWorldSphereInFrustumPlanes,
   MODEL_DECODE_CONCURRENCY,
   MAX_ACTOR_INSTANCES,
+  MAX_MSAA_RENDER_PIXELS,
+  MAX_WEBGL_RENDER_PIXELS,
   querySceneSpatialIndex,
   resolveActorEquipmentAttachments,
   resolveActorFacing,
   resolveActorWeaponAttachments,
+  resolveContextAntialias,
+  resolveModelGpuUploadState,
+  resolveRenderSurfaceSize,
   SCATTER_PRELOAD_MAINTENANCE_MS,
   SCATTER_PRELOAD_MAINTENANCE_LIMIT,
   SCENE_SPATIAL_BUCKET_SIZE,
   sceneBoundsWorldSphere,
+  selectRenderableActorEntries,
   selectEnvironmentPreloadEntriesFromIndex,
   STREAMING_SCAN_INTERVAL_MS,
   TERRAIN_PATCH_CONCURRENCY,
@@ -1192,6 +1201,28 @@ test('调色板更新按距离降频并按相位错峰而不改变动画首帧�
     actorPaletteUpdateIntervalMs(6000, { clientUnitScale: 1 }),
     100,
   );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(40, {
+      primary: true,
+      active: false,
+    }),
+    ACTOR_PALETTE_NEAR_INTERVAL_MS * 2,
+  );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(75.1, { active: false }),
+    ACTOR_PALETTE_MEDIUM_INTERVAL_MS * 4,
+  );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(250.1, {
+      primary: true,
+      active: false,
+    }),
+    ACTOR_PALETTE_NEAR_INTERVAL_MS * 2,
+  );
+  assert.equal(
+    actorPaletteUpdateIntervalMs(Number.NaN, { active: false }),
+    ACTOR_PALETTE_NEAR_INTERVAL_MS * 4,
+  );
 
   assert.equal(actorPaletteUpdateSlot(0, 100, 0.1), 0);
   assert.equal(actorPaletteUpdateSlot(48, 100, 0.1), 0);
@@ -1229,6 +1260,41 @@ test('调色板更新按距离降频并按相位错峰而不改变动画首帧�
       assert.ok(gap >= 64 && gap <= 128, `错峰周期边界异常: ${gap}ms`);
     }
   }
+});
+
+test('角色超限截断始终保留自身并置于姿态预算队列首位', () => {
+  const entries = Array.from(
+    { length: MAX_ACTOR_INSTANCES + 80 },
+    (_, index) => ({
+      id: `actor-${index}`,
+      kind: index === MAX_ACTOR_INSTANCES + 40 ? 'self' : 'mob',
+      distance: index,
+    }),
+  );
+  const target = [{ stale: true }];
+  const selected = selectRenderableActorEntries(entries, { target });
+  assert.strictEqual(selected, target);
+  assert.equal(selected.length, MAX_ACTOR_INSTANCES);
+  assert.equal(selected[0].kind, 'self');
+  assert.equal(selected[1], entries[0]);
+  assert.equal(selected.at(-1), entries[MAX_ACTOR_INSTANCES - 2]);
+  assert.equal(new Set(selected).size, MAX_ACTOR_INSTANCES);
+
+  const nonSelfEntries = entries.filter((entry) => entry.kind !== 'self');
+  const withoutSelf = selectRenderableActorEntries(nonSelfEntries, { limit: 3 });
+  assert.deepEqual(withoutSelf, nonSelfEntries.slice(0, 3));
+  assert.deepEqual(selectRenderableActorEntries(entries, { limit: 0 }), []);
+
+  const small = [
+    { id: 'mob-a', kind: 'mob' },
+    { id: 'mob-b', kind: 'mob' },
+    { id: 'self', kind: 'self' },
+    { id: 'mob-c', kind: 'mob' },
+  ];
+  assert.deepEqual(
+    selectRenderableActorEntries(small, { limit: small.length }),
+    [small[2], small[0], small[1], small[3]],
+  );
 });
 
 test('角色热路径正式接入集合复用、请求缓存与复用姿态/错峰调色板', () => {
@@ -1290,6 +1356,11 @@ test('角色热路径正式接入集合复用、请求缓存与复用姿态/错�
   assert.ok(renderableSource);
   assert.match(renderableSource, /renderableActorListCache/);
   assert.match(renderableSource, /updateActorWorldPosition\(/);
+  assert.match(renderableSource, /selectRenderableActorEntries\(/);
+  assert.match(
+    renderableSource,
+    /if \(entries\.length <= MAX_ACTOR_INSTANCES\) \{\s*return selectRenderableActorEntries\(/,
+  );
   const renderableHotPath = renderableSource.slice(
     renderableSource.indexOf('const entries = cache.entries;'),
   );
@@ -1314,6 +1385,24 @@ test('角色热路径正式接入集合复用、请求缓存与复用姿态/错�
   assert.match(drawActorsSource, /actorRenderCache\.resolveAppearance\(/);
   assert.match(drawActorsSource, /resolveActorEquipmentAttachments\(/);
   assert.match(drawActorsSource, /primary: item\.kind === 'self'/);
+  assert.match(drawActorsSource, /ACTOR_POSE_UPDATES_PER_FRAME/);
+  assert.match(drawActorsSource, /poseUpdatesRemaining -= 1/);
+  assert.match(
+    drawActorsSource,
+    /catch \(error\) \{[\s\S]*?poseUpdatesRemaining -= 1/,
+  );
+  assert.match(drawActorsSource, /active: animationActive/);
+  assert.match(drawActorsSource, /posePriority: item\.kind === 'self'/);
+  assert.match(
+    drawActorsSource,
+    /if \(highlightedId\) \{\s*drawCandidates\.sort\(/,
+  );
+  assert.doesNotMatch(
+    drawActorsSource,
+    /drawCandidates\.sort\([\s\S]*?const priority = \(entry\)/,
+  );
+  assert.match(drawActorsSource, /equipmentViewActive \? 0\.82 : 0\.64/);
+  assert.match(drawActorsSource, /stats\.selfEquipmentHighlight/);
 
   const preloadSource = source.match(
     /function preloadCharacterAssets\([\s\S]*?\n  \}\n/,
@@ -1430,6 +1519,143 @@ test('渲染主循环错峰预载、串行准备地形并限制动画缓存', ()
   assert.match(gameScript, /scheduler: state\.renderer\.getSchedulerDiagnostics/);
 });
 
+test('渲染面受像素预算约束并在高 DPR 或大画布关闭 MSAA', () => {
+  assert.equal(MAX_WEBGL_RENDER_PIXELS, 3_600_000);
+  assert.equal(HIGH_DPI_ANTIALIAS_DPR, 1.5);
+  assert.equal(MAX_MSAA_RENDER_PIXELS, 1_200_000);
+
+  const plain = resolveRenderSurfaceSize({
+    cssWidth: 1440,
+    cssHeight: 900,
+    devicePixelRatio: 1,
+  });
+  assert.equal(plain.effectiveDevicePixelRatio, 1);
+  assert.equal(plain.pixelWidth, 1440);
+  assert.equal(plain.pixelHeight, 900);
+  assert.equal(plain.pixelCount, 1_296_000);
+  assert.equal(plain.budgetLimited, false);
+
+  const retina = resolveRenderSurfaceSize({
+    cssWidth: 1440,
+    cssHeight: 900,
+    devicePixelRatio: 2,
+  });
+  assert.equal(retina.requestedDevicePixelRatio, 2);
+  assert.equal(retina.effectiveDevicePixelRatio, 1.6667);
+  assert.equal(retina.pixelWidth, 2400);
+  assert.equal(retina.pixelHeight, 1500);
+  assert.equal(retina.pixelCount, MAX_WEBGL_RENDER_PIXELS);
+  assert.equal(retina.budgetLimited, true);
+
+  const qhdRetina = resolveRenderSurfaceSize({
+    cssWidth: 2560,
+    cssHeight: 1440,
+    devicePixelRatio: 2,
+  });
+  assert.ok(qhdRetina.effectiveDevicePixelRatio < 1);
+  assert.ok(qhdRetina.budgetLimited);
+  assert.ok(qhdRetina.pixelCount <= MAX_WEBGL_RENDER_PIXELS);
+  assert.ok(qhdRetina.pixelCount >= 3_500_000);
+  assert.equal(resolveContextAntialias({
+    pixelCount: plain.pixelCount,
+    devicePixelRatio: 1,
+  }), false);
+  assert.equal(resolveContextAntialias({
+    pixelCount: 1280 * 720,
+    devicePixelRatio: 1,
+  }), true);
+  assert.equal(resolveContextAntialias({
+    pixelCount: 1280 * 720,
+    devicePixelRatio: 2,
+  }), false);
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /resolveContextAntialias\(\{[\s\S]*?pixelCount: initialSurface\.pixelCount/,
+  );
+  assert.match(rendererScript, /antialias: contextAntialias/);
+  assert.doesNotMatch(rendererScript, /antialias: true/);
+  assert.match(
+    rendererScript,
+    /const surface = resolveRenderSurfaceSize\(\{[\s\S]*?devicePixelRatio: globalThis\.devicePixelRatio/,
+  );
+  assert.match(rendererScript, /renderSurface: \{ \.\.\.renderSurfaceState \}/);
+  assert.match(
+    rendererScript,
+    /getRenderSurfaceState: \(\) => \(\{ \.\.\.renderSurfaceState \}\)/,
+  );
+});
+
+test('角色绘制热路径缓存重复 GL 状态并限制单帧骨骼姿态预算', () => {
+  assert.equal(ACTOR_POSE_UPDATES_PER_FRAME, 2);
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  assert.match(
+    rendererScript,
+    /buildSkeletalPoseInto,[\s\S]*?createSkeletalSamplingScratch/,
+  );
+  assert.match(rendererScript, /export \{ buildSkeletalPoseInto \};/);
+  assert.doesNotMatch(rendererScript, /function buildSkeletalPoseInto\(/);
+  assert.match(
+    rendererScript,
+    /samplingScratch: createSkeletalSamplingScratch\(\)/,
+  );
+  const drawPassSource = rendererScript.match(
+    /function drawCharacterModelPass\([\s\S]*?\n  \}\n\n  function drawActors/,
+  )?.[0] ?? '';
+  assert.ok(drawPassSource);
+  const drawPassBody = drawPassSource.slice(
+    drawPassSource.indexOf('for (const entry of entries)'),
+  );
+  assert.ok(drawPassBody.length > 0);
+  assert.doesNotMatch(
+    drawPassBody,
+    /gl\.uniform(?:Matrix4fv|4fv|1f)\(\s*uniforms\.(?:uModel|uUvTransform|uHighlight)/,
+  );
+  assert.match(
+    drawPassSource,
+    /dynamicColor: DEFAULT_ACTOR_DYNAMIC_COLOR,[\s\S]*?highlight: undefined,[\s\S]*?modelMatrix: undefined,[\s\S]*?uvTransform: NIF_UV_IDENTITY_TRANSFORM/,
+  );
+  assert.match(
+    drawPassSource,
+    /bindModel = \(matrix\) => \{[\s\S]*?drawState\.modelMatrix === matrix/,
+  );
+  assert.match(
+    drawPassSource,
+    /bindUvTransform = \(transform\) => \{[\s\S]*?drawState\.uvTransform === transform/,
+  );
+  assert.match(
+    drawPassSource,
+    /bindHighlight = \(highlight\) => \{[\s\S]*?drawState\.highlight === highlight/,
+  );
+  assert.equal(
+    drawPassSource.match(/gl\.uniformMatrix4fv\(\s*uniforms\.uModel/g)?.length,
+    1,
+  );
+  assert.equal(
+    drawPassSource.match(/gl\.uniform4fv\(\s*uniforms\.uUvTransform/g)?.length,
+    2,
+  );
+  assert.equal(
+    drawPassSource.match(/gl\.uniform1f\(\s*uniforms\.uHighlight/g)?.length,
+    1,
+  );
+  assert.match(
+    drawPassSource,
+    /bindModel\(runtimeResult\?\.modelMatrix \?\? transform\.matrix\)/,
+  );
+  assert.match(
+    drawPassSource,
+    /bindUvTransform\(\s*runtimeResult\?\.uvTransform \?\? NIF_UV_IDENTITY_TRANSFORM/,
+  );
+});
+
 test('装备近景按角色朝向对齐正面并保留可复位镜头规格', () => {
   assert.ok(EQUIPMENT_FOCUS_SPEC.distance > 0);
   assert.ok(EQUIPMENT_FOCUS_SPEC.distance < 680);
@@ -1457,6 +1683,18 @@ test('装备近景按角色朝向对齐正面并保留可复位镜头规格', ()
   assert.ok(resetSource);
   assert.match(resetSource, /camera = \{ \.\.\.cameraBeforeEquipmentView \}/);
   assert.match(resetSource, /equipmentViewActive = false/);
+  const gameScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'game-app.js'),
+    'utf8',
+  );
+  const summarySource = gameScript.match(
+    /function equipmentRenderSummary\(\)[\s\S]*?\n  \}\n/,
+  )?.[0] ?? '';
+  assert.ok(summarySource);
+  assert.match(summarySource, /appearance\?\.weaponAttachments/);
+  assert.match(summarySource, /appearance\?\.attachments/);
+  assert.match(summarySource, /attachmentNames/);
+  assert.match(summarySource, /equipmentHighlight/);
 });
 
 test('地形绘制复用预计算视锥平面裁剪切片并暴露渲染统计', () => {
@@ -1542,5 +1780,96 @@ test('异步模型解码串行让步且 GPU 上传按帧预算排队', () => {
   assert.match(
     terrainLoadSource,
     /requestGeneration !== generation \|\| disposed[\s\S]*?fetchTerrainPatch\(tileX, tileY\)/,
+  );
+});
+
+test('模型 GPU 上传仅在几何与全部基础纹理就绪时标记完成', () => {
+  assert.deepEqual(
+    resolveModelGpuUploadState({
+      gpuAvailable: false,
+      batchCount: 0,
+      allBaseTexturesReady: false,
+    }),
+    {
+      gpuBaseTexturesReady: false,
+      gpuUploadComplete: false,
+      gpuReady: false,
+      gpuUploadAttempted: false,
+    },
+  );
+  assert.deepEqual(
+    resolveModelGpuUploadState({
+      gpuAvailable: true,
+      batchCount: 3,
+      allBaseTexturesReady: false,
+    }),
+    {
+      gpuBaseTexturesReady: false,
+      gpuUploadComplete: false,
+      gpuReady: true,
+      gpuUploadAttempted: true,
+    },
+  );
+  assert.deepEqual(
+    resolveModelGpuUploadState({
+      gpuAvailable: true,
+      batchCount: 3,
+      allBaseTexturesReady: true,
+    }),
+    {
+      gpuBaseTexturesReady: true,
+      gpuUploadComplete: true,
+      gpuReady: true,
+      gpuUploadAttempted: true,
+    },
+  );
+  assert.equal(isModelGpuReady({ gpu: { batches: [{}] } }), false);
+  assert.equal(
+    isModelGpuReady({ gpu: { batches: [{}] }, gpuReady: true }),
+    true,
+  );
+  assert.equal(
+    isModelGpuReady({ gpu: { batches: [] }, gpuReady: true }),
+    false,
+  );
+
+  const rendererScript = fs.readFileSync(
+    path.join(projectRoot, 'public', 'world-renderer.js'),
+    'utf8',
+  );
+  const uploadSource = rendererScript.match(
+    /function uploadCharacterModelGpu\(record\) \{[\s\S]*?\n  \}\n\n  function hasCompleteModelGpu/,
+  )?.[0] ?? '';
+  assert.ok(uploadSource);
+  assert.match(uploadSource, /resolveModelGpuUploadState\(\{/);
+  assert.match(uploadSource, /batchCount:\s*gpuBatches\.length/);
+  assert.match(uploadSource, /allBaseTexturesReady:\s*allReady/);
+  const completeSource = rendererScript.match(
+    /function hasCompleteModelGpu\(record\) \{[\s\S]*?\n  \}/,
+  )?.[0] ?? '';
+  assert.ok(completeSource);
+  assert.match(completeSource, /isModelGpuReady\(record\)/);
+  assert.match(completeSource, /record\.gpuUploadComplete/);
+  assert.match(completeSource, /record\.gpuBaseTexturesReady/);
+  const queueSource = rendererScript.match(
+    /function queueCharacterModelGpuUpload\([\s\S]*?\n  \}\n\n  function pumpGpuUploadQueue/,
+  )?.[0] ?? '';
+  assert.ok(queueSource);
+  assert.match(
+    queueSource,
+    /record\.gpuUploadAttempted && isModelGpuReady\(record\)/,
+  );
+  const refreshSource = rendererScript.match(
+    /function refreshInteriorSceneTextures\(record\) \{[\s\S]*?\n  \}\n\n  function requestInteriorSceneModel/,
+  )?.[0] ?? '';
+  assert.ok(refreshSource);
+  assert.match(refreshSource, /record\.gpuUploadAttempted = false/);
+  assert.match(
+    rendererScript,
+    /record\?\.status === 'ready' && isModelGpuReady\(record\)/,
+  );
+  assert.match(
+    rendererScript,
+    /if \(!isModelGpuReady\(equipmentRecord\)\) continue;/,
   );
 });

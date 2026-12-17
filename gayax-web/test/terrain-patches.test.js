@@ -37,9 +37,9 @@ test('地形切片按 64 格划分并覆盖全部可玩真实地形尺寸', () =
     tileCells: 64,
     verticesPerSide: 65,
   });
-  assert.equal(zone410.vertexWorldSpacingX, 5000 / 641);
-  assert.equal(zone410.vertexWorldSpacingY, 5000 / 641);
-  assert.equal(zone410.patchWorldSizeX, (5000 / 641) * 64);
+  assert.equal(zone410.vertexWorldSpacingX, 5000 / 640);
+  assert.equal(zone410.vertexWorldSpacingY, 5000 / 640);
+  assert.equal(zone410.patchWorldSizeX, 500);
   assert.equal(zone410.nominalTilePatchWorldSize, 500);
 
   const zone499 = terrainPatchGrid(getTerrain('499'));
@@ -62,10 +62,10 @@ test('地形切片按 64 格划分并覆盖全部可玩真实地形尺寸', () =
     rows: 10,
     verticesPerSide: 65,
     tileWorldSize: 7.8125,
-    vertexWorldSpacingX: 5000 / 641,
-    vertexWorldSpacingY: 5000 / 641,
-    patchWorldSizeX: (5000 / 641) * 64,
-    patchWorldSizeY: (5000 / 641) * 64,
+    vertexWorldSpacingX: 5000 / 640,
+    vertexWorldSpacingY: 5000 / 640,
+    patchWorldSizeX: 500,
+    patchWorldSizeY: 500,
     nominalTilePatchWorldSize: 500,
     format: 'g3tp-v1',
   });
@@ -89,7 +89,7 @@ test('G3TP v1 二进制头、长度和真实高度字节与源 height 完全一�
   assert.equal(buffer.readUInt32LE(20), TERRAIN_PATCH_HEADER_BYTES);
   assert.equal(buffer.readUInt32LE(24), TERRAIN_PATCH_HEADER_BYTES + TERRAIN_PATCH_HEIGHT_BYTES);
   assert.equal(buffer.readUInt32LE(28), TERRAIN_PATCH_FLAG_BYTES);
-  assert.equal(patch.patchWorldSizeX, (5000 / 641) * 64);
+  assert.equal(patch.patchWorldSizeX, 500);
 
   const rawHeight = fs.readFileSync(path.join(projectRoot, terrain.heightFile));
   const decoded = decodeTerrainHeights(rawHeight, terrain);

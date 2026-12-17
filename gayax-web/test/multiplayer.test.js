@@ -229,7 +229,8 @@ test('two browser-equivalent clients see each other, move, chat and reconnect at
       maxHp: 400,
       // Mob 50067 原表 ac=400；原版 0.05 缩放后当前 AC 为 20。
       armor: 20,
-      attackRange: 50,
+      // model 19 = 6，height 72，目标缺模型回退 struck 7：4.32 + 7。
+      attackRange: 11.32,
       attackDelayMs: 2000,
       runSpeed: 127,
       baseRunSpeed: 127,
@@ -251,6 +252,10 @@ test('two browser-equivalent clients see each other, move, chat and reconnect at
       x: 779.055,
       y: 1668.044,
       z: 32.36,
+      resolvedZ: 32.36,
+      resolutionReason: 'radius-zero-table-z',
+      terrainZ: null,
+      sampledWater: null,
       model: 19,
       mobType: 'humanoid',
       positionType: 'randomwalk',
@@ -843,7 +848,7 @@ test('被动技能学习保留属性原状，服务端拒绝将其当作默认�
     socket.send('combat.skill', { skillId: 7 });
     const rejectedCast = await socket.waitFor('error');
     assert.equal(rejectedCast.payload.code, 'SKILL_EFFECT_UNRESOLVED');
-    assert.match(rejectedCast.payload.message, /被动技巧/);
+    assert.match(rejectedCast.payload.message, /被动技能/);
 
     socket.send('skill.learn', { skillId: 79 });
     const rejectedSystemLearn = await socket.waitFor('error');

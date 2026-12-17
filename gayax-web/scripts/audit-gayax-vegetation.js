@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parsePngHeader } from '../src/client-map-format.js';
 import {
-  classifyEnvironmentShapeCollision,
+  classifyEnvironmentShapeVisibility,
   ENVIRONMENT_EXTRA_BLOCK_TYPES,
   ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
 } from '../src/environment-mesh.js';
@@ -594,7 +594,7 @@ function analyzeGeometryCollection({
       topModelsByTriangles: [],
     },
     hiddenCollision: {
-      scope: 'ni-av-object-hidden-or-collision-branch',
+      scope: 'm-b-app-culled-or-collision-branch-render-heuristic',
       shapes: 0,
       vertices: 0,
       triangles: 0,
@@ -693,16 +693,16 @@ function analyzeGeometryCollection({
             aggregate.emptyGeometryShapes += 1;
           }
 
-          const collisionReason = classifyEnvironmentShapeCollision(shape);
-          if (collisionReason) {
+          const visibilityReason = classifyEnvironmentShapeVisibility(shape);
+          if (visibilityReason) {
             model.hiddenCollisionShapes += 1;
             model.hiddenCollisionVertices += vertexCount;
             model.hiddenCollisionTriangles += triangleCount;
             aggregate.hiddenCollisionShapes += 1;
             aggregate.hiddenCollisionVertices += vertexCount;
             aggregate.hiddenCollisionTriangles += triangleCount;
-            increment(modelHiddenCollisionReasons, collisionReason);
-            increment(aggregate.hiddenCollisionReasons, collisionReason);
+            increment(modelHiddenCollisionReasons, visibilityReason);
+            increment(aggregate.hiddenCollisionReasons, visibilityReason);
             if (detailedShapes) {
               const hiddenTextureFile = resolveShapeTexture(shape);
               model.notableShapeDetails.push({
@@ -712,7 +712,7 @@ function analyzeGeometryCollection({
                 nodePath: shape.nodePath ?? [],
                 flags: shape.flags,
                 renderable: false,
-                collisionReason,
+                collisionReason: visibilityReason,
                 textured: Boolean(hiddenTextureFile),
                 textureFile: hiddenTextureFile?.pngFileName ?? null,
                 vertices: vertexCount,
@@ -1534,12 +1534,12 @@ function buildMarkdown(report) {
     .map((entry) =>
       `- ${entry.shapes} shapes：ambient/diffuse \`${JSON.stringify(entry.color.diffuse)}\`，specular \`${JSON.stringify(entry.color.specular)}\`，alpha \`${entry.color.alpha}\`，glossiness \`${entry.color.glossiness}\``,
     )
-    .join('\n') || '- 无（无贴图源 shape 均为可见分类后的隐藏碰撞/占位代理）';
+    .join('\n') || '- 无（无贴图源 shape 均为渲染可见性分类后的隐藏几何）';
   const untexturedTreePalette = trees.untextured.materialPalette
     .map((entry) =>
       `- ${entry.shapes} shapes：ambient/diffuse \`${JSON.stringify(entry.color.diffuse)}\`，specular \`${JSON.stringify(entry.color.specular)}\`，alpha \`${entry.color.alpha}\`，glossiness \`${entry.color.glossiness}\``,
     )
-    .join('\n') || '- 无（无贴图源 shape 均为可见分类后的隐藏碰撞/占位代理）';
+    .join('\n') || '- 无（无贴图源 shape 均为渲染可见性分类后的隐藏几何）';
   const treeFailureRows = trees.failures.map((entry) =>
     `- \`${entry.fileName}\`：${entry.error}（表内引用：${entry.listedInTable ? '是' : '否'}，${entry.bytes} B，\`${entry.sha256}\`）`,
   ).join('\n') || '- 无';
@@ -1560,7 +1560,7 @@ function buildMarkdown(report) {
   )].join(', ');
   const ggot6Shapes = ggot6Details
     .map((shape) =>
-      `| ${shape.blockIndex} | ${shape.name} | ${shape.flags} (\`0x${Number(shape.flags).toString(16)}\`) | ${shape.renderable ? '可见' : `隐藏碰撞代理（\`${shape.collisionReason}\`）`} | ${shape.textured ? `\`${shape.textureFile}\`` : '无'} | ${shape.vertices} | ${shape.triangles} | ${shape.textured ? '纹理贴图' : `\`${JSON.stringify(shape.materialColor?.diffuse)}\``} |`,
+      `| ${shape.blockIndex} | ${shape.name} | ${shape.flags} (\`0x${Number(shape.flags).toString(16)}\`) | ${shape.renderable ? '可见' : `渲染隐藏（\`${shape.collisionReason}\`）`} | ${shape.textured ? `\`${shape.textureFile}\`` : '无'} | ${shape.vertices} | ${shape.triangles} | ${shape.textured ? '纹理贴图' : `\`${JSON.stringify(shape.materialColor?.diffuse)}\``} |`,
     )
     .join('\n');
   const treeB11 = report.assets.trees.models.find(
@@ -1594,7 +1594,7 @@ function buildMarkdown(report) {
 - 默认配置下可解析的经典树实例是 **${totals.resolvedDefaultClassicTreeInstances}** 个（合法 \`type 0\` ${totals.type0ResolvedClassicTrees} + 全部 \`type 7\` ${totals.type7Raw}）；草/低植被 **${totals.grassResolved}** 个（\`type 1\`，ID 22/25）。
 - 现有环境导入截至本次生成时只列包 \`${currentEnvPackages}\`；\`TOB_TYPE_DISPATCH\` 当前对 \`0/1/7\` 的 supported 为 \`${currentDispatch['0']?.supported}/${currentDispatch['1']?.supported}/${currentDispatch['7']?.supported}\`，因此植被尚未进入当前环境渲染链路。
 - \`type 7\` 转换算法的关键点是**精确相等**：\`ftol(transformB)\` 对 \`table.txt\` 的 col1..col4 顺序比较，取首个相等项；对应 col6+matchIndex 非 0 才命中，否则回退 \`tree_b11(id=0, scale=1)\`。
-- **撤回旧“405 个材质色植被”结论**：按 \`NiAVObject.flags & 0x0001\`（\`APP_CULLED/Hidden\`）与 \`collision/collsion/_col\` 分支先行分类后，树类 ${trees.hiddenCollision.shapes} shapes / ${trees.hiddenCollision.vertices} 顶点 / ${trees.hiddenCollision.triangles} 三角面、草类 ${grass.hiddenCollision.shapes} shapes / ${grass.hiddenCollision.vertices} 顶点 / ${grass.hiddenCollision.triangles} 三角面均为隐藏碰撞/占位代理（树类原因 \`${treeHiddenReasons}\`，草类 \`${grassHiddenReasons}\`）。可见无贴图材质色几何为树类 ${trees.untexturedShapes} shapes、草类 ${grass.untexturedShapes} shapes；可见带贴图几何为树类 ${trees.texturedShapes} shapes、草类 ${grass.texturedShapes} shapes。新归档据此剔除代理后，植被材质色 primitive 为 0，不再把隐藏几何冒充可绘制主体。
+- **撤回旧“405 个材质色植被”结论**：按 \`NiAVObject.flags & 0x0001\`（\`m_bAppCulled\`）与 \`collision/collsion/_col\` 渲染分支启发式分类后，树类 ${trees.hiddenCollision.shapes} shapes / ${trees.hiddenCollision.vertices} 顶点 / ${trees.hiddenCollision.triangles} 三角面、草类 ${grass.hiddenCollision.shapes} shapes / ${grass.hiddenCollision.vertices} 顶点 / ${grass.hiddenCollision.triangles} 三角面均为渲染隐藏几何（树类原因 \`${treeHiddenReasons}\`，草类 \`${grassHiddenReasons}\`）；这些计数不表示碰撞门控。可见无贴图材质色几何为树类 ${trees.untexturedShapes} shapes、草类 ${grass.untexturedShapes} shapes；可见带贴图几何为树类 ${trees.texturedShapes} shapes、草类 ${grass.texturedShapes} shapes。新归档据此剔除隐藏几何后，植被材质色 primitive 为 0，不再把隐藏几何冒充可绘制主体。
 - 植被未贴图/透明统计：树类带贴图 shapes ${trees.texturedShapes}（alpha test ${trees.alpha.test}、blend ${trees.alpha.blend}、none ${trees.alpha.none}）；草类带贴图 shapes ${grass.texturedShapes}（test ${grass.alpha.test}、blend ${grass.alpha.blend}）。
 - 性能风险最高的区：Zone 499 有 ${report.layering.zones.find((zone) => zone.zoneId === 499).defaultClassicTreeInstances} 个 \`type 0\` 树实例，Zone 199 有 ${report.layering.zones.find((zone) => zone.zoneId === 199).type7.raw} 个 \`type 7\` 转换树；必须按模型/区块复用 mesh 与实例化，避免逐实例生成资产。
 
@@ -1654,7 +1654,7 @@ ${packageRows}
 ### 经典树
 
 - NIF：${trees.archiveNifCount} 个，解析成功 ${trees.parsedNifCount}，失败 ${trees.failedNifCount}；LOD 数分布 \`${JSON.stringify(trees.lodCountDistribution)}\`。
-- 源几何：${trees.sourceShapes} shapes / ${trees.sourceVertices} 顶点 / ${trees.sourceTriangles} 三角面；可见带贴图 ${trees.texturedShapes} shapes / ${trees.texturedVertices} 顶点 / ${trees.texturedTriangles} 三角面；隐藏碰撞/占位 ${trees.hiddenCollision.shapes} shapes / ${trees.hiddenCollision.vertices} 顶点 / ${trees.hiddenCollision.triangles} 三角面；可见无贴图材质色 ${trees.untexturedShapes} shapes / ${trees.untexturedVertices} 顶点 / ${trees.untexturedTriangles} 三角面。
+- 源几何：${trees.sourceShapes} shapes / ${trees.sourceVertices} 顶点 / ${trees.sourceTriangles} 三角面；可见带贴图 ${trees.texturedShapes} shapes / ${trees.texturedVertices} 顶点 / ${trees.texturedTriangles} 三角面；渲染隐藏 ${trees.hiddenCollision.shapes} shapes / ${trees.hiddenCollision.vertices} 顶点 / ${trees.hiddenCollision.triangles} 三角面；可见无贴图材质色 ${trees.untexturedShapes} shapes / ${trees.untexturedVertices} 顶点 / ${trees.untexturedTriangles} 三角面。
 - 贴图：PNG ${trees.textures.pngArchiveEntries} 个，模型引用 ${trees.textures.referencedUniqueCount} 个唯一文件，缺失 ${trees.textures.missingReferencedCount}，按成功解析 NIF 计算未引用 ${trees.textures.unreferencedArchiveCount}；DDS 归档 ${packages.get('treesDds').entryCount} 个。
 - 透明属性（仅带贴图 shapes）：alpha test ${trees.alpha.test}（阈值分布 \`${JSON.stringify(trees.alpha.thresholdsForTest)}\`）、alpha blend ${trees.alpha.blend}（源/目标混合 \`${JSON.stringify(trees.alpha.blendModes)}\`）、无 alpha ${trees.alpha.none}。
 - \`NiStencilProperty\`：${trees.alpha.stencilPresent} 个带贴图树 shape 含该属性，\`enabled\` 分布 \`${JSON.stringify(trees.alpha.stencilEnabled)}\`，\`drawMode\` 分布 \`${JSON.stringify(trees.alpha.stencilDrawModes)}\`；该 1,518 个 drawMode=3 是否等价双面渲染仍需 renderer/视觉验证。alpha 属性 flags 非 0 共 ${trees.alpha.test + trees.alpha.blend} 个。
@@ -1666,7 +1666,7 @@ ${untexturedTreePalette}
 ### 草与低植被
 
 - NIF：${grass.archiveNifCount} 个，解析成功 ${grass.parsedNifCount}，失败 ${grass.failedNifCount}；源几何 ${grass.sourceShapes} shapes / ${grass.sourceVertices} 顶点 / ${grass.sourceTriangles} 三角面。
-- 可见带贴图 ${grass.texturedShapes} shapes / ${grass.texturedVertices} 顶点 / ${grass.texturedTriangles} 三角面；隐藏碰撞/占位 ${grass.hiddenCollision.shapes} shapes / ${grass.hiddenCollision.vertices} 顶点 / ${grass.hiddenCollision.triangles} 三角面（占源三角面 ${roundNumber((grass.hiddenCollision.triangles / grass.sourceTriangles) * 100, 1)}%）；可见无贴图材质色 ${grass.untexturedShapes} shapes / ${grass.untexturedVertices} 顶点 / ${grass.untexturedTriangles} 三角面。
+- 可见带贴图 ${grass.texturedShapes} shapes / ${grass.texturedVertices} 顶点 / ${grass.texturedTriangles} 三角面；渲染隐藏 ${grass.hiddenCollision.shapes} shapes / ${grass.hiddenCollision.vertices} 顶点 / ${grass.hiddenCollision.triangles} 三角面（占源三角面 ${roundNumber((grass.hiddenCollision.triangles / grass.sourceTriangles) * 100, 1)}%）；可见无贴图材质色 ${grass.untexturedShapes} shapes / ${grass.untexturedVertices} 顶点 / ${grass.untexturedTriangles} 三角面。
 - 贴图：PNG ${grass.textures.pngArchiveEntries} 个，引用 ${grass.textures.referencedUniqueCount} 个，缺失 ${grass.textures.missingReferencedCount}，未引用 ${grass.textures.unreferencedArchiveCount}；DDS 归档 ${packages.get('grassDds').entryCount} 个。
 - 透明（仅带贴图 shapes）：alpha test ${grass.alpha.test}、alpha blend ${grass.alpha.blend}、无 alpha ${grass.alpha.none}；带贴图草 shape 无 \`NiStencilProperty\`。
 - 可见无贴图材质色分布（${grass.untexturedMaterialMissing} 个材质缺失）：
@@ -1678,13 +1678,13 @@ ${untexturedGrassPalette}
 |---:|---|---|---|---|---:|---:|---|
 ${ggot6Shapes}
 
-这 9 个 shape 中仅 2 个可见，均为共享 \`ggot_6_00.png\` 的交叉面片（各 4 三角面）；其余 ${ggot6HiddenDetails.length} 个 flags 为 \`${ggot6HiddenFlags}\`，命中 \`APP_CULLED/Hidden\` 位，属于隐藏碰撞/占位代理，共 ${ggot6HiddenVertices} 顶点 / ${ggot6HiddenTriangles} 三角面。它们虽有蓝/青/灰材质色，但原版语义不可见，不能作为可绘制植被恢复。树类同样如此：\`tree_b11.NIF\` 的可见无贴图材质色 shape 为 ${treeB11?.untexturedShapes ?? 'n/a'} 个、隐藏碰撞代理 ${treeB11?.hiddenCollisionShapes ?? 'n/a'} 个（${treeB11?.hiddenCollisionVertices ?? 'n/a'} 顶点 / ${treeB11?.hiddenCollisionTriangles ?? 'n/a'} 三角面）；\`tree_c08.NIF\` 的可见无贴图材质色 shape 为 ${treeC08?.untexturedShapes ?? 'n/a'} 个、隐藏碰撞代理 ${treeC08?.hiddenCollisionShapes ?? 'n/a'} 个（${treeC08?.hiddenCollisionVertices ?? 'n/a'} 顶点 / ${treeC08?.hiddenCollisionTriangles ?? 'n/a'} 三角面）。
+这 9 个 shape 中仅 2 个可见，均为共享 \`ggot_6_00.png\` 的交叉面片（各 4 三角面）；其余 ${ggot6HiddenDetails.length} 个 flags 为 \`${ggot6HiddenFlags}\`，命中 \`m_bAppCulled\` 位，属于渲染隐藏几何，共 ${ggot6HiddenVertices} 顶点 / ${ggot6HiddenTriangles} 三角面。它们虽有蓝/青/灰材质色，但原版语义不可见，不能作为可绘制植被恢复。树类同样如此：\`tree_b11.NIF\` 的可见无贴图材质色 shape 为 ${treeB11?.untexturedShapes ?? 'n/a'} 个、渲染隐藏 shape ${treeB11?.hiddenCollisionShapes ?? 'n/a'} 个（${treeB11?.hiddenCollisionVertices ?? 'n/a'} 顶点 / ${treeB11?.hiddenCollisionTriangles ?? 'n/a'} 三角面）；\`tree_c08.NIF\` 的可见无贴图材质色 shape 为 ${treeC08?.untexturedShapes ?? 'n/a'} 个、渲染隐藏 shape ${treeC08?.hiddenCollisionShapes ?? 'n/a'} 个（${treeC08?.hiddenCollisionVertices ?? 'n/a'} 顶点 / ${treeC08?.hiddenCollisionTriangles ?? 'n/a'} 三角面）。
 
 ## 风险、边界与实现建议
 
 - **A：默认路径边界**：\`UseRealTree=false\` 时无需解码 SPT；但若要支持 \`UseRealTree=true\`，必须实现 SPT/SpeedTree 解码并处理仅 DDS 的贴图源，不能拿空 \`realtree_png.grs\` 宣称贴图完整。
 - **B：接入结构**：在环境导入中新增 \`trees/treesPng/grass/grassPng\` 包和模型表，单独输出 \`vegetationRecords\`、逐区计数、fallback/方法元数据与 unresolved 列表，避免改变现有建筑/GOB 记录口径。
-- **A：隐藏代理与可见材质色分离**：环境网格构建必须先按 \`NiAVObject.flags & 0x0001\` 与 \`collision/collsion/_col\` 分支剔除隐藏代理，再只对可见、非碰撞、无贴图且带 \`NiMaterialProperty\` 的 shape 使用真实材质色。经典树/草当前可见无贴图材质色为 ${trees.untexturedShapes + grass.untexturedShapes} 个；旧归档中的 405 个材质色子网格实际全部是隐藏碰撞/占位代理。
+- **A：隐藏渲染几何与可见材质色分离**：环境网格构建先按 \`NiAVObject.flags & 0x0001\`（\`m_bAppCulled\`）与 \`collision/collsion/_col\` 渲染分支启发式过滤可见性，再只对可见、无贴图且带 \`NiMaterialProperty\` 的 shape 使用真实材质色；碰撞候选在 \`scene-collision\` 中另按 \`m_ePropagate\` 与 \`nocollision→4\` 判定。经典树/草当前可见无贴图材质色为 ${trees.untexturedShapes + grass.untexturedShapes} 个；旧归档中的 405 个材质色子网格实际全部是渲染隐藏几何。
 - **B：透明与双面**：支持 alpha test 阈值、alpha blend 独立 pass 与排序；对树类的 stencil drawMode=3 以及草类交叉面片启用双面或逐材质验证。唯一需要 alpha blend 的模型是 \`tree_ep01.NIF\`（37 shapes）与 \`oe.NIF\`（1 shape）。
 - **B：实例化**：按 \`modelId × zone/chunk\` 共享 GPU mesh，按距离/视锥裁剪；优先验证 Zone 499（${report.layering.zones.find((zone) => zone.zoneId === 499).defaultClassicTreeInstances} 树）、Zone 199（${report.layering.zones.find((zone) => zone.zoneId === 199).defaultClassicTreeInstances} 树）和 Zone 299（${report.layering.zones.find((zone) => zone.zoneId === 299).defaultClassicTreeInstances} 树）的帧率与 draw call。
 - **C：复刻验收**：六个现代区分别以固定机位截图，核对地形、建筑、树木、草、贴图与 TOB 坐标；移除/去重三村临时 \`STARTER_VILLAGE_PROP_LAYOUTS\`，补充 API 契约测试、网格/材质单测与 Chromium 验收记录。
@@ -1925,13 +1925,13 @@ function main() {
         'gayax.bin REA decompilation/instruction evidence',
         'GRS package sizes, SHA-256 and entry counts',
         'NIF parsing statistics and PNG reference resolution',
-        'NiAVObject flags & 0x0001 hidden bit and collision/collsion/_col branch classification',
+        'NiAVObject m_bAppCulled bit and collision/collsion/_col branch render-visibility classification',
         'TOB raw record counts, ranges and bounds checks',
       ],
       inferred: [
         'table.txt exact equality mapping on ftol(transformB)',
         'transformA as yaw and transformB as scale for vegetation placement',
-        'visible-only flat-color material fallback after hidden collision-proxy filtering',
+        'visible-only flat-color material fallback after render-visibility filtering',
         'two-sided foliage rendering requirement from NiStencilProperty/grass cards',
       ],
       webReplicaTemporary: [

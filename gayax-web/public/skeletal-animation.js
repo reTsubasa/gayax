@@ -20,6 +20,40 @@ const compiledBundleCache = new WeakMap();
 const decodedGroupCache = new WeakMap();
 const preparedPrimitiveCache = new WeakMap();
 const appliedTrackCache = new WeakMap();
+const validSamplingScratches = new WeakSet();
+
+export function createSkeletalSamplingScratch() {
+  const scratch = {
+    keyWindow: new Float64Array(3),
+    scalar: new Float32Array(1),
+    translation: new Float32Array(3),
+    rotationMatrix: new Float32Array(9),
+    localMatrix: new Float32Array(16),
+    eulerMatrices: new Float32Array(27),
+    eulerIntermediate: new Float32Array(9),
+    normalizedFirst: new Float64Array(4),
+    normalizedSecond: new Float64Array(4),
+    quaternionLeft: new Float64Array(4),
+    quaternionRight: new Float64Array(4),
+    quaternionResult: new Float64Array(4),
+  };
+  validSamplingScratches.add(scratch);
+  return scratch;
+}
+
+const DEFAULT_SAMPLING_SCRATCH = createSkeletalSamplingScratch();
+
+function resolveSamplingScratch(scratch) {
+  if (scratch === undefined || scratch === null) {
+    return DEFAULT_SAMPLING_SCRATCH;
+  }
+  if (!validSamplingScratches.has(scratch)) {
+    throw new TypeError(
+      '采样 scratch 必须由 createSkeletalSamplingScratch 创建',
+    );
+  }
+  return scratch;
+}
 
 function assertFiniteNumber(value, label) {
   if (!Number.isFinite(value)) {
@@ -28,22 +62,57 @@ function assertFiniteNumber(value, label) {
   return value;
 }
 
-function normalizeQuaternion(quaternion) {
+function normalizeQuaternionInto(quaternion, target) {
   const w = quaternion[0];
   const x = quaternion[1];
   const y = quaternion[2];
   const z = quaternion[3];
   const length = Math.hypot(w, x, y, z);
-  if (!(length > 1e-12)) return [1, 0, 0, 0];
-  return [w / length, x / length, y / length, z / length];
+  if (!(length > 1e-12)) {
+    target[0] = 1;
+    target[1] = 0;
+    target[2] = 0;
+    target[3] = 0;
+    return target;
+  }
+  target[0] = w / length;
+  target[1] = x / length;
+  target[2] = y / length;
+  target[3] = z / length;
+  return target;
 }
 
-export function slerpQuaternion(left, right, amount) {
-  const first = normalizeQuaternion(left);
-  let second = normalizeQuaternion(right);
+function copyQuaternion(source, target) {
+  target[0] = source[0];
+  target[1] = source[1];
+  target[2] = source[2];
+  target[3] = source[3];
+}
+
+export function slerpQuaternionInto(
+  left,
+  right,
+  amount,
+  target,
+  scratch = null,
+) {
+  if (!(target instanceof Float64Array) || target.length < 4) {
+    throw new TypeError('四元数采样目标至少需要 4 个 Float64 元素');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
+  const first = samplingScratch.normalizedFirst;
+  const second = samplingScratch.normalizedSecond;
+  normalizeQuaternionInto(left, first);
+  normalizeQuaternionInto(right, second);
   const clamped = Math.max(0, Math.min(1, amount));
-  if (clamped === 0) return first;
-  if (clamped === 1) return second;
+  if (clamped === 0) {
+    copyQuaternion(first, target);
+    return target;
+  }
+  if (clamped === 1) {
+    copyQuaternion(second, target);
+    return target;
+  }
 
   let dot = first[0] * second[0]
     + first[1] * second[1]
@@ -51,111 +120,209 @@ export function slerpQuaternion(left, right, amount) {
     + first[3] * second[3];
   if (dot < 0) {
     dot = -dot;
-    second = [-second[0], -second[1], -second[2], -second[3]];
+    second[0] = -second[0];
+    second[1] = -second[1];
+    second[2] = -second[2];
+    second[3] = -second[3];
   }
   if (dot > 0.9995) {
-    return normalizeQuaternion([
-      first[0] + (second[0] - first[0]) * clamped,
-      first[1] + (second[1] - first[1]) * clamped,
-      first[2] + (second[2] - first[2]) * clamped,
-      first[3] + (second[3] - first[3]) * clamped,
-    ]);
+    target[0] = first[0] + (second[0] - first[0]) * clamped;
+    target[1] = first[1] + (second[1] - first[1]) * clamped;
+    target[2] = first[2] + (second[2] - first[2]) * clamped;
+    target[3] = first[3] + (second[3] - first[3]) * clamped;
+    normalizeQuaternionInto(target, target);
+    return target;
   }
   const theta = Math.acos(Math.max(-1, Math.min(1, dot)));
   const sinTheta = Math.sin(theta);
   const leftWeight = Math.sin((1 - clamped) * theta) / sinTheta;
   const rightWeight = Math.sin(clamped * theta) / sinTheta;
-  return normalizeQuaternion([
-    first[0] * leftWeight + second[0] * rightWeight,
-    first[1] * leftWeight + second[1] * rightWeight,
-    first[2] * leftWeight + second[2] * rightWeight,
-    first[3] * leftWeight + second[3] * rightWeight,
-  ]);
+  target[0] = first[0] * leftWeight + second[0] * rightWeight;
+  target[1] = first[1] * leftWeight + second[1] * rightWeight;
+  target[2] = first[2] * leftWeight + second[2] * rightWeight;
+  target[3] = first[3] * leftWeight + second[3] * rightWeight;
+  normalizeQuaternionInto(target, target);
+  return target;
+}
+
+export function slerpQuaternion(left, right, amount) {
+  const target = new Float64Array(4);
+  slerpQuaternionInto(left, right, amount, target);
+  return [target[0], target[1], target[2], target[3]];
+}
+
+export function quaternionToRotationMatrixInto(
+  quaternion,
+  target,
+  scratch = null,
+) {
+  if (!(target instanceof Float32Array) || target.length < 9) {
+    throw new TypeError('旋转矩阵目标至少需要 9 个 Float32 元素');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
+  normalizeQuaternionInto(quaternion, samplingScratch.normalizedFirst);
+  const normalized = samplingScratch.normalizedFirst;
+  const w = normalized[0];
+  const x = normalized[1];
+  const y = normalized[2];
+  const z = normalized[3];
+  target[0] = 1 - 2 * (y * y + z * z);
+  target[1] = 2 * (x * y - w * z);
+  target[2] = 2 * (x * z + w * y);
+  target[3] = 2 * (x * y + w * z);
+  target[4] = 1 - 2 * (x * x + z * z);
+  target[5] = 2 * (y * z - w * x);
+  target[6] = 2 * (x * z - w * y);
+  target[7] = 2 * (y * z + w * x);
+  target[8] = 1 - 2 * (x * x + y * y);
+  return target;
 }
 
 export function quaternionToRotationMatrix(quaternion) {
-  const [w, x, y, z] = normalizeQuaternion(quaternion);
-  return new Float32Array([
-    1 - 2 * (y * y + z * z),
-    2 * (x * y - w * z),
-    2 * (x * z + w * y),
-    2 * (x * y + w * z),
-    1 - 2 * (x * x + z * z),
-    2 * (y * z - w * x),
-    2 * (x * z - w * y),
-    2 * (y * z + w * x),
-    1 - 2 * (x * x + y * y),
-  ]);
+  const target = new Float32Array(9);
+  quaternionToRotationMatrixInto(quaternion, target);
+  return target;
 }
 
-function multiplyMatrix3(left, right) {
-  const result = new Float32Array(9);
+function multiplyMatrix3Into(
+  left,
+  leftOffset,
+  right,
+  rightOffset,
+  target,
+  targetOffset,
+) {
   for (let row = 0; row < 3; row += 1) {
+    const leftRow = leftOffset + row * 3;
     for (let column = 0; column < 3; column += 1) {
-      result[row * 3 + column] =
-        left[row * 3] * right[column]
-        + left[row * 3 + 1] * right[3 + column]
-        + left[row * 3 + 2] * right[6 + column];
+      target[targetOffset + row * 3 + column] =
+        left[leftRow] * right[rightOffset + column]
+        + left[leftRow + 1] * right[rightOffset + 3 + column]
+        + left[leftRow + 2] * right[rightOffset + 6 + column];
     }
   }
-  return result;
+  return target;
 }
 
-export function eulerXyzToRotationMatrix(x, y, z, order = 0) {
+export function eulerXyzToRotationMatrixInto(
+  x,
+  y,
+  z,
+  order,
+  target,
+  scratch = null,
+) {
   if (order !== 0) {
     throw new RangeError(`不支持的 NIF Euler 顺序：${order}`);
   }
+  if (!(target instanceof Float32Array) || target.length < 9) {
+    throw new TypeError('旋转矩阵目标至少需要 9 个 Float32 元素');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
+  const matrices = samplingScratch.eulerMatrices;
   const cx = Math.cos(x);
   const sx = Math.sin(x);
   const cy = Math.cos(y);
   const sy = Math.sin(y);
   const cz = Math.cos(z);
   const sz = Math.sin(z);
-  const rotationX = new Float32Array([
-    1, 0, 0,
-    0, cx, -sx,
-    0, sx, cx,
-  ]);
-  const rotationY = new Float32Array([
-    cy, 0, sy,
-    0, 1, 0,
-    -sy, 0, cy,
-  ]);
-  const rotationZ = new Float32Array([
-    cz, -sz, 0,
-    sz, cz, 0,
-    0, 0, 1,
-  ]);
-  return multiplyMatrix3(
-    multiplyMatrix3(rotationZ, rotationY),
-    rotationX,
+  matrices[0] = 1;
+  matrices[1] = 0;
+  matrices[2] = 0;
+  matrices[3] = 0;
+  matrices[4] = cx;
+  matrices[5] = -sx;
+  matrices[6] = 0;
+  matrices[7] = sx;
+  matrices[8] = cx;
+  matrices[9] = cy;
+  matrices[10] = 0;
+  matrices[11] = sy;
+  matrices[12] = 0;
+  matrices[13] = 1;
+  matrices[14] = 0;
+  matrices[15] = -sy;
+  matrices[16] = 0;
+  matrices[17] = cy;
+  matrices[18] = cz;
+  matrices[19] = -sz;
+  matrices[20] = 0;
+  matrices[21] = sz;
+  matrices[22] = cz;
+  matrices[23] = 0;
+  matrices[24] = 0;
+  matrices[25] = 0;
+  matrices[26] = 1;
+  multiplyMatrix3Into(
+    matrices,
+    18,
+    matrices,
+    9,
+    samplingScratch.eulerIntermediate,
+    0,
   );
+  multiplyMatrix3Into(
+    samplingScratch.eulerIntermediate,
+    0,
+    matrices,
+    0,
+    target,
+    0,
+  );
+  return target;
 }
 
-export function composeNifLocalMatrix(translation, rotation, scale) {
+export function eulerXyzToRotationMatrix(x, y, z, order = 0) {
+  const target = new Float32Array(9);
+  eulerXyzToRotationMatrixInto(x, y, z, order, target);
+  return target;
+}
+
+export function composeNifLocalMatrixInto(
+  target,
+  translation,
+  rotation,
+  scale,
+  scratch = null,
+) {
+  if (!(target instanceof Float32Array) || target.length < 16) {
+    throw new TypeError('局部矩阵目标至少需要 16 个 Float32 元素');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
   const rotationScale = assertFiniteNumber(scale, 'local scale');
   const rotationValues = rotation.length === 9
     ? rotation
-    : quaternionToRotationMatrix(rotation);
-  const matrix = new Float32Array([
-    rotationValues[0] * rotationScale,
-    rotationValues[1] * rotationScale,
-    rotationValues[2] * rotationScale,
-    translation[0],
-    rotationValues[3] * rotationScale,
-    rotationValues[4] * rotationScale,
-    rotationValues[5] * rotationScale,
-    translation[1],
-    rotationValues[6] * rotationScale,
-    rotationValues[7] * rotationScale,
-    rotationValues[8] * rotationScale,
-    translation[2],
-    0, 0, 0, 1,
-  ]);
-  for (let index = 0; index < matrix.length; index += 1) {
-    assertFiniteNumber(matrix[index], `local matrix[${index}]`);
+    : quaternionToRotationMatrixInto(
+      rotation,
+      samplingScratch.rotationMatrix,
+      samplingScratch,
+    );
+  target[0] = rotationValues[0] * rotationScale;
+  target[1] = rotationValues[1] * rotationScale;
+  target[2] = rotationValues[2] * rotationScale;
+  target[3] = translation[0];
+  target[4] = rotationValues[3] * rotationScale;
+  target[5] = rotationValues[4] * rotationScale;
+  target[6] = rotationValues[5] * rotationScale;
+  target[7] = translation[1];
+  target[8] = rotationValues[6] * rotationScale;
+  target[9] = rotationValues[7] * rotationScale;
+  target[10] = rotationValues[8] * rotationScale;
+  target[11] = translation[2];
+  target[12] = 0;
+  target[13] = 0;
+  target[14] = 0;
+  target[15] = 1;
+  for (let index = 0; index < 16; index += 1) {
+    assertFiniteNumber(target[index], `local matrix[${index}]`);
   }
-  return matrix;
+  return target;
+}
+
+export function composeNifLocalMatrix(translation, rotation, scale) {
+  const target = new Float32Array(16);
+  composeNifLocalMatrixInto(target, translation, rotation, scale);
+  return target;
 }
 
 export function multiplyMatrix4RowOffsets(
@@ -328,15 +495,21 @@ function lowerBoundKey(values, rowLength, keyCount, time) {
   return low;
 }
 
-function keyWindow(decoded, time) {
+function writeKeyWindow(decoded, time, scratch) {
   const { keyCount, rowLength, values } = decoded;
-  if (keyCount === 0) return null;
+  if (keyCount === 0) return false;
   const upper = lowerBoundKey(values, rowLength, keyCount, time);
   if (upper <= 0) {
-    return { lower: 0, upper: 0, amount: 0 };
+    scratch[0] = 0;
+    scratch[1] = 0;
+    scratch[2] = 0;
+    return true;
   }
   if (upper >= keyCount) {
-    return { lower: keyCount - 1, upper: keyCount - 1, amount: 0 };
+    scratch[0] = keyCount - 1;
+    scratch[1] = keyCount - 1;
+    scratch[2] = 0;
+    return true;
   }
   const lower = upper - 1;
   const start = values[lower * rowLength];
@@ -344,80 +517,223 @@ function keyWindow(decoded, time) {
   const amount = end > start
     ? Math.max(0, Math.min(1, (time - start) / (end - start)))
     : 0;
-  return { lower, upper, amount };
+  scratch[0] = lower;
+  scratch[1] = upper;
+  scratch[2] = amount;
+  return true;
 }
 
-function sampleLinearVector(decoded, time, dimensions) {
-  const window = keyWindow(decoded, time);
-  if (!window) return null;
+function sampleLinearVectorInto(decoded, time, output, scratch) {
+  const window = scratch.keyWindow;
+  if (!writeKeyWindow(decoded, time, window)) return null;
   const { values, rowLength } = decoded;
-  const lowerBase = window.lower * rowLength + 1;
-  const upperBase = window.upper * rowLength + 1;
-  const output = new Float32Array(dimensions);
-  for (let index = 0; index < dimensions; index += 1) {
+  const lowerBase = window[0] * rowLength + 1;
+  const upperBase = window[1] * rowLength + 1;
+  const amount = window[2];
+  for (let index = 0; index < output.length; index += 1) {
     const start = values[lowerBase + index];
     const end = values[upperBase + index];
-    output[index] = start + (end - start) * window.amount;
+    output[index] = start + (end - start) * amount;
   }
   return output;
 }
 
-function sampleQuaternionVector(decoded, time) {
-  const window = keyWindow(decoded, time);
-  if (!window) return null;
+function sampleQuaternionVectorInto(decoded, time, target, scratch) {
+  const window = scratch.keyWindow;
+  if (!writeKeyWindow(decoded, time, window)) return null;
   const { values, rowLength } = decoded;
-  const lowerBase = window.lower * rowLength + 1;
-  const upperBase = window.upper * rowLength + 1;
-  const left = [
-    values[lowerBase],
-    values[lowerBase + 1],
-    values[lowerBase + 2],
-    values[lowerBase + 3],
-  ];
-  const right = [
-    values[upperBase],
-    values[upperBase + 1],
-    values[upperBase + 2],
-    values[upperBase + 3],
-  ];
-  return slerpQuaternion(left, right, window.amount);
+  const lowerBase = window[0] * rowLength + 1;
+  const upperBase = window[1] * rowLength + 1;
+  const left = scratch.quaternionLeft;
+  const right = scratch.quaternionRight;
+  left[0] = values[lowerBase];
+  left[1] = values[lowerBase + 1];
+  left[2] = values[lowerBase + 2];
+  left[3] = values[lowerBase + 3];
+  right[0] = values[upperBase];
+  right[1] = values[upperBase + 1];
+  right[2] = values[upperBase + 2];
+  right[3] = values[upperBase + 3];
+  return slerpQuaternionInto(
+    left,
+    right,
+    window[2],
+    target,
+    scratch,
+  );
+}
+
+export function sampleKeyGroupInto(
+  group,
+  timeSeconds,
+  target,
+  label = 'keyGroup',
+  scratch = null,
+) {
+  const decoded = decodeKeyGroup(group, label);
+  const time = assertFiniteNumber(timeSeconds, 'timeSeconds');
+  const dimensions = group.dimensions;
+  if (
+    !(target instanceof Float32Array)
+    || !Number.isInteger(dimensions)
+    || dimensions < 0
+    || target.length < dimensions
+  ) {
+    throw new TypeError('关键帧采样目标 Float32 缓冲区容量不足');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
+  if (decoded.keyCount === 0) return null;
+  const output = dimensions === target.length
+    ? target
+    : target.subarray(0, dimensions);
+  const sampled = sampleLinearVectorInto(
+    decoded,
+    time,
+    output,
+    samplingScratch,
+  );
+  return sampled ? target : null;
 }
 
 export function sampleKeyGroup(group, timeSeconds, label = 'keyGroup') {
   const decoded = decodeKeyGroup(group, label);
-  return sampleLinearVector(
+  const time = assertFiniteNumber(timeSeconds, 'timeSeconds');
+  if (decoded.keyCount === 0) return null;
+  return sampleLinearVectorInto(
     decoded,
-    assertFiniteNumber(timeSeconds, 'timeSeconds'),
-    group.dimensions,
+    time,
+    new Float32Array(group.dimensions),
+    DEFAULT_SAMPLING_SCRATCH,
   );
 }
 
-export function sampleRotationTrack(rotation, timeSeconds) {
-  assertFiniteNumber(timeSeconds, 'timeSeconds');
+export function sampleRotationTrackInto(
+  rotation,
+  timeSeconds,
+  target,
+  scratch = null,
+) {
+  const time = assertFiniteNumber(timeSeconds, 'timeSeconds');
+  if (!(target instanceof Float32Array) || target.length < 9) {
+    throw new TypeError('旋转矩阵目标至少需要 9 个 Float32 元素');
+  }
+  const samplingScratch = resolveSamplingScratch(scratch);
   if (rotation.kind === 'euler') {
-    const x = sampleKeyGroup(rotation.x, timeSeconds, 'rotation.x')?.[0] ?? 0;
-    const y = sampleKeyGroup(rotation.y, timeSeconds, 'rotation.y')?.[0] ?? 0;
-    const z = sampleKeyGroup(rotation.z, timeSeconds, 'rotation.z')?.[0] ?? 0;
-    const matrix = eulerXyzToRotationMatrix(x, y, z, rotation.order);
-    for (let index = 0; index < matrix.length; index += 1) {
-      assertFiniteNumber(matrix[index], `euler matrix[${index}]`);
+    const sampleAxis = (group, label) => (
+      sampleKeyGroupInto(
+        group,
+        time,
+        samplingScratch.scalar,
+        label,
+        samplingScratch,
+      )?.[0] ?? 0
+    );
+    const x = sampleAxis(rotation.x, 'rotation.x');
+    const y = sampleAxis(rotation.y, 'rotation.y');
+    const z = sampleAxis(rotation.z, 'rotation.z');
+    eulerXyzToRotationMatrixInto(
+      x,
+      y,
+      z,
+      rotation.order,
+      target,
+      samplingScratch,
+    );
+    for (let index = 0; index < 9; index += 1) {
+      assertFiniteNumber(target[index], `euler matrix[${index}]`);
     }
-    return matrix;
+    return target;
   }
   if (rotation.kind !== 'quaternion') {
     throw new TypeError(`不支持的旋转轨道类型：${rotation.kind}`);
   }
   const decoded = decodeKeyGroup(rotation, 'rotation');
-  const quaternion = sampleQuaternionVector(decoded, timeSeconds);
-  return quaternionToRotationMatrix(quaternion ?? [1, 0, 0, 0]);
+  const quaternion = sampleQuaternionVectorInto(
+    decoded,
+    time,
+    samplingScratch.quaternionResult,
+    samplingScratch,
+  );
+  if (quaternion) {
+    return quaternionToRotationMatrixInto(
+      quaternion,
+      target,
+      samplingScratch,
+    );
+  }
+  samplingScratch.quaternionResult[0] = 1;
+  samplingScratch.quaternionResult[1] = 0;
+  samplingScratch.quaternionResult[2] = 0;
+  samplingScratch.quaternionResult[3] = 0;
+  return quaternionToRotationMatrixInto(
+    samplingScratch.quaternionResult,
+    target,
+    samplingScratch,
+  );
+}
+
+export function sampleRotationTrack(rotation, timeSeconds) {
+  const target = new Float32Array(9);
+  sampleRotationTrackInto(rotation, timeSeconds, target);
+  return target;
+}
+
+export function sampleTranslationTrackInto(
+  translation,
+  timeSeconds,
+  target,
+  scratch = null,
+) {
+  return sampleKeyGroupInto(
+    translation,
+    timeSeconds,
+    target,
+    'translation',
+    scratch,
+  );
 }
 
 export function sampleTranslationTrack(translation, timeSeconds) {
-  return sampleKeyGroup(translation, timeSeconds, 'translation');
+  const target = new Float32Array(translation.dimensions);
+  return sampleTranslationTrackInto(translation, timeSeconds, target);
+}
+
+export function sampleScaleTrackInto(
+  scale,
+  timeSeconds,
+  target,
+  scratch = null,
+) {
+  const samplingScratch = resolveSamplingScratch(scratch);
+  const output = target ?? samplingScratch.scalar;
+  const sampled = sampleKeyGroupInto(
+    scale,
+    timeSeconds,
+    output,
+    'scale',
+    samplingScratch,
+  );
+  if (sampled) return sampled;
+  output[0] = 1;
+  return output;
+}
+
+export function sampleScaleTrackValue(
+  scale,
+  timeSeconds,
+  scratch = null,
+) {
+  const samplingScratch = resolveSamplingScratch(scratch);
+  return sampleScaleTrackInto(
+    scale,
+    timeSeconds,
+    samplingScratch.scalar,
+    samplingScratch,
+  )[0];
 }
 
 export function sampleScaleTrack(scale, timeSeconds) {
-  return sampleKeyGroup(scale, timeSeconds, 'scale')?.[0] ?? 1;
+  return sampleScaleTrackValue(scale, timeSeconds);
 }
 
 function compileAction(actionName, action) {
@@ -757,38 +1073,11 @@ function resolvedTracksFor(prepared, lod, action) {
   return resolved;
 }
 
-function buildLocalOverrideMatrix(track, timeSeconds) {
-  const rotation = track.rotation
-    ? sampleRotationTrack(track.rotation, timeSeconds)
-    : null;
-  const translation = track.translation
-    ? sampleTranslationTrack(track.translation, timeSeconds)
-    : null;
-  const scale = track.scale
-    ? sampleScaleTrack(track.scale, timeSeconds)
-    : null;
-  return {
-    rotation,
-    translation,
-    scale,
-  };
-}
-
-function normalizedActionTime(timeSeconds, duration, loop) {
-  const requestedTime = assertFiniteNumber(timeSeconds, 'timeSeconds');
-  if (!(duration > 0)) return { sampledTime: 0, phase: 0 };
-  if (loop) {
-    const sampledTime = ((requestedTime % duration) + duration) % duration;
-    return { sampledTime, phase: sampledTime / duration };
-  }
-  const sampledTime = Math.max(0, Math.min(duration, requestedTime));
-  return { sampledTime, phase: sampledTime / duration };
-}
-
-export function buildSkeletalPose(
+export function buildSkeletalPoseInto(
   prepared,
   actionName,
   timeSeconds,
+  target = null,
   options = {},
 ) {
   const lod = resolvePreparedLod(prepared, options);
@@ -808,47 +1097,107 @@ export function buildSkeletalPose(
       fallbackAction = fallbackName;
     }
   }
+  const expectedWorldLength = lod.nodes.length * 16;
+  const worldMatrices = (
+    target?.worldMatrices instanceof Float32Array
+    && target.worldMatrices.length === expectedWorldLength
+  )
+    ? target.worldMatrices
+    : new Float32Array(expectedWorldLength);
+  const pose = target?.pose && typeof target.pose === 'object'
+    ? target.pose
+    : {};
+  const diagnostics = (
+    pose.diagnostics && typeof pose.diagnostics === 'object'
+  )
+    ? pose.diagnostics
+    : {};
+  const localScratch = (
+    target?.localMatrix instanceof Float32Array
+    && target.localMatrix.length >= 16
+  )
+    ? target.localMatrix
+    : DEFAULT_SAMPLING_SCRATCH.localMatrix;
+  const samplingScratch = resolveSamplingScratch(
+    options.scratch ?? target?.samplingScratch,
+  );
+  const requestedTime = assertFiniteNumber(timeSeconds, 'timeSeconds');
+  pose.requestedActionName = requestedActionName;
+  pose.requestedTime = requestedTime;
+  pose.worldMatrices = worldMatrices;
+  pose.diagnostics = diagnostics;
+  diagnostics.interpolationApproximation = true;
+
   if (!action) {
-    return {
-      requestedActionName,
-      actionName: null,
-      fallbackAction: null,
-      fallbackReason: requestedActionName ? 'ACTION_NOT_FOUND' : 'BIND_POSE',
-      loop: false,
-      duration: 0,
-      requestedTime: assertFiniteNumber(timeSeconds, 'timeSeconds'),
-      sampledTime: 0,
-      phase: 0,
-      worldMatrices: new Float32Array(lod.restWorld),
-      diagnostics: {
-        matchedTracks: 0,
-        unmatchedTracks: 0,
-        duplicateTargetTracks: 0,
-        interpolationApproximation: true,
-      },
-    };
+    worldMatrices.set(lod.restWorld);
+    pose.actionName = null;
+    pose.fallbackAction = null;
+    pose.fallbackReason = requestedActionName
+      ? 'ACTION_NOT_FOUND'
+      : 'BIND_POSE';
+    pose.loop = false;
+    pose.duration = 0;
+    pose.sampledTime = 0;
+    pose.phase = 0;
+    diagnostics.matchedTracks = 0;
+    diagnostics.unmatchedTracks = 0;
+    diagnostics.duplicateTargetTracks = 0;
+    return pose;
   }
 
   const loop = options.loop === undefined ? action.loop : Boolean(options.loop);
-  const { sampledTime, phase } = normalizedActionTime(
-    timeSeconds,
-    action.duration,
-    loop,
-  );
+  const duration = action.duration;
+  let sampledTime = 0;
+  let phase = 0;
+  if (duration > 0) {
+    if (loop) {
+      sampledTime = ((requestedTime % duration) + duration) % duration;
+      phase = sampledTime / duration;
+    } else {
+      sampledTime = Math.max(0, Math.min(duration, requestedTime));
+      phase = sampledTime / duration;
+    }
+  }
   const trackResolution = resolvedTracksFor(prepared, lod, action);
-  const worldMatrices = new Float32Array(lod.nodes.length * 16);
   for (const nodeIndex of lod.topologicalOrder) {
     const node = lod.nodes[nodeIndex];
     const track = trackResolution.trackByNodeIndex.get(nodeIndex);
     let localMatrix = lod.restLocals[nodeIndex];
     if (track) {
-      const override = buildLocalOverrideMatrix(track, sampledTime);
-      const bindRotation = node.rotation;
-      const bindTranslation = node.translation;
-      localMatrix = composeNifLocalMatrix(
-        override.translation ?? bindTranslation,
-        override.rotation ?? bindRotation,
-        override.scale ?? node.scale,
+      let rotation = node.rotation;
+      let translation = node.translation;
+      let scale = node.scale;
+      if (track.rotation) {
+        sampleRotationTrackInto(
+          track.rotation,
+          sampledTime,
+          samplingScratch.rotationMatrix,
+          samplingScratch,
+        );
+        rotation = samplingScratch.rotationMatrix;
+      }
+      if (track.translation) {
+        const sampledTranslation = sampleTranslationTrackInto(
+          track.translation,
+          sampledTime,
+          samplingScratch.translation,
+          samplingScratch,
+        );
+        if (sampledTranslation) translation = sampledTranslation;
+      }
+      if (track.scale) {
+        scale = sampleScaleTrackValue(
+          track.scale,
+          sampledTime,
+          samplingScratch,
+        );
+      }
+      localMatrix = composeNifLocalMatrixInto(
+        localScratch,
+        translation,
+        rotation,
+        scale,
+        samplingScratch,
       );
     }
     if (node.parent < 0) {
@@ -867,24 +1216,32 @@ export function buildSkeletalPose(
   for (let index = 0; index < worldMatrices.length; index += 1) {
     assertFiniteNumber(worldMatrices[index], `worldMatrices[${index}]`);
   }
-  return {
-    requestedActionName,
-    actionName: resolved,
-    fallbackAction,
-    fallbackReason: fallbackAction ? 'ACTION_NOT_FOUND' : null,
-    loop,
-    duration: action.duration,
-    requestedTime: assertFiniteNumber(timeSeconds, 'timeSeconds'),
-    sampledTime,
-    phase,
-    worldMatrices,
-    diagnostics: {
-      matchedTracks: trackResolution.matchedTracks,
-      unmatchedTracks: trackResolution.unmatchedTracks,
-      duplicateTargetTracks: trackResolution.duplicateTargetTracks,
-      interpolationApproximation: true,
-    },
-  };
+  pose.actionName = resolved;
+  pose.fallbackAction = fallbackAction;
+  pose.fallbackReason = fallbackAction ? 'ACTION_NOT_FOUND' : null;
+  pose.loop = loop;
+  pose.duration = duration;
+  pose.sampledTime = sampledTime;
+  pose.phase = phase;
+  diagnostics.matchedTracks = trackResolution.matchedTracks;
+  diagnostics.unmatchedTracks = trackResolution.unmatchedTracks;
+  diagnostics.duplicateTargetTracks = trackResolution.duplicateTargetTracks;
+  return pose;
+}
+
+export function buildSkeletalPose(
+  prepared,
+  actionName,
+  timeSeconds,
+  options = {},
+) {
+  return buildSkeletalPoseInto(
+    prepared,
+    actionName,
+    timeSeconds,
+    null,
+    options,
+  );
 }
 
 export function createPrimitivePalettePlan(

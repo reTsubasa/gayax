@@ -202,10 +202,15 @@ test('真实地图导入产物包含 39 个 TOB、30 张底图、现代区拼合
   );
   assert.deepEqual(world199.layers[0].localRect, {
     x: 5000,
-    y: 0,
+    y: 15000,
     width: 5000,
     height: 5000,
   });
+  assert.equal(
+    world199.policy,
+    'legacy-zone-bounds-to-modern-world-y-down',
+  );
+  assert.match(world199.evidence.orientation, /世界 Y 增大对应图像底部/);
   assert.equal(world199.coverage.coverageRatio, 0.625);
 
   assert.deepEqual(metadata.packages.info.entries.length, 39);
@@ -308,7 +313,8 @@ test('真实地图导入产物包含 39 个 TOB、30 张底图、现代区拼合
   assert.equal(map.presentation.mode, 'raw-original-base-png');
   assert.equal(map.presentation.pixelMappingStatus, 'B-inferred');
   assert.equal(map.presentation.pixelMapping.basis, 'B-inferred');
-  assert.equal(map.presentation.pixelMapping.orientation, 'north-up');
+  assert.equal(map.presentation.pixelMapping.orientation, 'world-y-down');
+  assert.match(map.presentation.note, /Y-down/);
   assert.equal(map.presentation.tobOverlayApplied, false);
   assert.equal(map.presentation.baseMapDisplayed, true);
 
