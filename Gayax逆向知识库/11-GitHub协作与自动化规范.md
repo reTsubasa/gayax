@@ -202,7 +202,7 @@ Project 名称：**Gayax 1:1 Roadmap**。
 | Workflow | 触发 | 作用 | 不做什么 |
 | --- | --- | --- | --- |
 | `roadmap-quality.yml` | PR、push 到默认分支、手工触发 | 校验双轨文档链接/编号/任务入口；检查 JS 语法；防止把外部资源、数据库、大文件纳入 Git；运行不依赖原资源的 61 个核心纯函数测试 | 不执行依赖 `imports/`、原客户端、VMDK 或 Chromium 的完整验收 |
-| `pr-contract.yml` | PR 打开/编辑/同步/重开 | 校验标题的 RR/RF/GAP 关联、Issue 链接、模板关键章节；根据标签提示缺失项 | 不替代人工/验收 Agent 阅读证据 |
+| `pr-contract.yml` | PR 打开/编辑/同步/重开/标签变化 | 校验标题的 RR/RF/GAP 关联、Issue 链接、模板关键章节；功能 PR 强制关闭关键字；根据标签提示缺失项 | 不替代人工/验收 Agent 阅读证据 |
 
 全量 Node、资源哈希、浏览器像素、数据库迁移与性能报告仍由本地或未来带受控资源的自托管 Runner 执行；记录必须进入 PR，并区分：
 
@@ -236,9 +236,10 @@ Project 名称：**Gayax 1:1 Roadmap**。
 ## 7. 当前初始化清单
 
 - [x] 创建公开仓库 `reTsubasa/gayax`。
-- [ ] 推送现有 Git 基线（R-054 及历史）并创建默认分支。
-- [ ] 同步双轨标签与 G0–G5 Milestones。
-- [ ] 创建首批 P0/路线图 Seed Issues。
+- [x] 推送脱敏 R-054 内容快照作为公开根提交并建立 `master`；旧本地历史不进入公开远端。
+- [x] 同步双轨标签与 G0–G5 Milestones。
+- [x] 创建路线图、基线、性能 GAP 与 RR/RF 首批 9 个 Seed Issues（`#1–#9`）。
+- [x] 首轮 `Roadmap, syntax and hygiene` 与 `Core pure tests` 在 `master` 通过。
 - [ ] 补齐 `project` scope 后创建 Projects v2 看板、字段与视图。
 - [ ] 启用默认分支保护与必需检查。
 - [ ] 启用“新 Issue/PR 自动加入 Project”与状态同步。
