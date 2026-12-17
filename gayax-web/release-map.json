@@ -31,6 +31,18 @@
             "Gayax逆向知识库/06-分析轮次/2026-12-18-41-RR-15-U07-E93-备份恢复演练租约故障与发布回溯逆向.md",
             "gayax-web/scripts/replay-e93-historical.mjs"
           ]
+        },
+        {
+          "id": "V025-03",
+          "kind": "bugfix",
+          "title": "内置 model.dat 派生范围表，解除纯逻辑模块对本地导入目录的依赖",
+          "scope": ["mobs", "combat", "clean-checkout", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-45-RR-UI-v0.2.5-工作台回归资料归档与工程元话语清理.md",
+            "gayax-web/src/model-range-data.js",
+            "gayax-web/src/model-ranges.js",
+            "gayax-web/test/model-ranges.test.js"
+          ]
         }
       ]
     },
