@@ -27,7 +27,7 @@ const frontDoorDocs = [
 ];
 
 function read(relativePath) {
-  return readFileSync(path.join(root, relativePath), 'utf8');
+  return readFileSync(path.join(root, relativePath), 'utf8').replace(/\r\n?/g, '\n');
 }
 
 function stripCodeBlocks(markdown) {

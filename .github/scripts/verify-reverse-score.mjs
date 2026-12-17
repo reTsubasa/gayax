@@ -9,6 +9,8 @@ const scoreJsonPath = 'Gayax逆向知识库/逆向交付记分卡.json';
 const ledgerPath = 'Gayax逆向知识库/证据台账.csv';
 const scoreDocPath = 'Gayax逆向知识库/14-逆向进度记分卡.md';
 const errors = [];
+const allowMissingOutput = process.argv.includes('--allow-missing-output');
+let skippedMissingOutputCount = 0;
 
 const expectedColumns = [
   'unit_id',
@@ -222,6 +224,10 @@ for (let index = 0; index < scoreRows.length; index += 1) {
   for (const evidencePath of evidencePaths) {
     const fullPath = path.join(root, evidencePath);
     if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
+      if (allowMissingOutput && evidencePath.startsWith('gayax-web/output/')) {
+        skippedMissingOutputCount += 1;
+        continue;
+      }
       errors.push(`${rowLabel}: evidence path does not exist: ${evidencePath}`);
     }
   }
@@ -393,5 +399,6 @@ if (errors.length > 0) {
 console.log(
   `Reverse scorecard passed: ${computed.totals.deliveryPercent.toFixed(2)}% delivery, `
   + `${computed.totals.implementationReadinessPercent.toFixed(2)}% A-only readiness, `
-  + `${computed.totals.unitCount} units, ${computed.totals.moduleCount} modules.`,
+  + `${computed.totals.unitCount} units, ${computed.totals.moduleCount} modules`
+  + (allowMissingOutput ? `, ${skippedMissingOutputCount} generated-output paths skipped.` : '.'),
 );

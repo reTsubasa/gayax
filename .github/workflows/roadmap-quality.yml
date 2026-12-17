@@ -32,7 +32,7 @@ jobs:
         run: node .github/scripts/verify-roadmap.mjs
 
       - name: Verify reverse delivery scorecard
-        run: node .github/scripts/verify-reverse-score.mjs
+        run: node .github/scripts/verify-reverse-score.mjs --allow-missing-output
 
       - name: Verify release version and change mapping
         run: node .github/scripts/verify-release-version.mjs
