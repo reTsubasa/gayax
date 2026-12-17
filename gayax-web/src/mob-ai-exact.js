@@ -11,6 +11,8 @@ export const MOB_AI_EXACT_EVIDENCE = Object.freeze({
     reduceHateOverTime: '0x08093de0',
     checkNpcAggro2: '0x08090e58',
     recordHostileAction: '0x08094b84',
+    hateHvModStatus: '0x08093a70',
+    hateHvModFinal: '0x08093aec',
     findMaxHate: '0x0809477c',
     requestAction: '0x08112a34',
     askHelpLinkMob: '0x0811766c',
@@ -35,7 +37,9 @@ export const MOB_AI_EXACT_BOUNDARIES = Object.freeze({
   wimpyFlags:
     'spawn+0x1b8 bit1 来源及 spawn+0x170/0xb54 其余状态位尚未闭合',
   finalModifier:
-    'get_hate_hv_mod_final 公式与常量已闭合；NPCBase+0x42 属性字节的业务命名、statusMod 与 spawn+0xb50 来源字段的运行时映射仍需显式传入',
+    'get_hate_hv_mod_final 与 get_hate_hv_mod_status 公式已闭合；运行时 NPC+0x42 属性字节由 NPCBase.MET 与 NPCSample+0x10 系数相乘后取整，NPCSample 系数尚未导入，目标状态标志与 spawn+0xb50 由运行时解析器传入',
+  hateDecayFloat32:
+    'get_spawn_distance 先返回 float32 距离，reduce_hate_over_time 的最终倍率由 float32 常量 0.01 与 float 转换逐项相乘；当前 JS 仍使用 double Math.hypot 与乘法，待原始 x87 指令顺序及 FMA 行为核实后再替换',
   hostileHateIncrement:
     'npc_memory_spawn_hostile_action 的直接伤害增量公式已闭合；spawn+0xe78 的运行时字段映射尚未定位，调用方以 attackerHateBonus 显式传入，普通玩家暂按 0',
   magicWords:
@@ -59,6 +63,14 @@ export const YELL_EVENT_TYPE = 3;
 export const ENGAGED_STATUS_FLAG = 0x10;
 export const WIMPY_BIT = 0x1;
 export const DISALLOWED_BATTLE_FLAG = 0x200;
+export const HATE_STATUS_FLAG_0X0001 = 0x1;
+export const HATE_STATUS_FLAG_0X2000 = 0x2000;
+export const HATE_REJECTED_TARGET_FLAGS =
+  DISALLOWED_BATTLE_FLAG | HATE_STATUS_FLAG_0X2000;
+export const HATE_STATUS_MOD_BASE = 100;
+export const HATE_STATUS_0X0001_MULTIPLIER = 1.2;
+export const HATE_STATUS_0X2000_MULTIPLIER = 0.01;
+export const HATE_FINAL_MOD_BASE = 100;
 export const HELP_RANGE_MAX = 0xffff;
 export const MOB_ART_SLOT_COUNT = 16;
 
@@ -378,26 +390,47 @@ export function computeHateHvModFinal({
   };
 }
 
+export function computeHateHvModStatus({
+  targetFlags = 0,
+} = {}) {
+  const flags = requireInteger(targetFlags, 'targetFlags');
+  let scaledStatusMod = HATE_STATUS_MOD_BASE;
+  if ((flags & HATE_STATUS_FLAG_0X0001) !== 0) {
+    scaledStatusMod *= HATE_STATUS_0X0001_MULTIPLIER;
+  }
+  if ((flags & HATE_STATUS_FLAG_0X2000) !== 0) {
+    scaledStatusMod *= HATE_STATUS_0X2000_MULTIPLIER;
+  }
+  return {
+    targetFlags: flags,
+    scaledStatusMod,
+    statusMod: Math.round(scaledStatusMod),
+    evidenceSource: MOB_AI_EXACT_SOURCE,
+  };
+}
+
 export function reduceHateOverTime({
   rawHate,
   met,
-  statusMod = 1,
-  finalMod = 1,
+  statusMod = HATE_STATUS_MOD_BASE,
+  finalMod = HATE_FINAL_MOD_BASE,
 } = {}) {
   const rawBefore = requireNonNegative(rawHate, 'rawHate');
   const metValue = requireFinite(met, 'met');
-  const statusModifier = requireFinite(statusMod, 'statusMod');
-  const finalModifier = requireFinite(finalMod, 'finalMod');
+  const statusModifier = requireNonNegative(statusMod, 'statusMod');
+  const finalModifier = requireNonNegative(finalMod, 'finalMod');
   const decay = clamp(0.6 + metValue / 500, 0.5, 0.99);
-  const truncatedRaw = truncTowardZero(rawBefore * decay);
-  const computedFinal = truncTowardZero(
-    0.01 * statusModifier * finalModifier * truncatedRaw,
+  const rawAfterDecay = Math.round(rawBefore * decay);
+  const rawAfterDecayCap = Math.min(rawAfterDecay, HATE_FINAL_CAP);
+  const computedFinal = Math.round(
+    0.01 * statusModifier * 0.01 * finalModifier * rawAfterDecayCap,
   );
   if (computedFinal > HATE_FINAL_CAP) {
     return {
       rawBefore,
       decay,
-      truncatedRaw,
+      rawAfterDecay,
+      rawAfterDecayCap,
       rawHate: HATE_FINAL_CAP,
       finalHate: computedFinal,
       computedFinal,
@@ -414,8 +447,9 @@ export function reduceHateOverTime({
   return {
     rawBefore,
     decay,
-    truncatedRaw,
-    rawHate: truncatedRaw,
+    rawAfterDecay,
+    rawAfterDecayCap,
+    rawHate: rawAfterDecayCap,
     finalHate: computedFinal,
     computedFinal,
     defectApplied: false,
@@ -462,7 +496,7 @@ export function findMaxHateTarget({
   spawnB50 = 0,
   scaledAggroRange = null,
   scaledChaseRange = null,
-  rejectedFlagMask = DISALLOWED_BATTLE_FLAG,
+  rejectedFlagMask = HATE_STATUS_FLAG_0X2000,
   isFlagEligible = null,
 } = {}) {
   if (!Array.isArray(candidates)) {
@@ -528,7 +562,7 @@ export function findMaxHateTarget({
     if (selected === null) {
       selected = candidate;
       selectedIndex = index;
-      distanceBaseline = truncTowardZero(rawDistance);
+      distanceBaseline = Math.round(rawDistance);
       continue;
     }
     if (rawDistance < distanceBaseline) {

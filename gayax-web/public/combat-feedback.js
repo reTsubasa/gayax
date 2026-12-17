@@ -19,6 +19,7 @@ export const ART_COMBAT_FEEDBACK_PROVENANCE = Object.freeze({
 export const COMBAT_FLOAT_CAPACITY = 24;
 export const COMBAT_VFX_CAPACITY = 16;
 export const COMBAT_FX_CAPACITY = COMBAT_FLOAT_CAPACITY + COMBAT_VFX_CAPACITY;
+export const COMBAT_FEEDBACK_READABILITY_MODE = 'web-replica-readable-vfx-v2';
 
 const SKILL_VFX_RULES = Object.freeze({
   18: Object.freeze({ style: 'melee-slash', tone: 'physical', label: '近战斩击' }),
@@ -67,14 +68,14 @@ const VFX_DEFAULT_DURATION = Object.freeze({
   burst: 480,
   'heal-aura': 980,
 });
-const FLOAT_HEAD_CLEARANCE_PX = 58;
-const FLOAT_VIEWPORT_MARGIN_X = 46;
-const FLOAT_VIEWPORT_MARGIN_TOP = 94;
-const FLOAT_VIEWPORT_MARGIN_BOTTOM = 26;
-const VFX_VIEWPORT_MARGIN_X = 40;
-const VFX_VIEWPORT_MARGIN_TOP = 78;
-const VFX_VIEWPORT_MARGIN_BOTTOM = 88;
-const PROJECTILE_VIEWPORT_MARGIN = 28;
+const FLOAT_HEAD_CLEARANCE_PX = 66;
+const FLOAT_VIEWPORT_MARGIN_X = 92;
+const FLOAT_VIEWPORT_MARGIN_TOP = 110;
+const FLOAT_VIEWPORT_MARGIN_BOTTOM = 68;
+const VFX_VIEWPORT_MARGIN_X = 96;
+const VFX_VIEWPORT_MARGIN_TOP = 110;
+const VFX_VIEWPORT_MARGIN_BOTTOM = 122;
+const PROJECTILE_VIEWPORT_MARGIN = 64;
 const ART_VISUAL_MAX_DURATION_MS = 30000;
 const ART_TIMING_MAX_MS = 60000;
 
@@ -954,6 +955,9 @@ export function createCombatFeedbackRuntime({
 
   const floatSlots = floatElements.map((element) => makeSlot(element, 'float'));
   const vfxSlots = vfxElements.map((element) => makeSlot(element, 'vfx'));
+  if (layer?.dataset) {
+    layer.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
+  }
   let floatCursor = 0;
   let vfxCursor = 0;
   let floatSequence = 0;
@@ -1142,6 +1146,7 @@ export function createCombatFeedbackRuntime({
       : String(actorId);
     element.dataset.visualSource =
       spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
+    element.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
     if (slot.valueElement) {
       slot.valueElement.textContent = typeof float.text === 'string'
         ? float.text
@@ -1220,6 +1225,7 @@ export function createCombatFeedbackRuntime({
     element.dataset.visualSource = magicAsset
       ? magicAsset.source
       : spec.provenance?.source ?? COMBAT_FEEDBACK_PROVENANCE.source;
+    element.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
     for (const variable of VFX_CSS_VARIABLES) {
       removeCssVariable(element, variable);
     }
@@ -1430,10 +1436,12 @@ export function createCombatFeedbackRuntime({
     for (const slot of floatSlots) resetSlot(slot, { resetPhase: true });
     for (const slot of vfxSlots) resetSlot(slot, { resetPhase: true });
     if (layer?.dataset) delete layer.dataset.visualSource;
+    if (layer?.dataset) layer.dataset.readability = COMBAT_FEEDBACK_READABILITY_MODE;
   }
 
   function snapshot() {
     return {
+      readability: COMBAT_FEEDBACK_READABILITY_MODE,
       capacity: {
         floats: floatSlots.length,
         vfx: vfxSlots.length,

@@ -18,6 +18,7 @@ const outputDir = path.join(projectRoot, 'output', 'playwright');
 const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ATLAS_00_FILE = /^(?:0003|0074|0093)_00\.png$/;
+const READABILITY_MODE = 'web-replica-readable-vfx-v2';
 const suffix = Date.now().toString().slice(-8);
 const account = {
   username: `combatfx${suffix}`,
@@ -645,6 +646,7 @@ try {
           tone: element.dataset.tone ?? '',
           phase: element.dataset.phase ?? '',
           visualSource: element.dataset.visualSource ?? '',
+          readability: element.dataset.readability ?? '',
           delayVariable: element.style.getPropertyValue('--combat-delay'),
           valueAnimationDelay: valueStyle?.animationDelay ?? '',
           badgeAnimationDelay: badgeStyle?.animationDelay ?? '',
@@ -674,6 +676,7 @@ try {
           artVisualId: element.dataset.artVisualId ?? null,
           artVisualSlot: element.dataset.artVisualSlot ?? null,
           visualSource: element.dataset.visualSource ?? '',
+          readability: element.dataset.readability ?? '',
           magicAsset: element.dataset.magicAsset ?? null,
           magicFrameIndex: element.dataset.magicFrameIndex ?? null,
           animationDelay: style.animationDelay,
@@ -693,6 +696,8 @@ try {
       ).find((element) => element.dataset.actorId === actorId) ?? null;
       return {
         timestamp: performance.now(),
+        readabilityMode: document.querySelector('#combatFxLayer')?.dataset.readability
+          ?? '',
         reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
         floats,
         vfx,
@@ -722,6 +727,11 @@ try {
     label,
     { requireMagic = true, requireFloat = true } = {},
   ) => {
+    assert.equal(
+      state.readabilityMode,
+      READABILITY_MODE,
+      `${label} 战斗反馈层未标记可读性版本`,
+    );
     if (requireFloat) {
       assert.ok(state.floats.length > 0, `${label} 没有激活的伤害跳字`);
       assert.ok(
@@ -729,6 +739,7 @@ try {
           entry.opacity > 0
           && entry.valueOpacity > 0.15
           && entry.visibility !== 'hidden'
+          && entry.readability === READABILITY_MODE
         )),
         `${label} 伤害跳字计算样式不可见`,
       );
@@ -737,6 +748,7 @@ try {
       entry.opacity > 0
       && entry.visibility !== 'hidden'
       && Math.max(entry.before.opacity, entry.after.opacity) > 0.15
+      && entry.readability === READABILITY_MODE
     ));
     assert.ok(paintedVfx.length > 0, `${label} 没有实际绘制的技能特效`);
     if (requireMagic) {
@@ -800,14 +812,27 @@ try {
     return assets?.render?.real >= 2 && assets.render.loading === 0;
   }, null, { timeout: 30_000 });
 
-  const approachStartY = Number(target.y) + 180;
-  connection.entity.x = Number(target.x);
+  const entryCameraYaw = await page.evaluate(() => {
+    try {
+      const raw = document.querySelector('#gameCanvas')?.dataset.characterAssets;
+      const assets = raw ? JSON.parse(raw) : null;
+      return Number(assets?.camera?.yaw);
+    } catch {
+      return 0;
+    }
+  });
+  const lookX = -Math.sin(Number.isFinite(entryCameraYaw) ? entryCameraYaw : 0);
+  const lookY = -Math.cos(Number.isFinite(entryCameraYaw) ? entryCameraYaw : 0);
+  const approachDistance = 180;
+  const approachStartX = Number(target.x) - lookX * approachDistance;
+  const approachStartY = Number(target.y) - lookY * approachDistance;
+  connection.entity.x = approachStartX;
   connection.entity.y = approachStartY;
   connection.entity.dirX = 0;
   connection.entity.dirY = 0;
   connection.dirX = 0;
   connection.dirY = 0;
-  connection.character.x = Number(target.x);
+  connection.character.x = approachStartX;
   connection.character.y = approachStartY;
   app.hub.broadcastSnapshot(connection.runtime);
   const farTargetVisible = await waitForTargetPlate();

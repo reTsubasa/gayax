@@ -994,8 +994,8 @@ test('战斗反馈可选注入原版 PNG 候选，运行时设置图片并在结
   assert.match(css, /background-size:\s*var\(--fx-magic-size/);
   assert.match(css, /background-position:\s*var\(--fx-magic-position/);
   assert.match(css, /mix-blend-mode:\s*var\(--fx-magic-blend/);
-  assert.match(css, /\.combat-vfx\[data-vfx="projectile"\]\[data-magic-asset\]\s*\{[^}]*width:\s*5rem/s);
-  assert.match(css, /\.combat-vfx\[data-vfx="burst"\]\[data-magic-asset\]\s*\{[^}]*width:\s*7\.4rem/s);
+  assert.match(css, /\.combat-vfx\[data-vfx="projectile"\]\[data-magic-asset\]\s*\{[^}]*width:\s*6\.2rem/s);
+  assert.match(css, /\.combat-vfx\[data-vfx="burst"\]\[data-magic-asset\]\s*\{[^}]*width:\s*9\.6rem/s);
 });
 
 test('魔法资源 HTTP 接口提供压缩清单与原版 PNG 白名单并拒绝穿越', async () => {

@@ -66,6 +66,10 @@ import {
   createProxyHumanoidGeometry,
   DEFAULT_CAMERA,
   ENVIRONMENT_DRAW_DISTANCE,
+  ENTRY_FRAMING_CLUSTER_RADIUS,
+  ENTRY_FRAMING_MIN_CLUSTER_SCORE,
+  ENTRY_FRAMING_RADIUS,
+  ENTRY_FRAMING_STARTER_RESTORE_RADIUS,
   environmentModelUrl,
   ENVIRONMENT_PRELOAD_DISTANCE,
   environmentTextureUrl,
@@ -88,6 +92,7 @@ import {
   resolveActorAppearanceTextures,
   resolveActorVisibleGroups,
   resolveClientBaseMapLayers,
+  resolveEntryCameraFraming,
   resolveEnvironmentPlacement,
   resolveEnvironmentRenderState,
   resolvePortalAccentColor,
@@ -596,7 +601,7 @@ test('世界相机把 heightOffset 作为注视高度，并固化为低俯角第
   );
 });
 
-test('新手村相机与角色初始朝向使用 CreateLocID heading', () => {
+test('新手村 CreateLocID heading 保留给角色，入口镜头独立朝向原版建筑簇与恢复点', () => {
   const headings = new Map([
     [44, -0.767944870877505],
     [248, 1.9547687622336491],
@@ -634,6 +639,99 @@ test('新手村相机与角色初始朝向使用 CreateLocID heading', () => {
     rendererScript,
     /item\.kind === 'self' \? spawnFacingYaw : 0/,
   );
+  assert.match(
+    rendererScript,
+    /entryCameraFraming = resolveEntryCameraFraming\([\s\S]*?spawnFacingYaw,/,
+  );
+  assert.match(
+    rendererScript,
+    /camera = \{ \.\.\.sceneDefaultCamera, yaw: entryCameraFraming\.yaw \}/,
+  );
+  assert.match(
+    rendererScript,
+    /yaw: entryCameraFraming\?\.yaw \?\? spawnFacingYaw/,
+  );
+
+  const zone199 = WORLDS.get('199');
+  const zone299 = WORLDS.get('299');
+  const zone399 = WORLDS.get('399');
+  assert.ok(zone199 && zone299 && zone399);
+  const savedPoint = { x: 1360, y: 13038 };
+  const framing = resolveEntryCameraFraming(
+    zone199,
+    savedPoint,
+    cameraYawFromSpawnHeading(zone199.spawnHeading),
+  );
+  assert.equal(framing.source, 'environment-building-cluster');
+  assert.equal(framing.fidelity, 'web-replica-temporary');
+  assert.ok(framing.clusterRecordCount >= 3);
+  assert.ok(framing.distance > 0 && framing.distance <= ENTRY_FRAMING_RADIUS);
+  const targetDx = framing.target.x - savedPoint.x;
+  const targetDy = framing.target.y - savedPoint.y;
+  const targetLength = Math.hypot(targetDx, targetDy);
+  const look = [-Math.sin(framing.yaw), -Math.cos(framing.yaw)];
+  near(
+    look[0] * (targetDx / targetLength) + look[1] * (targetDy / targetLength),
+    1,
+    1e-9,
+  );
+  assert.ok(look[0] < -0.8 && look[1] > 0.4, '恢复在村外东侧时应朝西北村落结构');
+  near(
+    framing.fallbackYaw,
+    cameraYawFromSpawnHeading(zone199.spawnHeading),
+    1e-12,
+  );
+
+  const restoredSpawn = resolveEntryCameraFraming(
+    zone199,
+    zone199.spawn,
+    cameraYawFromSpawnHeading(zone199.spawnHeading),
+  );
+  assert.equal(restoredSpawn.source, 'environment-building-cluster');
+  assert.ok(restoredSpawn.target.x < zone199.spawn.x);
+  assert.ok(
+    restoredSpawn.target.y > zone199.spawn.y + 150,
+    '入口构图应指向可居住建筑群而不是岩石地貌簇',
+  );
+
+  const fallback299 = cameraYawFromSpawnHeading(zone299.spawnHeading);
+  const exactSpawn299 = resolveEntryCameraFraming(
+    zone299,
+    zone299.spawn,
+    fallback299,
+  );
+  assert.equal(exactSpawn299.source, 'environment-building-cluster');
+  assert.equal(exactSpawn299.fidelity, 'web-replica-temporary');
+  assert.ok(exactSpawn299.clusterRecordCount >= 3);
+  assert.ok(exactSpawn299.target.x < zone299.spawn.x);
+  assert.ok(exactSpawn299.target.y > zone299.spawn.y);
+  near(exactSpawn299.fallbackYaw, fallback299, 1e-12);
+
+  const fallback399 = cameraYawFromSpawnHeading(zone399.spawnHeading);
+  const exactSpawn399 = resolveEntryCameraFraming(
+    zone399,
+    zone399.spawn,
+    fallback399,
+  );
+  assert.equal(exactSpawn399.source, 'legacy-create-location-heading');
+  assert.equal(exactSpawn399.fidelity, 'legacy-data');
+  near(exactSpawn399.yaw, fallback399, 1e-12);
+
+  const restored299 = resolveEntryCameraFraming(
+    zone299,
+    { x: zone299.spawn.x + 140, y: zone299.spawn.y + 120 },
+    cameraYawFromSpawnHeading(zone299.spawnHeading),
+  );
+  assert.equal(restored299.source, 'starter-spawn-restore');
+  assert.equal(restored299.fidelity, 'web-replica-temporary');
+  assert.ok(restored299.distance > ENTRY_FRAMING_STARTER_RESTORE_RADIUS);
+  assert.deepEqual(restored299.target, zone299.spawn);
+
+  const fallback = resolveEntryCameraFraming(null, null, 0.5);
+  assert.equal(fallback.source, 'legacy-create-location-heading');
+  near(fallback.yaw, 0.5, 1e-12);
+  assert.ok(ENTRY_FRAMING_CLUSTER_RADIUS > 0);
+  assert.ok(ENTRY_FRAMING_MIN_CLUSTER_SCORE > 0);
 });
 
 test('近场资产使用覆盖出生区实例的世界视距，fog 与室内自遮挡保持单位一致', () => {

@@ -303,6 +303,51 @@ test('不完整配置仍按规范化 tickRate 启动并使用协议速率字段'
   assert.equal(snapshot.payload.snapshotRate, 10);
 });
 
+test('空世界不会在 tick 时预初始化 Mob，只有存在玩家世界会物化', () => {
+  const firstWorld = createWorld();
+  const secondWorld = {
+    ...createWorld(),
+    id: 'scheduler-idle-world',
+  };
+  let wallNow = 1_000;
+  let monotonicNow = 1_000;
+  const hub = new GameHub(
+    { saveCharacterPosition() {} },
+    {
+      worlds: new Map([
+        [firstWorld.id, firstWorld],
+        [secondWorld.id, secondWorld],
+      ]),
+      now: () => wallNow,
+      monotonicNow: () => monotonicNow,
+      logger: { error() {} },
+      config: {
+        ...config,
+        tickRate: 20,
+        snapshotRate: 10,
+        tickMaxCatchUpMs: 500,
+        mobAiEnabled: true,
+      },
+    },
+  );
+  hub.lastTickAt = monotonicNow;
+  wallNow += 50;
+  monotonicNow += 50;
+  hub.tick();
+  assert.equal(hub.runtimes.get(firstWorld.id).mobRuntime, null);
+  assert.equal(hub.runtimes.get(secondWorld.id).mobRuntime, null);
+
+  const activeRuntime = hub.runtimes.get(firstWorld.id);
+  const entity = createEntity();
+  activeRuntime.entities.set(entity.id, entity);
+  hub.connections.add(createConnection(activeRuntime, entity));
+  wallNow += 50;
+  monotonicNow += 50;
+  hub.tick();
+  assert.ok(activeRuntime.mobRuntime);
+  assert.equal(hub.runtimes.get(secondWorld.id).mobRuntime, null);
+});
+
 test('健康检查输出调度器诊断信息', async () => {
   let currentNow = 5_000;
   let monotonicNow = 5_000;

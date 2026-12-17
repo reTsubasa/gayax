@@ -8,6 +8,7 @@ import {
   ART_COMBAT_FEEDBACK_PROVENANCE,
   buildCombatFeedback,
   COMBAT_FEEDBACK_PROVENANCE,
+  COMBAT_FEEDBACK_READABILITY_MODE,
   COMBAT_FLOAT_CAPACITY,
   COMBAT_VFX_CAPACITY,
   createCombatFeedbackRuntime,
@@ -532,6 +533,7 @@ test('反馈运行时使用固定槽位并在计时结束后释放', () => {
   });
 
   assert.deepEqual(runtime.snapshot(), {
+    readability: COMBAT_FEEDBACK_READABILITY_MODE,
     capacity: { floats: 2, vfx: 2, total: 4 },
     active: { floats: 0, vfx: 0 },
   });
@@ -803,23 +805,36 @@ test('伤害跳字避让名字牌，屏边施法起手特效锚定到可视区',
   assert.deepEqual(runtime.play(spec), { floats: 1, vfx: 3, skipped: 0 });
   assert.equal(
     layer.floats[0].element.style.getPropertyValue('--combat-y'),
-    '345.4px',
+    '337.4px',
     '跳字必须位于名字牌上方，而不是与名字牌重叠',
   );
   assert.equal(
     layer.vfx[0].element.style.getPropertyValue('--fx-y'),
-    '450.0px',
+    '416.0px',
     '屏边施法者的 start 特效必须回收到可视区内',
   );
   assert.equal(
     layer.vfx[1].element.style.getPropertyValue('--fx-y'),
-    '450.0px',
+    '416.0px',
     '屏边施法者的 charge 特效必须回收到可视区内',
   );
   assert.equal(
     layer.vfx[2].element.style.getPropertyValue('--fx-y'),
-    '421.4px',
+    '416.0px',
     '目标已在可视区时命中爆点保持原投影位置',
+  );
+  assert.equal(layer.dataset.readability, COMBAT_FEEDBACK_READABILITY_MODE);
+  assert.equal(
+    layer.floats[0].element.dataset.readability,
+    COMBAT_FEEDBACK_READABILITY_MODE,
+  );
+  assert.equal(
+    layer.vfx[2].element.dataset.readability,
+    COMBAT_FEEDBACK_READABILITY_MODE,
+  );
+  assert.equal(
+    runtime.snapshot().readability,
+    COMBAT_FEEDBACK_READABILITY_MODE,
   );
   runtime.clear();
 });
@@ -1529,7 +1544,19 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   );
   assert.match(
     gameCss,
-    /\.combat-vfx\[data-magic-asset\]\[data-magic-blend="screen"\]::before\s*\{[^}]*filter:[\s\S]*?brightness\(1\.35\)[\s\S]*?saturate\(1\.25\)/,
+    /\.combat-vfx\[data-magic-asset\]\[data-magic-blend="screen"\]::before\s*\{[^}]*filter:[\s\S]*?brightness\(1\.58\)[\s\S]*?saturate\(1\.42\)/,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-magic-asset\]::after\s*\{[^}]*display:\s*block;[^}]*filter:[^}]*drop-shadow\(0 0 14px var\(--fx-glow\)\)/s,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-vfx="slash"\]\[data-magic-asset\]::after\s*\{[^}]*border-top-color:\s*var\(--fx-color\);/s,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-art-stage="cast"\],\s*\.combat-vfx\[data-art-stage="hit"\]\s*\{[^}]*width:\s*10\.8rem;/s,
   );
   assert.match(
     gameCss,

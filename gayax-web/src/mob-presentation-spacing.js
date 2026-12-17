@@ -185,12 +185,16 @@ function buildSpatialGrid(positions, cellSize) {
     const y = positions[index].y;
     const cellX = Math.floor(x / cellSize);
     const cellY = Math.floor(y / cellSize);
-    const key = `${cellX}:${cellY}`;
-    const bucket = grid.get(key);
+    let column = grid.get(cellX);
+    if (!column) {
+      column = new Map();
+      grid.set(cellX, column);
+    }
+    const bucket = column.get(cellY);
     if (bucket) {
       bucket.push(index);
     } else {
-      grid.set(key, [index]);
+      column.set(cellY, [index]);
     }
   }
   return grid;
@@ -204,7 +208,9 @@ function eachNearbyPair(records, positions, cellSize, visitor) {
     const cellY = Math.floor(left.y / cellSize);
     for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
       for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        const bucket = grid.get(`${cellX + offsetX}:${cellY + offsetY}`);
+        const column = grid.get(cellX + offsetX);
+        if (!column) continue;
+        const bucket = column.get(cellY + offsetY);
         if (!bucket) continue;
         for (const otherIndex of bucket) {
           if (otherIndex <= index) continue;
@@ -215,15 +221,27 @@ function eachNearbyPair(records, positions, cellSize, visitor) {
   }
 }
 
-function pairMetrics(units, positions, options) {
+function gridCellSizeForUnits(units, options) {
+  let maxFootprintRadius = options.minSpacing / 2;
+  for (const unit of units) {
+    if (
+      unit.footprintRadius !== null
+      && unit.footprintRadius > maxFootprintRadius
+    ) {
+      maxFootprintRadius = unit.footprintRadius;
+    }
+  }
+  return Math.max(
+    options.minSpacing,
+    maxFootprintRadius * 2 + options.spacingPadding,
+  );
+}
+
+function pairMetrics(units, positions, options, cellSize) {
   let overlapPairs = 0;
   let unresolvedOverlap = 0;
   let maxOverlap = 0;
   let minimumDistance = Infinity;
-  const cellSize = Math.max(
-    options.minSpacing + options.spacingPadding,
-    options.footprintMax * 2 + options.spacingPadding,
-  );
   const grid = buildSpatialGrid(positions, cellSize);
   for (let index = 0; index < units.length; index += 1) {
     const left = positions[index];
@@ -231,7 +249,9 @@ function pairMetrics(units, positions, options) {
     const cellY = Math.floor(left.y / cellSize);
     for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
       for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        const bucket = grid.get(`${cellX + offsetX}:${cellY + offsetY}`);
+        const column = grid.get(cellX + offsetX);
+        if (!column) continue;
+        const bucket = column.get(cellY + offsetY);
         if (!bucket) continue;
         for (const otherIndex of bucket) {
           if (otherIndex <= index) continue;
@@ -411,11 +431,15 @@ export function buildMobPresentationLayout(entities, options = {}) {
     x: unit.sourceX,
     y: unit.sourceY,
   }));
-  const initialMetrics = pairMetrics(units, positions, normalizedOptions);
-  const maxPairSpacing = Math.max(
-    normalizedOptions.minSpacing,
-    normalizedOptions.footprintMax * 2 + normalizedOptions.spacingPadding,
+  const pairCellSize = gridCellSizeForUnits(units, normalizedOptions);
+  const initialMetrics = pairMetrics(
+    units,
+    positions,
+    normalizedOptions,
+    pairCellSize,
   );
+  const pushX = new Float64Array(units.length);
+  const pushY = new Float64Array(units.length);
   let iterationsRun = 0;
   let finalMetrics = initialMetrics;
 
@@ -425,11 +449,11 @@ export function buildMobPresentationLayout(entities, options = {}) {
     iteration += 1
   ) {
     iterationsRun = iteration + 1;
-    const pushX = new Float64Array(units.length);
-    const pushY = new Float64Array(units.length);
+    pushX.fill(0);
+    pushY.fill(0);
     let iterationMaxOverlap = 0;
 
-    eachNearbyPair(units, positions, maxPairSpacing, (leftIndex, rightIndex) => {
+    eachNearbyPair(units, positions, pairCellSize, (leftIndex, rightIndex) => {
       const leftRecord = units[leftIndex];
       const rightRecord = units[rightIndex];
       if (leftRecord.mobility <= 0 && rightRecord.mobility <= 0) return;
@@ -510,11 +534,21 @@ export function buildMobPresentationLayout(entities, options = {}) {
       iterationMaxOverlap <= normalizedOptions.convergenceOverlap
       || maxActualStep <= 1e-4
     ) {
-      finalMetrics = pairMetrics(units, positions, normalizedOptions);
+      finalMetrics = pairMetrics(
+        units,
+        positions,
+        normalizedOptions,
+        pairCellSize,
+      );
       break;
     }
     if (iteration === normalizedOptions.iterations - 1) {
-      finalMetrics = pairMetrics(units, positions, normalizedOptions);
+      finalMetrics = pairMetrics(
+        units,
+        positions,
+        normalizedOptions,
+        pairCellSize,
+      );
     }
   }
 

@@ -2414,6 +2414,9 @@ export class GameHub {
     if (this.config.mobAiEnabled === false) {
       return { steps: 0, attacks: 0 };
     }
+    if (runtime.entities.size === 0 && !runtime.mobRuntime) {
+      return { steps: 0, attacks: 0 };
+    }
     const mobRuntime = this.ensureMobRuntime(runtime);
     const players = [];
     for (const connection of this.connections) {

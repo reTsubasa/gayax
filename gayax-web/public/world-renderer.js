@@ -131,6 +131,10 @@ export const ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS = 1000;
 export const ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE = 16;
 export const SCENE_SPATIAL_BUCKET_SIZE = 256;
 export const ENVIRONMENT_DRAW_DISTANCE = 650;
+export const ENTRY_FRAMING_RADIUS = ENVIRONMENT_DRAW_DISTANCE;
+export const ENTRY_FRAMING_CLUSTER_RADIUS = 180;
+export const ENTRY_FRAMING_MIN_CLUSTER_SCORE = 0.8;
+export const ENTRY_FRAMING_STARTER_RESTORE_RADIUS = 32;
 export const ENVIRONMENT_MAX_INSTANCES = 1600;
 export const VEGETATION_PRELOAD_DISTANCE = 500;
 export const VEGETATION_PRELOAD_LIMIT = 12;
@@ -560,6 +564,173 @@ export function cameraYawFromSpawnHeading(headingDegrees) {
   const heading = Number(headingDegrees);
   if (!Number.isFinite(heading)) return 0;
   return normalizeAngle((-heading * Math.PI) / 180);
+}
+
+function finiteActorPoint(actor) {
+  const x = Number(actor?.rx ?? actor?.x);
+  const y = Number(actor?.ry ?? actor?.y);
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+}
+
+function cameraYawTowardPoint(from, target, fallbackYaw) {
+  const dx = target.x - from.x;
+  const dy = target.y - from.y;
+  if (Math.hypot(dx, dy) <= 0.001) {
+    return normalizeAngle(Number(fallbackYaw) || 0);
+  }
+  return normalizeAngle(Math.atan2(-dx, -dy));
+}
+
+const ENTRY_FRAMING_STRUCTURE_ASSET_PATTERN =
+  /^building-(?:ge-(?:1buil|2buil|b06|stable|smithy|windmill|waterwheel)|es-(?:1buil|2buil|12buil|stable|smithy|windmill|waterwheel|01build|02build|03build)|el-(?:1buil|2buil|12buil|stable|smithy|windmill|waterwheel|guardtower|camp))/;
+
+function resolveEntryBuildingCluster(worldInput, selfPosition) {
+  const records = Array.isArray(worldInput?.environmentScene?.records)
+    ? worldInput.environmentScene.records
+    : [];
+  const buildings = [];
+  for (const record of records) {
+    if (
+      record?.kind !== 'building'
+      || !ENTRY_FRAMING_STRUCTURE_ASSET_PATTERN.test(String(record?.assetId ?? ''))
+    ) {
+      continue;
+    }
+    const x = Number(record?.x ?? record?.coordinate?.modernLocalX);
+    const y = Number(record?.y ?? record?.coordinate?.modernLocalY);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      buildings.push({ x, y });
+    }
+  }
+  if (buildings.length === 0) return null;
+
+  let best = null;
+  for (const center of buildings) {
+    const centerDistance = Math.hypot(
+      center.x - selfPosition.x,
+      center.y - selfPosition.y,
+    );
+    if (centerDistance > ENTRY_FRAMING_RADIUS) continue;
+    const members = buildings.filter((building) => (
+      Math.hypot(building.x - center.x, building.y - center.y)
+        <= ENTRY_FRAMING_CLUSTER_RADIUS
+    ));
+    const count = members.length;
+    const score = count / (
+      1 + centerDistance / ENTRY_FRAMING_CLUSTER_RADIUS
+    );
+    if (
+      !best
+      || score > best.score + 1e-9
+      || (
+        Math.abs(score - best.score) <= 1e-9
+        && centerDistance < best.centerDistance
+      )
+    ) {
+      const target = {
+        x: members.reduce((total, building) => total + building.x, 0) / count,
+        y: members.reduce((total, building) => total + building.y, 0) / count,
+      };
+      best = {
+        count,
+        score,
+        centerDistance,
+        target,
+      };
+    }
+  }
+  if (
+    !best
+    || best.count < 3
+    || best.score < ENTRY_FRAMING_MIN_CLUSTER_SCORE
+  ) {
+    return null;
+  }
+  return best;
+}
+
+export function resolveEntryCameraFraming(
+  worldInput,
+  selfPositionInput,
+  fallbackYawInput = 0,
+) {
+  const fallbackYaw = normalizeAngle(
+    Number.isFinite(Number(fallbackYawInput)) ? Number(fallbackYawInput) : 0,
+  );
+  const selfPosition = finiteActorPoint(selfPositionInput);
+  const base = {
+    yaw: fallbackYaw,
+    fallbackYaw,
+    source: 'legacy-create-location-heading',
+    fidelity: 'legacy-data',
+    target: null,
+    clusterRecordCount: 0,
+    distance: null,
+  };
+  if (!selfPosition) return base;
+
+  const cluster = resolveEntryBuildingCluster(worldInput, selfPosition);
+  if (cluster) {
+    return {
+      yaw: cameraYawTowardPoint(
+        selfPosition,
+        cluster.target,
+        fallbackYaw,
+      ),
+      fallbackYaw,
+      source: 'environment-building-cluster',
+      fidelity: 'web-replica-temporary',
+      target: { ...cluster.target },
+      clusterRecordCount: cluster.count,
+      distance: Math.hypot(
+        cluster.target.x - selfPosition.x,
+        cluster.target.y - selfPosition.y,
+      ),
+    };
+  }
+
+  const spawn = finiteActorPoint(worldInput?.spawn);
+  const spawnDistance = spawn
+    ? Math.hypot(spawn.x - selfPosition.x, spawn.y - selfPosition.y)
+    : null;
+  if (
+    worldInput?.starterVillage
+    && spawn
+    && spawnDistance > ENTRY_FRAMING_STARTER_RESTORE_RADIUS
+  ) {
+    return {
+      yaw: cameraYawTowardPoint(selfPosition, spawn, fallbackYaw),
+      fallbackYaw,
+      source: 'starter-spawn-restore',
+      fidelity: 'web-replica-temporary',
+      target: { ...spawn },
+      clusterRecordCount: 0,
+      distance: spawnDistance,
+    };
+  }
+
+  return base;
+}
+
+function resolveEntryActorPosition(actorsInput, preferredSelfId = null) {
+  if (!actorsInput || typeof actorsInput !== 'object') return null;
+  const explicit = finiteActorPoint(actorsInput.self);
+  if (explicit) return explicit;
+  const selfId = preferredSelfId ?? actorsInput.selfId ?? null;
+  if (selfId === null || selfId === undefined) return null;
+  const players = actorsInput.players;
+  if (players instanceof Map) {
+    if (players.has(selfId)) return finiteActorPoint(players.get(selfId));
+    for (const [id, actor] of players.entries()) {
+      if (String(id) === String(selfId)) return finiteActorPoint(actor);
+    }
+    return null;
+  }
+  if (Array.isArray(players)) {
+    const actor = players.find((entry) => String(entry?.id) === String(selfId));
+    return finiteActorPoint(actor);
+  }
+  return null;
 }
 
 export const DEFAULT_CAMERA = createDefaultCamera(WORLD_CLIENT_UNIT_SCALE);
@@ -5624,6 +5795,7 @@ export function createWorldRenderer({
   let cameraTarget = [0, 0, 0];
   let camera = { ...sceneDefaultCamera };
   let spawnFacingYaw = 0;
+  let entryCameraFraming = null;
   let equipmentViewActive = false;
   let cameraBeforeEquipmentView = null;
   let lastCameraDistance = sceneDefaultCamera.distance;
@@ -9982,7 +10154,16 @@ export function createWorldRenderer({
     spawnFacingYaw = cameraYawFromSpawnHeading(
       world?.spawnHeading ?? world?.starterVillage?.spawnHeading,
     );
-    camera = { ...sceneDefaultCamera, yaw: spawnFacingYaw };
+    const entrySelf = resolveEntryActorPosition(
+      actorsInput,
+      actorsInput?.selfId ?? actorsInput?.self?.id ?? null,
+    );
+    entryCameraFraming = resolveEntryCameraFraming(
+      worldInput,
+      entrySelf,
+      spawnFacingYaw,
+    );
+    camera = { ...sceneDefaultCamera, yaw: entryCameraFraming.yaw };
     lastCameraDistance = camera.distance;
     lastInteriorCameraOcclusion = inactiveInteriorCameraOcclusion();
     cameraInitialized = false;
@@ -10277,6 +10458,14 @@ export function createWorldRenderer({
       near: camera.near,
       far: camera.far,
       interiorOcclusion,
+      entryFraming: entryCameraFraming
+        ? {
+          ...entryCameraFraming,
+          target: entryCameraFraming.target
+            ? { ...entryCameraFraming.target }
+            : null,
+        }
+        : null,
     };
   }
 
@@ -10345,7 +10534,10 @@ export function createWorldRenderer({
     if (equipmentViewActive && cameraBeforeEquipmentView) {
       camera = { ...cameraBeforeEquipmentView };
     } else {
-      camera = { ...sceneDefaultCamera, yaw: spawnFacingYaw };
+      camera = {
+        ...sceneDefaultCamera,
+        yaw: entryCameraFraming?.yaw ?? spawnFacingYaw,
+      };
     }
     equipmentViewActive = false;
     cameraBeforeEquipmentView = null;

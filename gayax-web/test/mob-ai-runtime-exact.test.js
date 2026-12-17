@@ -7,7 +7,13 @@ import {
   ENGAGED_STATUS_FLAG,
 } from '../src/mob-ai-exact.js';
 import {
+  MOB_HATE_COMPAT_DEFAULT_SOURCE,
   MOB_HATE_DECAY_MODIFIER_MODE,
+  MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+  MOB_HATE_FIELD_MAPPING_MODE,
+  MOB_HATE_MISSING_RUN_SPEED_SOURCE,
+  MOB_HATE_RUNTIME_DERIVED_SOURCE,
+  MOB_HATE_SELECTION_MODE,
   ZoneMobRuntime,
 } from '../src/mob-runtime.js';
 
@@ -82,15 +88,18 @@ function createRuntime({ mobs, groups, options = {} }) {
   });
 }
 
-function makePlayer(id, x, y = 0) {
+function makePlayer(id, x, y = 0, patch = {}) {
   return {
     id,
     x,
     y,
+    z: 1,
     hp: 100,
     maxHp: 100,
+    level: 1,
     dead: false,
     protectedUntil: null,
+    ...patch,
   };
 }
 
@@ -165,7 +174,7 @@ test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0
   assert.deepEqual(passive.entities[0].hates, []);
 });
 
-test('首次受击创建 10 仇恨，重复攻击不累加，第二攻击者只补仇恨不换目标', () => {
+test('首次受击创建初始 10 并累加精确伤害仇恨，第二攻击者只补仇恨不换目标', () => {
   const runtime = createRuntime({
     mobs: [makeMob(10)],
     groups: [spawnGroup(10, [spawnLink(101, 10)])],
@@ -175,39 +184,78 @@ test('首次受击创建 10 仇恨，重复攻击不累加，第二攻击者只�
   const first = runtime.damageEntity(mob.id, 10, NOW_MS, 101);
   assert.equal(first.ok, true);
   assert.equal(first.hateAction.created, true);
+  assert.equal(first.hateAction.rawIncrement, 10);
+  assert.equal(first.hateAction.auxiliaryIncrement, 10);
   assert.equal(first.linkMobHelp, null);
   assert.equal(mob.aggroTargetId, 101);
   assert.equal(mob.aiState, 'chase');
   assert.equal(mob.hates.length, 1);
   assert.equal(mob.hates[0].targetId, 101);
-  assert.equal(mob.hates[0].rawHate, 10);
+  assert.equal(mob.hates[0].rawHate, 20);
   assert.equal(mob.hates[0].finalHate, 10);
+  assert.equal(mob.hates[0].auxiliaryHate, 10);
   assert.equal(mob.aiFlags & ENGAGED_STATUS_FLAG, ENGAGED_STATUS_FLAG);
 
   const repeat = runtime.damageEntity(mob.id, 10, NOW_MS + 100, 101);
   assert.equal(repeat.hateAction.created, false);
-  assert.equal(repeat.hateAction.changed, false);
+  assert.equal(repeat.hateAction.changed, true);
+  assert.equal(repeat.hateAction.rawIncrement, 10);
+  assert.equal(repeat.hateAction.auxiliaryIncrement, 10);
   assert.equal(mob.hates.length, 1);
-  assert.equal(mob.hates[0].rawHate, 10);
+  assert.equal(mob.hates[0].rawHate, 30);
+  assert.equal(mob.hates[0].auxiliaryHate, 20);
+  assert.equal(mob.hates[0].finalHate, 10);
 
   mob.aiState = 'attack';
   const other = runtime.damageEntity(mob.id, 10, NOW_MS + 200, '202');
   assert.equal(other.hateAction.created, true);
+  assert.equal(other.hateAction.rawIncrement, 10);
+  assert.equal(other.hateAction.auxiliaryIncrement, 10);
   assert.equal(mob.aggroTargetId, 101);
   assert.equal(mob.aiState, 'attack');
   assert.equal(mob.lastAttackerId, '202');
   assert.deepEqual(
-    mob.hates.map(({ targetId, rawHate, finalHate }) => ({
+    mob.hates.map(({ targetId, rawHate, finalHate, auxiliaryHate }) => ({
       targetId,
       rawHate,
       finalHate,
+      auxiliaryHate,
     })),
     [
-      { targetId: 101, rawHate: 10, finalHate: 10 },
-      { targetId: '202', rawHate: 10, finalHate: 10 },
+      { targetId: 101, rawHate: 30, finalHate: 10, auxiliaryHate: 20 },
+      { targetId: '202', rawHate: 20, finalHate: 10, auxiliaryHate: 10 },
     ],
   );
   assert.equal(runtime.stats.hateRecords, 2);
+});
+
+test('溢出伤害以总伤害计 raw、实际扣血计 auxiliary，并支持显式攻击者加成', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(11)],
+    groups: [spawnGroup(11, [spawnLink(111, 11)])],
+    options: {
+      resolveAttackerHateBonus: (attackerId) => (
+        attackerId === 777 ? 50 : 0
+      ),
+    },
+  });
+  const mob = runtime.entities[0];
+  mob.hp = 12;
+
+  const hit = runtime.damageEntity(mob.id, 17, NOW_MS, 777);
+  assert.equal(hit.appliedDamage, 12);
+  assert.equal(hit.killed, true);
+  assert.equal(hit.hateAction.rawIncrement, 26);
+  assert.equal(hit.hateAction.auxiliaryIncrement, 12);
+  assert.equal(hit.hateAction.rawHate, 36);
+  assert.equal(hit.hateAction.auxiliaryHate, 12);
+  assert.equal(hit.hateAction.finalHate, 10);
+  assert.equal(mob.hp, 0);
+  assert.deepEqual(mob.hates, []);
+  assert.equal(
+    runtime.stats.hateAttackerBonusSource,
+    MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+  );
 });
 
 test('LinkMob 受击唤来空闲成员，已战斗成员只补仇恨，NPC 成员跳过', () => {
@@ -357,7 +405,7 @@ test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常�
   assert.equal(linkedRuntime.stats.linkMobHelpPassiveSkipped, 1);
 });
 
-test('每 60 次 AI tick 按 MET 衰减仇恨，缺失 MET 时跳过并显式记录兼容修正', () => {
+test('每 60 次 AI tick 按 MET、真实目标字段与四因子修正衰减仇恨', () => {
   const runtime = createRuntime({
     mobs: [makeMob(30)],
     groups: [spawnGroup(30, [spawnLink(301, 30)])],
@@ -381,16 +429,34 @@ test('每 60 次 AI tick 按 MET 衰减仇恨，缺失 MET 时跳过并显式记
 
   stepAi(59);
   assert.equal(runtime.aiTick, 59);
-  assert.equal(mob.hates[0].rawHate, 10);
+  assert.equal(mob.hates[0].rawHate, 20);
   assert.equal(mob.hates[0].finalHate, 10);
   assert.equal(runtime.stats.hateDecayTicks, 0);
 
   stepAi(1);
   assert.equal(runtime.aiTick, 60);
-  assert.equal(mob.hates[0].rawHate, 7);
-  assert.equal(mob.hates[0].finalHate, 7);
+  assert.equal(mob.hates[0].rawHate, 15);
+  assert.equal(mob.hates[0].finalHate, 83);
   assert.equal(mob.hates[0].lastDecay.aiTick, 60);
-  assert.equal(mob.hates[0].lastDecay.rawBefore, 10);
+  assert.equal(mob.hates[0].lastDecay.rawBefore, 20);
+  assert.equal(mob.hates[0].lastDecay.rawAfter, 15);
+  assert.equal(mob.hates[0].lastDecay.rawAfterDecay, 15);
+  assert.equal(mob.hates[0].lastDecay.rawAfterDecayCap, 15);
+  assert.equal(mob.hates[0].lastDecay.finalAfter, 83);
+  assert.equal(mob.hates[0].lastDecay.statusMod, 100);
+  assert.equal(mob.hates[0].lastDecay.finalMod, 550);
+  assert.equal(mob.hates[0].lastDecay.targetId, player.id);
+  assert.equal(mob.hates[0].lastDecay.targetFlags, 0);
+  assert.equal(mob.hates[0].lastDecay.targetHp, 100);
+  assert.equal(mob.hates[0].lastDecay.targetMaxHp, 100);
+  assert.equal(mob.hates[0].lastDecay.targetLevel, 1);
+  assert.equal(mob.hates[0].lastDecay.targetDistance, 20);
+  assert.equal(mob.hates[0].lastDecay.attributeByte, 0);
+  assert.equal(mob.hates[0].lastDecay.isCurrentTarget, true);
+  assert.equal(mob.hates[0].lastDecay.currentTargetFactor, 2);
+  assert.equal(mob.hates[0].lastDecay.hpFactor, 1);
+  assert.equal(mob.hates[0].lastDecay.levelFactor, 1.5);
+  assert.equal(mob.hates[0].lastDecay.distanceFactor, 1);
   assert.equal(
     mob.hates[0].lastDecay.modifierMode,
     MOB_HATE_DECAY_MODIFIER_MODE,
@@ -398,11 +464,31 @@ test('每 60 次 AI tick 按 MET 衰减仇恨，缺失 MET 时跳过并显式记
   assert.equal(runtime.stats.hateDecayTicks, 1);
   assert.equal(runtime.stats.hateDecayNodes, 1);
   assert.equal(runtime.stats.hateDecayModifierMode, MOB_HATE_DECAY_MODIFIER_MODE);
+  assert.equal(runtime.stats.hateSelectionMode, MOB_HATE_SELECTION_MODE);
+  assert.equal(runtime.stats.hateFieldMappingMode, MOB_HATE_FIELD_MAPPING_MODE);
+  assert.match(MOB_HATE_DECAY_MODIFIER_MODE, /compat-approximation/);
+  assert.match(MOB_HATE_COMPAT_DEFAULT_SOURCE, /approximation-default-0/);
+  assert.equal(
+    runtime.stats.hateAttributeByteSource,
+    MOB_HATE_COMPAT_DEFAULT_SOURCE,
+  );
+  assert.equal(
+    runtime.stats.hateTargetFlagsSource,
+    MOB_HATE_COMPAT_DEFAULT_SOURCE,
+  );
+  assert.equal(
+    runtime.stats.hateSpawnB50Source,
+    MOB_HATE_RUNTIME_DERIVED_SOURCE,
+  );
+  assert.equal(
+    runtime.stats.hateAttackerBonusSource,
+    MOB_HATE_COMPAT_DEFAULT_SOURCE,
+  );
 
   stepAi(60);
   assert.equal(runtime.aiTick, 120);
-  assert.equal(mob.hates[0].rawHate, 5);
-  assert.equal(mob.hates[0].finalHate, 5);
+  assert.equal(mob.hates[0].rawHate, 11);
+  assert.equal(mob.hates[0].finalHate, 61);
   assert.equal(runtime.stats.hateDecayTicks, 2);
   assert.equal(runtime.stats.hateDecayNodes, 2);
 
@@ -422,9 +508,354 @@ test('每 60 次 AI tick 按 MET 衰减仇恨，缺失 MET 时跳过并显式记
       move: directMove,
     });
   }
-  assert.equal(missingMob.hates[0].rawHate, 10);
+  assert.equal(missingMob.hates[0].rawHate, 20);
+  assert.equal(missingMob.hates[0].finalHate, 10);
   assert.equal(missingMet.stats.hateDecayTicks, 1);
   assert.equal(missingMet.stats.hateDecaySkippedMissingMet, 1);
+});
+
+test('运行时将显式属性字节与目标状态标志送入 exact 仇恨修正', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(32)],
+    groups: [spawnGroup(32, [spawnLink(321, 32)])],
+    options: {
+      resolveHateAttributeByte: () => 200,
+      resolveHateTargetFlags: () => 1,
+    },
+  });
+  const mob = runtime.entities[0];
+  const player = makePlayer('player:explicit-mod', 120);
+  runtime.damageEntity(mob.id, 10, NOW_MS, player.id);
+
+  for (let index = 0; index < 60; index += 1) {
+    runtime.stepAi({
+      now: NOW_MS,
+      dt: 0.05,
+      players: [player],
+      canTarget: () => true,
+      move: directMove,
+    });
+  }
+
+  assert.equal(mob.hates[0].rawHate, 15);
+  assert.equal(mob.hates[0].finalHate, 90);
+  assert.equal(mob.hates[0].lastDecay.attributeByte, 200);
+  assert.equal(mob.hates[0].lastDecay.targetFlags, 1);
+  assert.equal(mob.hates[0].lastDecay.statusMod, 120);
+  assert.equal(mob.hates[0].lastDecay.finalMod, 500);
+  assert.equal(mob.hates[0].lastDecay.currentTargetFactor, 1.5);
+  assert.equal(
+    runtime.stats.hateAttributeByteSource,
+    MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+  );
+  assert.equal(
+    runtime.stats.hateTargetFlagsSource,
+    MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+  );
+});
+
+test('运行时按仇恨节点头序重选 highest final hate 并切换追击目标', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(33)],
+    groups: [spawnGroup(33, [spawnLink(331, 33)])],
+    options: {
+      resolveHateSpawnB50: () => 1,
+    },
+  });
+  const mob = runtime.entities[0];
+  mob.attackRange = 0;
+  const highHate = makePlayer('player:high-hate', 110, 0, {
+    connection: {
+      id: 'connection:non-cloneable',
+      ws: { send() {} },
+    },
+  });
+  const lowHate = makePlayer('player:low-hate', 130, 0, {
+    connection: {
+      id: 'connection:non-cloneable-2',
+      ws: { send() {} },
+    },
+  });
+  runtime.damageEntity(mob.id, 30, NOW_MS, highHate.id);
+  runtime.damageEntity(mob.id, 20, NOW_MS + 10, lowHate.id);
+  assert.equal(mob.aggroTargetId, highHate.id);
+
+  function stepAi(times) {
+    for (let index = 0; index < times; index += 1) {
+      runtime.stepAi({
+        now: NOW_MS,
+        dt: 0.05,
+        players: [highHate, lowHate],
+        canTarget: () => true,
+        move: directMove,
+      });
+    }
+  }
+
+  stepAi(1);
+  assert.equal(mob.aggroTargetId, lowHate.id);
+  assert.equal(mob.lastHateSelection.mode, 'hate');
+  assert.equal(mob.lastHateSelection.selectedTargetId, lowHate.id);
+  assert.equal(mob.lastHateSelection.previousTargetId, highHate.id);
+  assert.equal(mob.lastHateSelection.bestHate, 10);
+  assert.equal(runtime.stats.hateTargetSwitches, 1);
+
+  stepAi(59);
+  assert.equal(runtime.aiTick, 60);
+  assert.equal(mob.aggroTargetId, lowHate.id);
+  assert.deepEqual(
+    mob.hates.map(({ targetId, rawHate, finalHate }) => ({
+      targetId,
+      rawHate,
+      finalHate,
+    })),
+    [
+      { targetId: highHate.id, rawHate: 30, finalHate: 135 },
+      { targetId: lowHate.id, rawHate: 23, finalHate: 127 },
+    ],
+  );
+
+  stepAi(1);
+  assert.equal(mob.aggroTargetId, highHate.id);
+  assert.equal(mob.lastHateSelection.selectedTargetId, highHate.id);
+  assert.equal(mob.lastHateSelection.previousTargetId, lowHate.id);
+  assert.equal(mob.lastHateSelection.bestHate, 135);
+  assert.equal(mob.lastHateSelection.defectApplied, false);
+  assert.equal(runtime.stats.hateTargetSwitches, 2);
+  assert.equal(runtime.stats.hateSelectionDefectTicks, 0);
+  assert.equal(
+    runtime.stats.hateSpawnB50Source,
+    MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+  );
+});
+
+test('运行时默认距离模式保留 local_18 四舍五入后不更新缺陷', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(34)],
+    groups: [spawnGroup(34, [spawnLink(341, 34)])],
+  });
+  const mob = runtime.entities[0];
+  mob.attackRange = 0;
+  const candidateC = makePlayer('c', 110.8);
+  const candidateB = makePlayer('b', 110.2);
+  const candidateA = makePlayer('a', 110.6);
+  runtime.damageEntity(mob.id, 1, NOW_MS, candidateC.id);
+  runtime.damageEntity(mob.id, 1, NOW_MS + 10, candidateB.id);
+  runtime.damageEntity(mob.id, 1, NOW_MS + 20, candidateA.id);
+  assert.deepEqual(mob.hates.map((node) => node.targetId), ['c', 'b', 'a']);
+
+  runtime.stepAi({
+    now: NOW_MS,
+    dt: 0.05,
+    players: [candidateA, candidateB, candidateC],
+    canTarget: () => true,
+    move: directMove,
+  });
+
+  assert.equal(mob.aggroTargetId, 'c');
+  assert.equal(mob.lastHateSelection.mode, 'distance');
+  assert.equal(mob.lastHateSelection.selectedTargetId, 'c');
+  assert.equal(mob.lastHateSelection.previousTargetId, 'c');
+  assert.equal(mob.lastHateSelection.distanceBaseline, 11);
+  assert.equal(mob.lastHateSelection.eligibleCount, 3);
+  assert.equal(mob.lastHateSelection.defectApplied, true);
+  assert.equal(runtime.stats.hateSelectionTicks, 1);
+  assert.equal(runtime.stats.hateSelectionDefectTicks, 1);
+  assert.equal(runtime.stats.hateTargetSwitches, 0);
+});
+
+test('默认 runSpeed 与 positionType 推导 spawn+0xb50 并选择仇恨或距离模式', () => {
+  const cases = [
+    ['randomwalk', 127, 127, 'hate'],
+    ['guarding', 120, 120, 'hate'],
+    ['fixed', 127, -9873, 'distance'],
+    ['statue', 120, -9880, 'distance'],
+  ];
+  for (const [
+    positionType,
+    runSpeed,
+    expectedSpawnB50,
+    expectedMode,
+  ] of cases) {
+    const runtime = createRuntime({
+      mobs: [makeMob(60, { positionType, runSpeed })],
+      groups: [spawnGroup(60, [spawnLink(601, 60)])],
+    });
+    const mob = runtime.entities[0];
+    const player = makePlayer(`player:${positionType}`, 120);
+    runtime.damageEntity(mob.id, 10, NOW_MS, player.id);
+    runtime.stepAi({
+      now: NOW_MS,
+      dt: 0.05,
+      players: [player],
+      canTarget: () => true,
+      move: directMove,
+    });
+    assert.equal(
+      mob.lastHateSelection.spawnB50,
+      expectedSpawnB50,
+      positionType,
+    );
+    assert.equal(mob.lastHateSelection.mode, expectedMode, positionType);
+    assert.equal(
+      mob.lastHateSelection.spawnB50Source,
+      MOB_HATE_RUNTIME_DERIVED_SOURCE,
+    );
+    assert.equal(
+      runtime.stats.hateSpawnB50Source,
+      MOB_HATE_RUNTIME_DERIVED_SOURCE,
+    );
+  }
+
+  const missingRuntime = createRuntime({
+    mobs: [makeMob(61, {
+      positionType: 'randomwalk',
+      runSpeed: null,
+    })],
+    groups: [spawnGroup(61, [spawnLink(611, 61)])],
+  });
+  const missingMob = missingRuntime.entities[0];
+  const missingPlayer = makePlayer('player:missing-run-speed', 120);
+  missingRuntime.damageEntity(missingMob.id, 10, NOW_MS, missingPlayer.id);
+  missingRuntime.stepAi({
+    now: NOW_MS,
+    dt: 0.05,
+    players: [missingPlayer],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.equal(missingMob.runSpeed, null);
+  assert.equal(missingMob.lastHateSelection.spawnB50, 0);
+  assert.equal(
+    missingMob.lastHateSelection.spawnB50Source,
+    MOB_HATE_MISSING_RUN_SPEED_SOURCE,
+  );
+  assert.equal(missingMob.lastHateSelection.mode, 'distance');
+});
+
+test('运行时重选使用 0x2200 组合掩码拒绝 0x200 目标', () => {
+  let blocked = null;
+  const runtime = createRuntime({
+    mobs: [makeMob(62, {
+      positionType: 'randomwalk',
+      runSpeed: 127,
+    })],
+    groups: [spawnGroup(62, [spawnLink(621, 62)])],
+    options: {
+      resolveHateTargetFlags: (target) => (
+        blocked && String(target.id) === String(blocked.id) ? 0x200 : 0
+      ),
+    },
+  });
+  const mob = runtime.entities[0];
+  mob.attackRange = 0;
+  blocked = makePlayer('player:blocked-flags', 110);
+  const allowed = makePlayer('player:allowed-flags', 130);
+  runtime.damageEntity(mob.id, 30, NOW_MS, blocked.id);
+  runtime.damageEntity(mob.id, 20, NOW_MS + 10, allowed.id);
+  assert.equal(mob.aggroTargetId, blocked.id);
+
+  runtime.stepAi({
+    now: NOW_MS,
+    dt: 0.05,
+    players: [blocked, allowed],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.equal(mob.aggroTargetId, allowed.id);
+  assert.equal(mob.lastHateSelection.mode, 'hate');
+  assert.equal(mob.lastHateSelection.selectedTargetId, allowed.id);
+  assert.equal(mob.lastHateSelection.eligibleCount, 1);
+  assert.equal(runtime.stats.hateTargetSwitches, 1);
+});
+
+test('重选在当前目标失效时切到合法高仇恨目标并保留仇恨', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(63, {
+      positionType: 'randomwalk',
+      runSpeed: 127,
+    })],
+    groups: [spawnGroup(63, [spawnLink(631, 63)])],
+  });
+  const mob = runtime.entities[0];
+  mob.attackRange = 0;
+  const current = makePlayer('player:current-dead', 110);
+  const replacement = makePlayer('player:replacement', 130);
+  runtime.damageEntity(mob.id, 30, NOW_MS, current.id);
+  runtime.damageEntity(mob.id, 20, NOW_MS + 10, replacement.id);
+  current.dead = true;
+  current.hp = 0;
+
+  const actions = runtime.stepAi({
+    now: NOW_MS,
+    dt: 0.05,
+    players: [current, replacement],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.deepEqual(actions, []);
+  assert.equal(mob.aggroTargetId, replacement.id);
+  assert.equal(mob.aiState, 'chase');
+  assert.equal(mob.hates.length, 2);
+  assert.equal(mob.lastHateSelection.selectedTargetId, replacement.id);
+  assert.equal(mob.lastHateSelection.previousTargetId, current.id);
+  assert.equal(runtime.stats.hateSelectionTicks, 1);
+  assert.equal(runtime.stats.hateTargetSwitches, 1);
+});
+
+test('重选无合法候选时立即脱战、清空旧目标且不攻击', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(64, {
+      positionType: 'randomwalk',
+      runSpeed: 127,
+    })],
+    groups: [spawnGroup(64, [spawnLink(641, 64)])],
+  });
+  const mob = runtime.entities[0];
+  const current = makePlayer('player:only-target-dead', 120);
+  runtime.damageEntity(mob.id, 10, NOW_MS, current.id);
+  mob.aiFlags = ENGAGED_STATUS_FLAG;
+  mob.helpSuppressionCount = 2;
+  current.dead = true;
+  current.hp = 0;
+
+  const actions = runtime.stepAi({
+    now: NOW_MS,
+    dt: 0.05,
+    players: [current],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.deepEqual(actions, []);
+  assert.equal(mob.aggroTargetId, null);
+  assert.equal(mob.aiState, 'evade');
+  assert.deepEqual(mob.hates, []);
+  assert.equal(mob.aiFlags & ENGAGED_STATUS_FLAG, 0);
+  assert.equal(mob.helpSuppressionCount, 0);
+  assert.equal(mob.evadeStartedAt, NOW_MS);
+  assert.equal(mob.lastHateSelection.selectedTargetId, null);
+  assert.equal(runtime.stats.hateSelectionTicks, 1);
+  assert.equal(runtime.aggroEntityIds.has(mob.id), false);
+});
+
+test('衰减遇到缺失目标时显式跳过并统计，字段解析器必须为函数', () => {
+  const runtime = createRuntime({
+    mobs: [makeMob(35)],
+    groups: [spawnGroup(35, [spawnLink(351, 35)])],
+  });
+  const mob = runtime.entities[0];
+  runtime.damageEntity(mob.id, 10, NOW_MS, 'player:missing');
+  const result = runtime.decayHateEntities([mob], []);
+  assert.equal(result.skippedMissingTarget, 1);
+  assert.equal(result.decayedNodes, 0);
+  assert.equal(mob.hates[0].rawHate, 20);
+  assert.equal(mob.hates[0].finalHate, 10);
+  assert.equal(mob.hates[0].lastDecay, undefined);
+  assert.equal(runtime.stats.hateDecaySkippedMissingTarget, 1);
+
+  assert.throws(() => new ZoneMobRuntime({
+    resolveHateSpawnB50: 1,
+  }), /仇恨字段解析器/);
 });
 
 test('clearAggroForPlayer 只删非当前目标仇恨，当前目标保留原有脱战清理', () => {

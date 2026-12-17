@@ -43,7 +43,7 @@ import {
   villagePropAssetSummary,
 } from './village-prop-assets.js';
 import {
-  environmentAssetSummary,
+  environmentAssetManifestResponse,
   getEnvironmentMeshPackage,
   getEnvironmentTexture,
   getEnvironmentZoneLayout,
@@ -1020,8 +1020,7 @@ export function createApplication(overrides = {}) {
       (method === 'GET' || method === 'HEAD')
       && route === '/api/environment-assets/manifest'
     ) {
-      const body = JSON.stringify(environmentAssetSummary());
-      const bytes = Buffer.byteLength(body);
+      const { body, bytes } = environmentAssetManifestResponse();
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': bytes,

@@ -11,8 +11,12 @@ import {
   stepMobAi,
 } from './mob-ai.js';
 import {
+  computeHateHvModFinal,
+  computeHateHvModStatus,
   ENGAGED_STATUS_FLAG,
+  findMaxHateTarget,
   HATE_DECAY_TICK_INTERVAL,
+  HATE_REJECTED_TARGET_FLAGS,
   planLinkMobHelp,
   recordHostileAction as recordHostileHateAction,
   reduceHateOverTime,
@@ -35,7 +39,22 @@ export const MOB_LINKMOB_MATERIALIZATION = 'linkmob-full-group';
 export const MOB_MATERIALIZATION_POLICY = 'weighted-single-or-linkmob-full';
 export const MOB_REPOP_CHECK_INTERVAL_MS = 6000;
 export const MOB_HATE_DECAY_MODIFIER_MODE =
-  'web-replica-temporary-neutral-100x1';
+  'runtime-hate-hv-final-compat-approximation';
+export const MOB_HATE_SELECTION_MODE =
+  'runtime-linked-head-find-max-hate';
+export const MOB_HATE_FIELD_MAPPING_MODE =
+  'runtime-derived-with-explicit-resolvers';
+export const MOB_HATE_COMPAT_DEFAULT_SOURCE =
+  'compat-approximation-default-0';
+export const MOB_HATE_RUNTIME_DERIVED_SOURCE =
+  'runtime-run-speed-position-type';
+export const MOB_HATE_MISSING_RUN_SPEED_SOURCE =
+  'compat-missing-run-speed-default-0';
+export const MOB_HATE_EXPLICIT_RESOLVER_SOURCE = 'explicit-resolver';
+export const MOB_HATE_DEFAULT_ATTRIBUTE_BYTE = 0;
+export const MOB_HATE_DEFAULT_TARGET_FLAGS = 0;
+export const MOB_HATE_DEFAULT_SPAWN_B50 = 0;
+export const MOB_HATE_DEFAULT_ATTACKER_BONUS = 0;
 export const MOB_SPAWN_LAYOUT_MODE_RELAXED = 'relaxed-slot';
 export const MOB_SPAWN_LAYOUT_MODE_STRICT = 'strict-1to1';
 export const MOB_STRICT_SPAWN_LAYOUT_ENV = 'GAYAX_STRICT_SPAWN_LAYOUT';
@@ -44,6 +63,50 @@ export const MOB_STRICT_SPAWN_LAYOUT_SOURCE = 'server-spawngroup-sample';
 const DETERMINISTIC_MOB_SCALE_RANDOM = () => 0;
 
 const DEFAULT_MAX_CIRCLE_ATTEMPTS = 10000;
+
+function defaultHateAttributeByte() {
+  return MOB_HATE_DEFAULT_ATTRIBUTE_BYTE;
+}
+
+function defaultHateTargetFlags() {
+  return MOB_HATE_DEFAULT_TARGET_FLAGS;
+}
+
+function defaultHateSpawnB50(entity) {
+  const runSpeed = finiteNumber(entity?.runSpeed);
+  if (runSpeed === null) {
+    return MOB_HATE_DEFAULT_SPAWN_B50;
+  }
+  let spawnB50 = Math.trunc(runSpeed);
+  if (
+    entity?.positionType === 'fixed'
+    || entity?.positionType === 'statue'
+  ) {
+    spawnB50 -= 10000;
+  }
+  return spawnB50;
+}
+
+function defaultAttackerHateBonus() {
+  return MOB_HATE_DEFAULT_ATTACKER_BONUS;
+}
+
+function normalizePlayerMap(players) {
+  if (players instanceof Map) {
+    return players;
+  }
+  const playersById = new Map();
+  if (!Array.isArray(players)) {
+    return playersById;
+  }
+  for (const player of players) {
+    if (!player || player.id === null || player.id === undefined) {
+      continue;
+    }
+    playersById.set(String(player.id), player);
+  }
+  return playersById;
+}
 
 function round(value, places = 3) {
   const factor = 10 ** places;
@@ -199,6 +262,7 @@ function createEntity({
   link,
   mob,
   combatStats,
+  appearance: cachedAppearance = null,
   id,
   x,
   y,
@@ -212,7 +276,8 @@ function createEntity({
 }) {
   const roles = { ...(link.roles ?? {}) };
   const hasNpcRoles = Object.keys(roles).length > 0;
-  const appearance = deriveNpcAppearance(mob, { hasNpcRoles });
+  const appearance = cachedAppearance
+    ?? deriveNpcAppearance(mob, { hasNpcRoles });
   const isGrouped = materialization === MOB_LINKMOB_MATERIALIZATION;
   const placementMode = strictSpawnLayout
     ? MOB_SPAWN_LAYOUT_MODE_STRICT
@@ -249,9 +314,7 @@ function createEntity({
     helpRange: Number.isFinite(Number(mob.helpRange))
       ? Number(mob.helpRange)
       : null,
-    runSpeed: Number.isFinite(Number(mob.runSpeed))
-      ? Number(mob.runSpeed)
-      : null,
+    runSpeed: finiteNumber(mob.runSpeed),
     wimpyRate: Number.isFinite(Number(mob.wimpyRate))
       ? Number(mob.wimpyRate)
       : null,
@@ -347,6 +410,10 @@ export class ZoneMobRuntime {
     disabledGroupIds = [],
     strictSpawnLayout = undefined,
     spawnLayoutOptions = {},
+    resolveHateAttributeByte = defaultHateAttributeByte,
+    resolveHateTargetFlags = defaultHateTargetFlags,
+    resolveHateSpawnB50 = defaultHateSpawnB50,
+    resolveAttackerHateBonus = defaultAttackerHateBonus,
     env = process.env,
   } = {}) {
     if (!Number.isFinite(bucketSize) || bucketSize <= 0) {
@@ -368,14 +435,29 @@ export class ZoneMobRuntime {
     ) {
       throw new Error('Mob 解析器、落点高度与巡逻路径函数必须是函数');
     }
+    if (
+      typeof resolveHateAttributeByte !== 'function'
+      || typeof resolveHateTargetFlags !== 'function'
+      || typeof resolveHateSpawnB50 !== 'function'
+      || typeof resolveAttackerHateBonus !== 'function'
+    ) {
+      throw new Error('Mob 仇恨字段解析器必须是函数');
+    }
 
     this.bucketSize = bucketSize;
     this.resolveMob = resolveMob;
+    this.mobCache = new Map();
+    this.combatStatsCache = new Map();
+    this.npcAppearanceCache = new Map();
     this.random = random;
     this.now = now;
     this.maxCircleAttempts = maxCircleAttempts;
     this.resolveSpawnZ = resolveSpawnZ;
     this.resolvePatrolNodes = resolvePatrolNodes;
+    this.resolveHateAttributeByte = resolveHateAttributeByte;
+    this.resolveHateTargetFlags = resolveHateTargetFlags;
+    this.resolveHateSpawnB50 = resolveHateSpawnB50;
+    this.resolveAttackerHateBonus = resolveAttackerHateBonus;
     this.strictSpawnLayout = resolveStrictSpawnLayoutOption(
       strictSpawnLayout,
       env,
@@ -424,7 +506,30 @@ export class ZoneMobRuntime {
       hateDecayTicks: 0,
       hateDecayNodes: 0,
       hateDecaySkippedMissingMet: 0,
+      hateDecaySkippedMissingTarget: 0,
+      hateDecaySkippedInvalidTarget: 0,
       hateDecayModifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
+      hateSelectionTicks: 0,
+      hateTargetSwitches: 0,
+      hateSelectionDefectTicks: 0,
+      hateSelectionSkippedMissingTarget: 0,
+      hateSelectionMode: MOB_HATE_SELECTION_MODE,
+      hateFieldMappingMode: MOB_HATE_FIELD_MAPPING_MODE,
+      hateAttributeByteSource: resolveHateAttributeByte
+        === defaultHateAttributeByte
+        ? MOB_HATE_COMPAT_DEFAULT_SOURCE
+        : MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+      hateTargetFlagsSource: resolveHateTargetFlags
+        === defaultHateTargetFlags
+        ? MOB_HATE_COMPAT_DEFAULT_SOURCE
+        : MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+      hateSpawnB50Source: resolveHateSpawnB50 === defaultHateSpawnB50
+        ? MOB_HATE_RUNTIME_DERIVED_SOURCE
+        : MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
+      hateAttackerBonusSource: resolveAttackerHateBonus
+        === defaultAttackerHateBonus
+        ? MOB_HATE_COMPAT_DEFAULT_SOURCE
+        : MOB_HATE_EXPLICIT_RESOLVER_SOURCE,
       hateNodesCleared: 0,
       linkMobHelpTriggers: 0,
       linkMobHelpSwitches: 0,
@@ -462,6 +567,37 @@ export class ZoneMobRuntime {
 
   get entities() {
     return Array.from(this.activeById.values()).sort(compareEntities);
+  }
+
+  resolveMobCached(mobId) {
+    const key = String(mobId);
+    if (this.mobCache.has(key)) {
+      return this.mobCache.get(key);
+    }
+    const mob = this.resolveMob(mobId);
+    this.mobCache.set(key, mob);
+    return mob;
+  }
+
+  combatStatsFor(mobId, mob) {
+    const key = String(mob.id ?? mob.mobId ?? mobId ?? '');
+    if (this.combatStatsCache.has(key)) {
+      return this.combatStatsCache.get(key);
+    }
+    const stats = getMobCombatStats(mob, DETERMINISTIC_MOB_SCALE_RANDOM);
+    this.combatStatsCache.set(key, stats);
+    return stats;
+  }
+
+  appearanceFor(mobId, mob, hasNpcRoles) {
+    const resolvedMobId = mob.id ?? mob.mobId ?? mobId ?? '';
+    const key = `${resolvedMobId}:${hasNpcRoles ? 1 : 0}`;
+    if (this.npcAppearanceCache.has(key)) {
+      return this.npcAppearanceCache.get(key);
+    }
+    const appearance = deriveNpcAppearance(mob, { hasNpcRoles });
+    this.npcAppearanceCache.set(key, appearance);
+    return appearance;
   }
 
   resolvePlacementZ(entity, x, y) {
@@ -580,7 +716,7 @@ export class ZoneMobRuntime {
 
     const mobLinks = [];
     for (const link of group.mobs) {
-      const mob = this.resolveMob(link.mobId);
+      const mob = this.resolveMobCached(link.mobId);
       if (!mob?.name) {
         this.stats.invalidMobCandidates += 1;
         continue;
@@ -721,11 +857,13 @@ export class ZoneMobRuntime {
         const origin = memberIndex === 0
           ? chiefOrigin
           : this.sampleFollowerOrigin(chiefOrigin, state);
+        const hasNpcRoles = Object.keys(link.roles ?? {}).length > 0;
         const entity = createEntity({
           group: state.group,
           link,
           mob,
-          combatStats: getMobCombatStats(mob, DETERMINISTIC_MOB_SCALE_RANDOM),
+          combatStats: this.combatStatsFor(link.mobId, mob),
+          appearance: this.appearanceFor(link.mobId, mob, hasNpcRoles),
           id: `mob:${state.group.id}:${link.npcSpawnId}`,
           x: origin.x,
           y: origin.y,
@@ -758,11 +896,13 @@ export class ZoneMobRuntime {
         this.random,
         this.maxCircleAttempts,
       );
+      const hasNpcRoles = Object.keys(link.roles ?? {}).length > 0;
       const entity = createEntity({
         group: state.group,
         link,
         mob,
-        combatStats: getMobCombatStats(mob, DETERMINISTIC_MOB_SCALE_RANDOM),
+        combatStats: this.combatStatsFor(link.mobId, mob),
+        appearance: this.appearanceFor(link.mobId, mob, hasNpcRoles),
         id: `mob:${state.group.id}`,
         x: origin.x,
         y: origin.y,
@@ -884,7 +1024,11 @@ export class ZoneMobRuntime {
     return entity;
   }
 
-  recordHateAgainst(entity, targetId) {
+  recordHateAgainst(entity, targetId, {
+    totalDamage = null,
+    appliedDamage = null,
+    attackerHateBonus = MOB_HATE_DEFAULT_ATTACKER_BONUS,
+  } = {}) {
     if (
       !entity
       || targetId === null
@@ -894,12 +1038,109 @@ export class ZoneMobRuntime {
       return null;
     }
     const hates = Array.isArray(entity.hates) ? entity.hates : [];
-    const result = recordHostileHateAction({ targetId, hates });
+    const result = recordHostileHateAction({
+      targetId,
+      hates,
+      totalDamage,
+      appliedDamage,
+      attackerHateBonus,
+    });
     entity.hates = result.hates;
     if (result.created) {
       this.stats.hateRecords += 1;
     }
     return result;
+  }
+
+  selectHateTarget({
+    entity,
+    profile,
+    playersById,
+    isEligible,
+  }) {
+    if (!Array.isArray(entity.hates) || entity.hates.length === 0) {
+      return null;
+    }
+    const candidates = [];
+    let skippedMissingTarget = 0;
+    for (let index = entity.hates.length - 1; index >= 0; index -= 1) {
+      const node = entity.hates[index];
+      if (!node) continue;
+      const target = playersById.get(String(node.targetId));
+      if (!target) {
+        skippedMissingTarget += 1;
+        continue;
+      }
+      const targetX = finiteNumber(target.x);
+      const targetY = finiteNumber(target.y);
+      const targetZ = finiteNumber(target.z) ?? 0;
+      const rawHate = finiteNumber(node.rawHate ?? node.finalHate);
+      const finalHate = finiteNumber(node.finalHate ?? node.rawHate);
+      if (
+        targetX === null
+        || targetY === null
+        || rawHate === null
+        || finalHate === null
+      ) {
+        continue;
+      }
+      const targetHp = finiteNumber(target.hp);
+      candidates.push({
+        id: target.id,
+        x: targetX,
+        y: targetY,
+        z: targetZ,
+        hostile: Boolean(isEligible?.(target)),
+        alive: !target.dead && targetHp !== null && targetHp > 0,
+        flags: this.resolveHateTargetFlags(target, entity),
+        rawHate,
+        finalHate,
+      });
+    }
+    this.stats.hateSelectionTicks += 1;
+    this.stats.hateSelectionSkippedMissingTarget += skippedMissingTarget;
+    const spawnB50 = this.resolveHateSpawnB50(entity);
+    const spawnB50Source = this.resolveHateSpawnB50 !== defaultHateSpawnB50
+      ? MOB_HATE_EXPLICIT_RESOLVER_SOURCE
+      : finiteNumber(entity.runSpeed) === null
+        ? MOB_HATE_MISSING_RUN_SPEED_SOURCE
+        : MOB_HATE_RUNTIME_DERIVED_SOURCE;
+    const selfZ = finiteNumber(entity.z) ?? 0;
+    const selection = findMaxHateTarget({
+      candidates,
+      self: {
+        x: entity.x,
+        y: entity.y,
+        z: selfZ,
+      },
+      spawnB50,
+      scaledAggroRange: profile.aggroRadius,
+      scaledChaseRange: profile.chaseRadius,
+      rejectedFlagMask: HATE_REJECTED_TARGET_FLAGS,
+    });
+    if (selection.defectApplied) {
+      this.stats.hateSelectionDefectTicks += 1;
+    }
+    const previousTargetId = entity.aggroTargetId ?? null;
+    if (
+      selection.selectedId !== null
+      && String(selection.selectedId) !== String(previousTargetId ?? '')
+    ) {
+      this.stats.hateTargetSwitches += 1;
+    }
+    entity.lastHateSelection = {
+      aiTick: this.aiTick,
+      previousTargetId,
+      selectedTargetId: selection.selectedId,
+      mode: selection.mode,
+      spawnB50,
+      spawnB50Source,
+      bestHate: selection.bestHate,
+      eligibleCount: selection.eligibleCount,
+      distanceBaseline: selection.distanceBaseline,
+      defectApplied: selection.defectApplied,
+    };
+    return selection.selectedId;
   }
 
   applyLinkMobHelpTrigger(entity, targetId) {
@@ -996,11 +1237,17 @@ export class ZoneMobRuntime {
     };
   }
 
-  decayHateEntities(entities = this.activeById.values()) {
+  decayHateEntities(
+    entities = this.activeById.values(),
+    players = [],
+  ) {
+    const playersById = normalizePlayerMap(players);
     this.stats.hateDecayTicks += 1;
     let decayedEntities = 0;
     let decayedNodes = 0;
     let skippedMissingMet = 0;
+    let skippedMissingTarget = 0;
+    let skippedInvalidTarget = 0;
     for (const entity of entities) {
       if (!Array.isArray(entity.hates) || entity.hates.length === 0) {
         continue;
@@ -1011,15 +1258,64 @@ export class ZoneMobRuntime {
         this.stats.hateDecaySkippedMissingMet += 1;
         continue;
       }
-      decayedEntities += 1;
+      const attributeByte = this.resolveHateAttributeByte(entity);
+      const selfZ = finiteNumber(entity.z) ?? 0;
+      let decayedEntityNodes = 0;
       entity.hates = entity.hates.map((node) => {
+        const target = playersById.get(String(node.targetId));
+        if (!target) {
+          skippedMissingTarget += 1;
+          this.stats.hateDecaySkippedMissingTarget += 1;
+          return node;
+        }
+        const targetX = finiteNumber(target.x);
+        const targetY = finiteNumber(target.y);
+        const targetZ = finiteNumber(target.z) ?? 0;
+        const targetCurrentHp = finiteNumber(target.hp);
+        const targetMaxHp = finiteNumber(target.maxHp);
+        const targetLevel = finiteNumber(target.level)
+          ?? finiteNumber(target.selectedLevel)
+          ?? 0;
+        if (
+          targetX === null
+          || targetY === null
+          || targetCurrentHp === null
+          || targetCurrentHp < 0
+          || targetMaxHp === null
+          || targetMaxHp <= 0
+          || targetLevel < 0
+        ) {
+          skippedInvalidTarget += 1;
+          this.stats.hateDecaySkippedInvalidTarget += 1;
+          return node;
+        }
+        const targetFlags = this.resolveHateTargetFlags(target, entity);
+        const statusResult = computeHateHvModStatus({ targetFlags });
+        const targetDistance = Math.hypot(
+          targetX - entity.x,
+          targetY - entity.y,
+          targetZ - selfZ,
+        );
+        const currentTargetId = entity.aggroTargetId;
+        const isCurrentTarget = currentTargetId !== null
+          && currentTargetId !== undefined
+          && String(currentTargetId) === String(node.targetId);
+        const finalModResult = computeHateHvModFinal({
+          isCurrentTarget,
+          attributeByte,
+          currentHp: targetCurrentHp,
+          maxHp: targetMaxHp,
+          targetLevel,
+          distance: targetDistance,
+        });
         const result = reduceHateOverTime({
           rawHate: node.rawHate,
           met,
-          statusMod: 100,
-          finalMod: 1,
+          statusMod: statusResult.statusMod,
+          finalMod: finalModResult.finalModifier,
         });
         decayedNodes += 1;
+        decayedEntityNodes += 1;
         this.stats.hateDecayNodes += 1;
         return {
           ...node,
@@ -1029,18 +1325,39 @@ export class ZoneMobRuntime {
             aiTick: this.aiTick,
             rawBefore: result.rawBefore,
             rawAfter: result.rawHate,
+            rawAfterDecay: result.rawAfterDecay,
+            rawAfterDecayCap: result.rawAfterDecayCap,
             finalAfter: result.finalHate,
+            statusMod: statusResult.statusMod,
+            finalMod: finalModResult.finalModifier,
+            targetId: node.targetId,
+            targetFlags,
+            targetHp: targetCurrentHp,
+            targetMaxHp,
+            targetLevel,
+            targetDistance,
+            attributeByte,
+            isCurrentTarget,
+            currentTargetFactor: finalModResult.currentTargetFactor,
+            hpFactor: finalModResult.hpFactor,
+            levelFactor: finalModResult.levelFactor,
+            distanceFactor: finalModResult.distanceFactor,
             defectApplied: result.defectApplied,
             modifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
           },
         };
       });
+      if (decayedEntityNodes > 0) {
+        decayedEntities += 1;
+      }
     }
     return {
       aiTick: this.aiTick,
       decayedEntities,
       decayedNodes,
       skippedMissingMet,
+      skippedMissingTarget,
+      skippedInvalidTarget,
       modifierMode: MOB_HATE_DECAY_MODIFIER_MODE,
     };
   }
@@ -1109,9 +1426,10 @@ export class ZoneMobRuntime {
         linkMobHelp: null,
       };
     }
+    const totalDamage = Math.max(1, Math.round(amount));
     const appliedDamage = Math.min(
       Math.round(entity.hp),
-      Math.max(1, Math.round(amount)),
+      totalDamage,
     );
     entity.hp = Math.max(0, entity.hp - appliedDamage);
     entity.lastDamagedAt = atMs;
@@ -1123,7 +1441,14 @@ export class ZoneMobRuntime {
       && attackerId !== undefined
       && entity.aiState !== 'evade'
     ) {
-      hateAction = this.recordHateAgainst(entity, attackerId);
+      hateAction = this.recordHateAgainst(entity, attackerId, {
+        totalDamage,
+        appliedDamage,
+        attackerHateBonus: this.resolveAttackerHateBonus(
+          attackerId,
+          entity,
+        ),
+      });
       if (
         entity.aggroTargetId === null
         || entity.aggroTargetId === undefined
@@ -1217,6 +1542,7 @@ export class ZoneMobRuntime {
     rules = null,
   } = {}) {
     this.aiTick += 1;
+    const playersById = normalizePlayerMap(players);
     const candidates = new Map();
     for (const player of players) {
       if (
@@ -1249,6 +1575,15 @@ export class ZoneMobRuntime {
         canTarget,
         move,
         rules: rules ?? undefined,
+        resolveEngagedTarget: ({
+          profile,
+          isEligible,
+        }) => this.selectHateTarget({
+          entity,
+          profile,
+          playersById,
+          isEligible,
+        }),
       });
       const autoAcquiredTarget = targetBefore === null
         && entity.aggroTargetId !== null
@@ -1275,7 +1610,7 @@ export class ZoneMobRuntime {
       }
     }
     if (this.aiTick % HATE_DECAY_TICK_INTERVAL === 0) {
-      this.decayHateEntities();
+      this.decayHateEntities(this.activeById.values(), playersById);
     }
     return actions;
   }

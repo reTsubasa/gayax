@@ -10,6 +10,8 @@ import {
   FLEE_CHASE_TEMPLATE_MODES,
   HATE_DECAY_TICK_INTERVAL,
   HATE_FINAL_CAP,
+  HATE_REJECTED_TARGET_FLAGS,
+  HATE_STATUS_FLAG_0X2000,
   HEARTBEAT_PHASES,
   HELP_EVENT_DELAY_PULSES,
   HELP_EVENT_TARGET_LIMIT,
@@ -24,6 +26,7 @@ import {
   casterTypeCastingProbability,
   checkNpcAggro2,
   computeHateHvModFinal,
+  computeHateHvModStatus,
   computeHateRawIncrement,
   findMaxHateTarget,
   helpHealSlot,
@@ -54,6 +57,8 @@ test('E39 常量完整保留心跳顺序、16 Art 槽位与兼容边界', () => 
     '37296c8cca2659b821607ff8293a7076452fb4670a8bccf2fd1dc242847519bb',
   );
   assert.equal(MOB_AI_EXACT_EVIDENCE.functions.checkNpcAggro2, '0x08090e58');
+  assert.equal(MOB_AI_EXACT_EVIDENCE.functions.hateHvModStatus, '0x08093a70');
+  assert.equal(MOB_AI_EXACT_EVIDENCE.functions.hateHvModFinal, '0x08093aec');
   assert.deepEqual(HEARTBEAT_PHASES, [
     'perform_get_neighbor',
     'perform_pathfinding',
@@ -84,6 +89,8 @@ test('E39 常量完整保留心跳顺序、16 Art 槽位与兼容边界', () => 
   assert.equal(HELP_EVENT_DELAY_PULSES, 10);
   assert.equal(HELP_EVENT_TYPE, 2);
   assert.equal(DISALLOWED_BATTLE_FLAG, 0x200);
+  assert.equal(HATE_STATUS_FLAG_0X2000, 0x2000);
+  assert.equal(HATE_REJECTED_TARGET_FLAGS, 0x2200);
   assert.equal(ENGAGED_STATUS_FLAG, 0x10);
   assert.deepEqual(FLEE_CHASE_TEMPLATE_MODES, [
     'dummy',
@@ -124,6 +131,8 @@ test('E39 常量完整保留心跳顺序、16 Art 槽位与兼容边界', () => 
   assert.ok(Object.isFrozen(MOB_ART_SLOTS));
   assert.ok(Object.isFrozen(MOB_ART_SLOTS[0]));
   assert.match(MOB_AI_EXACT_BOUNDARIES.randomTable, /1000/);
+  assert.match(MOB_AI_EXACT_BOUNDARIES.finalModifier, /NPCSample/);
+  assert.match(MOB_AI_EXACT_BOUNDARIES.hateDecayFloat32, /float32/);
   assert.ok(Object.isFrozen(MOB_AI_EXACT_BOUNDARIES));
   assert.deepEqual(planShoutYell({
     candidates: [{ id: 1, type: 4, friendly: true, distance: 0 }],
@@ -329,43 +338,91 @@ test('computeHateHvModFinal 复现当前目标、血量、等级与距离四因�
   }), /maxHp/);
 });
 
-test('reduceHateOverTime 应用 MET 衰减并在超限时复现写错字段缺陷', () => {
+test('computeHateHvModStatus 复现两项目标状态位标志的倍率与取整', () => {
+  assert.deepEqual(computeHateHvModStatus(), {
+    targetFlags: 0,
+    scaledStatusMod: 100,
+    statusMod: 100,
+    evidenceSource: MOB_AI_EXACT_SOURCE,
+  });
+  assert.equal(computeHateHvModStatus({
+    targetFlags: 0x1,
+  }).statusMod, 120);
+  assert.equal(computeHateHvModStatus({
+    targetFlags: 0x2000,
+  }).statusMod, 1);
+  assert.equal(computeHateHvModStatus({
+    targetFlags: 0x2001,
+  }).statusMod, 1);
+  assert.equal(computeHateHvModStatus({
+    targetFlags: 0x4002,
+  }).statusMod, 100);
+  assert.throws(() => computeHateHvModStatus({
+    targetFlags: 1.5,
+  }), /targetFlags/);
+});
+
+test('reduceHateOverTime 应用四舍五入、raw 上限与写错字段缺陷', () => {
   const normalInput = {
     rawHate: 100,
     met: 100,
-    statusMod: 2,
-    finalMod: 1.5,
+    statusMod: 120,
+    finalMod: 500,
   };
   const snapshot = { ...normalInput };
   const normal = reduceHateOverTime(normalInput);
   assert.equal(normal.decay, 0.8);
-  assert.equal(normal.truncatedRaw, 80);
+  assert.equal(normal.rawAfterDecay, 80);
+  assert.equal(normal.rawAfterDecayCap, 80);
   assert.equal(normal.rawHate, 80);
-  assert.equal(normal.computedFinal, 2);
-  assert.equal(normal.finalHate, 2);
+  assert.equal(normal.computedFinal, 480);
+  assert.equal(normal.finalHate, 480);
   assert.equal(normal.defectApplied, false);
   assert.equal(normal.defect, null);
   assert.deepEqual(normalInput, snapshot);
 
-  assert.equal(
-    reduceHateOverTime({ rawHate: 10, met: -1000 }).decay,
-    0.5,
-  );
+  const rounded = reduceHateOverTime({
+    rawHate: 10,
+    met: 80,
+    statusMod: 100,
+    finalMod: 300,
+  });
+  assert.equal(rounded.decay, 0.76);
+  assert.equal(rounded.rawAfterDecay, 8);
+  assert.equal(rounded.rawHate, 8);
+  assert.equal(rounded.finalHate, 24);
+
+  assert.equal(reduceHateOverTime({ rawHate: 10, met: -1000 }).decay, 0.5);
   assert.equal(
     reduceHateOverTime({ rawHate: 100, met: 500 }).decay,
     0.99,
   );
-  const capped = reduceHateOverTime({
-    rawHate: 20_000_000_000,
-    met: 100,
-    statusMod: 2,
-    finalMod: 1,
+
+  const rawCapped = reduceHateOverTime({
+    rawHate: 400_000_000,
+    met: 0,
+    statusMod: 1,
+    finalMod: 300,
   });
-  assert.equal(capped.decay, 0.8);
-  assert.equal(capped.truncatedRaw, 16_000_000_000);
-  assert.equal(capped.computedFinal, 320_000_000);
+  assert.equal(rawCapped.decay, 0.6);
+  assert.equal(rawCapped.rawAfterDecay, 240_000_000);
+  assert.equal(rawCapped.rawAfterDecayCap, 200_000_000);
+  assert.equal(rawCapped.rawHate, 200_000_000);
+  assert.equal(rawCapped.finalHate, 6_000_000);
+  assert.equal(rawCapped.defectApplied, false);
+
+  const capped = reduceHateOverTime({
+    rawHate: 250_000_000,
+    met: 0,
+    statusMod: 120,
+    finalMod: 500,
+  });
+  assert.equal(capped.decay, 0.6);
+  assert.equal(capped.rawAfterDecay, 150_000_000);
+  assert.equal(capped.rawAfterDecayCap, 150_000_000);
+  assert.equal(capped.computedFinal, 900_000_000);
   assert.equal(capped.rawHate, 200_000_000);
-  assert.equal(capped.finalHate, 320_000_000);
+  assert.equal(capped.finalHate, 900_000_000);
   assert.equal(capped.defectApplied, true);
   assert.deepEqual(capped.defect, {
     code: 'FINAL_HATE_CAP_WRITTEN_TO_RAW',
@@ -373,6 +430,30 @@ test('reduceHateOverTime 应用 MET 衰减并在超限时复现写错字段缺�
     writtenField: 'rawHate',
     cap: 200_000_000,
   });
+});
+
+test('float32 边界夹具记录 double 衰减与单精度链的取整差异', () => {
+  const result = reduceHateOverTime({
+    rawHate: 833,
+    met: 0,
+    statusMod: 1,
+    finalMod: 10,
+  });
+  assert.equal(result.decay, 0.6);
+  assert.equal(result.rawAfterDecay, 500);
+  assert.equal(result.rawAfterDecayCap, 500);
+  assert.equal(result.computedFinal, 1);
+
+  const constant = Math.fround(0.01);
+  let float32Product = Math.fround(constant * Math.fround(1));
+  float32Product = Math.fround(float32Product * constant);
+  float32Product = Math.fround(float32Product * Math.fround(10));
+  float32Product = Math.fround(
+    float32Product * Math.fround(result.rawAfterDecayCap),
+  );
+  assert.equal(float32Product, 0.4999999701976776);
+  assert.equal(Math.round(float32Product), 0);
+  assert.notEqual(result.computedFinal, Math.round(float32Product));
 });
 
 test('scaleMobRange 以 MET 缩放 aggro/chase 原始范围', () => {
@@ -386,7 +467,7 @@ test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离�
   const candidates = [
     { id: 'a', x: 10, y: 0, hostile: true, alive: true, flags: 0, finalHate: 50 },
     { id: 'b', x: 20, y: 0, hostile: true, alive: true, flags: 0, finalHate: 80 },
-    { id: 'blocked', x: 1, y: 0, hostile: true, alive: true, flags: 0x200, finalHate: 999 },
+    { id: 'blocked', x: 1, y: 0, hostile: true, alive: true, flags: 0x2000, finalHate: 999 },
     { id: 'not-hostile', x: 1, y: 0, hostile: false, alive: true, flags: 0, finalHate: 999 },
     { id: 'dead', x: 1, y: 0, hostile: true, alive: false, flags: 0, finalHate: 999 },
     { id: 'tie', x: 30, y: 0, hostile: true, alive: true, flags: 0, finalHate: 80 },
@@ -405,11 +486,12 @@ test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离�
   assert.deepEqual(candidates, snapshot);
 
   const distanceCandidates = [
-    { id: 'first', x: 10, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
-    { id: 'blocked', x: 0, y: 0, hostile: true, alive: true, flags: 0x200, finalHate: 999 },
-    { id: 'second', x: 2, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
-    { id: 'third-not-nearest', x: 5, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
-    { id: 'fourth-too-far', x: 11, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'first', x: 10.6, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'hidden', x: 1, y: 0, hostile: true, alive: true, flags: 0x2000, finalHate: 999 },
+    { id: 'blocked', x: 0, y: 0, hostile: true, alive: true, flags: 0x2000, finalHate: 999 },
+    { id: 'second', x: 10.2, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'third-not-nearest', x: 10.8, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
+    { id: 'fourth-too-far', x: 11.1, y: 0, hostile: true, alive: true, flags: 0, finalHate: 1 },
   ];
   const distanceResult = findMaxHateTarget({
     candidates: distanceCandidates,
@@ -418,13 +500,13 @@ test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离�
   });
   assert.equal(distanceResult.mode, 'distance');
   assert.equal(distanceResult.selectedId, 'third-not-nearest');
-  assert.equal(distanceResult.distanceBaseline, 10);
+  assert.equal(distanceResult.distanceBaseline, 11);
   assert.equal(distanceResult.eligibleCount, 4);
   assert.equal(distanceResult.defectApplied, true);
   assert.deepEqual(distanceResult.defect, {
     code: 'DISTANCE_BASELINE_NOT_UPDATED',
     field: 'local_18',
-    value: 10,
+    value: 11,
   });
   const noTarget = findMaxHateTarget({
     candidates: [],
@@ -433,6 +515,45 @@ test('findMaxHateTarget 区分高仇恨与带 local_18 不更新缺陷的距离�
   });
   assert.equal(noTarget.selected, null);
   assert.equal(noTarget.selectedId, null);
+});
+
+test('findMaxHateTarget 默认只拒绝 0x2000，显式组合掩码再拒绝 0x200', () => {
+  const candidates = [
+    {
+      id: 'battle-flag',
+      x: 5,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: DISALLOWED_BATTLE_FLAG,
+      finalHate: 40,
+    },
+    {
+      id: 'hidden-flag',
+      x: 1,
+      y: 0,
+      hostile: true,
+      alive: true,
+      flags: HATE_STATUS_FLAG_0X2000,
+      finalHate: 90,
+    },
+  ];
+  const defaultResult = findMaxHateTarget({
+    candidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 100,
+  });
+  assert.equal(defaultResult.selectedId, 'battle-flag');
+  assert.equal(defaultResult.eligibleCount, 1);
+
+  const combinedResult = findMaxHateTarget({
+    candidates,
+    self: { x: 0, y: 0 },
+    spawnB50: 100,
+    rejectedFlagMask: HATE_REJECTED_TARGET_FLAGS,
+  });
+  assert.equal(combinedResult.selectedId, null);
+  assert.equal(combinedResult.eligibleCount, 0);
 });
 
 test('findMaxHateTarget 按缩放追击/警戒范围和原始仇恨过滤候选', () => {

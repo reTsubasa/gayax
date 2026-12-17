@@ -35,6 +35,8 @@ const ZONE_ID_SET = new Set(ENVIRONMENT_ZONE_IDS);
 let cachedArchive = null;
 let cachedManifest = null;
 let cachedSummary = null;
+let cachedManifestSummary = null;
+let cachedManifestResponse = null;
 const meshCache = new Map();
 const sceneLayoutCache = new Map();
 
@@ -448,6 +450,49 @@ export function environmentAssetSummary() {
   };
   cachedSummary = summary;
   return cachedSummary;
+}
+
+function layoutsWithoutRecords(layoutsByZone) {
+  const layouts = {};
+  for (const [zoneId, layout] of Object.entries(layoutsByZone ?? {})) {
+    if (!layout || typeof layout !== 'object' || Array.isArray(layout)) {
+      layouts[zoneId] = layout;
+      continue;
+    }
+    const { records, ...metadata } = layout;
+    layouts[zoneId] = metadata;
+  }
+  return layouts;
+}
+
+export function environmentAssetManifestSummary() {
+  if (cachedManifestSummary) return cachedManifestSummary;
+  const summary = environmentAssetSummary();
+  cachedManifestSummary = {
+    ...summary,
+    layoutsByZone: layoutsWithoutRecords(summary.layoutsByZone),
+    scatter: {
+      ...summary.scatter,
+      layoutsByZone: layoutsWithoutRecords(summary.scatter?.layoutsByZone),
+    },
+    vegetation: {
+      ...summary.vegetation,
+      layoutsByZone: layoutsWithoutRecords(
+        summary.vegetation?.layoutsByZone,
+      ),
+    },
+  };
+  return cachedManifestSummary;
+}
+
+export function environmentAssetManifestResponse() {
+  if (cachedManifestResponse) return cachedManifestResponse;
+  const body = Buffer.from(JSON.stringify(environmentAssetManifestSummary()));
+  cachedManifestResponse = {
+    bytes: body.length,
+    body,
+  };
+  return cachedManifestResponse;
 }
 
 export function getEnvironmentZoneLayout(zoneId) {

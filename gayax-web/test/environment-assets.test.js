@@ -12,6 +12,8 @@ import {
 } from '../public/character-mesh-format.js';
 import {
   ENVIRONMENT_ASSET_PATHS,
+  environmentAssetManifestResponse,
+  environmentAssetManifestSummary,
   environmentAssetSummary,
   getEnvironmentAssetArchive,
   getEnvironmentAssetManifest,
@@ -1888,6 +1890,25 @@ test('环境资源 API 按白名单提供 manifest、分区布局、真实网格
     assert.equal(manifest.type10ColorEffects.meshGap, false);
     assert.equal(manifest.type10ColorEffects.recordCount, 636);
     assert.equal(manifest.placementStatus.originalLayoutRecovered, true);
+    assert.equal(manifest.layoutsByZone['199'].records, undefined);
+    assert.equal(
+      manifest.scatter.layoutsByZone['199'].records,
+      undefined,
+    );
+    assert.equal(
+      manifest.vegetation.layoutsByZone['199'].records,
+      undefined,
+    );
+    assert.equal(manifest.layoutsByZone['199'].directBuildingCount, 298);
+    assert.equal(manifest.scatter.layoutsByZone['199'].mappedRecordCount, 2561);
+    assert.equal(manifest.vegetation.summary.renderedInstanceCount, 5649);
+    const cachedResponse = environmentAssetManifestResponse();
+    assert.equal(cachedResponse.bytes, manifestBytes.length);
+    assert.equal(cachedResponse.body.equals(manifestBytes), true);
+    assert.equal(
+      environmentAssetManifestSummary().layoutsByZone['199'].records,
+      undefined,
+    );
 
     const manifestHead = await rawRequest(
       baseUrl,

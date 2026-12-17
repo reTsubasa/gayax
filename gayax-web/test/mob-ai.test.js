@@ -318,6 +318,73 @@ test('aggroRange=0 不主动索敌，但受击后仍可反击', () => {
   assert.equal(counter.moved, false);
 });
 
+test('stepMobAi 在当前目标失效前重选，结果为空时单次调用即脱战', () => {
+  const current = makePlayer({
+    id: 'player:current',
+    x: 60,
+    dead: true,
+    hp: 0,
+  });
+  const replacement = makePlayer({ id: 'player:replacement', x: 100 });
+  const mob = makeMob({
+    id: 'mob:reselect',
+    aggroTargetId: current.id,
+    aiState: MOB_AI_STATES.chase,
+    hates: [
+      { targetId: current.id, rawHate: 10, finalHate: 10 },
+      { targetId: replacement.id, rawHate: 30, finalHate: 30 },
+    ],
+    aggroRange: 200,
+    chaseRange: 300,
+    attackRange: 80,
+    positionType: 'fixed',
+  });
+  let selectionCalls = 0;
+  const switched = stepMob(mob, {
+    players: [current, replacement],
+    resolveEngagedTarget({ currentTarget, players }) {
+      selectionCalls += 1;
+      assert.equal(currentTarget.id, current.id);
+      assert.deepEqual(players, [current, replacement]);
+      return replacement.id;
+    },
+  });
+  assert.equal(selectionCalls, 1);
+  assert.equal(switched.targetId, replacement.id);
+  assert.equal(switched.state, MOB_AI_STATES.chase);
+  assert.equal(mob.aggroTargetId, replacement.id);
+  assert.equal(mob.hates.length, 2);
+
+  const doomed = makeMob({
+    id: 'mob:reselect-empty',
+    aggroTargetId: current.id,
+    aiState: MOB_AI_STATES.chase,
+    hates: [{ targetId: current.id, rawHate: 10, finalHate: 10 }],
+    aggroRange: 200,
+    attackRange: 80,
+    positionType: 'fixed',
+    aiFlags: 0x10,
+    helpSuppressionCount: 3,
+  });
+  let emptySelectionCalls = 0;
+  const evaded = stepMob(doomed, {
+    players: [current],
+    resolveEngagedTarget() {
+      emptySelectionCalls += 1;
+      return null;
+    },
+  });
+  assert.equal(emptySelectionCalls, 1);
+  assert.equal(evaded.state, MOB_AI_STATES.evade);
+  assert.equal(evaded.targetId, null);
+  assert.equal(evaded.attackTargetId, null);
+  assert.equal(doomed.aggroTargetId, null);
+  assert.deepEqual(doomed.hates, []);
+  assert.equal(doomed.aiFlags, 0);
+  assert.equal(doomed.helpSuppressionCount, 0);
+  assert.equal(doomed.evadeStartedAt, NOW_MS);
+});
+
 test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级怪仍会追击反击', () => {
   assert.equal(MOB_AI_RULES.lowLevelPassiveThreshold, 20);
   assert.equal(resolveMobLevel({

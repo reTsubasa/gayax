@@ -519,6 +519,9 @@ export function stepMobAi(entity, input = {}) {
   const playersById = new Map(
     players.map((player) => [String(player.id), player]),
   );
+  const resolveEngagedTarget = typeof input.resolveEngagedTarget === 'function'
+    ? input.resolveEngagedTarget
+    : null;
   const context = {
     rules,
     world: input.world ?? null,
@@ -561,20 +564,70 @@ export function stepMobAi(entity, input = {}) {
   let target = entity.aggroTargetId === null
     ? null
     : playersById.get(String(entity.aggroTargetId)) ?? null;
-  if (entity.aggroTargetId !== null && !target) {
-    enterEvade(entity, now);
-    return stepMobAi(entity, { ...input, dt });
-  }
-  if (target && !isEligibleTarget(target, entity, context)) {
-    enterEvade(entity, now);
-    return stepMobAi(entity, { ...input, dt });
-  }
-  if (!target) {
-    target = selectTarget(entity, profile, players, context);
-    if (target) {
-      entity.aggroTargetId = target.id;
-      entity.patrolWaitUntil = null;
-      entity.aiWanderWaitUntil = null;
+  const hasHateNodes = Array.isArray(entity.hates)
+    && entity.hates.length > 0;
+  if (resolveEngagedTarget && hasHateNodes) {
+    const selectedTarget = resolveEngagedTarget({
+      entity,
+      rules,
+      world: context.world,
+      now,
+      profile,
+      currentTarget: target,
+      players,
+      playersById,
+      isEligible: (candidate) => isEligibleTarget(
+        candidate,
+        entity,
+        context,
+      ),
+    });
+    if (selectedTarget === null || selectedTarget === undefined) {
+      enterEvade(entity, now);
+      return {
+        state: entity.aiState,
+        targetId: null,
+        attackTargetId: null,
+        moved: false,
+      };
+    }
+    const selectedId = typeof selectedTarget === 'object'
+      ? selectedTarget.id
+      : selectedTarget;
+    const resolvedTarget = playersById.get(String(selectedId))
+      ?? (typeof selectedTarget === 'object' ? selectedTarget : null);
+    if (
+      !resolvedTarget
+      || !isEligibleTarget(resolvedTarget, entity, context)
+    ) {
+      enterEvade(entity, now);
+      return {
+        state: entity.aiState,
+        targetId: null,
+        attackTargetId: null,
+        moved: false,
+      };
+    }
+    target = resolvedTarget;
+    entity.aggroTargetId = resolvedTarget.id;
+    entity.patrolWaitUntil = null;
+    entity.aiWanderWaitUntil = null;
+  } else {
+    if (entity.aggroTargetId !== null && !target) {
+      enterEvade(entity, now);
+      return stepMobAi(entity, { ...input, dt });
+    }
+    if (target && !isEligibleTarget(target, entity, context)) {
+      enterEvade(entity, now);
+      return stepMobAi(entity, { ...input, dt });
+    }
+    if (!target) {
+      target = selectTarget(entity, profile, players, context);
+      if (target) {
+        entity.aggroTargetId = target.id;
+        entity.patrolWaitUntil = null;
+        entity.aiWanderWaitUntil = null;
+      }
     }
   }
 
