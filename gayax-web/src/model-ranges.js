@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  MODEL_RANGE_DATA_META,
+  MODEL_RANGE_RAW_ROWS,
+} from './model-range-data.js';
 
 export const MODEL_RANGE_SOURCE = 'zoned-model-dat-x86';
 export const MODEL_RANGE_EVIDENCE = Object.freeze({
@@ -66,13 +70,7 @@ export function parseModelDat(source = MODEL_DAT_PATH) {
     const model = buffer.readUInt32LE(offset);
     const attackRaw = buffer.readUInt32LE(offset + 4);
     const struckRaw = buffer.readUInt32LE(offset + 8);
-    const row = Object.freeze({
-      model,
-      attackRaw,
-      struckRaw,
-      attackRange: Math.trunc(attackRaw / MODEL_RANGE_DIVISOR),
-      struckRange: Math.trunc(struckRaw / MODEL_RANGE_DIVISOR),
-    });
+    const row = buildRangeRow(model, attackRaw, struckRaw);
     rows.push(row);
     byModel.set(model, row);
   }
@@ -87,7 +85,37 @@ export function parseModelDat(source = MODEL_DAT_PATH) {
   });
 }
 
-export const MODEL_RANGE_TABLE = parseModelDat();
+function buildRangeRow(model, attackRaw, struckRaw) {
+  return Object.freeze({
+    model,
+    attackRaw,
+    struckRaw,
+    attackRange: Math.trunc(attackRaw / MODEL_RANGE_DIVISOR),
+    struckRange: Math.trunc(struckRaw / MODEL_RANGE_DIVISOR),
+  });
+}
+
+function createEmbeddedRangeTable() {
+  const rows = [];
+  const byModel = new Map();
+  for (const [model, attackRaw, struckRaw] of MODEL_RANGE_RAW_ROWS) {
+    const row = buildRangeRow(model, attackRaw, struckRaw);
+    rows.push(row);
+    byModel.set(model, row);
+  }
+  return Object.freeze({
+    source: MODEL_DAT_PATH,
+    sha256: MODEL_RANGE_DATA_META.sha256,
+    byteLength: MODEL_RANGE_DATA_META.byteLength,
+    count: MODEL_RANGE_DATA_META.count,
+    reserved: MODEL_RANGE_DATA_META.reserved,
+    trailingBytes: MODEL_RANGE_DATA_META.trailingBytes,
+    rows: Object.freeze(rows),
+    byModel,
+  });
+}
+
+export const MODEL_RANGE_TABLE = createEmbeddedRangeTable();
 
 function lookupModelRow(modelValue, table = MODEL_RANGE_TABLE) {
   if (modelValue === null || modelValue === undefined || modelValue === '') {

@@ -51,6 +51,12 @@ test('真实 model.dat 按 offset 8 的 12 字节记录解析并锁定原始文�
   });
   assert.equal(MODEL_RANGE_TABLE.rows.length, 131);
   assert.equal(MODEL_RANGE_TABLE.byModel.size, 131);
+  assert.equal(MODEL_RANGE_TABLE.byteLength, 1692);
+  assert.equal(
+    MODEL_RANGE_TABLE.sha256.toUpperCase(),
+    'AAEE4315D9408CF1CD31D27DFBDBAABFF9210340033ABF2D4EBD5682B65BE7EB',
+  );
+  assert.deepEqual(MODEL_RANGE_TABLE.rows, parsed.rows);
   assert.equal(Object.isFrozen(MODEL_RANGE_TABLE), true);
   assert.equal(Object.isFrozen(MODEL_RANGE_TABLE.rows), true);
 });
