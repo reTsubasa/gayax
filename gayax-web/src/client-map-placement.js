@@ -19,8 +19,9 @@ export const LEGACY_ZONE_MEMBERS_BY_WORLD = Object.freeze({
 
 export const STANDALONE_BASE_MAP_WORLD_IDS = Object.freeze(['410']);
 
+export const CLIENT_BASE_MAP_IMAGE_ORIENTATION = 'world-y-down';
 export const CLIENT_BASE_MAP_PLACEMENT_POLICY =
-  'legacy-zone-bounds-to-modern-world-north-up';
+  'legacy-zone-bounds-to-modern-world-y-down';
 export const CLIENT_BASE_MAP_PLACEMENT_BASIS = 'B-inferred';
 
 export const CLIENT_BASE_MAP_PLACEMENT_EVIDENCE = Object.freeze({
@@ -28,8 +29,10 @@ export const CLIENT_BASE_MAP_PLACEMENT_EVIDENCE = Object.freeze({
     '旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；'
     + '底图按旧 Zone 全局坐标平移到大区本地坐标。',
   orientation:
-    '北向朝上假设：世界 Y 增大对应图像顶部。Zone 101 的 type2/type3/type4 '
-    + 'TOB 坐标叠点与聚落、道路和建筑轮廓明显重合，尚缺像素级原版 UV/矩阵互证。',
+    '原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。'
+    + '客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail '
+    + 'rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 '
+    + 'type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。',
   gaps:
     '旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。',
 });
@@ -82,7 +85,7 @@ export function buildClientBaseMapLayer({
     bounds: sourceBounds,
     localRect: {
       x: sourceBounds.minX - worldBounds.minX,
-      y: worldBounds.maxY - sourceBounds.maxY,
+      y: sourceBounds.minY - worldBounds.minY,
       width: sourceBounds.width,
       height: sourceBounds.height,
     },
@@ -166,7 +169,7 @@ export function buildClientWorldBaseMaps(zones, maps) {
       worldZoneId: worldId,
       worldZoneName: worldZone.name ?? null,
       kind: 'standalone-base-map',
-      policy: 'standalone-zone-bounds-north-up',
+      policy: 'standalone-zone-bounds-y-down',
       mappingBasis: CLIENT_BASE_MAP_PLACEMENT_BASIS,
       evidence: CLIENT_BASE_MAP_PLACEMENT_EVIDENCE,
       worldBounds,

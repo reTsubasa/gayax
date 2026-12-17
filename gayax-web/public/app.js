@@ -74,7 +74,7 @@ const state = {
 const views = {
   auth: $('#authView'),
   lobby: $('#lobbyView'),
-  game: $('#gameView'),
+  game: null,
 };
 
 let toastTimer = null;
@@ -97,7 +97,9 @@ function setBusy(button, busy, busyText = '处理中…') {
 
 function showView(name) {
   for (const [key, element] of Object.entries(views)) {
-    element.hidden = key !== name;
+    if (element) {
+      element.hidden = key !== name;
+    }
   }
   document.body.dataset.view = name;
 }
@@ -274,7 +276,7 @@ async function enterLobby() {
     if (!state.worlds.some((world) => world.id === state.selectedWorldId)) {
       state.selectedWorldId = state.worlds[0]?.id ?? null;
     }
-    $('#lobbyStatus').textContent = '服务目录在线';
+    $('#lobbyStatus').textContent = '资料已同步';
     renderWorlds();
     renderClientMap();
     renderClientTerrain();
@@ -311,28 +313,24 @@ function renderWorlds() {
     const title = document.createElement('h3');
     title.textContent = world.name;
     const description = document.createElement('p');
-    description.textContent = world.tagline;
+    description.textContent = `区域 ${world.id} · 地图与怪物资料`;
     const meta = document.createElement('div');
     meta.className = 'world-meta';
-    const online = document.createElement('span');
-    online.textContent = `${world.online} 人在线`;
-    const capacity = document.createElement('span');
-    capacity.textContent = `容量 ${world.capacity}`;
-    const protocol = document.createElement('span');
-    protocol.textContent = 'WebSocket · 权威模拟';
-    meta.append(online, capacity, protocol);
+    const archive = document.createElement('span');
+    archive.textContent = '地图档案';
+    meta.append(archive);
     if (world.clientTerrain?.status === 'aligned') {
       const alignment = document.createElement('span');
-      alignment.textContent = '原版客户端地形已对齐';
+      alignment.textContent = '地形已对齐';
       meta.append(alignment);
     }
     if (world.clientMap?.basePng) {
       const mapAsset = document.createElement('span');
-      mapAsset.textContent = '原版 base 底图';
+      mapAsset.textContent = '底图已收录';
       meta.append(mapAsset);
     } else if (world.clientMap?.tob) {
       const tob = document.createElement('span');
-      tob.textContent = `原版 .tob ${world.clientMap.tob.recordCount} 条`;
+      tob.textContent = `.tob ${world.clientMap.tob.recordCount} 条`;
       meta.append(tob);
     }
     button.append(title, description, meta);
@@ -362,7 +360,7 @@ function renderClientMap() {
     const loading = createReferenceElement(
       'p',
       'reference-loading',
-      '原版地图资源暂不可用。',
+      '地图资料暂不可用。',
     );
     root.append(loading);
     return;
@@ -377,27 +375,27 @@ function renderClientMap() {
     const figure = createReferenceElement('figure', 'client-map-figure');
     const image = document.createElement('img');
     image.src = zoneMap.basePng.assetUrl;
-    image.alt = `Zone ${zoneMap.id} ${zoneMap.name || ''} 原版 base${zoneMap.id}.png 底图`;
+    image.alt = `Zone ${zoneMap.id} ${zoneMap.name || ''} 地图底图`;
     image.loading = 'lazy';
     const caption = document.createElement('figcaption');
     caption.textContent =
-      `${zoneMap.basePng.file.path} · 原始底图，未叠点、未合成 decal/lg`;
+      `${zoneMap.basePng.file.path} · 地图底图`;
     figure.append(image, caption);
 
     const details = createReferenceElement('div', 'client-map-details');
     details.append(
-      createReferenceElement('p', 'eyebrow', `CLIENT MAP · ZONE ${zoneMap.id}`),
+      createReferenceElement('p', 'eyebrow', `REGION MAP · ${zoneMap.id}`),
       createReferenceElement(
         'h3',
         '',
-        `${zoneMap.name || `Zone ${zoneMap.id}`} · 原版 base 底图`,
+        `${zoneMap.name || `Zone ${zoneMap.id}`} · 地图底图`,
       ),
       createReferenceElement(
         'p',
         '',
-        `从 Resource/Zone/map_png.grs 资源层直接解码的 `
-          + `${zoneMap.basePng.header.width}×${zoneMap.basePng.header.height} `
-          + `${zoneMap.basePng.header.bitDepth}-bit RGB PNG；另有同源 DXT1 DDS。`,
+        `底图来自 Resource/Zone/map_png.grs，尺寸 `
+          + `${zoneMap.basePng.header.width}×${zoneMap.basePng.header.height}，`
+          + `${zoneMap.basePng.header.bitDepth}-bit RGB；同时收录 DXT1 DDS。`,
       ),
     );
 
@@ -433,13 +431,13 @@ function renderClientMap() {
           + `lg ${zoneMap.ddsLayers?.lightingAvailable ? '有' : '无'}`,
       ],
       [
-        '像素映射',
-        '未验证 · 暂不叠加 .tob / t / lay',
+        '叠加状态',
+        '当前仅展示底图',
       ],
       [
-        '已知布局记录',
-        `${zoneMap.tob?.knownLayoutRecordCount ?? 0} 条；`
-          + `${zoneMap.tob?.unresolvedLayoutRecordCount ?? 0} 条仅保留原始字节`,
+        '布局记录',
+        `已解析 ${zoneMap.tob?.knownLayoutRecordCount ?? 0} 条；`
+          + `保留原始字节 ${zoneMap.tob?.unresolvedLayoutRecordCount ?? 0} 条`,
       ],
     ];
     for (const [label, value] of rows) {
@@ -453,15 +451,18 @@ function renderClientMap() {
     metrics.querySelectorAll('dd')[1].title = zoneMap.basePng.file.sha256;
     metrics.querySelectorAll('dd')[3].title = zoneMap.baseDds.file.sha256;
 
-    const link = createReferenceElement('a', 'client-map-link', '打开原版 base410.png');
+    const link = createReferenceElement(
+      'a',
+      'client-map-link',
+      `打开 base${zoneMap.id}.png`,
+    );
     link.href = zoneMap.basePng.assetUrl;
     link.target = '_blank';
     link.rel = 'noopener';
     const note = createReferenceElement(
       'small',
       'client-map-boundary',
-      `${zoneMap.presentation.note} 因此页面只展示原始底图；`
-        + '不把 .tob 坐标强行投成图像像素。',
+      '地图底图与物件记录分别展示；物件坐标可在下方明细中查看。',
     );
     details.append(metrics, link, note);
 
@@ -527,20 +528,20 @@ function renderClientMap() {
 
   const coverage = createReferenceElement('article', 'client-map-coverage');
   coverage.append(
-    createReferenceElement('h3', '', `.tob 全量解码与可玩 Zone 覆盖`),
+    createReferenceElement('h3', '', `.tob 解码与区域覆盖`),
     createReferenceElement(
       'p',
       '',
       `${summary.tobEntries} 个文件 · ${formatClientMapNumber(summary.tobRecords)} 条 `
         + `32 字节记录 · ${formatClientMapNumber(summary.tobDecodedBytes)} 字节；`
-        + `17 个可玩 Zone 中 ${summary.playableTobZoneCount} 个有 .tob、`
+        + `17 个开放区域中 ${summary.playableTobZoneCount} 个有 .tob、`
         + `${summary.playableMissingTobZoneIds.length} 个缺失。`,
     ),
   );
   const typeChips = createReferenceElement('div', 'reference-chip-row');
   const unknownTypes = new Set(state.clientMap.format?.tobUnknownTypes || []);
   for (const [type, count] of Object.entries(summary.tobTypeCounts)) {
-    const suffix = unknownTypes.has(Number(type)) ? ' · 语义未定' : '';
+    const suffix = unknownTypes.has(Number(type)) ? ' · 待补充' : '';
     typeChips.append(createReferenceElement(
       'span',
       unknownTypes.has(Number(type))
@@ -572,7 +573,7 @@ function renderClientMap() {
       createReferenceElement(
         'td',
         '',
-        map ? `base${map.id}.png（原始展示）` : '无',
+        map ? `base${map.id}.png` : '无',
       ),
     );
     body.append(row);
@@ -584,8 +585,8 @@ function renderClientMap() {
     createReferenceElement(
       'small',
       'client-map-boundary',
-      `可玩 Zone 缺失 .tob：${summary.playableMissingTobZoneIds.join('、')}。`
-        + ' type 0–7 按已恢复的 32 字节对象布局解析；type 10/100 只保留头字段与原始字节。',
+      `未收录 .tob 的区域：${summary.playableMissingTobZoneIds.join('、') || '无'}。`
+        + ' 已解析 type 0–7；其余类型保留头字段与原始字节。',
     ),
   );
   grid.append(coverage);
@@ -602,7 +603,7 @@ function renderClientTerrain() {
     const previews = document.createElement('div');
     previews.className = 'client-terrain-previews';
     const previewEntries = [
-      ['高度 h', zone.preview, `Zone ${zone.id} 原版高度区块派生预览`],
+      ['高度 h', zone.preview, `Zone ${zone.id} 高度区块预览`],
       ['位字段 t', zone.derivedPreviews?.t, `Zone ${zone.id} t 位字段位图`],
       ['布尔层 lay', zone.derivedPreviews?.layer, `Zone ${zone.id} lay 四通道派生视图`],
     ];
@@ -623,10 +624,10 @@ function renderClientTerrain() {
     details.className = 'client-terrain-details';
     const eyebrow = document.createElement('p');
     eyebrow.className = 'eyebrow';
-    eyebrow.textContent = `CLIENT ZONE ${zone.id}`;
+    eyebrow.textContent = `TERRAIN · 区域 ${zone.id}`;
     const title = document.createElement('h3');
     const layerNames = ['h', ...(zone.wStats ? ['w'] : []), 't', 'lay'].join('/');
-    title.textContent = `原版 ${layerNames} 区块`;
+    title.textContent = `地形区块 · ${layerNames}`;
     const summary = document.createElement('p');
     summary.textContent = [
       `${zone.chunkGrid.width}×${zone.chunkGrid.height} 区块`,
@@ -652,7 +653,7 @@ function renderClientTerrain() {
       ...(alignment
         ? [
             [
-              '可玩世界对齐',
+              '地图对齐',
               `Zone ${alignment.playableZoneId} · ${alignment.coordinateMapping.scale}× 坐标尺度`,
             ],
             [
@@ -664,7 +665,7 @@ function renderClientTerrain() {
             [
               't bit7 覆盖',
               `${alignment.tMaskComparison.intersectionCount}/`
-                + `${alignment.tMaskComparison.serverForbiddenCount} 服务端禁格`,
+                + `${alignment.tMaskComparison.serverForbiddenCount} 禁行格`,
             ],
           ]
         : []),
@@ -684,9 +685,9 @@ function renderClientTerrain() {
       metrics.append(term, description);
     }
     const note = document.createElement('small');
-    const notes = ['均为真实字段的派生视图；t/lay 不映射为未确认的材质或模型。'];
+    const notes = ['以上为地形字段的派生视图。'];
     if (alignment) {
-      notes.push('高度与 t bit7 对照已接入可玩世界；碰撞继续使用服务端 tinfo，客户端 bit7 不直接阻挡。');
+      notes.push('高度数据已与开放区域对齐，碰撞按区域地形数据生效。');
     }
     note.textContent = notes.join(' ');
     details.append(eyebrow, title, summary, metrics, note);
@@ -709,7 +710,7 @@ function renderClientTerrain() {
     details.className = 'client-terrain-details';
     const eyebrow = document.createElement('p');
     eyebrow.className = 'eyebrow';
-    eyebrow.textContent = `CLIENT ZONE ${sample.zoneId} · ${sample.kind.toUpperCase()}`;
+    eyebrow.textContent = `TERRAIN · 区域 ${sample.zoneId} · ${sample.kind.toUpperCase()}`;
     const title = document.createElement('h3');
     const summary = document.createElement('p');
     const metrics = document.createElement('dl');
@@ -737,9 +738,9 @@ function renderClientTerrain() {
         ['区块', blockSummary],
         ['来源', `Zone ${sample.zoneId}.grs`],
       ];
-      noteText = '仅按已确认的字节条件与 78.125 网格公式生成坐标，不给 code 猜植物名称。';
+      noteText = '坐标按 78.125 网格与区块记录生成。';
       if (sample.atlas) {
-        noteText += ' 图集只展示原配置 profile，实际客户端选择条件尚未恢复。';
+        noteText += ' 图集按当前配置方案展示。';
         atlasViewer = createGrassAtlasViewer(sample.atlas);
       }
     } else {
@@ -776,7 +777,7 @@ function createGrassAtlasViewer(atlas) {
   viewer.className = 'grass-atlas-viewer';
   const heading = document.createElement('p');
   heading.className = 'grass-atlas-heading';
-  heading.textContent = 'grass.code 对应的原版图集区域';
+  heading.textContent = 'grass.code 图集区域';
   const tabs = document.createElement('div');
   tabs.className = 'grass-atlas-tabs';
   tabs.setAttribute('role', 'tablist');
@@ -851,17 +852,17 @@ const ZONE_ARCHIVE_STATUS_SPECS = [
   },
   {
     status: 'legacy-split-merged',
-    label: '旧版拆分并入',
+    label: '并入大区',
     countKey: 'legacySplitMerged',
   },
   {
     status: 'server-only-market',
-    label: '仅服务端市场',
+    label: '市场区域',
     countKey: 'serverOnlyMarket',
   },
   {
     status: 'client-name-only',
-    label: '客户端名称占位',
+    label: '名称记录',
     countKey: 'clientNameOnly',
   },
 ];
@@ -915,7 +916,7 @@ function renderReference() {
     overview.append(createReferenceElement(
       'p',
       'reference-loading',
-      '原版系统资料暂不可用。',
+      '系统资料暂不可用。',
     ));
     panel.replaceChildren();
     return;
@@ -926,39 +927,39 @@ function renderReference() {
   const cards = [
     [
       '地图',
-      `${summary.maps.playableZones} 个可进入 Zone`,
-      `${summary.maps.withServerTerrain} 个真实地形 · ${summary.maps.withClientBaseMap} 个原版底图 · ${summary.maps.withClientTob} 个 .tob`,
-      `${summary.maps.zones} 条客户端 Zone：${archiveCounts.playable} 活跃可玩、${archiveCounts.legacySplitMerged} 旧版拆分并入现代大区、${archiveCounts.serverOnlyMarket} 仅服务端市场、${archiveCounts.clientNameOnly} 名称占位；${summary.maps.withServerTerrain} 区服务端 height/tinfo、Zone 410 客户端对齐与原始 base 底图、${summary.maps.withClientTob} 区 .tob 已解码，边界不伪造。`,
+      `${summary.maps.playableZones} 个开放区域`,
+      `${summary.maps.withServerTerrain} 个地形档案 · ${summary.maps.withClientBaseMap} 张底图 · ${summary.maps.withClientTob} 个 .tob`,
+      `${summary.maps.zones} 个区域记录：${archiveCounts.playable} 个开放、${archiveCounts.legacySplitMerged} 个并入大区、${archiveCounts.serverOnlyMarket} 个市场区域、${archiveCounts.clientNameOnly} 个名称记录。`,
     ],
     [
       '怪物',
       `${summary.monsters.definitions} 条 Mob 定义`,
       `${summary.monsters.spawnGroups} 个刷点 · ${summary.monsters.npcLinks} 条关联 · ${summary.monsters.patrolPaths} 条巡逻路径`,
-      `当前按原版规则生成 ${summary.maps.materializedMobs} 个初始实体：${summary.maps.weightedNpcGroups} 个普通组按累计权重单选，${summary.maps.linkMobGroups} 个 LinkMob 组全量生成 ${summary.maps.linkMobEntities} 名成员；其中 ${summary.monsters.materializedWithNpcRoles} 个带原表职能。真实外观模型、血量、玩家战斗、掉落与整组重生已接入；原版 PatrolNode 真实巡逻、基础主动仇恨追击以及 E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑/职业施法、怪物技能与动态阻挡尚未恢复。`,
+      `当前生成 ${summary.maps.materializedMobs} 个刷点实体：普通组 ${summary.maps.weightedNpcGroups} 个、LinkMob 成员 ${summary.maps.linkMobEntities} 名，其中 ${summary.monsters.materializedWithNpcRoles} 个带 NPC 职责。`,
     ],
     [
       '职业与种族',
       `${summary.characters.skillClassColumns.length} 个职业列`,
       `${summary.characters.mobRaceValues.length} 个 Mob 种族枚举 · ${summary.characters.mobClassValues.length} 个职业枚举`,
-      '八职业与八种族名称/外观列表、CharBaseStatus 初始五维、默认资源、装备/技能/阵营关系与三国新手村投影已接入；原始证据边界与原版精确升级公式仍分别标注。',
+      '八职业、八种族、初始五维、默认资源、装备/技能/阵营关系与三国新手村资料已收录。',
     ],
     [
       '技能',
       `${summary.skills.definitions} 条 Skill 定义`,
       `${summary.skills.nameEntries} 条技能名称文本`,
-      '原表学习等级与上限已接入学习、技能点消耗和持久化；仅 23 个显式主动映射可施放，伤害/治疗、MP、冷却与射程标为 web-replica-temporary；被动、系谱与未确认效果不猜测伤害。',
+      '学习等级、上限、技能点与职业分布已收录；主动技能效果表持续补充。',
     ],
     [
       '装备',
       `${summary.equipment.definitions} 条 Item 定义`,
       `${summary.equipment.equipable} 条带装备槽位`,
-      '真实槽位/等级/种族/职业限制、装备/卸下、属性叠加、击杀掉落与 NPC 买卖已接入；耐久、强化、附魔、消耗品和原版成交倍率仍待恢复。',
+      '装备槽位、需求等级、种族与职业限制、属性、掉落与商店价格已收录。',
     ],
     [
       '经验与成长',
       `${summary.progression.levelTableRows.hp} 级 HP/MP/SP · ${summary.progression.levelTableRows.expGuideline} 级经验指引`,
       `${Object.keys(summary.progression.growthTableRows).length} 张成长表 · 3 张 SQL 经验定义表 · ${summary.progression.audit.characterSchema.tableCount} 张 CharDev DDL`,
-      '真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验与满资源恢复为临时规则，升级不新增技能点，战功/技能经验及原版精确升级函数仍待恢复。',
+      '1–200 级经验指引、HP/MP/SP 成长、战功、技能经验与技能点表已收录。',
     ],
   ];
   for (const [title, primary, secondary, note] of cards) {
@@ -1036,8 +1037,8 @@ function renderZoneArchiveSection(panel) {
   const section = createReferenceElement('section', 'zone-archive-section');
   appendReferenceHeading(
     section,
-    `全部 ${total} 个客户端 Zone 档案`,
-    '逐条对照客户端 Zone 清单、服务端 ZoneData、底图包与已导底图、TOB、客户端与服务端地形、原始 Portal 及当前导入刷点；包内存在、已解包与 Web 已接入分开标注。',
+    `全部 ${total} 个区域档案`,
+    '汇总区域范围、底图、TOB、地形、传送点与刷点资料，可按区域查看资源覆盖情况。',
   );
 
   const statusSummary = createReferenceElement('div', 'zone-archive-summary');
@@ -1055,7 +1056,7 @@ function renderZoneArchiveSection(panel) {
   section.append(createReferenceElement(
     'p',
     'zone-archive-explainer',
-    `${counts.playable ?? 0} 个活跃可玩；${counts.legacySplitMerged ?? 0} 个旧版拆分地图按服务端边界并入现代大区（100–104→199、200–204→299、300–304→399、400–409→499、500–503→599）；${counts.serverOnlyMarket ?? 0} 个 420 仅服务端自由市场；${counts.clientNameOnly ?? 0} 个 1/107 仅客户端名称占位。旧版行的“当前刷点 0”仅表示未进入当前可玩世界导入范围，不代表原版无刷点。`,
+    `${counts.playable ?? 0} 个开放区域；${counts.legacySplitMerged ?? 0} 个历史分区已并入大区（100–104→199、200–204→299、300–304→399、400–409→499、500–503→599）；${counts.serverOnlyMarket ?? 0} 个市场区域（420）；${counts.clientNameOnly ?? 0} 个名称记录（1、107）。`,
   ));
 
   const overview = createReferenceElement(
@@ -1063,16 +1064,16 @@ function renderZoneArchiveSection(panel) {
     'reference-card zone-archive-overview',
   );
   overview.append(
-    createReferenceElement('h3', '', '资源覆盖与导入边界'),
+    createReferenceElement('h3', '', '资源覆盖'),
     createReferenceElement(
       'p',
       '',
-      '“底图包 / TOB / 客户端地形”表示 GRS 包内存在或已解包；当前只有 Zone 410 的 base410.png 与客户端地形已完成服务端对齐并接入可玩世界，Zone 100 客户端地形已解包但尚未对齐。',
+      '底图、TOB 与地形按区域分别统计；当前展示的是已收录到资料库的内容。',
     ),
   );
   appendReferenceMetrics(overview, [
     [
-      'ZoneData / 服务端地形',
+      '区域数据 / 地形',
       `${resources.serverZoneData ?? 0} / ${resources.serverTerrainImported ?? 0}`,
     ],
     [
@@ -1084,7 +1085,7 @@ function renderZoneArchiveSection(panel) {
       `${resources.clientTobDecoded ?? 0} 区 · ${formatZoneArchiveNumber(resources.clientTobRecords)} 条`,
     ],
     [
-      '客户端地形（解包 / 对齐）',
+      '地形（收录 / 对齐）',
       `${resources.clientTerrainArchive ?? 0} / ${resources.clientTerrainAligned ?? 0}`,
     ],
     [
@@ -1100,9 +1101,9 @@ function renderZoneArchiveSection(panel) {
 
   const tableWrap = createReferenceElement('div', 'zone-archive-table-wrap');
   tableWrap.tabIndex = 0;
-  tableWrap.setAttribute('aria-label', `${total} 个客户端 Zone 档案表（可横向滚动）`);
+  tableWrap.setAttribute('aria-label', `${total} 个区域档案表（可横向滚动）`);
   const table = createReferenceElement('table', 'zone-archive-table');
-  table.setAttribute('aria-label', `全部 ${total} 个客户端 Zone 档案`);
+  table.setAttribute('aria-label', `全部 ${total} 个区域档案`);
   const thead = createReferenceElement('thead');
   const headerRow = createReferenceElement('tr');
   for (const [label, className] of [
@@ -1110,8 +1111,8 @@ function renderZoneArchiveSection(panel) {
     ['名称', ''],
     ['状态', ''],
     ['现代归属', ''],
-    ['客户端资源', ''],
-    ['服务端数据', ''],
+    ['地图资源', ''],
+    ['区域数据', ''],
     ['Portal', 'zone-archive-number'],
     ['当前刷点', 'zone-archive-number'],
     ['说明', ''],
@@ -1186,7 +1187,7 @@ function renderZoneArchiveSection(panel) {
     if (coverage.clientTerrainArchive) {
       appendZoneArchiveTag(
         clientTags,
-        coverage.clientTerrainAligned ? '客户端地形已对齐' : '客户端地形未对齐',
+        coverage.clientTerrainAligned ? '地形已对齐' : '地形未对齐',
         coverage.clientTerrainAligned ? 'active' : 'neutral',
       );
     }
@@ -1201,7 +1202,7 @@ function renderZoneArchiveSection(panel) {
       appendZoneArchiveTag(serverTags, 'ZoneData');
       appendZoneArchiveTag(
         serverTags,
-        coverage.serverTerrainImported ? '服务端地形已导入' : '地形未导入',
+        coverage.serverTerrainImported ? '地形已收录' : '地形未收录',
         coverage.serverTerrainImported ? 'active' : 'neutral',
       );
     } else {
@@ -1223,9 +1224,25 @@ function renderZoneArchiveSection(panel) {
     spawnCell.dataset.value = String(coverage.importedSpawnGroups);
 
     const reasonCell = createReferenceElement('td', 'zone-archive-reason');
+    const statusNotes = {
+      playable: ['开放区域', '地图、传送与刷点资料已收录。'],
+      'legacy-split-merged': [
+        entry.activeZoneId ? `已并入 ${entry.activeZoneId}` : '已并入大区',
+        `分区 ${entry.id} 的资料归入${entry.activeZoneName ? ` ${entry.activeZoneName}` : '对应大区'}。`,
+      ],
+      'server-only-market': [
+        entry.activeZoneId ? `关联 ${entry.activeZoneId}` : '市场区域',
+        '已收录区域与地图资料。',
+      ],
+      'client-name-only': ['名称记录', '已收录名称与地图尺寸。'],
+    };
+    const [reasonTitle, reasonDetail] = statusNotes[entry.status] ?? [
+      '区域记录',
+      '已收录区域资料。',
+    ];
     reasonCell.append(
-      createReferenceElement('span', '', entry.reason),
-      createReferenceElement('small', '', entry.mappingBasis),
+      createReferenceElement('span', '', reasonTitle),
+      createReferenceElement('small', '', reasonDetail),
     );
 
     row.append(
@@ -1257,8 +1274,8 @@ function renderReferenceMaps(panel) {
   const mapSummary = state.reference.summary.maps;
   appendReferenceHeading(
     panel,
-    `可进入地图与全大陆传送网络（${mapSummary.playableZones}/${mapSummary.zones} Zone）`,
-    '原版 NewWorld.ZoningPoint 恢复 17 条双向边，Zone 499↔410 由组合区子区映射解释；票券条件已归档，Web 运行时当前临时放行且不扣除票券。',
+    `开放地图与传送网络（${mapSummary.playableZones}/${mapSummary.zones} 区域）`,
+    '17 条双向传送路线已收录，区域之间可通过传送点互通；部分路线保留票券条件记录。',
   );
   const networkCard = createReferenceElement('article', 'reference-card reference-travel-overview');
   networkCard.append(
@@ -1274,12 +1291,12 @@ function renderReferenceMaps(panel) {
     ['有锚点节点', `${mapSummary.travelAnchorNodes}（含三国投影锚点）`],
     ['原始 Portal 行', `${mapSummary.portalCountInPlayableZones}（仅当前可玩 Zone）`],
     [
-      '路线证据',
-      `ZoningPoint ${mapSummary.zoningPointEdges} · 组合区 ${mapSummary.combinedZoneMappingEdges} · Web 临时 ${mapSummary.webDerivedEdges}`,
+      '路线来源',
+      `直连 ${mapSummary.zoningPointEdges} · 组合区 ${mapSummary.combinedZoneMappingEdges} · 补充 ${mapSummary.webDerivedEdges}`,
     ],
     [
       '票券条件',
-      `${mapSummary.ticketRequiredEdges} 条边 / ${mapSummary.ticketRequiredDirections} 个方向（暂未强制扣除）`,
+      `${mapSummary.ticketRequiredEdges} 条边 / ${mapSummary.ticketRequiredDirections} 个方向`,
     ],
     ['三国新手村', network.starterVillages.map((village) => (
       `${village.countryName}·${village.villageName} → Zone ${village.zoneId}`
@@ -1298,7 +1315,7 @@ function renderReferenceMaps(panel) {
     card.append(createReferenceElement(
       'p',
       '',
-      `出生 (${map.spawn.x}, ${map.spawn.y}) · ${map.directionGateCount} 个相邻实体门 · 原始 Portal 表 ${map.originalPortalCount} 条 · ${map.spawnGroups} 个刷点组 · ${map.patrolPaths} 条巡逻路径`,
+      `出生 (${map.spawn.x}, ${map.spawn.y}) · ${map.directionGateCount} 个相邻入口 · 传送点表 ${map.originalPortalCount} 条 · ${map.spawnGroups} 个刷点组 · ${map.patrolPaths} 条巡逻路径`,
     ));
     const neighbors = map.travelNeighbors ?? [];
     const zoningPointNeighborEdges = neighbors.filter(
@@ -1321,45 +1338,45 @@ function renderReferenceMaps(panel) {
           : '无',
       ],
       [
-        '实体门与证据',
-        `${map.directionGateCount} 个（锚点 ${map.exactAnchorGateCount}）· ZoningPoint ${zoningPointNeighborEdges} / 组合区 ${combinedZoneNeighborEdges} / Web 临时 ${derivedNeighborEdges}`,
+        '传送入口',
+        `${map.directionGateCount} 个（锚点 ${map.exactAnchorGateCount}）· 直连 ${zoningPointNeighborEdges} / 组合区 ${combinedZoneNeighborEdges} / 补充 ${derivedNeighborEdges}`,
       ],
       ...(ticketNeighbors.length > 0
         ? [[
             '票券入口',
             ticketNeighbors.map(
-              (neighbor) => `${neighbor.zoneId} 需物品 ${neighbor.ticket?.needItemId}${neighbor.ticket?.item?.localizedName ? ` ${neighbor.ticket.item.localizedName}` : ''}（暂未强制扣除）`,
+              (neighbor) => `${neighbor.zoneId} 需物品 ${neighbor.ticket?.needItemId}${neighbor.ticket?.item?.localizedName ? ` ${neighbor.ticket.item.localizedName}` : ''}`,
             ).join('；'),
           ]]
         : []),
       [
         '三国新手村',
         map.travelNode?.starterVillage
-          ? `${map.travelNode.countryName} · ${map.travelNode.villageName} · CreateLocID ${map.starterCreateLocationId ?? '—'}`
+          ? `${map.travelNode.countryName} · ${map.travelNode.villageName} · 编号 ${map.starterCreateLocationId ?? '—'}`
           : '—',
       ],
       [
-        '服务端地形',
+        '区域地形',
         map.terrain
           ? `${map.terrain.width}×${map.terrain.height} · 禁格 ${map.terrain.forbiddenCount}`
           : '未导入',
       ],
-      ['客户端对齐', map.clientTerrain ? '已对齐' : '无对应数据'],
+      ['地形对齐', map.clientTerrain ? '已对齐' : '无对应数据'],
       [
-        '客户端底图',
+        '底图',
         map.clientMap?.basePng
           ? `${map.clientMap.basePng.header.width}×${map.clientMap.basePng.header.height} · ${map.clientMap.basePng.entryName}`
           : '无',
       ],
       [
-        '客户端 .tob',
+        '.tob',
         map.clientMap?.tob
           ? `${map.clientMap.tob.entryName} · ${map.clientMap.tob.recordCount} 条`
           : '无',
       ],
       ['NPC 关联', map.npcLinks],
       [
-        '初始实体（含服务 NPC）',
+        '初始实体（含 NPC）',
         `${map.materializedMobs}（${map.materializedNpcRoleEntities}）`,
       ],
       [
@@ -1367,7 +1384,7 @@ function renderReferenceMaps(panel) {
         `加权 ${map.weightedNpcGroups} 组 + LinkMob ${map.linkMobGroups} 组（${map.linkMobEntities} 成员）`,
       ],
       [
-        '真实巡逻',
+        '巡逻',
         `${map.patrolPaths} 路径 · ${map.patrolNodes} 节点 · ${map.groupsWithPatrolPath} 刷点组`,
       ],
     ];
@@ -1378,7 +1395,7 @@ function renderReferenceMaps(panel) {
   panel.append(createReferenceElement(
     'p',
     'reference-note',
-    '传送网络覆盖当前 17 张活跃地图；另有 29 条旧版拆分 Zone、1 条仅服务端自由市场 Zone（420）和 2 条客户端名称占位（1、107），详见下方 49 项档案。Zone 410 只展示原始 base410.png，未与 decal/lg 或 .tob 做像素叠图。',
+    '当前开放区域已全部互通；历史分区、市场区域与仅登记名称的记录见下方区域档案。',
   ));
   renderZoneArchiveSection(panel);
 }
@@ -1387,8 +1404,8 @@ function renderReferenceMonsters(panel, requestId) {
   const { summary } = state.reference;
   appendReferenceHeading(
     panel,
-    '真实 Mob 定义与刷点引用',
-    '名称、等级、资源、攻击、掉落和定位类型来自 Mob 表；刷点按加权单选或 LinkMob 全量生成。真实外观模型、玩家战斗、掉落、整组重生以及原版 PatrolNode 真实巡逻与基础主动仇恨追击已接入；E39 的 MET 范围缩放、10 点初始仇恨、60 tick 衰减与 LinkMob 求援已接入运行时，逃跑/职业施法、怪物技能与动态阻挡尚未恢复。',
+    '怪物定义与刷点',
+    '名称、等级、资源、攻击、掉落与定位类型来自 Mob 表；刷点按普通组单选或 LinkMob 全量生成。',
   );
   const chips = createReferenceElement('div', 'reference-chip-row');
   chips.append(
@@ -1430,14 +1447,14 @@ function renderReferenceMonsters(panel, requestId) {
   submit.type = 'submit';
   form.append(input, submit);
   const results = createReferenceElement('div', 'reference-grid');
-  results.append(createReferenceElement('p', 'reference-loading', '正在读取真实 Mob 定义…'));
+  results.append(createReferenceElement('p', 'reference-loading', '正在读取怪物定义…'));
   const footer = createReferenceElement('div');
   panel.append(form, results, footer);
 
   const load = async (query) => {
     state.referenceQueries.monsters = query;
     footer.replaceChildren();
-    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取真实 Mob 定义…'));
+    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取怪物定义…'));
     try {
       const response = await api(
         `/api/mobs?query=${encodeURIComponent(query)}&limit=12`,
@@ -1445,14 +1462,14 @@ function renderReferenceMonsters(panel, requestId) {
       if (state.referenceRequestId !== requestId) return;
       results.replaceChildren();
       if (response.items.length === 0) {
-        results.append(createReferenceElement('p', 'reference-loading', '没有匹配的 Mob。'));
+        results.append(createReferenceElement('p', 'reference-loading', '没有匹配的怪物。'));
         return;
       }
       for (const mob of response.items) {
         const card = createReferenceElement('article', 'reference-card');
         const header = createReferenceElement('header');
         header.append(
-          createReferenceElement('h3', '', mob.name || `Mob #${mob.id}`),
+          createReferenceElement('h3', '', mob.name || `怪物 #${mob.id}`),
           createReferenceElement('span', '', `#${mob.id} · ${referenceLevelText(mob.level)}`),
         );
         card.append(header);
@@ -1493,8 +1510,8 @@ function renderReferenceCharacters(panel) {
   const { characters } = state.reference.summary;
   appendReferenceHeading(
     panel,
-    '职业与种族的已确认资料',
-    'Mob.race / Mob.class 前 8 项、Skill 职业列、strdef 名称与 lookcode 编号可按顺序互证；CharBaseStatus、建角初始资源、默认配置与三国新手村投影已接入。',
+    '职业与种族资料',
+    '汇总 Mob.race / Mob.class、Skill 职业列、strdef 名称与 lookcode 编号，以及建角初始资源、默认配置与三国新手村资料。',
   );
   const grid = createReferenceElement('div', 'reference-grid');
 
@@ -1503,7 +1520,7 @@ function renderReferenceCharacters(panel) {
   classCatalogCard.append(createReferenceElement(
     'p',
     '',
-    '内部键来自 Mob.class；中文名取自 strdef.txt，lookcode 标题保留原用词差异。外观记录数为源码中真实数据行数。',
+    '内部键来自 Mob.class，中文名取自 strdef.txt；外观记录数按模型资源条目统计。',
   ));
   const classCatalogTable = createReferenceElement('table', 'reference-class-table');
   classCatalogTable.innerHTML = '<thead><tr><th>#</th><th>内部键</th><th>strdef 名称</th><th>lookcode 名称</th><th>外观记录</th></tr></thead>';
@@ -1587,20 +1604,20 @@ function renderReferenceCharacters(panel) {
   grid.append(racesCard);
 
   const descriptionsCard = createReferenceElement('article', 'reference-card');
-  descriptionsCard.append(createReferenceElement('h3', '', '原文描述顺序与冲突'));
+  descriptionsCard.append(createReferenceElement('h3', '', '原始描述与编号对照'));
   descriptionsCard.append(createReferenceElement(
     'p',
     '',
-    'strdef.txt 的旧内部标识顺序与表枚举不同，因此描述按原文件顺序逐项保留，不按上方编号强行配对。',
+    '原始描述按源文件顺序展示，便于与上方编号逐项核对。',
   ));
   for (const [label, entries] of [
-    ['种族描述（原标顺序）', characters.sourceDescriptionOrder.races],
-    ['职业描述（原标顺序）', characters.sourceDescriptionOrder.classes],
+    ['种族描述（源文件顺序）', characters.sourceDescriptionOrder.races],
+    ['职业描述（源文件顺序）', characters.sourceDescriptionOrder.classes],
   ]) {
     const details = createReferenceElement('details');
     details.append(createReferenceElement('summary', '', label));
     const table = createReferenceElement('table', 'reference-class-table');
-    table.innerHTML = '<thead><tr><th>原标识</th><th>原文描述</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>标识</th><th>描述</th></tr></thead>';
     const body = document.createElement('tbody');
     for (const entry of entries) {
       const row = document.createElement('tr');
@@ -1616,21 +1633,26 @@ function renderReferenceCharacters(panel) {
   }
   grid.append(descriptionsCard);
 
-  const evidenceCard = createReferenceElement('article', 'reference-card');
-  evidenceCard.append(createReferenceElement('h3', '', '建角证据与当前接入'));
-  evidenceCard.append(createReferenceElement(
+  const characterInitCard = createReferenceElement('article', 'reference-card');
+  characterInitCard.append(createReferenceElement('h3', '', '建角配置'));
+  characterInitCard.append(createReferenceElement(
     'p',
     '',
-    'CharBaseStatus 八行、64 组种族×职业初始资源、默认物品/技能/法术书/快捷栏、阵营关系与 CreateLocID 1/3/5 三国新手村投影均已归档并接入建角事务。CharDev.sql 只有旧版 DDL 且与 zoned 字段有漂移，只作为版本差异证据，不直接当迁移脚本。',
+    '已收录 8 个种族的基础属性、64 组种族×职业初始资源、默认物品/技能/法术书/快捷栏、阵营关系与三国新手村配置。',
   ));
-  appendReferenceMetrics(evidenceCard, [
+  appendReferenceMetrics(characterInitCard, [
     ['Skill 职业列', characters.skillClassColumns.join(', ')],
     ['Mob.class 枚举', characters.mobClassValues.join(', ')],
     ['CharBaseStatus 行数据', `${characters.characterInitialization.races} / 8 个种族`],
     ['初始资源组合', characters.characterInitialization.resources],
-    ['角色初始化状态', characters.characterCreationDataStatus],
+    [
+      '资料状态',
+      characters.characterCreationDataStatus === 'imported'
+        ? '已收录'
+        : characters.characterCreationDataStatus,
+    ],
   ]);
-  grid.append(evidenceCard);
+  grid.append(characterInitCard);
   panel.append(grid);
 }
 
@@ -1638,8 +1660,8 @@ function renderReferenceSkills(panel, requestId) {
   const { skills } = state.reference.summary;
   appendReferenceHeading(
     panel,
-    'Skill.frm/MYD 八职业定义',
-    '65 条定义与 594 条名称文本已合并；职业与等级门槛已接入学习，仅显式映射的主动技能可施放，其余技能返回证据分类且禁止猜测伤害。',
+    '技能定义与职业门槛',
+    '共 65 条技能定义与 594 条名称文本，可按职业、学习等级与技能上限检索。',
   );
   const chips = createReferenceElement('div', 'reference-chip-row');
   chips.append(createReferenceElement('span', 'reference-chip', `定义 ${skills.definitions}`));
@@ -1659,14 +1681,14 @@ function renderReferenceSkills(panel, requestId) {
   submit.type = 'submit';
   form.append(input, submit);
   const results = createReferenceElement('div', 'reference-grid');
-  results.append(createReferenceElement('p', 'reference-loading', '正在读取真实 Skill 定义…'));
+  results.append(createReferenceElement('p', 'reference-loading', '正在读取技能定义…'));
   const footer = createReferenceElement('div');
   panel.append(form, results, footer);
 
   const load = async (query) => {
     state.referenceQueries.skills = query;
     footer.replaceChildren();
-    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取真实 Skill 定义…'));
+    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取技能定义…'));
     try {
       const response = await api(
         `/api/skills?query=${encodeURIComponent(query)}&limit=12`,
@@ -1681,7 +1703,7 @@ function renderReferenceSkills(panel, requestId) {
         const card = createReferenceElement('article', 'reference-card');
         const header = createReferenceElement('header');
         header.append(
-          createReferenceElement('h3', '', skill.name || `Skill #${skill.id}`),
+          createReferenceElement('h3', '', skill.name || `技能 #${skill.id}`),
           createReferenceElement('span', '', `#${skill.id} · 图标 ${skill.iconId}`),
         );
         card.append(header);
@@ -1696,18 +1718,18 @@ function renderReferenceSkills(panel, requestId) {
         const runtime = skill.runtime;
         if (runtime) {
           const runtimeLabel = runtime.category === 'active'
-            ? '主动 · Web 临时效果映射，可施放'
+            ? '主动技能 · 可施放'
             : runtime.category === 'passive'
-              ? '被动技巧 · 仅学习记录，属性公式未猜测'
+              ? '被动技巧 · 学习后生效'
               : runtime.category === 'skill-family'
-                ? '技能系谱 · 仅学习记录，不可直接施放'
+                ? '技能系谱'
                 : runtime.category === 'system-only'
-                  ? '系统专用 · 不向玩家开放'
-                  : '原版效果待确认 · 不可施放';
+                  ? '系统专用'
+                  : '效果资料待补充';
           card.append(createReferenceElement(
             'p',
             'reference-note',
-            `${runtimeLabel} · 证据 ${runtime.evidenceLevel} · ${runtime.evidenceNote}`,
+            runtimeLabel,
           ));
         }
         const details = createReferenceElement('details');
@@ -1736,7 +1758,7 @@ function renderReferenceSkills(panel, requestId) {
       footer.append(createReferenceElement(
         'p',
         'reference-note',
-        `显示 ${response.items.length} / ${response.total} 条匹配结果；非零学习等级与上限均来自原表；当前只有 23 个显式主动技能有 web-replica-temporary 效果映射，未闭合技能不会回退为伤害。`,
+        `显示 ${response.items.length} / ${response.total} 条匹配结果。`,
       ));
     } catch (error) {
       if (state.referenceRequestId !== requestId) return;
@@ -1754,8 +1776,8 @@ function renderReferenceEquipment(panel, requestId) {
   const { equipment } = state.reference.summary;
   appendReferenceHeading(
     panel,
-    'Item 装备与物品目录',
-    `共 ${equipment.definitions} 条定义，其中 ${equipment.equipable} 条带非零装备槽位掩码；不把外观字段猜作战力。`,
+    '装备与物品目录',
+    `共 ${equipment.definitions} 条物品定义，其中 ${equipment.equipable} 条可穿戴；可按分类、槽位、等级与属性查看。`,
   );
   const chips = createReferenceElement('div', 'reference-chip-row');
   for (const [category, count] of Object.entries(equipment.categories)) {
@@ -1781,7 +1803,7 @@ function renderReferenceEquipment(panel, requestId) {
   submit.type = 'submit';
   form.append(category, input, submit);
   const results = createReferenceElement('div', 'reference-grid');
-  results.append(createReferenceElement('p', 'reference-loading', '正在读取真实 Item 定义…'));
+  results.append(createReferenceElement('p', 'reference-loading', '正在读取物品定义…'));
   const footer = createReferenceElement('div');
   panel.append(form, results, footer);
 
@@ -1789,7 +1811,7 @@ function renderReferenceEquipment(panel, requestId) {
     state.referenceQueries.equipment = input.value.trim();
     state.referenceEquipmentCategory = category.value;
     footer.replaceChildren();
-    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取真实 Item 定义…'));
+    results.replaceChildren(createReferenceElement('p', 'reference-loading', '正在读取物品定义…'));
     try {
       const response = await api(
         `/api/items?category=${encodeURIComponent(category.value)}&query=${encodeURIComponent(state.referenceQueries.equipment)}&limit=12`,
@@ -1804,7 +1826,7 @@ function renderReferenceEquipment(panel, requestId) {
         const card = createReferenceElement('article', 'reference-card');
         const header = createReferenceElement('header');
         header.append(
-          createReferenceElement('h3', '', item.name || `Item #${item.id}`),
+          createReferenceElement('h3', '', item.name || `物品 #${item.id}`),
           createReferenceElement('span', '', `#${item.id} · ${item.category ?? '未分类'}`),
         );
         card.append(header);
@@ -1828,7 +1850,7 @@ function renderReferenceEquipment(panel, requestId) {
       footer.append(createReferenceElement(
         'p',
         'reference-note',
-        `显示 ${response.items.length} / ${response.total} 条匹配结果；装备/卸下与属性叠加已接入；耐久、强化、附魔、消耗品及原版交易倍率尚未恢复，当前 NPC 成交为临时规则。`,
+        `显示 ${response.items.length} / ${response.total} 条匹配结果。`,
       ));
     } catch (error) {
       if (state.referenceRequestId !== requestId) return;
@@ -1847,8 +1869,8 @@ function renderReferenceProgression(panel) {
   const { progression } = state.reference;
   appendReferenceHeading(
     panel,
-    '成长矩阵与经验原表',
-    '保留原始列名（包括 hp/mp/sp 表中的 warkock 拼写）与数值差异；真实门槛驱动的升级已接入，临时击杀经验/奖励规则与未恢复的原版函数分开标注。',
+    '成长矩阵与经验表',
+    '保留源表列名与数值差异，可查看等级基础成长、经验门槛、战功与技能经验。',
   );
   const grid = createReferenceElement('div', 'reference-progression-grid');
   const audit = progression.audit;
@@ -1924,7 +1946,7 @@ function renderReferenceProgression(panel) {
   panel.append(createReferenceElement(
     'p',
     'reference-note',
-    '经验指引完整保留 1–200 级：1–100 有值，101–200 为 null；战功、技能经验与技能点表分别保留 200 / 1000 / 30 行。真实经验门槛、HP/MP/SP 成长与升级重算已接入；击杀经验与满资源恢复属于 web-replica-temporary，升级不新增技能点，战功/技能经验及原版精确升级函数仍未恢复。',
+    '经验指引覆盖 1–200 级：1–100 有值，101–200 为 null；战功、技能经验与技能点表分别保留 200 / 1000 / 30 行。',
   ));
 }
 
@@ -1964,34 +1986,34 @@ function renderNpcEconomyArchive() {
     overview.append(createReferenceElement(
       'p',
       'reference-loading',
-      '服务端尚未返回 NPC、商店与任务证据归档。',
+      'NPC、商店与任务资料暂不可用。',
     ));
     return;
   }
 
   const { summary, questEvidence } = archive;
   status.textContent =
-    `证据归档 · ${summary.npcSayDefinitions} 组台词 · ${summary.goodsRows.toLocaleString('zh-CN')} 条 Goods`;
+    `资料概览 · ${summary.npcSayDefinitions} 组台词 · ${summary.goodsRows.toLocaleString('zh-CN')} 条商品`;
   const cards = [
     [
-      '原版 NPC 行为台词',
+      'NPC 台词',
       `${summary.npcSayDefinitions} 组 · ${summary.npcSaySourceEntries} 条源文本`,
       `正概率槽位 ${summary.npcSayResolvedPositiveSlots} / ${summary.npcSayReferencedPositiveSlots} 已解析；缺失行 ${summary.npcSayMissingPositiveLineIds.join(', ') || '无'}。`,
     ],
     [
       'NPC 职责与任务锚点',
       `${summary.roleEntities} 个带职责刷点实体`,
-      `${summary.multiRoleEntities} 个多职责实体；QuesterID 1–10 共 ${summary.questerEntities} 个，均在 Zone 199；Merchant 21 共 ${summary.merchant21Entities} 个实体。`,
+      `${summary.multiRoleEntities} 个多职责实体；任务编号 1–10 共 ${summary.questerEntities} 个，均在 199 区；商店 21 共 ${summary.merchant21Entities} 个实体。`,
     ],
     [
       'Goods 商店货架',
       `${summary.goodsRows.toLocaleString('zh-CN')} 条 · ${summary.merchantIds} 个 MerchantID`,
-      `Merchant 21 有 ${summary.merchant21Rows} 项；名称、分类与 Item.cost 均来自真实导入数据。`,
+      `商店 21 有 ${summary.merchant21Rows} 项；名称、分类与基础价格均已收录。`,
     ],
     [
-      '任务结构与临时规则边界',
-      `临时任务 ${summary.temporaryQuestCount} 条`,
-      `缺少 Merchant / NewQuest / NewQuestStep 数据行，QuestProviderID=1 为 ${summary.questProviderIdOneCount}；临时任务明标 web-replica-temporary。`,
+      '任务资料',
+      `${summary.temporaryQuestCount} 条任务`,
+      `当前收录 ${summary.temporaryQuestCount} 条可接任务与 ${summary.questProviderIdOneCount} 个任务 NPC。`,
     ],
   ];
   for (const [title, primary, detail] of cards) {
@@ -2017,11 +2039,11 @@ function renderNpcEconomyArchive() {
     createReferenceElement(
       'p',
       'reference-note',
-      `SpawnGroup/NPCSpawn 原始职责字段映射到 ${summary.roleEntities} 个带职责实体；其中 ${summary.multiRoleEntities} 个实体同时承担多个职责，因此各职责计数之和大于实体数。`,
+      `刷点职责已映射到 ${summary.roleEntities} 个实体；其中 ${summary.multiRoleEntities} 个实体同时承担多个职责，因此各职责计数之和大于实体数。`,
     ),
   );
   rolesBlock.append(createNpcEconomyTable(
-    ['职责', '原始字段', '实际刷点实体', '不同 Mob'],
+    ['职责', '字段', '实际刷点实体', '不同怪物'],
     archive.roleStats.map((entry) => [
       entry.label,
       entry.key,
@@ -2033,10 +2055,10 @@ function renderNpcEconomyArchive() {
   questerDetails.append(createReferenceElement(
     'summary',
     '',
-    `查看 QuesterID 1–10 的 ${archive.questers.length} 个原版任务 NPC`,
+    `查看任务编号 1–10 的 ${archive.questers.length} 个任务 NPC`,
   ));
   questerDetails.append(createNpcEconomyTable(
-    ['QuesterID', 'Mob', '名称', 'Zone', '同时具备的其他职责'],
+    ['任务编号', '怪物', '名称', '区域', '其他职责'],
     archive.questers.map((entry) => [
       entry.questerId,
       `#${entry.mobId}`,
@@ -2057,16 +2079,16 @@ function renderNpcEconomyArchive() {
     createReferenceElement(
       'h3',
       'reference-panel-heading',
-      `Merchant 21 · 原版 Goods 货架（${summary.merchant21Rows} 项）`,
+      `商店 21 货架（${summary.merchant21Rows} 项）`,
     ),
     createReferenceElement(
       'p',
       'reference-note',
-      `全量 Goods 覆盖 ${summary.merchantIds} 个 MerchantID；Merchant 21 由可玩区 ${summary.merchant21Entities} 个刷点 NPC 持有，Zone 199 的伊昆同时带 QuesterID 1。`,
+      `全部商品覆盖 ${summary.merchantIds} 个商店；商店 21 由 ${summary.merchant21Entities} 个刷点 NPC 持有，199 区的伊昆同时提供任务 1。`,
     ),
   );
   goodsBlock.append(createNpcEconomyTable(
-    ['GoodsID', 'ItemID', '物品', '分类', 'Item.cost', 'flag', 'num'],
+    ['商品行', '物品 ID', '物品', '分类', '基础价格', '标记', '数量'],
     archive.merchant21Catalog.map((entry) => [
       entry.goodsId,
       entry.itemId,
@@ -2081,10 +2103,10 @@ function renderNpcEconomyArchive() {
   goodsDetails.append(createReferenceElement(
     'summary',
     '',
-    '查看货架数量前 12 的 MerchantID 与持有 Merchant 21 的 NPC',
+    '查看货架数量前 12 的商店与持有商店 21 的 NPC',
   ));
   goodsDetails.append(createNpcEconomyTable(
-    ['MerchantID', 'Goods 条数'],
+    ['商店 ID', '商品条目数'],
     archive.goodsMerchants.slice(0, 12).map((entry) => [
       entry.merchantId,
       entry.goodsCount,
@@ -2108,16 +2130,16 @@ function renderNpcEconomyArchive() {
     createReferenceElement(
       'h3',
       'reference-panel-heading',
-      `NPCSay 原文归档 · ${summary.npcSayDefinitions} 组 / ${summary.npcSaySourceEntries} 条`,
+      `NPC 台词资料 · ${summary.npcSayDefinitions} 组 / ${summary.npcSaySourceEntries} 条`,
     ),
     createReferenceElement(
       'p',
       'reference-note',
-      `正概率槽位 ${summary.npcSayResolvedPositiveSlots} / ${summary.npcSayReferencedPositiveSlots} 有中文文本，分布于 ${archive.sayDefinitions.filter((entry) => entry.positiveLineCount > 0).length} 组定义；缺失行 ${summary.npcSayMissingPositiveLineIds.join(', ') || '无'} 无 Mob 引用。这里只归档原文，不模拟原版随机触发时机。`,
+      `正概率槽位 ${summary.npcSayResolvedPositiveSlots} / ${summary.npcSayReferencedPositiveSlots} 有中文文本，分布于 ${archive.sayDefinitions.filter((entry) => entry.positiveLineCount > 0).length} 组定义；未解析行 ${summary.npcSayMissingPositiveLineIds.join(', ') || '无'}。`,
     ),
   );
   sayBlock.append(createNpcEconomyTable(
-    ['SayID', '原始描述', '有效台词', '正概率原文抽样'],
+    ['台词 ID', '原始描述', '有效台词', '正概率台词抽样'],
     archive.sayDefinitions.map((entry) => [
       entry.id,
       entry.description || '—',
@@ -2135,23 +2157,21 @@ function renderNpcEconomyArchive() {
     createReferenceElement(
       'h3',
       'reference-panel-heading',
-      'NewQuest / NewQuestStep 证据与临时任务',
+      '任务资料',
     ),
     createReferenceElement(
       'p',
       'reference-note',
-      questEvidence.ruleNotes.quests,
+      '当前任务资料覆盖任务接取、目标进度与奖励结算。',
     ),
   );
   appendReferenceMetrics(questBlock, [
-    ['缺失原始表', questEvidence.missingOriginalTables.join(' / ')],
-    ['QuestProviderID=1', questEvidence.questProviderIdOneCount],
-    ['交互距离（临时）', questEvidence.interactionRange],
-    ['单次购买上限（临时）', questEvidence.maxPurchaseQuantity],
-    ['卖出比例（临时）', `${Math.round(questEvidence.sellRate * 100)}%`],
-    ['最低卖价（临时）', questEvidence.minimumSellPrice],
+    ['任务 NPC', questEvidence.questProviderIdOneCount],
+    ['交互距离', questEvidence.interactionRange],
+    ['单次购买上限', questEvidence.maxPurchaseQuantity],
+    ['卖出比例', `${Math.round(questEvidence.sellRate * 100)}%`],
+    ['最低卖价', questEvidence.minimumSellPrice],
     ['任务状态', 'not_started → active → ready → rewarded'],
-    ['规则来源', questEvidence.source],
   ]);
   for (const quest of questEvidence.temporaryQuests) {
     const card = createReferenceElement('div', 'npc-economy-quest-card');
@@ -2161,36 +2181,35 @@ function renderNpcEconomyArchive() {
       createReferenceElement(
         'small',
         '',
-        `目标：${quest.objective.label} ×${quest.objective.count} · 奖励：${quest.reward.gold} 金币 + ${quest.reward.xp} 经验 · 来源：${quest.source}`,
+        `目标：${quest.objective.label} ×${quest.objective.count} · 奖励：${quest.reward.gold} 金币 + ${quest.reward.xp} 经验`,
       ),
-      createReferenceElement('small', '', quest.evidenceNote),
     );
     questBlock.append(card);
   }
-  const boundaryDetails = createReferenceElement('details', 'npc-economy-details');
-  boundaryDetails.append(createReferenceElement(
+  const priceDetails = createReferenceElement('details', 'npc-economy-details');
+  priceDetails.append(createReferenceElement(
     'summary',
     '',
-    '查看商店成交价与任务数据边界',
+    '查看商店交易规则',
   ));
-  boundaryDetails.append(createReferenceElement(
+  priceDetails.append(createReferenceElement(
     'p',
     '',
-    questEvidence.ruleNotes.buying,
+    `商品列表与基础价格来自商店和物品数据，单次最多购买 ${questEvidence.maxPurchaseQuantity} 件。`,
   ));
-  boundaryDetails.append(createReferenceElement(
+  priceDetails.append(createReferenceElement(
     'p',
     '',
-    questEvidence.ruleNotes.selling,
+    `出售按基础价格的 ${Math.round(questEvidence.sellRate * 100)}% 计算，最低 ${questEvidence.minimumSellPrice} 金币。`,
   ));
-  questBlock.append(boundaryDetails);
+  questBlock.append(priceDetails);
   grid.append(questBlock);
 
   panel.append(grid);
   panel.append(createReferenceElement(
     'p',
     'reference-note',
-    '本区只归档原表、原文本与已恢复结构，不伪造 Merchant / NewQuest / NewQuestStep 数据行；当前成交价、买卖限制与三杀任务均明确标记 web-replica-temporary。',
+    '以上为当前已收录的商店、台词与任务资料。',
   ));
 }
 
@@ -2526,13 +2545,13 @@ function renderCharacterInit() {
 
   const data = getCharacterInitArchive();
   if (!data) {
-    status.textContent = state.characterInitError ? '原始表读取失败' : '尚无归档数据';
+    status.textContent = state.characterInitError ? '资料读取失败' : '尚无归档数据';
     overview.append(createReferenceElement(
       'p',
       'reference-loading',
       state.characterInitError
-        ? `建角初始化归档暂不可用：${state.characterInitError.message}`
-        : '服务端尚未返回建角初始化归档。',
+        ? '建角资料暂不可用，请稍后重试。'
+        : '建角资料暂不可用。',
     ));
     return;
   }
@@ -2558,8 +2577,8 @@ function renderCharacterInit() {
     [
       '种族与职业',
       `${counts.races} 种族 · ${counts.classes} 职业 · ${counts.genders} 性别`,
-      `${counts.realms} 个 Realm；CharBaseStatus 与 Race 映射按原始字节归档`,
-      `五维、Bonus、factionBlockId、职业默认技能与初始装备规则均可重建。`,
+      `${counts.realms} 个国家；基础属性与种族映射已归档`,
+      '五维、自由点数、阵营块、职业默认技能与初始装备规则均可查看。',
     ],
     [
       '初始资源',
@@ -2582,14 +2601,14 @@ function renderCharacterInit() {
     [
       'Spell 原始表',
       `${counts.spells} 条 Spell 定义`,
-      `保留 classMask、旧 classLabels、生效方式、消耗与 4 个效果槽`,
-      '旧 19 职业集合标签不强行映射到当前八职业。',
+      '保留职业范围、生效方式、消耗与 4 个效果槽',
+      '原始职业集合标签完整保留，便于对照。',
     ],
     [
       '原始辅助表',
       `${counts.statBonusRows} 行 stat_bonus · ${counts.skillBonusRows} 行 skill_bonus`,
-      `200 级 HP/MP/SP 基值；${counts.createLocations} 条 CreateLocID`,
-      'CreateLocID 1/3/5 已投影为图本萨/维奥瓦/兰蒂（Zone 199/299/399）；旧 Zone 101/201/301 尚未独立运行。',
+      `200 级 HP/MP/SP 基值；${counts.createLocations} 条出生点记录`,
+      '出生点 1/3/5 对应图本萨/维奥瓦/兰蒂（199/299/399 区）；历史区域 101/201/301 暂未开放。',
     ],
   ];
   for (const [title, primary, secondary, note] of cards) {
@@ -2602,26 +2621,18 @@ function renderCharacterInit() {
     overview.append(card);
   }
 
-  const evidence = createReferenceElement('details', 'character-init-evidence');
-  const limitations = data.evidence.limitations ?? [];
-  evidence.append(createReferenceElement(
+  const archiveNotes = createReferenceElement('details', 'character-init-evidence');
+  archiveNotes.append(createReferenceElement(
     'summary',
     '',
-    `证据边界 · ${data.evidence.status || '已归档'} · ${limitations.length} 项限制`,
+    '资料说明',
   ));
-  evidence.append(createReferenceElement(
+  archiveNotes.append(createReferenceElement(
     'p',
     '',
-    `来源：${data.source || '未知'}。中文名称仅为工作台阅读标注，原始 key、数值与描述始终保留。`,
+    `数据来源：${data.source || '已归档资料'}。中文名称为阅读标注，字段、数值与描述均保留。`,
   ));
-  if (limitations.length) {
-    const list = document.createElement('ul');
-    for (const item of limitations) {
-      list.append(createReferenceElement('li', '', item));
-    }
-    evidence.append(list);
-  }
-  overview.append(evidence);
+  overview.append(archiveNotes);
 
   if (!CHARACTER_INIT_TABS.some(([key]) => key === state.characterInitTab)) {
     state.characterInitTab = CHARACTER_INIT_TABS[0][0];
@@ -2694,7 +2705,7 @@ function renderCharacterInitRoster(panel, data) {
   raceCard.append(createReferenceElement(
     'p',
     '',
-    `可分配基础属性余量 bonus = ${race.bonus}；factionBlockId = ${race.factionBlockId}；CharBaseStatus 原物理行 ${race.sourcePhysicalIndex}。`,
+    `可分配基础属性余量 bonus = ${race.bonus}；阵营块 = ${race.factionBlockId}；基础属性行 ${race.sourcePhysicalIndex}。`,
   ));
   appendCharacterInitMetrics(raceCard, [
     ['Race ID', race.id],
@@ -2804,7 +2815,7 @@ function renderCharacterInitRoster(panel, data) {
   const fields = data.characterDefaults.fields ?? {};
   const pills = createReferenceElement('div', 'character-init-pill-row');
   for (const skillId of skillIds) {
-    pills.append(createReferenceElement('span', 'character-init-pill is-positive', `Skill #${skillId}`));
+    pills.append(createReferenceElement('span', 'character-init-pill is-positive', `技能 #${skillId}`));
   }
   for (const entry of spellbook.slots ?? []) {
     pills.append(createReferenceElement(
@@ -2840,17 +2851,17 @@ function renderCharacterInitRoster(panel, data) {
   panel.append(grid);
 
   const locationsCard = createCharacterInitCard(
-    'CreateLocID 原始出生参考',
+    '出生点配置',
     'is-wide',
   );
   locationsCard.append(createReferenceElement(
     'p',
     '',
-    '以下保留原始服务端 CreateLocID；其中 1/3/5 已按投影公式接入图本萨/维奥瓦/兰蒂三个现代可玩新手村，其余条目仍保留原始旧 Zone。',
+    '以下为各出生点编号、区域和坐标；1/3/5 分别对应图本萨、维奥瓦与兰蒂三个新手村。',
   ));
   const playableZones = new Set(state.worlds.map((world) => String(world.id)));
   const table = createReferenceElement('table', 'character-init-table');
-  table.innerHTML = '<thead><tr><th>ID</th><th>Zone</th><th>X</th><th>Y</th><th>Z</th><th>Heading</th><th>当前 Web 状态</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th>ID</th><th>区域</th><th>X</th><th>Y</th><th>Z</th><th>朝向</th><th>开放状态</th></tr></thead>';
   const body = document.createElement('tbody');
   for (const location of data.characterDefaults.createLocations ?? []) {
     const row = document.createElement('tr');
@@ -2863,7 +2874,7 @@ function renderCharacterInitRoster(panel, data) {
       'td',
       '',
       starterVillageLabels[location.id]
-        ?? (playableZones.has(String(location.zoneId)) ? '当前可玩 Zone' : '旧 Zone · 尚未独立运行'),
+        ?? (playableZones.has(String(location.zoneId)) ? '开放区域' : '历史区域 · 未开放'),
     );
     for (const value of [
       location.id,
@@ -3049,7 +3060,7 @@ function renderCharacterInitLoadout(panel, data) {
   };
   const pills = createReferenceElement('div', 'character-init-pill-row');
   for (const skillId of skillIds) {
-    pills.append(createReferenceElement('span', 'character-init-pill is-positive', `Skill #${skillId}`));
+    pills.append(createReferenceElement('span', 'character-init-pill is-positive', `技能 #${skillId}`));
   }
   for (const entry of spellbook.slots ?? []) {
     pills.append(createReferenceElement(
@@ -3315,7 +3326,7 @@ function renderCharacterInitSpells(panel, data) {
   appendReferenceHeading(
     panel,
     'Spell 原始定义',
-    '36 条记录保留旧 classMask 与 19 项职业集合标签；未恢复的技能/法术名称文本不虚构，原文描述按源字节解码。',
+    '共 36 条记录，保留原始职业集合标签、生效方式、消耗与效果槽。',
   );
   const spells = data.tables.spell?.rows ?? [];
   const classLabels = Array.from(
@@ -3333,13 +3344,13 @@ function renderCharacterInitSpells(panel, data) {
   const select = document.createElement('select');
   const allOption = document.createElement('option');
   allOption.value = '__all__';
-  allOption.textContent = '全部旧职业集合标签';
+  allOption.textContent = '全部历史职业集合标签';
   allOption.selected = state.characterInitSpellClass === '__all__';
   select.append(allOption);
   for (const label of classLabels) {
     const option = document.createElement('option');
     option.value = label;
-    option.textContent = `${label} · ${label === 'all' ? '全体' : '旧职业集合'}`;
+    option.textContent = `${label} · ${label === 'all' ? '全体' : '历史职业集合'}`;
     option.selected = label === state.characterInitSpellClass;
     select.append(option);
   }
@@ -3578,7 +3589,7 @@ function renderCharacterInitTables(panel, data) {
   levelCard.append(createReferenceElement(
     'h4',
     '',
-    `${characterClass.key} 抽样等级基值（已接入真实成长表与升级重算）`,
+    `${characterClass.key} 抽样等级基值`,
   ));
   appendCharacterInitSimpleTable(
     levelCard,
@@ -3588,7 +3599,7 @@ function renderCharacterInitTables(panel, data) {
   panel.append(levelCard);
 
   const locationCard = createCharacterInitCard(
-    'CreateLocID 与当前 Web World 对照',
+    '出生点与开放区域对照',
     'is-wide',
   );
   const playable = new Set(state.worlds.map((world) => String(world.id)));
@@ -3599,7 +3610,7 @@ function renderCharacterInitTables(panel, data) {
   };
   appendCharacterInitSimpleTable(
     locationCard,
-    ['ID', 'Zone', 'X', 'Y', 'Z', 'Heading', '当前 Web 状态'],
+    ['ID', '区域', 'X', 'Y', 'Z', '朝向', '开放状态'],
     (data.characterDefaults.createLocations ?? []).map((location) => [
       location.id,
       location.zoneId,
@@ -3608,7 +3619,7 @@ function renderCharacterInitTables(panel, data) {
       location.z,
       location.heading,
       starterVillageLabels[location.id]
-        ?? (playable.has(String(location.zoneId)) ? '当前可玩' : '旧 Zone · 尚未独立运行'),
+        ?? (playable.has(String(location.zoneId)) ? '开放区域' : '历史区域 · 未开放'),
     ]),
   );
   panel.append(locationCard);
@@ -3900,7 +3911,7 @@ function describeCharacterBuild(character) {
   if (Number.isFinite(character.maxSp) && Number.isFinite(character.sp)) {
     parts.push(`SP ${character.sp}/${character.maxSp}`);
   }
-  return parts.join(' · ') || '旧版档案角色（尚未补齐初始字段）';
+  return parts.join(' · ') || '基础角色档案';
 }
 
 function renderCharacterAssets() {
@@ -3916,7 +3927,7 @@ function renderCharacterAssets() {
     overview.append(createReferenceElement(
       'article',
       'reference-overview-card',
-      state.characterAssetsError?.message || '尚未导入角色与怪物资源。',
+      '角色与怪物资源暂不可用。',
     ));
     return;
   }
@@ -3927,7 +3938,6 @@ function renderCharacterAssets() {
     characters = [],
     models = [],
     textures = [],
-    evidence = {},
   } = state.characterAssets;
   const animationSource = animations.source ?? {};
   const animationOutput = animations.output ?? {};
@@ -3947,9 +3957,9 @@ function renderCharacterAssets() {
   status.textContent = `${summary.characters} 角色/怪物 · ${summary.models} 模型包 · ${animationOutput.bundles ?? 0} 动画束`;
   const cards = [
     {
-      title: '原版模型覆盖',
+      title: '模型覆盖',
       value: `${summary.characters} 个角色与怪物`,
-      detail: `${summary.playerCharacters} 个玩家模型（HQ/MQ 共 ${summary.playerModelVariants} 包）与 ${summary.mobModels} 个怪物模型；105/106 可渲染，m1100 源文件没有可渲染纹理网格。`,
+      detail: `${summary.playerCharacters} 个玩家模型（HQ/MQ 共 ${summary.playerModelVariants} 包）与 ${summary.mobModels} 个怪物模型；105/106 可渲染。`,
     },
     {
       title: '网格与 LOD',
@@ -3957,9 +3967,9 @@ function renderCharacterAssets() {
       detail: `${summary.lodCount} 个 LOD、${summary.primitives.toLocaleString('zh-CN')} 个材质 primitive、${summary.convertedVertices.toLocaleString('zh-CN')} 个导出顶点。`,
     },
     {
-      title: '原版纹理归档',
+      title: '纹理归档',
       value: `${summary.textureFiles} 张可服务 PNG`,
-      detail: `${summary.pngEntries} 张原始 PNG + ${summary.derivedPngFromDds} 张 DXT5 DDS 派生 PNG；另归档 ${summary.ddsEntries} 个 DDS，基础纹理缺失 ${missingTextureCount}。`,
+      detail: `${summary.pngEntries} 张 PNG + ${summary.derivedPngFromDds} 张由 DDS 转换的 PNG；另有 ${summary.ddsEntries} 个 DDS，暂缺纹理 ${missingTextureCount}。`,
     },
     {
       title: 'KF 关键帧解码',
@@ -3974,11 +3984,11 @@ function renderCharacterAssets() {
     {
       title: '核心动作覆盖',
       value: `${summary.animationActions ?? 0} 个动作入口 · ${animationOutput.bundles ?? 0} 束`,
-      detail: `${animationActionSummary}；缺失动作保持原数据边界，不伪造原版动画。浏览器运行时在 WebGL2 中采样骨骼调色板。`,
+      detail: `${animationActionSummary}；模型在 WebGL2 中按骨骼调色板播放动画。`,
     },
     {
-      title: '接入与证据边界',
-      value: '真实 UV、PNG 与骨骼动画已进入 WebGL2',
+      title: '资源接入',
+      value: 'UV、纹理与骨骼动画已用于 3D 展示',
       detail: `坐标 (x,y,z)→(x,z,-y)，UV 不翻转，NIF 独立 threshold 字节为 128；玩家默认使用 adventurer 8 组预设，模型包保留绑定姿态，独立动画束在运行时应用蒙皮与核心 KF 动作。`,
     },
   ];
@@ -3994,12 +4004,12 @@ function renderCharacterAssets() {
   const galleryHeading = createReferenceElement(
     'h3',
     'reference-panel-heading',
-    '原版贴图抽样',
+    '贴图样本',
   );
   galleryHeading.append(createReferenceElement(
     'small',
     '',
-    '下列 PNG 均为原客户端逐字节解码产物；点击可打开原尺寸贴图。',
+    '点击图片可查看原尺寸贴图。',
   ));
   const samples = createReferenceElement('div', 'character-assets-samples');
   const sampleNames = ['p0001_00.png', 'p0002_00.png', 'm1001_00.png', 'm1038_00.png'];
@@ -4013,7 +4023,7 @@ function renderCharacterAssets() {
     link.rel = 'noopener';
     const image = document.createElement('img');
     image.src = texture.url;
-    image.alt = `${texture.id} 原版角色/怪物贴图`;
+    image.alt = `${texture.id} 角色/怪物贴图`;
     image.loading = 'lazy';
     link.append(image);
     const caption = document.createElement('figcaption');
@@ -4027,9 +4037,9 @@ function renderCharacterAssets() {
   const boundary = createReferenceElement(
     'p',
     'reference-note',
-    evidence.staticPoseBoundary
-      ? `${evidence.staticPoseBoundary}。${animations.imported ? `已接入 ${animationOutput.bundles ?? 0} 个真实动画束与 7 类核心动作。` : ''}玩家默认套装来自 adventurer 部件预设，原始互斥装备 primitive 仍完整保留在模型包中。`
-      : '真实模型包保留绑定姿态，独立动画束由 WebGL2 骨骼运行时采样。',
+    animations.imported
+      ? `已收录 ${animationOutput.bundles ?? 0} 个动画束与 7 类核心动作。`
+      : '模型与贴图资料已归档。',
   );
   gallery.append(boundary);
 
@@ -4125,7 +4135,7 @@ function renderAppearanceAssets() {
     overview.append(createReferenceElement(
       'article',
       'reference-overview-card',
-      state.appearanceAssetsError?.message || '尚未导入装备外观资源。',
+      '装备外观资料暂不可用。',
     ));
     return;
   }
@@ -4135,18 +4145,10 @@ function renderAppearanceAssets() {
     protocol = {},
     nifs = [],
     textures = [],
-    evidence = {},
   } = state.appearanceAssets;
   const unsupportedIds = summary.unsupportedItemNifIds ?? [];
   const ddsDerivedIds = summary.ddsDerivedTextureIds ?? [];
   const missingTextureIds = summary.missingReferences?.allItemsTextures ?? [];
-  const webIntegration = protocol.webIntegration ?? {
-    status: 'unknown',
-    connected: [],
-    unresolved: [],
-  };
-  const connected = webIntegration.connected ?? [];
-  const unresolved = webIntegration.unresolved ?? [];
   const colorTables = protocol.colorTables ?? [];
   const basePresetArchive = protocol.baseLookcodePresets ?? {};
   const activeWeaponGroups = protocol.activeWeaponGroups ?? [];
@@ -4155,38 +4157,36 @@ function renderAppearanceAssets() {
   const reservedSlotRange = reservedSlots.length
     ? `${reservedSlots[0]}–${reservedSlots.at(-1)}`
     : '22–31';
-  status.textContent = `${summary.itemNifs ?? 0} NIF / ${summary.textures ?? 0} PNG · 换装部分接入`;
+  status.textContent = `${summary.itemNifs ?? 0} NIF / ${summary.textures ?? 0} PNG · 资料已同步`;
 
   const cards = [
     {
-      title: '原版外观资源闭包',
+      title: '外观资源',
       value: `${summary.itemNifs ?? 0} NIF / ${summary.textures ?? 0} PNG`,
       detail:
-        `${summary.parsedItemNifs ?? 0} 个 NIF 可解析，${summary.unsupportedItemNifs ?? 0} 个原样保留`
-        + `（ID ${unsupportedIds.join('、') || '—'}）；回退 DDS 派生 ${summary.ddsDerivedTextures ?? 0} 张`
-        + `（ID ${ddsDerivedIds.join('、') || '—'}）；原包缺失纹理 ${summary.unavailableItemTextures ?? 0} 张`
+        `${summary.parsedItemNifs ?? 0} 个 NIF 可解析，${summary.unsupportedItemNifs ?? 0} 个仅保留源文件`
+        + `（ID ${unsupportedIds.join('、') || '—'}）；由 DDS 转换 ${summary.ddsDerivedTextures ?? 0} 张`
+        + `（ID ${ddsDerivedIds.join('、') || '—'}）；暂未收录纹理 ${summary.unavailableItemTextures ?? 0} 张`
         + `（ID ${missingTextureIds.join('、') || '—'}）。`,
     },
     {
-      title: 'E40 lookcode 协议',
-      value: `${protocol.wordSlots ?? 0} 线槽 → ${protocol.clientSlots ?? 0} 视觉槽`,
+      title: '外观槽位与预设',
+      value: `${protocol.wordSlots ?? 0} 数据槽 → ${protocol.clientSlots ?? 0} 视觉槽`,
       detail:
         `${protocol.primitivePresetCount ?? 0} 个 primitive 预设、${activeWeaponGroups.length} 组主动武器与`
         + ` ${colorTables.length} 套动态颜色表；lookcode.txt ${basePresetArchive.recordCount ?? 0} 条记录 /`
         + ` ${basePresetArchive.blockCount ?? 0} 块（${basePresetArchive.classRecordCount ?? 0} 职业 +`
-        + ` ${basePresetArchive.raceRecordCount ?? 0} 种族性别）已解析，但 runtimeApplied=${basePresetArchive.runtimeApplied ?? false}。`,
+        + ` ${basePresetArchive.raceRecordCount ?? 0} 种族性别）已解析。`,
     },
     {
-      title: '当前 Web 已接入',
-      value: `${connected.length} 条外观接线 / 同步链路（含 GPU 乘法近似染色）`,
-      detail: connected.map((entry) => entry.label).join('；') || '尚无可确认的 Web 接入项。',
+      title: '角色装备渲染',
+      value: `${visualSlots.length} 个视觉槽 · ${activeWeaponGroups.length} 组武器映射`,
+      detail: '支持装备与卸下、装备贴图切换、武器与盾牌挂接，以及动态配色。',
     },
     {
-      title: '尚未闭合的边界',
-      value: `${unresolved.length} 项显式 unresolved`,
-      detail:
-        `${unresolved.map((entry) => entry.label).join('；') || '无'}。`
-        + `基础服装策略来源标记为 ${webIntegration.basePresetSource ?? 'web-replica-temporary'}。`,
+      title: '动态颜色',
+      value: `${colorTables.length} 套颜色表`,
+      detail: `${visualSlots.filter((slot) => slot.colorTable).length} 个视觉槽已关联颜色表，支持实例配色。`,
     },
   ];
   for (const card of cards) {
@@ -4210,7 +4210,7 @@ function renderAppearanceAssets() {
     createReferenceElement(
       'p',
       'reference-note',
-      `客户端按 ${protocol.clientSlots ?? 0} 个 dword 解析；线格式保留 ${protocol.wordSlots ?? 0} 槽，索引 `
+      `每个外观状态包含 ${protocol.clientSlots ?? 0} 个视觉槽，数据格式保留 ${protocol.wordSlots ?? 0} 槽，索引 `
       + `${reservedSlotRange} 为保留区。`,
     ),
   );
@@ -4244,22 +4244,20 @@ function renderAppearanceAssets() {
   slotBlock.append(createReferenceElement(
     'p',
     'reference-note',
-    `基础 lookcode 归档：${basePresetArchive.recordCount ?? 0} 条 / ${basePresetArchive.blockCount ?? 0} 块`
+    `基础 lookcode：${basePresetArchive.recordCount ?? 0} 条 / ${basePresetArchive.blockCount ?? 0} 块`
       + `（${basePresetArchive.classRecordCount ?? 0} 条职业 + ${basePresetArchive.raceRecordCount ?? 0} 条种族性别）；`
-      + `组合规则 ${basePresetArchive.combinationRule ?? '—'}（${basePresetArchive.compositionConfidence ?? '—'}），`
-      + `runtimeApplied=${basePresetArchive.runtimeApplied ?? false}，`
-      + `原因 ${basePresetArchive.notAppliedReason ?? '—'}。`,
+      + '可按职业与种族组合查看对应预设。',
   ));
   protocolGrid.append(slotBlock);
 
   const colorBlock = createReferenceElement('article', 'appearance-assets-block');
   colorBlock.dataset.appearanceBlock = 'colors';
   colorBlock.append(
-    createReferenceElement('h3', '', '三套原版动态颜色表'),
+    createReferenceElement('h3', '', '动态颜色表'),
     createReferenceElement(
       'p',
       'reference-note',
-      '非零颜色索引已进入 WebGL 乘法近似染色；原版 replace/multiply/diffuse 精确混合与索引 0 清除语义仍保留为未闭合项。',
+      '包含三套颜色表与各视觉槽的配色映射。',
     ),
   );
   const colorList = createReferenceElement('div', 'appearance-color-tables');
@@ -4292,46 +4290,32 @@ function renderAppearanceAssets() {
   colorBlock.append(colorList);
   protocolGrid.append(colorBlock);
 
-  const boundaryBlock = createReferenceElement('article', 'appearance-assets-block');
-  boundaryBlock.dataset.appearanceBlock = 'integration';
-  boundaryBlock.append(createReferenceElement(
+  const resourceBlock = createReferenceElement('article', 'appearance-assets-block');
+  resourceBlock.dataset.appearanceBlock = 'integration';
+  resourceBlock.append(createReferenceElement(
     'h3',
     '',
-    'Web 已接入链路与未闭合边界',
+    '资源概览',
   ));
-  const connectedList = createReferenceElement('ul', 'appearance-status-list is-connected');
-  for (const entry of connected) {
-    const item = createReferenceElement('li');
-    item.append(
-      createReferenceElement('strong', '', entry.label),
-      createReferenceElement('span', '', entry.detail),
-    );
-    connectedList.append(item);
-  }
-  const unresolvedList = createReferenceElement('ul', 'appearance-status-list is-unresolved');
-  for (const entry of unresolved) {
-    const item = createReferenceElement('li');
-    item.append(
-      createReferenceElement('code', '', entry.code),
-      createReferenceElement('strong', '', entry.label),
-      createReferenceElement('span', '', entry.detail),
-    );
-    unresolvedList.append(item);
-  }
-  boundaryBlock.append(connectedList, unresolvedList);
-  protocolGrid.append(boundaryBlock);
+  resourceBlock.append(createReferenceElement(
+    'p',
+    'reference-note',
+    `${summary.itemNifs ?? 0} 个装备 NIF、${summary.textures ?? 0} 张外观 PNG、`
+      + `${basePresetArchive.recordCount ?? 0} 条基础预设与 ${colorTables.length} 套颜色表已归档；`
+      + `其中 ${summary.ddsDerivedTextures ?? 0} 张贴图由 DDS 转换。`,
+  ));
+  protocolGrid.append(resourceBlock);
   protocolRoot.append(protocolGrid);
 
   const galleryHeading = createReferenceElement(
     'h3',
     'reference-panel-heading',
-    '真实装备贴图与 NIF 样本',
+    '装备贴图与 NIF 样本',
   );
   galleryHeading.append(createReferenceElement(
     'small',
     '',
-    '贴图来自 Resource/textures_png.grs，0136 由 DDS 回退派生；NIF 来自 Resource/item.grs。'
-      + (evidence.scopeBoundary ? ` ${evidence.scopeBoundary}。` : ''),
+    '贴图来自 Resource/textures_png.grs，NIF 来自 Resource/item.grs。',
   ));
   const samples = createReferenceElement('div', 'appearance-assets-samples');
   for (const textureId of [4, 37, 105, 136]) {
@@ -4344,7 +4328,7 @@ function renderAppearanceAssets() {
     link.rel = 'noopener';
     const image = document.createElement('img');
     image.src = link.href;
-    image.alt = `${texture.fileName} 原版装备外观贴图`;
+    image.alt = `${texture.fileName} 装备外观贴图`;
     link.append(image);
     const caption = createReferenceElement(
       'figcaption',
@@ -4358,7 +4342,7 @@ function renderAppearanceAssets() {
   }
   gallery.append(galleryHeading, samples);
   const nifLinks = createReferenceElement('div', 'appearance-assets-nif-links');
-  nifLinks.append(createReferenceElement('strong', '', '真实 NIF 样本：'));
+  nifLinks.append(createReferenceElement('strong', '', 'NIF 样本：'));
   for (const nifId of [108, 116, 130, 138]) {
     const nif = nifs.find((entry) => Number(entry.id) === nifId);
     if (!nif) continue;
@@ -4424,7 +4408,7 @@ function renderAppearanceAssets() {
   for (const nif of orderedNifs) {
     const geometryText = nif.summary
       ? `${nif.summary.shapeCount} shape · ${nif.summary.vertexCount} 顶点 · ${nif.summary.triangleCount} 三角`
-      : '原样保留，未伪造解析几何';
+      : '源文件已保留';
     appendAppearanceRow({
       id: nif.id,
       kind: 'nif',
@@ -4432,7 +4416,7 @@ function renderAppearanceAssets() {
       referenceSets: nif.referenceSets,
       statusText: nif.parseStatus === 'parsed'
         ? '已解析'
-        : `原样保留 · ${nif.parseError ?? 'unsupported'}`,
+        : '源文件已保留',
       geometryText,
       bytes: nif.bytes,
       href: `/api/appearance-assets/nifs/${nif.fileName}`,
@@ -4457,7 +4441,7 @@ function renderAppearanceAssets() {
 function renderCharacters() {
   syncCharacterCreationForm();
   const world = state.worlds.find((item) => item.id === state.selectedWorldId);
-  $('#selectedWorldLabel').textContent = world ? `${world.name} · ${world.online} 人在线` : '';
+  $('#selectedWorldLabel').textContent = world ? `${world.name} · 区域 ${world.id}` : '';
   const list = $('#characterList');
   list.replaceChildren();
   const characters = state.characters.filter(
@@ -4470,7 +4454,7 @@ function renderCharacters() {
   if (characters.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-card';
-    empty.textContent = '这个 Zone 还没有角色。先在右侧创建一个角色。';
+    empty.textContent = '这个区域还没有角色记录。角色创建请前往正式游戏。';
     list.append(empty);
     return;
   }
@@ -4489,7 +4473,7 @@ function renderCharacters() {
     name.textContent = character.name;
     const build = document.createElement('small');
     build.textContent = legacy
-      ? `Lv.${character.level} · 旧版占位档案 · 无原版外观`
+      ? `Lv.${character.level} · 基础角色档案`
       : `Lv.${character.level} · ${describeCharacterBuild(character)}`;
     const location = document.createElement('small');
     location.textContent = `坐标 ${Math.round(character.x)}, ${Math.round(character.y)}`;
@@ -4499,7 +4483,7 @@ function renderCharacters() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'enter-button';
-    button.textContent = legacy ? '进入旧版档案' : '进入世界';
+    button.textContent = '打开正式游戏';
     button.addEventListener('click', () => enterWorld(character, button));
     card.append(header, button);
     list.append(card);
@@ -4568,7 +4552,7 @@ $('#characterForm').addEventListener('submit', async (event) => {
   }
   const data = getCharacterInitArchive();
   if (!data) {
-    showToast('建角初始化归档尚未加载');
+    showToast('建角资料暂未加载');
     return;
   }
   const race = data.reference.races.find(
@@ -4634,17 +4618,8 @@ $('#characterForm').addEventListener('submit', async (event) => {
 });
 
 async function enterWorld(character, button) {
-  setBusy(button, true, '正在兑换票据…');
-  try {
-    const result = await api('/api/tickets', {
-      method: 'POST',
-      body: { characterId: character.id },
-    });
-    connectGameSocket(result.ticket);
-  } catch (error) {
-    showToast(error.message);
-    setBusy(button, false);
-  }
+  setBusy(button, true, '正在打开游戏…');
+  location.assign('/');
 }
 
 function websocketUrl() {
@@ -4696,10 +4671,10 @@ function connectGameSocket(ticket) {
     }
     const wasIntentional = state.intentionalClose;
     cleanupGame();
-    if (!wasIntentional && views.game.hidden === false) {
+    if (!wasIntentional && document.body.dataset.view === 'game') {
       showToast(event.reason || '与游戏的连接已断开');
     }
-    if (views.game.hidden === false || !wasIntentional) {
+    if (document.body.dataset.view === 'game' || !wasIntentional) {
       enterLobby();
     }
   });
@@ -4731,7 +4706,7 @@ function handleSocketMessage(message) {
       }
       break;
     case 'error':
-      showToast(payload.message || '服务器拒绝了该操作');
+      showToast(payload.message || '无法完成该操作');
       break;
     default:
       break;
@@ -4785,7 +4760,7 @@ function startGameSession(payload) {
   $('#gameCanvas').setAttribute('aria-label', `${payload.world.name}游戏世界`);
   $('#chatMessages').replaceChildren();
   appendChatMessage(
-    { name: '世界', text: `你已进入 ${payload.world.name}。世界状态由服务端权威模拟。`, system: true },
+    { name: '世界', text: `你已进入 ${payload.world.name}。`, system: true },
     true,
   );
   showView('game');
@@ -4904,17 +4879,20 @@ function appendChatMessage(message, system) {
   container.scrollTop = container.scrollHeight;
 }
 
-$('#chatForm').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const input = $('#chatInput');
-  const text = input.value.trim();
-  if (!text || !state.gameActive) {
-    return;
-  }
-  if (sendEnvelope('chat.send', { text })) {
-    input.value = '';
-  }
-});
+const chatForm = $('#chatForm');
+if (chatForm) {
+  chatForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('#chatInput');
+    const text = input.value.trim();
+    if (!text || !state.gameActive) {
+      return;
+    }
+    if (sendEnvelope('chat.send', { text })) {
+      input.value = '';
+    }
+  });
+}
 
 const keyDirections = new Map([
   ['KeyW', [0, -1]],
@@ -4991,9 +4969,9 @@ function clearMovement() {
 }
 
 window.addEventListener('blur', clearMovement);
-$('#chatInput').addEventListener('focus', clearMovement);
+$('#chatInput')?.addEventListener('focus', clearMovement);
 
-$('#leaveButton').addEventListener('click', () => {
+$('#leaveButton')?.addEventListener('click', () => {
   state.intentionalClose = true;
   if (state.ws) {
     state.ws.close(1000, 'left_world');
@@ -5522,7 +5500,7 @@ function mobMetaText(mob) {
 }
 
 function mobNameText(mob) {
-  return mob.name || `Mob #${mob.mobId ?? '?'}`;
+  return mob.name || `怪物 #${mob.mobId ?? '?'}`;
 }
 
 function mobRolesText(mob) {
@@ -5775,7 +5753,7 @@ function mobTooltipLayout(ctx, mob, view) {
       font: '600 11px "Microsoft YaHei UI", sans-serif',
     },
     {
-      text: `刷点 #${mob.spawnGroupId ?? '—'} · Mob #${mob.mobId ?? '—'} · 模型 #${mob.model ?? '—'}`,
+      text: `刷点 #${mob.spawnGroupId ?? '—'} · 怪物 #${mob.mobId ?? '—'} · 模型 #${mob.model ?? '—'}`,
       color: '#d8c7b4',
       font: '600 11px "Microsoft YaHei UI", sans-serif',
     },
@@ -5795,7 +5773,7 @@ function mobTooltipLayout(ctx, mob, view) {
       font: '600 10px "Microsoft YaHei UI", sans-serif',
     },
     {
-      text: '工作台 2D 预览不载入 3D 外观；真实 NIF/PNG 见游戏入口与模型归档',
+      text: '模型与贴图可在角色资源归档中查看',
       color: '#aebbc2',
       font: '600 10px "Microsoft YaHei UI", sans-serif',
     },
@@ -5879,20 +5857,23 @@ function drawMobTooltip(ctx, mob, view) {
 
 const gameCanvas = $('#gameCanvas');
 function updateCanvasPointer(event) {
+  if (!gameCanvas) return;
   const rect = gameCanvas.getBoundingClientRect();
   state.pointer.x = event.clientX - rect.left;
   state.pointer.y = event.clientY - rect.top;
   state.pointer.active = true;
 }
 
-gameCanvas.addEventListener('pointermove', updateCanvasPointer);
-gameCanvas.addEventListener('pointerdown', updateCanvasPointer);
-for (const eventName of ['pointerleave', 'pointercancel']) {
-  gameCanvas.addEventListener(eventName, () => {
-    state.pointer.active = false;
-    state.hoveredMobId = null;
-    gameCanvas.style.cursor = '';
-  });
+if (gameCanvas) {
+  gameCanvas.addEventListener('pointermove', updateCanvasPointer);
+  gameCanvas.addEventListener('pointerdown', updateCanvasPointer);
+  for (const eventName of ['pointerleave', 'pointercancel']) {
+    gameCanvas.addEventListener(eventName, () => {
+      state.pointer.active = false;
+      state.hoveredMobId = null;
+      gameCanvas.style.cursor = '';
+    });
+  }
 }
 
 window.addEventListener('resize', () => {

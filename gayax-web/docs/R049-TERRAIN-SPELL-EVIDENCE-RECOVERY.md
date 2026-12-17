@@ -90,7 +90,7 @@
 
 ## 6. 服务与自动化状态
 
-- 本机 `3000` 服务已运行 E57 新代码：`/api/health` 正常；`/api/appearance-assets/manifest` 报告 `parsedItemNifs=248`、`unsupportedItemNifs=0`；`0135/0189/0294/0305/0307` 网格路由均返回 200；`demo_player / GayaxDemo-2026!` 登录会话下发 `terrainCollision`。
+- 本机 `3000` 服务已运行 E57 新代码：`/api/health` 正常；`/api/appearance-assets/manifest` 报告 `parsedItemNifs=248`、`unsupportedItemNifs=0`；`0135/0189/0294/0305/0307` 网格路由均返回 200；`demo_player` 使用本地未入库口令登录后会话下发 `terrainCollision`。
 - E57 专项：入口 **18/18**、M9 附件 **10/10**、R-046 恢复装备 **10/10**、spell-evidence **6/6**、相关 8 文件组合 **65/65**。
 - 全量 Node：**453 tests / 452 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=241668.7713`），唯一失败为既有外部 VMDK `zoning-points.test.js:106` 的 `1887 B ≠ 1909 B`，不得写成全绿。并发复核曾出现一次 `character-assets-api.test.js` ECONNRESET，单跑 **3/3** 通过（`duration_ms=6848.1759`），排除产品失败。历史 E56 基线为 **441 tests / 440 pass / 1 fail / 0 cancelled / 0 skipped**（`duration_ms=124948.4614`）。
 

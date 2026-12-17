@@ -274,7 +274,7 @@ export function sampleClientDetailWorld(layers, worldX, worldY) {
       continue;
     }
     const uvX = (x - rect.minX) / rect.width;
-    const uvY = (rect.maxY - y) / rect.height;
+    const uvY = (y - rect.minY) / rect.height;
     const zoneTileX = Math.min(
       CLIENT_DETAIL_ZONE_TILES - 1e-6,
       Math.max(0, uvX * CLIENT_DETAIL_ZONE_TILES),

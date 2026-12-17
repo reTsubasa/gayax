@@ -426,6 +426,20 @@ export function importEnvironment({
     });
   };
 
+  const directBuildingModelAssetIds = new Set();
+  for (const zoneLayout of Object.values(layout.layoutsByZone ?? {})) {
+    for (const record of zoneLayout.records ?? []) {
+      if (record.kind === 'building' && record.assetId) {
+        directBuildingModelAssetIds.add(record.assetId);
+      }
+    }
+  }
+  for (const record of layout.outOfBoundsRecords ?? []) {
+    if (record.kind === 'building' && record.assetId) {
+      directBuildingModelAssetIds.add(record.assetId);
+    }
+  }
+
   const modelEntries = [
     ...layout.models.map((model) => ({
       model,
@@ -439,12 +453,17 @@ export function importEnvironment({
   for (const { model, role } of modelEntries) {
     try {
       const source = decodeModelNif(model);
+      const normalizationPolicy = role === 'model'
+        && directBuildingModelAssetIds.has(model.assetId)
+        ? 'preserve-origin'
+        : 'preserve-xz-bottom-y';
       const mesh = buildEnvironmentMeshPackage({
         assetId: model.assetId,
         displayName: model.entryName,
         kind: model.kind,
         entryName: source.entry.name,
         sourcePackage: model.packageKey,
+        normalizationPolicy,
         sourceMetadata: {
           assetOrigin: 'client-tob-gob-tobjects-original',
           layoutBindingStatus:
@@ -557,6 +576,7 @@ export function importEnvironment({
         kind: 'building-group',
         entryName: group.entryName,
         sourcePackage: group.groupTableKey,
+        normalizationPolicy: 'preserve-origin',
         sourceMetadata: {
           assetOrigin: 'client-tob-gob-tobjects-original',
           layoutBindingStatus: 'bound-modern-tob-group-instance',
@@ -734,8 +754,22 @@ export function importEnvironment({
       (total, asset) => total + asset.summary.sourceShapes,
       0,
     ),
-    skippedCollisionShapes: assetSummaries.reduce(
-      (total, asset) => total + (asset.summary.skippedCollisionShapes ?? 0),
+    skippedVisibilityShapes: assetSummaries.reduce(
+      (total, asset) => total + (asset.summary.skippedVisibilityShapes ?? 0),
+      0,
+    ),
+    appCulledVisibilityShapes: assetSummaries.reduce(
+      (total, asset) => (
+        total
+        + (asset.summary.skippedVisibilityReasons?.['ni-av-object-app-culled'] ?? 0)
+      ),
+      0,
+    ),
+    collisionBranchVisibilityShapes: assetSummaries.reduce(
+      (total, asset) => (
+        total
+        + (asset.summary.skippedVisibilityReasons?.['collision-branch-name'] ?? 0)
+      ),
       0,
     ),
     skippedUntexturedShapes: assetSummaries.reduce(
@@ -792,11 +826,13 @@ export function importEnvironment({
       transformBoundary:
         'GOB 每条 28B 记录均为 group 容器下的兄弟组件，独立应用自身位移/旋转/缩放，外层 TOB 实例施加整体位置与朝向；FUN_00582ed0 已闭合 TOB 建筑、GOB 组件与 type3/4 散布实例的旋转分支：flags=0 时仅用偏航矩阵 [[cos, sin], [-sin, cos]]，非零时角度=(flags&0xff)*π/2，bit15 清零采用 FUN_005bae90 的 X 轴旋转，bit15 置位采用 FUN_005baed0 的 Y 轴旋转，并由 FUN_005bb1f0 按 M_yaw×M_axis 合成；TOB 实例有效缩放按 transformB===0 ? 1 : ABS(transformB) 计算，原始 flags 与 transformB 均保留。其余 flags 位与碰撞、阴影、动画语义仍未验证。户外 NIF 经保 Y-up 的反射映射 (x,y,z)->(x,z,+y)，同步变换法线并反绕序补偿。',
       elevationBoundary:
-        'TOB elevation 原始值及 /20 换算值均归档；缺失原版落位证据时不作为权威高度，渲染应优先贴合真实地形。',
+        'TOB elevation 原始值及 /20 换算值均归档；普通 TOB type2 建筑与 GOB 组合按原客户端安装公式直接使用 elevation/20 作为权威平移，不做加载期地形采样；type4 坡度分支例外仍待闭合。',
       normalizationPolicy:
-        '单体保留 XZ 根原点并将最低点归零到 Y=0；GOB 组合保留 group 实例 XZ 原点与各兄弟组件相对布局后整体最低点归零。',
+        '直接渲染的 TOB type2 建筑与 GOB 组合使用 preserve-origin 保留 NIF 源 pivot；散布与植被继续将最低点归零到 Y=0，并在运行时显式锚定地形。',
       untexturedShapesPolicy:
-        'NiAVObject 位 0x0001 与 collision/collsion/_col 分支的碰撞/占位代理显式跳过；建筑、散布物与经典树/草中位于可见非碰撞分支且带 NiMaterialProperty 的真实几何统一以材质色渲染。',
+        '渲染阶段按 NiAVObject 位 0x0001 m_bAppCulled 与 collision/collsion/_col 分支名称过滤可见性，并以 NiMaterialProperty 材质色渲染；位 0 不再被称为碰撞代理，碰撞候选提取在 scene-collision 中单独按 m_ePropagate/nocollision 语义判定。',
+      collisionCandidatePolicy:
+        'E76/E77 A 级语义：NiAVObject +0x14 位 0 为 m_bAppCulled，位 1–3 为 m_ePropagate；NiStringExtraData 含 nocollision 时映射为 propagate=4，FUN_004a4cd0 仅按传播模式跳过而不按位 0 跳过。普通 TOB 记录进入空间树的候选链已闭合，但 XZ 凸包仍仅作候选诊断，不接入权威移动阻挡。',
       failedNifPolicy:
         '解析失败或无可见可渲染三角形的 NIF 不伪造模型；失败与组合内失败组件均落在 failures 中。',
       scatterBoundary:
@@ -811,8 +847,8 @@ export function importEnvironment({
       assetOrigin: 'client-tob-gob-tobjects-original',
       originalLayoutRecovered: true,
       collisionApplied: false,
-      terrainAnchoringRecommended: true,
-      elevationAuthoritative: false,
+      terrainAnchoringRecommended: false,
+      elevationAuthoritative: true,
       rotationAuthoritative: true,
     },
     coordinateSystem: {
@@ -877,8 +913,8 @@ export function importEnvironment({
       `散布物另有 ${layout.scatter.outOfBoundsRecords.length} 条 type3 越界记录与 ${layout.scatter.unresolvedReferences.length} 条 type4 模型越表记录（id=${layout.scatter.summary.unresolvedModelIds.join(',')}），均不进入 scatter.layoutsByZone。`,
       `散布物引用的 ${layout.scatter.summary.referencedUniqueModelCount} 个模型中 ${scatterFailureAssets.length} 个 NIF 失败，影响 ${scatterFailedInstances} 条界内实例；失败模型不以占位模型替代，仍保留在布局中供诊断。`,
       '环境 NIF 解析已按原始布局补全 NiDirectionalLight、NiShadeProperty、NiPalette、NiGeomMorpherController 与 NiMorphData，并保持声明块数和块边界严格校验；ge_fire02.NIF 的可见三角形按真实 NiMaterialProperty 材质色恢复。',
-      'NIF 中 42,000+ 个无贴图子网格属于带 0x0001 NiAVObject 标记或 collision/collsion/_col 分支的碰撞/占位代理，不作为可见建筑几何渲染；其计数与原因单独归档。',
-      '原始场景无碰撞体归档；GOB 与 TOB 散布物 flags 的低位字节与 bit15 旋转矩阵已按原版函数接入，其余标志位的碰撞/阴影/动画语义仍未解析；本资产集合不启用碰撞或权威高度，渲染仍需由世界层执行地形锚定与可见性裁剪。',
+      'NIF 中 42,000+ 个子网格因 NiAVObject 位 0x0001（m_bAppCulled）或 collision/collsion/_col 渲染分支启发式不作为可见建筑几何渲染；这些计数只描述渲染可见性，不参与碰撞门控。',
+      '静态碰撞诊断按 E76/E77 提取 m_ePropagate 非 4（含 nocollision→4）的 NIF 三角网格并接入空间候选索引；XZ 凸包投影仍是 C 级诊断模型，尚未接入权威移动碰撞、原版三角网扫掠或垂直平台层。普通 TOB type2 建筑与 GOB 组合使用源 pivot 与权威 elevation，type4 散布仍保留例外边界；GOB 与 TOB 散布物 flags 的低位字节与 bit15 旋转矩阵已按原版函数接入，其余标志位的碰撞/阴影/动画语义仍未解析。',
     ],
     rawLayoutsBySourceZone: layout.rawLayoutsBySourceZone,
   };
@@ -999,8 +1035,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       + `模型 ${summary.modelAssets} 个 + 散布新增模型 ${summary.scatterOnlyAssets} 个 + `
       + `GOB 组合 ${summary.groupAssets} 个 + 植被 ${summary.vegetationAssets} 个、`
       + `贴图 ${summary.textures} 张；输出 ${summary.outputShapes} 子网格 / `
-      + `${summary.vertices} 顶点 / ${summary.triangles} 三角形，跳过碰撞/占位子网格 `
-      + `${summary.skippedCollisionShapes} 个、可见无贴图子网格 `
+      + `${summary.vertices} 顶点 / ${summary.triangles} 三角形，渲染隐藏子网格 `
+      + `${summary.skippedVisibilityShapes} 个、可见无贴图子网格 `
       + `${summary.skippedUntexturedShapes} 个，保留材质色子网格 `
       + `${summary.materialColoredShapes} 个。`,
   );

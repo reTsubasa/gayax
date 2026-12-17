@@ -429,13 +429,19 @@ try {
   assert.equal(baseline.state.drawerVisible, true);
   assert.equal(baseline.state.drawerTitle, '角色');
   assert.match(baseline.state.summary, /已穿戴 [1-9]\d* 件/);
-  assert.match(baseline.state.summary, /当前模型已挂载 1 件装备网格/);
+  assert.match(baseline.state.summary, /1 件装备外观已显示/);
+  assert.match(
+    baseline.state.summary,
+    /外观：.*节锤/,
+    '装备近景摘要应列出真实挂载的装备名称',
+  );
   assert.equal(baseline.state.canvasEquipmentView, 'default');
   assert.equal(baseline.state.equipmentView.active, false);
   assert.equal(baseline.state.focusPressed, 'false');
   assert.equal(baseline.state.resetPressed, 'true');
   assert.equal(baseline.state.render.real >= 1, true);
   assert.equal(baseline.state.render.selfAttachmentMeshes, 1);
+  assert.equal(baseline.state.render.selfEquipmentHighlight, 0.64);
   assert.equal(baseline.state.render.attachmentBones.Dummy_weapon_r, 1);
 
   const focusedView = focused.state.equipmentView;
@@ -445,6 +451,7 @@ try {
   assert.equal(focused.state.focusPressed, 'true');
   assert.equal(focused.state.resetPressed, 'false');
   assert.equal(focused.state.render.selfAttachmentMeshes, 1);
+  assert.equal(focused.state.render.selfEquipmentHighlight, 0.82);
   assert.equal(
     await closeEnough(focusedCamera.distance, focusedView.spec.distance, 0.25),
     true,
@@ -508,6 +515,8 @@ try {
   report.assertions = {
     characterHasRealEquippedHammerOnGpu: true,
     characterDrawerShowsEquipmentViewControls: true,
+    characterDrawerListsRealAttachmentName: true,
+    equipmentUsesIndependentReadableHighlight: true,
     focusButtonEntersEquipmentView: true,
     focusedCameraMatchesEquipmentSpec: true,
     focusScreenshotShowsLargePixelDelta: true,

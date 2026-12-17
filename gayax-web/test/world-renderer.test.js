@@ -88,7 +88,10 @@ import {
   resolveActorDynamicColors,
   resolveActorFaceTexture,
   resolveActorFacing,
+  resolveActorJumpMotion,
+  resolveActorLocomotionAction,
   resolveActorModel,
+  resolveActorVerticalPosition,
   resolveActorAppearanceTextures,
   resolveActorVisibleGroups,
   resolveClientBaseMapLayers,
@@ -104,6 +107,7 @@ import {
   resolvePortalWorldBounds,
   resolvePlayerModelId,
   resolvePrimitiveAlpha,
+  resolveJumpActionState,
   requestMissingActorModels,
   requestMissingEnvironmentModels,
   SCATTER_DRAW_DISTANCE,
@@ -159,10 +163,10 @@ test('真实地形布局按服务端原始顶点间距切片，缺失区明确�
   assert.equal(layout.rows, 10);
   assert.equal(layout.rawWidth, 641);
   assert.equal(layout.rawHeight, 641);
-  assert.equal(layout.vertexSpacingX, 5000 / 641);
-  assert.equal(layout.vertexSpacingY, 5000 / 641);
-  assert.equal(layout.patchWorldSizeX, (5000 / 641) * 64);
-  assert.equal(layout.patchWorldSizeY, (5000 / 641) * 64);
+  assert.equal(layout.vertexSpacingX, 5000 / 640);
+  assert.equal(layout.vertexSpacingY, 5000 / 640);
+  assert.equal(layout.patchWorldSizeX, 500);
+  assert.equal(layout.patchWorldSizeY, 500);
   assert.equal(layout.minElevation, -12.5);
   assert.equal(layout.maxElevation, 48.25);
 
@@ -180,7 +184,7 @@ test('真实地形布局按服务端原始顶点间距切片，缺失区明确�
   assert.equal(fallback.minElevation, null);
 });
 
-test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与资产白名单一致', () => {
+test('现代区原版底图层转成 WebGL2 纹理数组 rect，Y-down 采样与资产白名单一致', () => {
   const world = {
     id: '199',
     clientMap: {
@@ -244,6 +248,14 @@ test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与�
   assert.match(source, /sampler2DArray uBaseMapAtlas/);
   assert.match(source, /precision highp sampler2DArray;/);
   assert.match(source, /uniform vec4 uBaseMapRects\[12\]/);
+  assert.match(
+    source,
+    /\(worldPosition\.x - rect\.x\) \/ rectWidth,\s*\(worldPosition\.y - rect\.y\) \/ rectHeight/,
+  );
+  assert.doesNotMatch(source, /\(rect\.w - worldPosition\.y\) \/ rectHeight/);
+  assert.match(source, /vec2 zoneTileCoordinate = uv \* 640\.0;/);
+  assert.match(source, /vec3\(uv, float\(lightingLayer\)\)/);
+  assert.match(source, /vec3\(uv, float\(decalLayers\.x\)\)/);
   assert.match(source, /gl\.texImage3D\(/);
   assert.match(source, /gl\.texSubImage3D\(/);
   assert.match(source, /mix\(proceduralLit, baseMapLit, baseMask\)/);
@@ -257,7 +269,7 @@ test('现代区原版底图层转成 WebGL2 纹理数组 rect，北向矩形与�
   assert.match(source, /uniform int uLightingLayerIndices\[12\]/);
   assert.match(source, /gl\.compressedTexImage3D\(/);
   assert.match(source, /gl\.uniform4iv\(/);
-  assert.match(source, /detailedBaseColor \*= baseDetail/);
+  assert.match(source, /layerColor \*= baseDetail/);
   assert.match(source, /clamp\(decal\.a, 0\.0, 1\.0\)/);
 });
 
@@ -268,11 +280,11 @@ test('真实 lg 光照贴图按原版 clamp 线性采样并跳过 base detail', 
   );
   assert.match(
     source,
-    /if \(hasLightingLayer\) \{[\s\S]*?texture\(\s*uLightingTextures,[\s\S]*?\)\.rgb/,
+    /if \(lightingLayer >= 0\) \{[\s\S]*?layerColor = texture\(\s*uLightingTextures,[\s\S]*?\)\.rgb/,
   );
   assert.match(
     source,
-    /if \(hasLightingLayer\) \{[\s\S]*?\} else if \(info\.r > 0u\) \{[\s\S]*?detailedBaseColor \*= baseDetail/,
+    /if \(lightingLayer >= 0\) \{[\s\S]*?\} else if \(info\.r > 0u\) \{[\s\S]*?layerColor \*= baseDetail/,
   );
   assert.match(
     source,
@@ -498,6 +510,87 @@ test('角色坐标优先 rx/ry，玩家颜色与 Mob 代理色可区分', () => 
   assert.ok(chiefScale > normalMobScale);
 });
 
+test('角色渲染高度统一采用预测 rz 或权威绝对 z，不叠加地形高度', () => {
+  assert.equal(resolveActorVerticalPosition({ rz: 5.5, z: 2 }), 5.5);
+  assert.equal(resolveActorVerticalPosition({ rz: null, z: 2 }), 2);
+  assert.equal(resolveActorVerticalPosition({ z: 0 }), 0);
+  assert.equal(resolveActorVerticalPosition({}), null);
+  assert.deepEqual(
+    resolveActorJumpMotion({
+      grounded: true,
+      vz: 0,
+      jumpSeq: 1,
+      jumpPrediction: {
+        grounded: false,
+        vz: 9,
+        pendingSeq: 2,
+        confirmedSeq: 1,
+      },
+    }),
+    { grounded: false, vz: 9, jumpSeq: 2 },
+  );
+  assert.deepEqual(
+    resolveActorJumpMotion({ grounded: false, vz: -6, jumpSeq: 3 }),
+    { grounded: false, vz: -6, jumpSeq: 3 },
+  );
+  assert.deepEqual(
+    resolveActorJumpMotion({
+      jumpPrediction: {
+        grounded: false,
+        vz: 9,
+        pendingSeq: null,
+        confirmedSeq: 7,
+      },
+    }),
+    { grounded: false, vz: 9, jumpSeq: 7 },
+  );
+  assert.deepEqual(
+    resolveActorJumpMotion({}),
+    { grounded: true, vz: 0, jumpSeq: 0 },
+  );
+});
+
+test('跳跃动作状态按 jump 时长切换到 jump_idle 并驱动统一 locomotion 选择', () => {
+  assert.equal(resolveJumpActionState({
+    grounded: false,
+    verticalSpeed: 16,
+  }), 'jump');
+  assert.equal(resolveJumpActionState({
+    grounded: false,
+    verticalSpeed: 16,
+    previousAction: 'jump',
+    elapsedMs: 199,
+    jumpDurationMs: 200,
+  }), 'jump');
+  assert.equal(resolveJumpActionState({
+    grounded: false,
+    verticalSpeed: 13,
+    previousAction: 'jump',
+    elapsedMs: 200,
+    jumpDurationMs: 200,
+  }), 'jump_idle');
+  assert.equal(resolveJumpActionState({
+    grounded: false,
+    verticalSpeed: -4,
+  }), 'jump_idle');
+  assert.equal(resolveJumpActionState({ grounded: true }), null);
+  assert.equal(resolveActorLocomotionAction({ grounded: true }), 'idle');
+  assert.equal(
+    resolveActorLocomotionAction({ grounded: true, dirX: 1, dirY: 0 }),
+    'move',
+  );
+  assert.equal(
+    resolveActorLocomotionAction({ grounded: false, vz: 16 }),
+    'jump',
+  );
+  assert.equal(
+    resolveActorLocomotionAction({
+      jumpPrediction: { grounded: false, vz: -2 },
+    }),
+    'jump_idle',
+  );
+});
+
 test('屏幕拾取只在可见命中椭圆内选择，并优先较近的世界距离', () => {
   const candidates = [
     {
@@ -598,6 +691,10 @@ test('世界相机把 heightOffset 作为注视高度，并固化为低俯角第
   assert.match(
     rendererScript,
     /const collision = resolveCameraOrbitCollision\(\{[\s\S]*?heightOffset: 0,/,
+  );
+  assert.match(
+    rendererScript,
+    /stepCameraFollow\(cameraFollowState, \{[\s\S]*?immediateAxes: selfAirborne \? \[1\] : \[\],/,
   );
 });
 
@@ -1831,7 +1928,11 @@ test('真实环境资产 URL、矩阵、预载筛选与纹理缓存键保持确�
     { mode: 'skip', assetId: 'building-ge-tru-ston02', reason: 'model-loading' },
   );
   assert.deepEqual(
-    resolveEnvironmentRenderState(record, { status: 'ready', gpu: { batches: [{}] } }, 12),
+    resolveEnvironmentRenderState(
+      record,
+      { status: 'ready', gpu: { batches: [{}] }, gpuReady: true },
+      12,
+    ),
     { mode: 'model', assetId: 'building-ge-tru-ston02', reason: null },
   );
 
@@ -1904,7 +2005,7 @@ test('TOB flags 旋转与 transformB 缩放保持原客户端矩阵反射等价'
     const client = createClientTransformMatrix({
       x,
       y,
-      z: elevation + placement.groundOffset * placement.scale,
+      z: elevation,
       yaw: yawRadians,
       scale: placement.scale,
       flags,
@@ -1918,19 +2019,39 @@ test('TOB flags 旋转与 transformB 缩放保持原客户端矩阵反射等价'
     expected.forEach((value, index) => (
       near(matrix[index], value, index >= 12 ? 1e-3 : 1e-6)
     ));
-    let minimumWorldY = Number.POSITIVE_INFINITY;
+    assert.equal(placement.groundOffset, 0);
+    assert.equal(placement.terrainAnchored, false);
+    assert.equal(placement.elevationAuthoritative, true);
+    near(matrix[13], elevation, 1e-4);
+
+    const anchored = buildEnvironmentModelMatrix({
+      x,
+      y,
+      yawRadians,
+      scale: 2.5,
+      flags,
+      raw: { transformB: 2.5 },
+    }, {
+      elevation,
+      bounds,
+      recommendedScale: baseScale,
+      anchorToTerrain: true,
+    });
+    assert.equal(anchored.placement.terrainAnchored, true);
+    assert.equal(anchored.placement.elevationAuthoritative, false);
+    let anchoredMinimumWorldY = Number.POSITIVE_INFINITY;
     for (let corner = 0; corner < 8; corner += 1) {
       const localX = corner & 1 ? bounds.max[0] : bounds.min[0];
       const localY = corner & 2 ? bounds.max[1] : bounds.min[1];
       const localZ = corner & 4 ? bounds.max[2] : bounds.min[2];
       const worldY =
-        matrix[1] * localX
-        + matrix[5] * localY
-        + matrix[9] * localZ
-        + matrix[13];
-      minimumWorldY = Math.min(minimumWorldY, worldY);
+        anchored.matrix[1] * localX
+        + anchored.matrix[5] * localY
+        + anchored.matrix[9] * localZ
+        + anchored.matrix[13];
+      anchoredMinimumWorldY = Math.min(anchoredMinimumWorldY, worldY);
     }
-    near(minimumWorldY, elevation, 1e-4);
+    near(anchoredMinimumWorldY, elevation, 1e-4);
     const expectedGroundOffsets = new Map([
       [0, -bounds.min[1]],
       [1, bounds.max[2]],
@@ -1939,7 +2060,11 @@ test('TOB flags 旋转与 transformB 缩放保持原客户端矩阵反射等价'
       [0x8001, -bounds.min[0]],
     ]);
     if (expectedGroundOffsets.has(flags)) {
-      near(placement.groundOffset, expectedGroundOffsets.get(flags), 1e-6);
+      near(
+        anchored.placement.groundOffset,
+        expectedGroundOffsets.get(flags),
+        1e-6,
+      );
     }
   }
 
@@ -2000,30 +2125,52 @@ test('TOB flags 旋转与 transformB 缩放保持原客户端矩阵反射等价'
   );
   let rotatedInstanceCount = 0;
   for (const world of WORLDS.values()) {
-    for (const scene of [world.environmentScene, world.scatterScene]) {
+    for (const [layer, scene] of [
+      ['environment', world.environmentScene],
+      ['scatter', world.scatterScene],
+    ]) {
       for (const instance of scene?.records ?? []) {
         if (!instance.flags) continue;
         const asset = environmentAssets.get(instance.assetId);
         assert.ok(asset, `${instance.assetId} 应有真实环境模型包围盒`);
-        const { matrix } = buildEnvironmentModelMatrix(instance, {
-          elevation: 0,
+        const anchorToTerrain = layer === 'scatter';
+        const recordElevation = Number(
+          instance.elevationWorld ?? instance.coordinate?.elevationWorld,
+        );
+        const elevation = anchorToTerrain
+          ? 0
+          : Number.isFinite(recordElevation)
+            ? recordElevation
+            : 0;
+        const { placement, matrix } = buildEnvironmentModelMatrix(instance, {
+          elevation,
           bounds: asset.bounds,
           recommendedScale: asset.recommendedScale,
+          anchorToTerrain,
         });
-        let minimumWorldY = Number.POSITIVE_INFINITY;
-        for (let corner = 0; corner < 8; corner += 1) {
-          const localX = corner & 1 ? asset.bounds.max[0] : asset.bounds.min[0];
-          const localY = corner & 2 ? asset.bounds.max[1] : asset.bounds.min[1];
-          const localZ = corner & 4 ? asset.bounds.max[2] : asset.bounds.min[2];
-          minimumWorldY = Math.min(
-            minimumWorldY,
-            matrix[1] * localX
-              + matrix[5] * localY
-              + matrix[9] * localZ
-              + matrix[13],
-          );
+        if (anchorToTerrain) {
+          let minimumWorldY = Number.POSITIVE_INFINITY;
+          for (let corner = 0; corner < 8; corner += 1) {
+            const localX = corner & 1 ? asset.bounds.max[0] : asset.bounds.min[0];
+            const localY = corner & 2 ? asset.bounds.max[1] : asset.bounds.min[1];
+            const localZ = corner & 4 ? asset.bounds.max[2] : asset.bounds.min[2];
+            minimumWorldY = Math.min(
+              minimumWorldY,
+              matrix[1] * localX
+                + matrix[5] * localY
+                + matrix[9] * localZ
+                + matrix[13],
+            );
+          }
+          near(minimumWorldY, 0, 1e-3);
+          assert.equal(placement.terrainAnchored, true);
+          assert.equal(placement.elevationAuthoritative, false);
+        } else {
+          near(matrix[13], elevation, 1e-3);
+          assert.equal(placement.groundOffset, 0);
+          assert.equal(placement.terrainAnchored, false);
+          assert.equal(placement.elevationAuthoritative, true);
         }
-        near(minimumWorldY, 0, 1e-3);
         rotatedInstanceCount += 1;
       }
     }
@@ -2252,7 +2399,7 @@ test('静态环境整批绘制仅统计 batch，角色覆盖与动画路径仍�
   );
   assert.match(
     rendererScript,
-    /if \(staticBatchDraw\) \{[\s\S]*?gl\.uniform1f\(uniforms\.uSkinned, 0\);[\s\S]*?batch\.materialOnly[\s\S]*?gl\.drawElements\(\s*gl\.TRIANGLES,\s*batch\.indexCount,\s*gl\.UNSIGNED_SHORT,\s*0,\s*\);\s*continue;/,
+    /if \(staticBatchDraw\) \{[\s\S]*?drawState\.skinned !== 0[\s\S]*?gl\.uniform1f\(uniforms\.uSkinned, 0\);[\s\S]*?batch\.materialOnly[\s\S]*?gl\.drawElements\(\s*gl\.TRIANGLES,\s*batch\.indexCount,\s*gl\.UNSIGNED_SHORT,\s*0,\s*\);\s*drawCalls \+= 1;\s*continue;/,
   );
 });
 

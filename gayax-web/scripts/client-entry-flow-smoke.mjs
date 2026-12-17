@@ -90,8 +90,16 @@ async function waitForCharacterCard(page, expected = {}) {
   await card.waitFor({ state: 'visible', timeout: 15_000 });
   const text = await card.textContent();
   if (expected.location) assert.match(text, new RegExp(expected.location));
-  if (expected.zone) assert.match(text, new RegExp(`Zone ${expected.zone}`));
   return { card, text: text.replace(/\s+/g, ' ').trim() };
+}
+
+async function assertPlayerCopyClean(page, screenLabel) {
+  const visibleText = await page.locator('body').innerText();
+  assert.doesNotMatch(
+    visibleText,
+    /原版|证据|边界|反汇编|Mob #|Item #|IChar|skill_def|真实 3D|真实高程|旧版档案|Zone \d+|服务端|客户端/i,
+    `${screenLabel} 仍向玩家显示内部术语`,
+  );
 }
 
 async function waitForStage(page, selector, expected = {}) {
@@ -383,21 +391,21 @@ async function measureBrowserMovement(page, initialCoords) {
     metrics.accepted = Boolean(
       coordsChanged
       && !capture.timedOut
-      && metrics.pathDistance >= 60
+      && metrics.pathDistance >= 10
       && metrics.eligibleFrameCount >= 12
       && metrics.activeDurationMs >= 900
-      && metrics.averageSpeed >= 78
-      && metrics.averageSpeed <= 122
+      && metrics.averageSpeed >= 8.5
+      && metrics.averageSpeed <= 11.5
       && metrics.movingFrameRatio >= 0.8
-      && metrics.medianMovingFrameSpeed >= 70
-      && metrics.medianMovingFrameSpeed <= 135
+      && metrics.medianMovingFrameSpeed >= 9.2
+      && metrics.medianMovingFrameSpeed <= 10.8
       && metrics.waitedForMotionMs <= 180
       && metrics.rawFrameGapP95Ms <= 60
       && metrics.rawMaxFrameGapMs <= 120
       && metrics.loopTotalP95Ms <= 20
       && metrics.skippedFrameCount === 0
       && authoritativeSpeeds.length === 1
-      && authoritativeSpeeds[0] === 100
+      && authoritativeSpeeds[0] === 10
       && terrainCollisionUsable
     );
     attempts.push(metrics);
@@ -468,15 +476,17 @@ try {
   let diagnostics = attachDiagnostics(page);
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await page.locator('#titleView').waitFor({ state: 'visible' });
+  await assertPlayerCopyClean(page, '标题页');
   report.artifacts.title = path.join(outputDir, 'client-entry-title.png');
   await page.screenshot({ path: report.artifacts.title });
 
   await page.locator('#registerTab').click();
   await page.locator('#registerUsername').fill(username);
-  await page.locator('#registerDisplayName').fill('客户端流程验收');
+  await page.locator('#registerDisplayName').fill('远行者');
   await page.locator('#registerPassword').fill(password);
   await page.locator('#registerForm button[type="submit"]').click();
   await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 20_000 });
+  await assertPlayerCopyClean(page, '角色大厅');
 
   assert.equal(await page.locator('#worldList').count(), 0);
   assert.equal(await page.locator('#lobbyView #characterForm').count(), 0);
@@ -577,6 +587,7 @@ try {
     path: report.artifacts.characterCreate,
     fullPage: true,
   });
+  await assertPlayerCopyClean(page, '创建角色页');
 
   await page.locator('#characterForm button[type="submit"]').click();
   await page.locator('#lobbyView').waitFor({
@@ -589,7 +600,6 @@ try {
   });
   const createdCard = await waitForCharacterCard(page, {
     location: '上次下线：日出之国',
-    zone: '399',
   });
   assert.match(createdCard.text, /\(3830, 1375\)/);
   assert.match(createdCard.text, /继续冒险/);
@@ -666,6 +676,7 @@ try {
     path: report.artifacts.lobbyWithCharacter,
     fullPage: true,
   });
+  await assertPlayerCopyClean(page, '角色大厅 3D');
   let firstEntryTicketRequests = 0;
   const countEntryTicketRequest = (request) => {
     if (
@@ -706,6 +717,7 @@ try {
   assert.deepEqual(parseCoords(spawnedState.coords), { x: 3830, y: 1375 });
   assert.ok(spawnedState.environment.real > 0);
   assert.equal(spawnedState.characterRender.fallback, 0);
+  await assertPlayerCopyClean(page, '游戏内 HUD');
   assert.equal(
     spawnedState.movement?.terrainCollision?.encoding,
     'terrain-forbidden-rle-v1',
@@ -747,16 +759,16 @@ try {
   );
   assert.equal(movement.accepted, true);
   assert.ok(
-    movement.averageSpeed >= 78 && movement.averageSpeed <= 122,
-    `浏览器实测平均移速应接近原版 100 单位/秒，实际 ${movement.averageSpeed}`,
+    movement.averageSpeed >= 8.5 && movement.averageSpeed <= 11.5,
+    `浏览器实测平均移速应接近原版 100 原始速度对应的 10 世界单位/秒，实际 ${movement.averageSpeed}`,
   );
   assert.ok(
     movement.movingFrameRatio >= 0.8,
     `连续移动帧比例过低，疑似 10Hz 步进：${movement.movingFrameRatio}`,
   );
   assert.ok(
-    movement.medianMovingFrameSpeed >= 70
-      && movement.medianMovingFrameSpeed <= 135,
+    movement.medianMovingFrameSpeed >= 9.2
+      && movement.medianMovingFrameSpeed <= 10.8,
     `移动帧中位速度异常：${movement.medianMovingFrameSpeed}`,
   );
   assert.ok(
@@ -779,7 +791,7 @@ try {
     movement.loopTotalP95Ms <= 20,
     `游戏循环耗时过高：${movement.loopTotalP95Ms}ms`,
   );
-  assert.deepEqual(movement.authoritativeSpeeds, [100]);
+  assert.deepEqual(movement.authoritativeSpeeds, [10]);
   report.steps.moved = movement;
   report.artifacts.world = path.join(outputDir, 'client-entry-world.png');
   await page.screenshot({ path: report.artifacts.world });
@@ -834,7 +846,11 @@ try {
   );
   assert.match(
     await page.locator('#deleteCharacterMeta').textContent(),
-    /Zone 199/,
+    /Lv\.\d+/,
+  );
+  assert.doesNotMatch(
+    await page.locator('#deleteCharacterMeta').textContent(),
+    /Zone \d+/,
   );
   report.artifacts.deleteCharacter = path.join(
     outputDir,
@@ -862,7 +878,6 @@ try {
   };
   const restoredCard = await waitForCharacterCard(page, {
     location: '上次下线：日出之国',
-    zone: '399',
   });
   assert.match(
     restoredCard.text,
@@ -886,7 +901,6 @@ try {
   await page.locator('#lobbyView').waitFor({ state: 'visible', timeout: 20_000 });
   const loginCard = await waitForCharacterCard(page, {
     location: '上次下线：日出之国',
-    zone: '399',
   });
   await waitForStage(page, '#lobbyStageCanvas', {
     worldId: '399',

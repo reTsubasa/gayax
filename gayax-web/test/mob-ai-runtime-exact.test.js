@@ -6,6 +6,8 @@ import {
   DEFAULT_INITIAL_HATE,
   ENGAGED_STATUS_FLAG,
 } from '../src/mob-ai-exact.js';
+import { GAYAX_MOB_DEFINITIONS } from '../src/game-data.js';
+import { resolveMobMoveSpeed } from '../src/movement.js';
 import {
   MOB_HATE_COMPAT_DEFAULT_SOURCE,
   MOB_HATE_DECAY_MODIFIER_MODE,
@@ -109,6 +111,31 @@ function directMove(entity, dx, dy) {
   return { x: entity.x, y: entity.y };
 }
 
+test('全量原表负 runSpeed 与 fixed/statue 实体均解析为静止', () => {
+  const negativeSpeedMobs = GAYAX_MOB_DEFINITIONS.filter(
+    (mob) => Number(mob.runSpeed) < 0,
+  );
+  const fixedOrStatueMobs = GAYAX_MOB_DEFINITIONS.filter(
+    (mob) => mob.positionType === 'fixed' || mob.positionType === 'statue',
+  );
+  assert.equal(negativeSpeedMobs.length, 29);
+  assert.equal(fixedOrStatueMobs.length, 38);
+  for (const mob of [...negativeSpeedMobs, ...fixedOrStatueMobs]) {
+    const profile = resolveMobMoveSpeed({
+      runSpeed: mob.runSpeed,
+      hp: 100,
+      maxHp: 100,
+      positionType: mob.positionType,
+    });
+    assert.equal(
+      profile.effectiveMoveSpeed,
+      0,
+      `${mob.id}/${mob.positionType}/${mob.runSpeed}`,
+    );
+    assert.equal(profile.worldUnitsPerSecond, 0);
+  }
+});
+
 test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0 范围保持被动', () => {
   const exact = createRuntime({
     mobs: [makeMob(1)],
@@ -120,10 +147,11 @@ test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0
   assert.equal(mob.rawChaseRange, 160);
   const profile = resolveMobAiProfile(mob);
   assert.equal(profile.aggroRadius, 110);
+  assert.equal(profile.aggroDetectionRadius, 50);
   assert.equal(profile.chaseRadius, 352);
   assert.equal(profile.leashRadius, 352);
 
-  const outside = makePlayer('player:outside', 211);
+  const outside = makePlayer('player:outside-raw-range', 151);
   assert.deepEqual(exact.stepAi({
     now: NOW_MS,
     dt: 0.1,
@@ -134,7 +162,7 @@ test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0
   assert.equal(mob.aggroTargetId, null);
   assert.deepEqual(mob.hates, []);
 
-  const inside = makePlayer('player:inside', 209);
+  const inside = makePlayer('player:inside-raw-range', 149);
   exact.stepAi({
     now: NOW_MS,
     dt: 0.1,
@@ -146,6 +174,32 @@ test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0
   assert.equal(mob.hates.length, 1);
   assert.equal(mob.hates[0].rawHate, DEFAULT_INITIAL_HATE);
   assert.equal(mob.hates[0].finalHate, DEFAULT_INITIAL_HATE);
+
+  const scaledHateRuntime = createRuntime({
+    mobs: [makeMob(4, {
+      positionType: 'randomwalk',
+      runSpeed: 127,
+    })],
+    groups: [spawnGroup(4, [spawnLink(41, 4)])],
+  });
+  const scaledHateMob = scaledHateRuntime.entities[0];
+  const scaledHateTarget = makePlayer('player:met-scaled-hate', 209);
+  scaledHateRuntime.damageEntity(
+    scaledHateMob.id,
+    10,
+    NOW_MS,
+    scaledHateTarget.id,
+  );
+  scaledHateRuntime.stepAi({
+    now: NOW_MS,
+    dt: 0.1,
+    players: [scaledHateTarget],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.equal(scaledHateMob.aggroTargetId, scaledHateTarget.id);
+  assert.equal(scaledHateMob.aiState, 'chase');
+  assert.equal(scaledHateMob.lastHateSelection.mode, 'hate');
 
   for (const stats of [{}, { met: null }, { met: '' }]) {
     const fallback = createRuntime({
@@ -351,6 +405,17 @@ test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常�
   assert.equal(passiveMob.aiState, 'chase');
   assert.ok(passiveMob.hates.some((node) => node.targetId === passivePlayer.id));
 
+  const chaseActions = passiveRuntime.stepAi({
+    now: NOW_MS + 100,
+    dt: 0.1,
+    players: [passivePlayer],
+    canTarget: () => true,
+    move: directMove,
+  });
+  assert.deepEqual(chaseActions, []);
+  assert.equal(passiveMob.aiState, 'chase');
+
+  passivePlayer.x = 110;
   const counterActions = passiveRuntime.stepAi({
     now: NOW_MS + 100,
     dt: 0.1,

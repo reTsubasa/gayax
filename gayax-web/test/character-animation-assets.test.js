@@ -12,6 +12,8 @@ import {
 import {
   ANIMATION_FORMAT,
   ANIMATION_SCHEMA,
+  resolveEntryActionCandidates,
+  sequenceActionMatches,
 } from '../scripts/import-gayax-character-animations.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +65,8 @@ test('动画归档清单、元数据与 95 个紧凑动画束哈希一致', () =
     idle: 94,
     move: 90,
     walk: 89,
+    jump: 15,
+    jump_idle: 16,
     attack: 90,
     cast: 43,
     hit: 90,
@@ -83,7 +87,7 @@ test('动画归档清单、元数据与 95 个紧凑动画束哈希一致', () =
   assert.equal(metadata.animations.output.bundles, 95);
   assert.equal(metadata.animations.output.skinnedVertices, 253918);
   assert.equal(metadata.summary.animationBundles, 95);
-  assert.equal(metadata.summary.animationActions, 590);
+  assert.equal(metadata.summary.animationActions, 621);
   assert.match(metadata.evidence.staticPoseBoundary, /WebGL2/);
   assert.match(metadata.evidence.skinningAndAnimation.poseApplication, /bindMatrix/i);
 
@@ -113,6 +117,8 @@ test('p0023 回退 p0016 且玩家、怪物代表性动作和轨道兼容性正�
     'idle',
     'move',
     'walk',
+    'jump',
+    'jump_idle',
     'attack',
     'cast',
     'hit',
@@ -151,6 +157,43 @@ test('p0023 回退 p0016 且玩家、怪物代表性动作和轨道兼容性正�
   assert.deepEqual(Object.keys(m1101.actions), []);
   assert.deepEqual(m1101.sourcePackages, []);
   assert.equal(m1101.evidence.compatibility && Object.keys(m1101.evidence.compatibility).length, 0);
+});
+
+test('jump / jump_idle 按序号与序列名推断映射且明确标记 B-inferred', () => {
+  assert.deepEqual(sequenceActionMatches('mob', 'jump'), ['jump']);
+  assert.deepEqual(sequenceActionMatches('mob', 'jump_idle'), ['jump_idle']);
+  assert.deepEqual(sequenceActionMatches('mob', 'jumpidle'), ['jump_idle']);
+  assert.deepEqual(sequenceActionMatches('player', 'Float'), ['jump_idle']);
+  assert.deepEqual(
+    resolveEntryActionCandidates('/ap018.KF', 'mob', 'jump'),
+    [{ key: 'jump', priority: 0, mappingBasis: 'entry-priority+sequence-name' }],
+  );
+  assert.deepEqual(
+    resolveEntryActionCandidates('/ap119.kf', 'mob', 'jumpidle'),
+    [{
+      key: 'jump_idle',
+      priority: Number.MAX_SAFE_INTEGER,
+      mappingBasis: 'sequence-name',
+    }],
+  );
+
+  for (const characterId of ['m1016', 'm1032']) {
+    const bundle = readJson(path.join(
+      projectRoot,
+      'imports',
+      'gayax-character-assets',
+      'animations',
+      `${characterId}.json`,
+    ));
+    assert.equal(bundle.actions.jump.source.entry.toLowerCase(), '/ap018.kf');
+    assert.equal(bundle.actions.jump_idle.source.entry.toLowerCase(), '/ap019.kf');
+    assert.equal(bundle.actions.jump.loop, false);
+    assert.equal(bundle.actions.jump_idle.loop, true);
+    assert.equal(bundle.actions.jump.source.mapping.evidenceClass, 'B-inferred');
+    assert.equal(bundle.actions.jump_idle.source.mapping.evidenceClass, 'B-inferred');
+    assert.equal(bundle.evidence.actionSelection.jump.grade, 'B-inferred');
+    assert.equal(bundle.evidence.actionSelection.jump_idle.grade, 'B-inferred');
+  }
 });
 
 test('全量蒙皮/刚性绑定缓冲尺寸对齐、权重归一且骨骼索引不越界', () => {

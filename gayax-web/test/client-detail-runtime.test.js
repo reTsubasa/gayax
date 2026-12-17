@@ -95,23 +95,43 @@ test('多 Zone 世界的 detail 图层、纹理索引和采样坐标保持一致
   assert.equal(center.localTileY, 0);
   assert.deepEqual(center.uv1, [0, 0]);
 
-  const fractional = sampleClientDetailWorld(layers, 7503.90625, 17496.09375);
+  const fractional = sampleClientDetailWorld(layers, 7503.90625, 17503.90625);
   assert.ok(fractional);
   assert.equal(fractional.localTileX, 0);
   assert.equal(fractional.localTileY, 0);
   assert.deepEqual(fractional.uv1, [0.0625, 0.0625]);
 
-  const northWest = sampleClientDetailWorld(layers, 5000, 20000);
-  assert.ok(northWest);
-  assert.deepEqual(northWest.uv0, [0, 0]);
+  const imageTopLeft = sampleClientDetailWorld(layers, 5000, 15000);
+  assert.ok(imageTopLeft);
+  assert.deepEqual(imageTopLeft.uv0, [0, 0]);
   assert.deepEqual(
-    [northWest.chunkX, northWest.chunkY, northWest.localTileX, northWest.localTileY],
+    [
+      imageTopLeft.chunkX,
+      imageTopLeft.chunkY,
+      imageTopLeft.localTileX,
+      imageTopLeft.localTileY,
+    ],
     [0, 0, 0, 0],
   );
-  const southEast = sampleClientDetailWorld(layers, 10000, 15000);
-  assert.ok(southEast);
-  assert.equal(southEast.localTileX, 63);
-  assert.equal(southEast.localTileY, 63);
+
+  const legacyYUpSample = sampleClientDetailWorld(layers, 5000, 20000);
+  assert.ok(legacyYUpSample);
+  assert.deepEqual(legacyYUpSample.uv0, [0, 1]);
+  assert.deepEqual(
+    [
+      legacyYUpSample.chunkX,
+      legacyYUpSample.chunkY,
+      legacyYUpSample.localTileX,
+      legacyYUpSample.localTileY,
+    ],
+    [0, 9, 0, 63],
+  );
+
+  const imageBottomRight = sampleClientDetailWorld(layers, 10000, 20000);
+  assert.ok(imageBottomRight);
+  assert.deepEqual(imageBottomRight.uv0, [1, 1]);
+  assert.equal(imageBottomRight.localTileX, 63);
+  assert.equal(imageBottomRight.localTileY, 63);
   assert.equal(sampleClientDetailWorld(layers, 12500, 12500), null);
 
   const fallbackWorld = WORLDS.get('499');

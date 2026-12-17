@@ -4,9 +4,9 @@
 
 环境归档从原客户端 `map/tob` 的 39 份 `.tob`、`group0`–`group3` 的 48 份 `.gob`，以及 `building` / `objects` / `specials` / `trees` / `grass` 与对应 PNG GRS 包统一恢复 6 个现代可玩区的静态环境：
 
-- **625 个真实网格资产**：240 个建筑/物件/特殊单体模型、259 个仅散布模型、40 个 GOB 组合、86 个经典植被模型。
-- **1,233 张真实 PNG 贴图**、**11,189 个输出子网格**、**1,017,747 个顶点**、**695,080 个三角形**，网格文件合计 **102,859,728 字节**。
-- **6,126 条可映射散布实例**（5,051 objects + 1,075 specials），其中 6,108 条可绘制；仅 `object-ge-smoke` 仍因无可见三角形影响 18 条实例，另有 2 条 type3 越界记录与 8 条 type4 模型越表记录被明确隔离。
+- **626 个真实网格资产**：240 个建筑/物件/特殊单体模型、260 个仅散布模型、40 个 GOB 组合、86 个经典植被模型。
+- **1,269 张真实 PNG 贴图**、**11,270 个输出子网格**、**1,039,923 个顶点**、**706,168 个三角形**，网格文件合计 **104,556,005 字节**。
+- **6,126 条可映射散布实例**（5,051 objects + 1,075 specials），全部可绘制；另有 2 条 type3 越界记录与 8 条 type4 模型越表记录被明确隔离。
 - **5,649 条经典植被实例**（5,456 树 + 193 草），引用 38 个唯一模型；`type7` 按反汇编恢复的 `ftol` 阈值表转换。
 - `worlds.js` 暴露 `world.environmentScene`、`world.scatterScene`、`world.vegetationScene` 与 `world.clientDetail`；`world-renderer.js` 统一消费环境模型并支持真实贴图、材质色、透明 pass、上下文恢复、分区裁剪及来源旧区的 detail/decal 地表层。
 - 2026-12-17 E59 Chromium 验收（SwiftShader）：建筑/地表 **13/13**，199/299/399 近场实绘 `5/5/2`，通过 `frustumTested / real / culledByFrustum / total` 视锥守恒与三村 detail/decal 校验；植被/散布 **19/19**，199/299/399/499 近场实绘 `5/7/5/0`，`drawElements` 中位 `88/370/155/23`。E54 旧归档的 `55/13/10`、`29/11/13/2` 与 `211/163/163/1` 仅作历史；近场验收仍不代表六区全景 1:1 或碰撞/原版布置已闭合。
@@ -15,7 +15,7 @@
 
 - **A：直接证据**：TOB/GOB 原始字节、旧区与现代区 bounds、模型组表、NIF 几何、PNG 包哈希，以及原客户端 `gayax.bin`（SHA-256 `5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a`）的反汇编。
 - **B：已确认的转换约定**：`20` 个客户端单位 = `1` 个服务端世界单位；`transformA` 作为偏航角、`transformB` 按 `0 → 1` 且负值取绝对值作为有效缩放、`boundExtent` 作为足印半径；TOB 建筑/散布实例与 GOB 组件的 `flags` 旋转分支均已由 `FUN_00582ed0` 与矩阵辅助函数闭合。
-- **未决边界**：`flags` 除低位字节/bit15 外其他位的碰撞/阴影/动画语义、TOB `elevation` 是否权威高度、场景碰撞体、NIF 动画、`type10` 颜色标量与客户端浮点的视觉语义命名、`UseRealTree=true` 的 SpeedTree/SPT 与 268 DDS 映射。
+- **未决边界**：NIF 位 0 已确认是仅用于渲染可见性的 `m_bAppCulled`，碰撞候选只按 `m_ePropagate=4` 与 `nocollision→4` 跳过；其余 `flags` 的阴影/动画语义、`type4` 坡度分支、权威移动碰撞体、NIF 动画、`type10` 颜色标量与客户端浮点的视觉语义命名、`UseRealTree=true` 的 SpeedTree/SPT 与 268 DDS 映射仍未闭合。
 
 类型 `100–103` 是 GOB 组合建筑组（`group0`–`group3`），不是单体建筑；单体建筑是 type `2`。
 
@@ -239,19 +239,19 @@ modernLocalY = serverWorldY - modernBounds.minY
 
 ## 模型、贴图与失败边界
 
-- 资产构成：240 个建筑/物件/特殊单体模型、259 个仅散布模型、40 个 GOB 组合、86 个植被模型，共 625 个；散布路径共引用 374 个唯一模型（其中 115 个与建筑/组合路径共享）。唯一剩余失败模型 `object-ge-smoke` 不产生占位网格，也不计入产出资产。
-- 54,139 个源 NIF 子网格中，42,950 个因 `NiAVObject` 位 `0x0001` 或 collision/collsion/_col 分支作为碰撞/占位代理被显式跳过；`skippedUntexturedShapes=0`，21 个可见无贴图但带材质颜色信息的子网格得以保留。
+- 资产构成：240 个建筑/物件/特殊单体模型、260 个仅散布模型、40 个 GOB 组合、86 个植被模型，共 626 个；散布路径共引用 375 个唯一模型（其中 115 个与建筑/组合路径共享）。当前模型、组合、植被与散布网格失败数均为 0。
+- 54,221 个源 NIF 子网格中，42,950 个按渲染可见性隐藏（42,935 个 shape 命中 `m_bAppCulled` 位、15 个命中 collision/collsion/_col 分支启发式）；这些计数不代表碰撞门控。`skippedUntexturedShapes=0`，25 个可见无贴图但带材质颜色信息的子网格得以保留，`skippedEmptyShapes=1`。
 - 16 个块表缺口 NIF 与 2 个括号贴图资产（`object-es-cart01-c`、`object-es-cart02-w2`）共 18 个资产已全部恢复；`group-el-tent02` 的 `ge_partizan02.NIF` 组件恢复为 2 个 textured primitive，整组 23 个组件均渲染。
 - `ge_fire02.NIF` 的唯一可见三角形位于普通场景分支且带 `NiMaterialProperty`，已按真实材质色恢复。
-- 仅 1 个失败 NIF 资产 `object-ge-smoke`，影响散布路径 18 条实例；失败模型不以占位几何替代，保留在 `failures.meshFailures` 与 `failures.scatterMeshFailures`。
+- 历史失败资产 `object-ge-smoke` 已恢复为 1 个贴图子网格（348 顶点 / 174 三角面），`failures.meshFailures` 与 `failures.scatterMeshFailures` 当前均为空。
 - 同名贴图跨包内容不同时按组件来源包隔离：内容不同的非主包贴图以 `<package>__<source-file>.png` 落盘，并在网格包与 PNG 清单保留 `sourceFileName`、`sourcePackage`、`sha256`。消费方必须使用网格包内实际 `texture.fileName` / `texture.url`。
 
 ## 产物与接口
 
-- 布局与资产统一主归档：`imports/gayax-environment.json`（61,254,863 字节，SHA-256 `1972bc63c6983960a7b527769d94040f05b955f72983960b31d48e15098811b9`）。
-- 导入清单：`imports/gayax-environment.manifest.json`（44,851 字节，SHA-256 `29d52654d3f76d95a855973ecc08b38e0ee7e66e9d6810a0875fc4f7c321eaf4`）。
-- 网格：`imports/gayax-environment-assets/meshes/*.json`（625 个）。
-- 贴图：`imports/gayax-environment-assets/textures/*.png`（1,233 个）。
+- 布局与资产统一主归档：`imports/gayax-environment.json`（61,480,786 字节，SHA-256 `bbec816c1443e3e6f00274bf8c541d5a01e618d7483e610b3b847d6acc8aa2a4`）。
+- 导入清单：`imports/gayax-environment.manifest.json`（44,933 字节，SHA-256 `5aad54bb2050e6c609b213df734e3b112e623dbbe958635a249e006004914e87`）。
+- 网格：`imports/gayax-environment-assets/meshes/*.json`（626 个）。
+- 贴图：`imports/gayax-environment-assets/textures/*.png`（1,269 个）。
 - 布局解析器：`src/environment-layout.js`。
 - 植被布局与 `type7` 转换：`src/vegetation-layout.js`。
 - 网格构建器：`src/environment-mesh.js`。
@@ -277,19 +277,19 @@ HTTP API：
 4. GOB 组合内部矩阵与 TOB 建筑/散布实例均已消费 `FUN_00582ed0` 的偏航×低位字节/bit15 轴旋转分支及 `transformB` 有效缩放；散布 `rotationAuthoritative=true`，但 `elevationAuthoritative=false` 且碰撞尚未应用。
 5. 使用网格内 `texture.url` 加载 PNG，不按 NIF 原始文件名自行推导；括号别名贴图以安全输出名请求，显示名/来源可读 `sourceFileName`、`sourceNifFileName` 与 `aliasStatus`；带真实材质色的 primitive 使用共享白纹理与 diffuse 值。
 6. 散布物读取 `scatter-layouts/:zoneId.json` 与同一网格/贴图接口；植被读取 `vegetation-layouts/:zoneId.json` 并独立预算与绘制。
-7. `collisionApplied=false`；是否增加碰撞、权威高度或可破坏交互应由后续独立阶段完成，不得把当前层称为完整场景 1:1。
+7. `collisionApplied=false`；`scene-collision` 的空间候选与 XZ 凸包仅作诊断（`candidate-diagnostic-only`），不得传入权威移动阻挡；完整三角网扫掠、平台层与可破坏交互仍应由后续独立阶段完成，不得把当前层称为完整场景 1:1。
 
 ## 验证
 
 ```powershell
 cd C:\Users\hyc\Documents\gayax\gayax-web
 node scripts/import-gayax-environment.js
-node --test test/environment-assets.test.js test/vegetation-assets.test.js
+node --test test/environment-assets.test.js test/vegetation-assets.test.js test/scene-collision.test.js
 ```
 
-定向测试覆盖：39 份 TOB / 48 份 GOB 精确计数、旧区组合与 9 条越界记录、GOB 扁平兄弟矩阵、非零 `flags` 的 X/Y 轴切换与 `M_yaw × M_axis` 乘序、真实 `el_windmill.gob` 组件矩阵、马厩内部家具对齐与出生点不重叠、16 个 NIF 块表缺口的真实 GRS 解码与新增块严格校验、625 个网格全部 primitive 几何解码与统计闭环、1,233 张 PNG 哈希与跨包隔离、4 张括号安全别名与冲突拒绝、type6 10 条 noconvert 诊断且不改 36 个不可见触发区、type10 636 条颜色/效果字段与超 100 原值保留、散布与植被六区统计、唯一失败资产留痕、白名单 API 与 HEAD/404/路径穿越、空输出目录字节级确定性导入。
+定向测试覆盖：39 份 TOB / 48 份 GOB 精确计数、旧区组合与 9 条越界记录、GOB 扁平兄弟矩阵、非零 `flags` 的 X/Y 轴切换与 `M_yaw × M_axis` 乘序、真实 `el_windmill.gob` 组件矩阵、马厩内部家具对齐与出生点不重叠、16 个 NIF 块表缺口的真实 GRS 解码与新增块严格校验、626 个网格全部 primitive 几何解码与统计闭环、1,269 张 PNG 哈希与跨包隔离、4 张括号安全别名与冲突拒绝、type6 10 条 noconvert 诊断且不改 36 个不可见触发区、type10 636 条颜色/效果字段与超 100 原值保留、散布与植被六区统计、失败与渲染隐藏分类留痕、白名单 API 与 HEAD/404/路径穿越、空输出目录字节级确定性导入。
 
-当前环境定向测试：`test/environment-assets.test.js` **11/11 通过**（2026-12-17）。
+当前环境与碰撞定向测试：`test/environment-assets.test.js` **13/13**、`test/vegetation-assets.test.js` **5/5**、`test/scene-collision.test.js` **4/4** 通过（2026-12-17）。
 
 E59 浏览器/地表验收（2026-12-17，SwiftShader）：
 

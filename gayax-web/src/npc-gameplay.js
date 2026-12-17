@@ -24,8 +24,8 @@ export const NPC_GAMEPLAY_RULES = Object.freeze({
 export const TEMPORARY_QUESTS = Object.freeze([
   Object.freeze({
     id: 'sandbox-frontier-trial',
-    title: '边陲试炼（临时剧本）',
-    summary: '击退任意 3 只敌对生物，再向任一带 QuesterID 的原版任务 NPC 交付。',
+    title: '边陲试炼',
+    summary: '击退任意 3 只敌对生物，再向任务发布者交付。',
     objective: Object.freeze({
       type: 'kills',
       count: 3,
@@ -202,7 +202,7 @@ export function getMerchantCatalog(merchantId) {
       merchantId: normalizedMerchantId,
       itemId: item.id,
       itemKey: String(item.id),
-      name: item.name ?? `物品 #${item.id}`,
+      name: item.name ?? '未知物品',
       cost,
       catalogQuantity: goods.quantity,
       flag: goods.flag,
@@ -248,7 +248,7 @@ export function getSellQuote(itemKey) {
     return {
       ok: false,
       code: 'ITEM_UNSELLABLE',
-      message: '该物品没有可用的原版价格，无法出售',
+      message: '该物品无法出售',
       itemId: item.id,
       itemKey: String(item.id),
       source: NPC_GAMEPLAY_RULE_SOURCE,
@@ -262,7 +262,7 @@ export function getSellQuote(itemKey) {
     ok: true,
     itemId: item.id,
     itemKey: String(item.id),
-    name: item.name ?? `物品 #${item.id}`,
+    name: item.name ?? '未知物品',
     cost,
     sellRate: NPC_GAMEPLAY_RULES.sellRate,
     unitPrice,

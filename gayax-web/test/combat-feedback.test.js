@@ -735,11 +735,28 @@ test('投射物从施法者投影飞向目标投影，未知/缺失投影不抛�
   assert.match(projectile.style.getPropertyValue('--fx-angle'), /^-?\d+\.\ddeg$/);
   assert.equal(projectile.style.getPropertyValue('--fx-duration'), '280ms');
   assert.equal(burst.dataset.vfx, 'burst');
-  assert.equal(burst.style.getPropertyValue('--fx-delay'), '230ms');
+  assert.equal(burst.dataset.active, 'false');
+  assert.equal(burst.dataset.pending, 'true');
+  assert.equal(burst.dataset.originalDelayMs, '230');
+  assert.equal(burst.dataset.webDelayMs, '230');
+  assert.equal(burst.style.getPropertyValue('--fx-delay'), '0ms');
   assert.equal(burst.style.getPropertyValue('--fx-x'), '280.0px');
   assert.equal(burst.style.getPropertyValue('--fx-y'), '138.0px');
   assert.equal(layer.floats[0].element.dataset.tone, 'damage');
   assert.equal(layer.floats[0].badge.textContent, '火控制');
+  positions['m-2'] = { visible: true, x: 340, y: 160 };
+  const burstReveal = Array.from(scheduler.jobs.entries()).find(([, job]) => (
+    !job.cancelled && job.delay === 230
+  ));
+  assert.ok(burstReveal, '延迟命中爆点应在真正显示前等待而不是空激活');
+  assert.equal(scheduler.fire(burstReveal[0]), true);
+  assert.equal(burst.dataset.active, 'true');
+  assert.equal(burst.dataset.pending, undefined);
+  assert.equal(
+    burst.style.getPropertyValue('--fx-x'),
+    '340.0px',
+    '延迟特效真正显示时必须按目标最新投影重定位',
+  );
 
   assert.deepEqual(runtime.play({}), { floats: 0, vfx: 0, skipped: 0 });
   const missing = buildCombatFeedback({
@@ -1139,7 +1156,7 @@ test('缺失 Art visual 保留临时 VFX 并明确降级证据', () => {
   assert.ok(spec.vfx.every((entry) => entry.source !== 'gayax-combat-art'));
 });
 
-test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 音效', () => {
+test('Art 运行时压缩为可读时间线、立即显示跳字并调度重投影 VFX 与 WAV', () => {
   const layer = createFakeLayer({ floats: 2, vfx: 4 });
   const scheduler = createScheduler();
   const played = [];
@@ -1182,11 +1199,13 @@ test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 
   assert.deepEqual(runtime.play(spec), { floats: 1, vfx: 3, skipped: 0 });
   const float = layer.floats[0].element;
   assert.equal(float.dataset.active, 'true');
-  assert.equal(float.style.getPropertyValue('--combat-delay'), '2500ms');
+  assert.equal(float.dataset.originalDelayMs, '2500');
+  assert.equal(float.dataset.webDelayMs, '0');
+  assert.equal(float.style.getPropertyValue('--combat-delay'), '0ms');
   assert.equal(float.style.getPropertyValue('--combat-duration'), '950ms');
   assert.ok(
     Array.from(scheduler.jobs.values()).some(
-      (job) => !job.cancelled && job.delay === 3530,
+      (job) => !job.cancelled && job.delay === 1030,
     ),
   );
 
@@ -1195,27 +1214,40 @@ test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 
   const hitVfx = layer.vfx[2].element;
   assert.equal(startVfx.dataset.artStage, 'start');
   assert.equal(startVfx.dataset.artVisualId, '65');
-  assert.equal(startVfx.style.getPropertyValue('--fx-delay'), '400ms');
+  assert.equal(startVfx.dataset.active, 'false');
+  assert.equal(startVfx.dataset.pending, 'true');
+  assert.equal(startVfx.dataset.originalDelayMs, '400');
+  assert.equal(startVfx.dataset.webDelayMs, '44');
+  assert.equal(startVfx.style.getPropertyValue('--fx-delay'), '0ms');
   assert.equal(startVfx.style.getPropertyValue('--fx-duration'), '2000ms');
   assert.equal(chargeVfx.dataset.artStage, 'charge');
   assert.equal(chargeVfx.dataset.artVisualId, '26');
-  assert.equal(chargeVfx.style.getPropertyValue('--fx-delay'), '750ms');
+  assert.equal(chargeVfx.dataset.pending, 'true');
+  assert.equal(chargeVfx.dataset.originalDelayMs, '750');
+  assert.equal(chargeVfx.dataset.webDelayMs, '83');
+  assert.equal(chargeVfx.style.getPropertyValue('--fx-delay'), '0ms');
   assert.equal(chargeVfx.style.getPropertyValue('--fx-duration'), '4800ms');
   assert.equal(hitVfx.dataset.artStage, 'hit');
   assert.equal(hitVfx.dataset.artVisualId, '27');
-  assert.equal(hitVfx.style.getPropertyValue('--fx-delay'), '2900ms');
+  assert.equal(hitVfx.dataset.pending, 'true');
+  assert.equal(hitVfx.dataset.originalDelayMs, '2900');
+  assert.equal(hitVfx.dataset.webDelayMs, '320');
+  assert.equal(hitVfx.style.getPropertyValue('--fx-delay'), '0ms');
   assert.equal(hitVfx.style.getPropertyValue('--fx-duration'), '2600ms');
-  assert.equal(hitVfx.dataset.magicAsset, '0027_00.png');
+  assert.ok(
+    Number(hitVfx.dataset.webDelayMs) <= 320,
+    'Web 可读时间线必须把原版 2.9 秒命中拖到最迟 320ms 内',
+  );
 
   const activationJobs = Array.from(scheduler.jobs.entries());
   const chargeAudio = activationJobs.find(([, job]) => (
-    !job.cancelled && job.delay === 350
+    !job.cancelled && job.delay === 39
   ));
   const hitAudio = activationJobs.find(([, job]) => (
-    !job.cancelled && job.delay === 2500
+    !job.cancelled && job.delay === 276
   ));
-  assert.ok(chargeAudio, '蓄力阶段 WAV 应按 350ms 延迟调度');
-  assert.ok(hitAudio, '命中阶段 WAV 应按 2500ms 延迟调度');
+  assert.ok(chargeAudio, '蓄力阶段 WAV 应按压缩时间线调度');
+  assert.ok(hitAudio, '命中阶段 WAV 应按压缩时间线调度');
   assert.equal(scheduler.fire(hitAudio[0]), true);
   assert.deepEqual(played, [{
     url: '/api/combat-art/sounds/fire_hit2.wav',
@@ -1230,12 +1262,31 @@ test('Art 运行时按阶段延迟 VFX 与伤害跳字，并调度、清理 WAV 
   assert.equal(played[1].url, '/api/combat-art/sounds/fire_cast1.wav');
   assert.equal(played[1].stage, 'charge');
 
+  const pendingStart = activationJobs.find(([, job]) => (
+    !job.cancelled && job.delay === 44
+  ));
+  const pendingCharge = activationJobs.find(([, job]) => (
+    !job.cancelled && job.delay === 83
+  ));
+  const pendingHit = activationJobs.find(([, job]) => (
+    !job.cancelled && job.delay === 320
+  ));
+  assert.ok(pendingStart && pendingCharge && pendingHit);
+  assert.equal(scheduler.fire(pendingStart[0]), true);
+  assert.equal(startVfx.dataset.active, 'true');
+  assert.equal(scheduler.fire(pendingCharge[0]), true);
+  assert.equal(chargeVfx.dataset.active, 'true');
+  assert.equal(scheduler.fire(pendingHit[0]), true);
+  assert.equal(hitVfx.dataset.active, 'true');
+  assert.equal(hitVfx.dataset.phase, 'a');
+  assert.equal(hitVfx.dataset.magicAsset, '0027_00.png');
+
   const hitFrameTimer = Array.from(scheduler.jobs.entries()).find(([, job]) => (
-    !job.cancelled && job.delay === 3400
+    !job.cancelled && job.delay === 500
   ));
   assert.ok(
     hitFrameTimer,
-    '命中 3 帧应在 2500ms 命中基线 + 400ms visual 起点后按 500ms 推进',
+    '命中 3 帧应在实际显示后按原版帧间隔推进',
   );
   assert.equal(scheduler.fire(hitFrameTimer[0]), true);
   assert.equal(hitVfx.dataset.magicFrameIndex, '1');
@@ -1409,8 +1460,26 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   const combatLayerEnd = gameCss.indexOf('}', combatLayerStart);
   assert.ok(combatLayerStart >= 0 && combatLayerEnd > combatLayerStart);
   const combatLayerBlock = gameCss.slice(combatLayerStart, combatLayerEnd + 1);
-  assert.doesNotMatch(combatLayerBlock, /z-index\s*:/);
+  assert.match(combatLayerBlock, /z-index:\s*auto;/);
+  assert.doesNotMatch(combatLayerBlock, /isolation\s*:\s*isolate;/);
   assert.doesNotMatch(combatLayerBlock, /contain\s*:/);
+  assert.match(gameCss, /\.target-panel\s*\{[^}]*z-index:\s*18;/s);
+  assert.doesNotMatch(
+    gameCss.match(/\.target-panel\s*\{[^}]*\}/s)?.[0] ?? '',
+    /backdrop-filter/,
+  );
+  assert.doesNotMatch(
+    gameCss.match(/\.hud-character\s*\{[^}]*\}/s)?.[0] ?? '',
+    /backdrop-filter/,
+  );
+  assert.doesNotMatch(
+    gameCss.match(/\.action-slots\s*\{[^}]*\}/s)?.[0] ?? '',
+    /backdrop-filter/,
+  );
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-magic-asset\]::after\s*\{[^}]*display:\s*none;/s,
+  );
   assert.match(gameCss, /\.combat-vfx\s*\{[^}]*z-index:\s*8;/s);
   assert.match(gameCss, /\.combat-float\s*\{[^}]*z-index:\s*9;/s);
   assert.match(gameCss, /\.combat-float\s*\{[^}]*transform:/);
@@ -1540,15 +1609,26 @@ test('UI 与源码契约保持固定容量、动效字段和无强制 reflow 清
   );
   assert.match(
     gameCss,
-    /\.combat-vfx\[data-magic-asset\]::before\s*\{[^}]*background-position:\s*var\(--fx-magic-position,\s*center\);[^}]*background-size:\s*var\(--fx-magic-size,\s*contain\);[^}]*mix-blend-mode:\s*var\(--fx-magic-blend,\s*normal\);/s,
+    /\.combat-vfx\[data-magic-asset\]::before\s*\{[^}]*background-position:\s*var\(--fx-magic-position,\s*center\);[^}]*background-size:\s*var\(--fx-magic-size,\s*contain\);[^}]*mix-blend-mode:\s*normal;/s,
+  );
+  const screenMagicStart = gameCss.indexOf(
+    '.combat-vfx[data-magic-asset][data-magic-blend="screen"]::before {',
+  );
+  const screenMagicEnd = gameCss.indexOf('}', screenMagicStart);
+  assert.ok(screenMagicStart >= 0 && screenMagicEnd > screenMagicStart);
+  const screenMagicBlock = gameCss.slice(screenMagicStart, screenMagicEnd + 1);
+  assert.match(
+    gameCss,
+    /\.combat-vfx\[data-magic-asset\]\[data-magic-blend="screen"\]::before\s*\{[^}]*filter:[\s\S]*?brightness\(1\.68\)[\s\S]*?saturate\(1\.46\)/,
+  );
+  assert.doesNotMatch(
+    screenMagicBlock,
+    /drop-shadow/,
+    'screen 黑底原版帧不能再对整张不透明方图加 drop-shadow，否则会画出矩形光边',
   );
   assert.match(
     gameCss,
-    /\.combat-vfx\[data-magic-asset\]\[data-magic-blend="screen"\]::before\s*\{[^}]*filter:[\s\S]*?brightness\(1\.58\)[\s\S]*?saturate\(1\.42\)/,
-  );
-  assert.match(
-    gameCss,
-    /\.combat-vfx\[data-magic-asset\]::after\s*\{[^}]*display:\s*block;[^}]*filter:[^}]*drop-shadow\(0 0 14px var\(--fx-glow\)\)/s,
+    /\.combat-vfx\[data-magic-asset\]::after\s*\{[^}]*display:\s*none;/s,
   );
   assert.match(
     gameCss,

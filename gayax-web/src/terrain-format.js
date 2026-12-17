@@ -44,34 +44,31 @@ export function decodeTerrainHeights(buffer, terrain) {
 
 export function sampleTerrainHeight(terrain, heights, localX, localY) {
   const rawWidth = terrain.width + 1;
-  const rawHeight = terrain.height + 1;
-  const rawX = Math.max(
+  const cellWorldWidth = terrain.mapWidth / terrain.width;
+  const cellWorldHeight = terrain.mapHeight / terrain.height;
+  const gridX = Math.max(
     0,
-    Math.min(rawWidth - 1, Math.trunc((localX * rawWidth) / terrain.mapWidth)),
+    Math.min(terrain.width, localX / cellWorldWidth),
   );
-  const rawY = Math.max(
+  const gridY = Math.max(
     0,
-    Math.min(rawHeight - 1, Math.trunc((localY * rawHeight) / terrain.mapHeight)),
+    Math.min(terrain.height, localY / cellWorldHeight),
   );
-  const cellWorldWidth = terrain.mapWidth / rawWidth;
-  const cellWorldHeight = terrain.mapHeight / rawHeight;
+  const rawX = Math.min(terrain.width - 1, Math.floor(gridX));
+  const rawY = Math.min(terrain.height - 1, Math.floor(gridY));
   const fractionX = Math.max(
     0,
-    Math.min(1, (localX - rawX * cellWorldWidth) / cellWorldWidth),
+    Math.min(1, gridX - rawX),
   );
   const fractionY = Math.max(
     0,
-    Math.min(1, (localY - rawY * cellWorldHeight) / cellWorldHeight),
+    Math.min(1, gridY - rawY),
   );
 
   const topLeft = heights[rawY * rawWidth + rawX];
-  const topRight = rawX + 1 < rawWidth ? heights[rawY * rawWidth + rawX + 1] : topLeft;
-  const bottomLeft = rawY + 1 < rawHeight
-    ? heights[(rawY + 1) * rawWidth + rawX]
-    : topLeft;
-  const bottomRight = rawX + 1 < rawWidth && rawY + 1 < rawHeight
-    ? heights[(rawY + 1) * rawWidth + rawX + 1]
-    : bottomLeft;
+  const topRight = heights[rawY * rawWidth + rawX + 1];
+  const bottomLeft = heights[(rawY + 1) * rawWidth + rawX];
+  const bottomRight = heights[(rawY + 1) * rawWidth + rawX + 1];
   const top = topLeft + (topRight - topLeft) * fractionX;
   const bottom = bottomLeft + (bottomRight - bottomLeft) * fractionX;
   const interpolated = top + (bottom - top) * fractionY;

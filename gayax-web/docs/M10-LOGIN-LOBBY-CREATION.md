@@ -51,7 +51,7 @@
 | 证据 | 字节数 | SHA-256 |
 | --- | ---: | --- |
 | `docs/evidence/original-client-lanti-entry-20261216.png` | 330,819 | `B0FC3C5B69C58849F36F17E7EB138A99B53FBA3F581F469FD74C989FEC11B10B` |
-| `docs/evidence/original-client-lanti-entry-20261216.log` | 2,677 | `42C5A7AF76FAA9A687ADBE3C94C5775099716A206098692BC5394EFA07D386B3` |
+| `docs/evidence/original-client-lanti-entry-20261216.md` | 2,866 | `C9A923220A9A8DF84B9776097B0C02CF2539288713148CEF536D6253BE78AC05` |
 
 - **A-确认**：`aegis` 在兰蒂完成入世；客户端截图与 `gamed`/`zoned000`/`zoned399` 日志互相印证；`301→399` 是本次动态实跑链路。
 - **B-inferred**：旧 `101/201/301 → 199/299/399` 的批量映射，以及 `CreateLocID 1/3/5` 与三村的归档关系，仍是技术投影；本轮只动态证实 `301→399` 一条入世链路。

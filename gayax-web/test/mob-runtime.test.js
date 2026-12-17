@@ -13,6 +13,7 @@ import {
   MOB_LINKMOB_MATERIALIZATION,
   MOB_MATERIALIZATION,
   MOB_MATERIALIZATION_POLICY,
+  MOB_SPAWN_Z_RESOLUTION_SOURCE,
   createZoneMobRuntime,
   publicMobEntity,
 } from '../src/mob-runtime.js';
@@ -24,6 +25,9 @@ import {
   NPC_EQUIPMENT_POLICY,
 } from '../src/npc-appearance.js';
 import { GameHub } from '../src/realtime.js';
+import { getTerrain, getTerrainTinfo } from '../src/terrain.js';
+import { terrainTileIndex } from '../src/terrain-format.js';
+import { getTerrainHeightSampler } from '../src/terrain-height.js';
 import { WORLDS } from '../src/worlds.js';
 
 const NOW_MS = 1_000_000_000_000;
@@ -100,6 +104,57 @@ function runtimeFor(group, options = {}) {
     now: () => NOW_MS,
     ...options,
   });
+}
+
+function expectedSpawnResolution(zoneId, group, x, y) {
+  const radius = Number.isFinite(Number(group.radius))
+    ? Math.floor(Number(group.radius))
+    : 0;
+  if (radius <= 0) {
+    return {
+      z: group.z,
+      reason: 'radius-zero-table-z',
+      terrainZ: null,
+      sampledWater: null,
+    };
+  }
+  const terrain = getTerrain(zoneId);
+  if (!terrain) {
+    return {
+      z: group.z,
+      reason: 'no-heightmap-table-z',
+      terrainZ: null,
+      sampledWater: null,
+    };
+  }
+  const tile = terrainTileIndex(terrain, x, y);
+  if (!tile) {
+    return {
+      z: group.z,
+      reason: 'sampled-out-of-bounds-table-z',
+      terrainZ: null,
+      sampledWater: false,
+    };
+  }
+  const tinfo = getTerrainTinfo(terrain);
+  const fileRow = terrain.height - 1 - tile.y;
+  const sampledWater =
+    (tinfo[fileRow * terrain.width + tile.x] & 7) === 5;
+  const terrainZ = getTerrainHeightSampler(terrain).elevation(x, y);
+  if (sampledWater) {
+    return {
+      z: group.z,
+      reason: 'sampled-water-table-z',
+      terrainZ,
+      sampledWater: true,
+    };
+  }
+  return {
+    z: terrainZ,
+    reason: 'sampled-land-terrain-z',
+    terrainZ,
+    sampledWater: false,
+  };
 }
 
 test('普通 NPC 组按累计权重单选，单候选任意正权重均可生成', () => {
@@ -424,10 +479,240 @@ test('空间桶随死亡与重生更新，落点按真实圆内拒绝采样', ()
     resolveSpawnZ: () => 77,
   });
   assert.equal(resolvedZ.entities[0].z, 77);
+  assert.equal(resolvedZ.entities[0].resolvedZ, 77);
+  assert.equal(resolvedZ.entities[0].resolutionReason, 'explicit-resolver');
+  assert.equal(resolvedZ.entities[0].terrainZ, null);
+  assert.equal(resolvedZ.entities[0].sampledWater, null);
+  const objectZ = runtimeFor(spawnGroup(54, { z: 3 }), {
+    resolveSpawnZ: () => ({
+      z: 88,
+      terrainZ: 81,
+      sampledWater: false,
+      reason: 'fixture-object-z',
+    }),
+  });
+  assert.equal(objectZ.entities[0].z, 88);
+  assert.equal(objectZ.entities[0].terrainZ, 81);
+  assert.equal(objectZ.entities[0].sampledWater, false);
+  assert.equal(objectZ.entities[0].resolutionReason, 'fixture-object-z');
   const fallbackZ = runtimeFor(spawnGroup(53, { z: 2 }), {
     resolveSpawnZ: () => Number.NaN,
   });
   assert.equal(fallbackZ.entities[0].z, 2);
+  assert.equal(
+    fallbackZ.entities[0].resolutionReason,
+    'explicit-resolver-fallback-table-z',
+  );
+  assert.equal(fallbackZ.entities[0].sourceTableZ, 2);
+});
+
+test('NPC 初始落点按 radius、高度图与水格分支解析', () => {
+  const noHeightmap = runtimeFor(spawnGroup(55, {
+    zoneId: 120,
+    localX: 10,
+    localY: 0,
+    z: 7,
+    radius: 5,
+    mobs: [spawnLink(551, 61)],
+  }), {
+    random: () => 0.75,
+  });
+  const noHeightmapEntity = noHeightmap.entities[0];
+  assert.ok(noHeightmapEntity.x !== 10 || noHeightmapEntity.y !== 0);
+  assert.equal(noHeightmapEntity.z, 7);
+  assert.equal(noHeightmapEntity.resolvedZ, 7);
+  assert.equal(noHeightmapEntity.sourceTableZ, 7);
+  assert.equal(noHeightmapEntity.resolutionReason, 'no-heightmap-table-z');
+  assert.equal(noHeightmapEntity.terrainZ, null);
+  assert.equal(noHeightmapEntity.sampledWater, null);
+  assert.equal(
+    noHeightmapEntity.zResolution.source,
+    MOB_SPAWN_Z_RESOLUTION_SOURCE,
+  );
+
+  const fixtures = [
+    {
+      group: getSpawnGroup(2990757),
+      expectedReason: 'radius-zero-table-z',
+      expectedWater: null,
+      expectedTableZ: true,
+    },
+    {
+      group: getSpawnGroup(2993685),
+      expectedReason: 'sampled-water-table-z',
+      expectedWater: true,
+      expectedTableZ: true,
+    },
+    {
+      group: getSpawnGroup(2990650),
+      expectedReason: 'sampled-land-terrain-z',
+      expectedWater: false,
+      expectedTableZ: false,
+    },
+  ];
+  for (const fixture of fixtures) {
+    const runtime = createZoneMobRuntime('299', {
+      spawnGroups: [fixture.group],
+      resolveMob: mockMob,
+      random: () => 0.5,
+      now: () => NOW_MS,
+      strictSpawnLayout: true,
+    });
+    const entity = runtime.entities[0];
+    const expected = expectedSpawnResolution(
+      '299',
+      fixture.group,
+      entity.x,
+      entity.y,
+    );
+    assert.equal(expected.reason, fixture.expectedReason);
+    assert.equal(entity.sourceTableZ, fixture.group.z);
+    assert.equal(entity.resolvedZ, entity.z);
+    assert.ok(Math.abs(entity.z - expected.z) < 1e-9);
+    assert.equal(entity.resolutionReason, expected.reason);
+    assert.equal(entity.sampledWater, fixture.expectedWater);
+    if (fixture.expectedTableZ) {
+      assert.equal(entity.z, fixture.group.z);
+    } else {
+      assert.notEqual(entity.z, fixture.group.z);
+    }
+    if (expected.terrainZ === null) {
+      assert.equal(entity.terrainZ, null);
+    } else {
+      assert.ok(Math.abs(entity.terrainZ - expected.terrainZ) < 1e-9);
+    }
+  }
+});
+
+test('NPC 重生、布局位移与移动后复用同一落点高度规则', () => {
+  let nowMs = NOW_MS;
+  const landGroup = getSpawnGroup(2990650);
+  const runtime = createZoneMobRuntime('299', {
+    spawnGroups: [landGroup],
+    resolveMob: mockMob,
+    random: sequenceRandom([
+      0.5, 0.25, 0.5,
+      0.5, 0.75, 0.5,
+    ]),
+    now: () => nowMs,
+    strictSpawnLayout: true,
+  });
+  const initial = runtime.entities[0];
+  const initialExpected = expectedSpawnResolution(
+    '299',
+    landGroup,
+    initial.x,
+    initial.y,
+  );
+  assert.equal(initial.x, 16182.5);
+  assert.equal(initial.y, 8964.68);
+  assert.ok(Math.abs(initial.z - initialExpected.z) < 1e-9);
+  assert.equal(initial.resolutionReason, 'sampled-land-terrain-z');
+
+  runtime.killEntity(initial.id, nowMs);
+  nowMs += landGroup.respawnSeconds * 1000;
+  assert.equal(runtime.tick(nowMs).spawnedGroups, 1);
+  const respawned = runtime.entities[0];
+  const respawnExpected = expectedSpawnResolution(
+    '299',
+    landGroup,
+    respawned.x,
+    respawned.y,
+  );
+  assert.equal(respawned.x, 16282.5);
+  assert.equal(respawned.y, 8964.68);
+  assert.ok(Math.abs(respawned.z - respawnExpected.z) < 1e-9);
+  assert.equal(respawned.homeZ, respawned.z);
+  assert.equal(respawned.sourceTableZ, landGroup.z);
+  assert.equal(respawned.resolutionReason, 'sampled-land-terrain-z');
+
+  const layoutRuntime = createZoneMobRuntime('synthetic', {
+    spawnGroups: [
+      spawnGroup(70, { localX: 10, localY: 0, z: 0 }),
+      spawnGroup(71, { localX: 12, localY: 0, z: 0 }),
+    ],
+    resolveMob: mockMob,
+    random: () => 0.5,
+    now: () => NOW_MS,
+    resolveSpawnZ: (x) => ({
+      z: x * 2,
+      reason: 'fixture-position-dependent-z',
+    }),
+  });
+  const movedByLayout = layoutRuntime.entities.find(
+    (entity) => entity.presentationDisplacement > 0,
+  );
+  assert.ok(movedByLayout);
+  assert.equal(movedByLayout.z, movedByLayout.x * 2);
+  assert.equal(movedByLayout.homeZ, movedByLayout.z);
+  assert.equal(
+    movedByLayout.resolutionReason,
+    'fixture-position-dependent-z',
+  );
+  assert.notEqual(movedByLayout.z, movedByLayout.sourceZ);
+
+  layoutRuntime.moveEntity(movedByLayout.id, 100, 20);
+  assert.equal(movedByLayout.z, 200);
+  assert.equal(movedByLayout.resolutionReason, 'fixture-position-dependent-z');
+  assert.deepEqual(
+    layoutRuntime.queryNear(100, 20, 1).map((entity) => entity.id),
+    [movedByLayout.id],
+  );
+
+  const aiRuntime = createZoneMobRuntime('299', {
+    spawnGroups: [landGroup],
+    resolveMob: (mobId) => ({
+      ...mockMob(mobId),
+      level: { min: 100, max: 100 },
+    }),
+    random: () => 0.5,
+    now: () => NOW_MS,
+    strictSpawnLayout: true,
+  });
+  const aiEntity = aiRuntime.entities[0];
+  const observer = {
+    id: 'observer-z-check',
+    x: aiEntity.x + aiEntity.attackRange + 10,
+    y: aiEntity.y,
+    hp: 100,
+    dead: false,
+  };
+  aiEntity.aggroTargetId = observer.id;
+  aiEntity.hates = [];
+  aiEntity.aiState = 'chase';
+  let moveCalls = 0;
+  const startX = aiEntity.x;
+  aiRuntime.stepAi({
+    now: NOW_MS,
+    dt: 0.25,
+    world: WORLDS.get('299'),
+    players: [observer],
+    candidateRadius: 100,
+    canTarget: () => true,
+    move: (entity, dx, dy) => {
+      moveCalls += 1;
+      const next = {
+        x: entity.x + dx,
+        y: entity.y + dy,
+      };
+      aiRuntime.moveEntity(entity.id, next.x, next.y);
+      return next;
+    },
+  });
+  const aiExpected = expectedSpawnResolution(
+    '299',
+    landGroup,
+    aiEntity.x,
+    aiEntity.y,
+  );
+  assert.ok(moveCalls > 0);
+  assert.ok(aiEntity.x > startX);
+  assert.ok(Math.abs(aiEntity.z - aiExpected.z) < 1e-9);
+  assert.equal(aiEntity.resolutionReason, 'sampled-land-terrain-z');
+  assert.deepEqual(
+    aiRuntime.queryNear(aiEntity.x, aiEntity.y, 1).map((entity) => entity.id),
+    [aiEntity.id],
+  );
 });
 
 test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () => {
@@ -664,7 +949,22 @@ test('真实 LinkMob 与普通刷点的采样位置保持在原始半径内', ()
         ) <= Math.floor(group.radius),
       );
       for (const member of members) {
-        assert.equal(member.z, group.z);
+        const expected = expectedSpawnResolution(
+          '499',
+          group,
+          member.x,
+          member.y,
+        );
+        assert.equal(member.sourceTableZ, group.z);
+        assert.equal(member.resolvedZ, member.z);
+        assert.ok(Math.abs(member.z - expected.z) < 1e-9);
+        assert.equal(member.resolutionReason, expected.reason);
+        assert.equal(member.sampledWater, expected.sampledWater);
+        if (expected.terrainZ === null) {
+          assert.equal(member.terrainZ, null);
+        } else {
+          assert.ok(Math.abs(member.terrainZ - expected.terrainZ) < 1e-9);
+        }
         if (member !== chief) {
           assert.ok(Math.hypot(member.x - chief.x, member.y - chief.y) <= radius);
           assert.ok(Number.isInteger(member.x - chief.x));
@@ -679,7 +979,22 @@ test('真实 LinkMob 与普通刷点的采样位置保持在原始半径内', ()
           entity.y - group.localY,
         ) <= Math.floor(group.radius),
       );
-      assert.equal(entity.z, group.z);
+      const expected = expectedSpawnResolution(
+        '499',
+        group,
+        entity.x,
+        entity.y,
+      );
+      assert.equal(entity.sourceTableZ, group.z);
+      assert.equal(entity.resolvedZ, entity.z);
+      assert.ok(Math.abs(entity.z - expected.z) < 1e-9);
+      assert.equal(entity.resolutionReason, expected.reason);
+      assert.equal(entity.sampledWater, expected.sampledWater);
+      if (expected.terrainZ === null) {
+        assert.equal(entity.terrainZ, null);
+      } else {
+        assert.ok(Math.abs(entity.terrainZ - expected.terrainZ) < 1e-9);
+      }
     }
   }
   assert.equal(checkedLinkGroups, 40);
@@ -714,8 +1029,20 @@ test('公开 Mob 字段保留层级、职能与 LinkMob 元数据', () => {
     hp: 87,
     maxHp: 87,
     armor: 0,
-    attackRange: 55,
+    attackRange: 14,
     attackDelayMs: 1500,
+    runSpeed: null,
+    baseRunSpeed: 100,
+    hpSpeedModifier: 0,
+    weightSpeedModifier: 0,
+    positionTypeSpeedModifier: 0,
+    moveSpeedModifier: 0,
+    speedMod: 0,
+    rawModSpeed: 100,
+    rawMoveSpeed: 100,
+    effectiveMoveSpeed: 100,
+    worldUnitsPerSecond: 10,
+    moveSpeed: 10,
     patrolPathId: 0,
     aiState: 'idle',
     aggroTargetId: null,
@@ -724,6 +1051,10 @@ test('公开 Mob 字段保留层级、职能与 LinkMob 元数据', () => {
     x: 5.123,
     y: 6.679,
     z: 2.222,
+    resolvedZ: 2.222,
+    resolutionReason: 'radius-zero-table-z',
+    terrainZ: null,
+    sampledWater: null,
     sourceZoneId: 120,
     sourceTableX: 5.123,
     sourceTableY: 6.679,
@@ -1215,6 +1546,8 @@ test('NPC 外观对索引 0、缺失字段、无胡须模型与怪物安全回�
   assert.equal(monster.beardColor, 6);
   assert.equal(monster.height, 200);
   assert.equal(monster.modelScale, 2);
+  assert.equal(monster.attackRange, 29);
+  assert.equal(monster.attackRangeSource, 'zoned-model-dat-x86');
   assert.equal(monster.appearance, null);
   assert.equal(publicMobEntity(monster).appearance, null);
 

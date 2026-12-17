@@ -122,7 +122,14 @@ test('精灵法师真实默认装备产生武器伤害、射程与护甲', () =>
   assert.equal(equipped.classKey, 'wizard');
   assert.equal(equipped.equipped.length, 4);
   assert.equal(equipped.weaponCount, 1);
-  assert.equal(equipped.range, 100);
+  assert.equal(equipped.range, 114);
+  assert.equal(equipped.weaponAttackRange, 100);
+  assert.equal(equipped.diagnostics.attackableDistance.source, 'zoned-model-dat-x86');
+  assert.ok(
+    equipped.diagnostics.attackableDistance.fallbackReasons.includes(
+      'ATTACKER_HEIGHT_FALLBACK_100',
+    ),
+  );
   assert.equal(equipped.attackDelayMs, 800);
   assert.equal(equipped.armor, 14);
   assert.ok(equipped.attackMin > unarmed.attackMin);
@@ -130,8 +137,56 @@ test('精灵法师真实默认装备产生武器伤害、射程与护甲', () =>
   assert.equal(equipped.maxHp, 156);
   assert.equal(equipped.maxMp, 149);
   assert.equal(equipped.maxSp, 38);
+  assert.ok(equipped.equipmentWeight > 0);
+  assert.equal(equipped.itemsWeight, equipped.equipmentWeight);
   assert.equal(equipped.source, GAMEPLAY_RULES_SOURCE);
   assert.ok(equipped.diagnostics.temporaryRules.includes('weapon-delay-scale'));
+});
+
+test('装备总重量只汇总已装备物品并存入 combat stats', () => {
+  const { character } = createOriginalCharacter();
+  const inventory = [
+    {
+      id: 1,
+      itemId: 990001,
+      equippedSlot: 'armor_chest',
+      item: {
+        id: 990001,
+        name: '测试重甲',
+        category: 'armor',
+        weight: 12.5,
+        stats: {},
+      },
+    },
+    {
+      id: 2,
+      itemId: 990002,
+      equippedSlot: 'armor_legs',
+      item: {
+        id: 990002,
+        name: '测试护腿',
+        category: 'armor',
+        weight: 7.5,
+        stats: {},
+      },
+    },
+    {
+      id: 3,
+      itemId: 990003,
+      equippedSlot: null,
+      item: {
+        id: 990003,
+        name: '背包重物',
+        category: 'etc',
+        weight: 99,
+        stats: {},
+      },
+    },
+  ];
+  const combat = getCharacterCombatStats({ character, inventory });
+  assert.equal(combat.equipmentWeight, 20);
+  assert.equal(combat.itemsWeight, 20);
+  assert.equal(combat.diagnostics.equipmentWeight, 20);
 });
 
 test('防御技能 15 按 spawn_adjust_curAC 计算当前 AC 并保留基础 AC', () => {
@@ -194,7 +249,7 @@ test('骑士双手剑拥有更高伤害且装备属性进入资源池', () => {
   const combat = getCharacterCombatStats({ character, inventory });
 
   assert.equal(combat.classKey, 'knight');
-  assert.equal(combat.range, 100);
+  assert.equal(combat.range, 114);
   assert.equal(combat.attackDelayMs, 1500);
   assert.equal(combat.armor, 14);
   assert.equal(combat.attackMin, 3 + 23 + Math.floor(combat.stats.STR / 25));
@@ -1193,6 +1248,15 @@ test('NPC 伤害按缩放手攻、武器等级与 STR/DEX 加成计算，防御�
   assert.equal(stats.defenseSkill, 10);
   assert.equal(stats.armor, 75);
   assert.equal(stats.ac, 75);
+  assert.equal(stats.height, 100);
+  assert.deepEqual(
+    stats.diagnostics.attackableDistance.fallbackReasons,
+    [
+      'ATTACKER_MODEL_LOOKUP_FALLBACK_7',
+      'TARGET_MODEL_LOOKUP_FALLBACK_7',
+      'ATTACKER_HEIGHT_FALLBACK_100',
+    ],
+  );
   assert.deepEqual(stats.diagnostics.statBonus, {
     strength: 200,
     dexterity: 100,
@@ -1211,6 +1275,8 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
   const player = getCharacterCombatStats({ character, inventory });
   const ant = getMobCombatStats(20025, () => 0);
   assert.equal(player.maxHp, 218);
+  assert.equal(player.range, 114);
+  assert.equal(ant.range, 12.4);
   assert.deepEqual(
     [player.attackMin, player.attackMax, player.armor],
     [23, 30, 17],
@@ -1247,7 +1313,7 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
   assert.equal(targetHp, 0);
   assert.ok(playerAttacks <= 5, `应至多 5 次击杀，实际 ${playerAttacks} 次`);
 
-  const mobHit = resolveBasicAttack({
+  const outOfRangeMobHit = resolveBasicAttack({
     attacker: { ...ant, x: 0, y: 0 },
     target: {
       ...player,
@@ -1260,6 +1326,25 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
     now: 1000,
     random: () => 0.5,
   });
+  assert.equal(outOfRangeMobHit.ok, false);
+  assert.equal(outOfRangeMobHit.code, 'OUT_OF_RANGE');
+  assert.equal(outOfRangeMobHit.range, 12.4);
+  assert.equal(outOfRangeMobHit.rangeSource, 'zoned-model-dat-x86');
+
+  const mobHit = resolveBasicAttack({
+    attacker: { ...ant, x: 0, y: 0 },
+    target: {
+      ...player,
+      x: 10,
+      y: 0,
+      hp: player.maxHp,
+      hostile: true,
+      attackable: true,
+    },
+    now: 1000,
+    random: () => 0.5,
+  });
+  assert.equal(mobHit.ok, true);
   assert.equal(mobHit.hit, true);
   assert.ok(mobHit.damage > 0 && mobHit.damage <= 10);
   assert.ok(
@@ -1594,7 +1679,7 @@ test('升级在 99 到 100 封顶，满级后不再累计经验且不修改输�
   assert.equal(atCap.resources.mp, 6);
   assert.equal(atCap.resources.sp, 7);
   assert.equal(atCap.diagnostics.levelCapReached, true);
-  assert.equal(atCap.diagnostics.skillExperiencePersistence, 'not-integrated');
+  assert.equal(atCap.diagnostics.skillExperiencePersistence, 'character-wide-pool');
 });
 
 test('未升级保留当前资源，非法经验与随机源被拒绝', () => {

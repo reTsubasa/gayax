@@ -161,6 +161,8 @@ test('角色资源清单与默认模型接口返回真实原版包', async () =>
       'idle',
       'move',
       'walk',
+      'jump',
+      'jump_idle',
       'attack',
       'cast',
       'hit',

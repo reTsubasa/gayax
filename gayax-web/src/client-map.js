@@ -161,7 +161,7 @@ export function clientMapSummary(zoneId) {
           evidence: worldBaseMap.evidence,
         },
         note:
-          '按旧子区全局 bounds 北向拼入现代大区；仅在原版底图覆盖区域绘制，'
+          '按旧子区全局 bounds 的 Y-down 坐标拼入现代大区；仅在原版底图覆盖区域绘制，'
           + '未覆盖区域保留地形回退，不伪造底图。',
       },
     };

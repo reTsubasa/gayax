@@ -678,7 +678,7 @@ export function createCharacterStage({
     if (!fetchFunction) {
       throw createStageError(
         'CHARACTER_STAGE_FETCH_UNAVAILABLE',
-        '当前环境缺少 fetch，无法加载角色舞台资源',
+        '当前环境无法加载角色舞台资源',
       );
     }
     return fetchFunction(url, {
@@ -706,7 +706,7 @@ export function createCharacterStage({
         if (!response?.ok) {
           const error = createStageError(
             'CHARACTER_STAGE_TERRAIN_FAILED',
-            `角色舞台地形切片载入失败 (${response?.status ?? 'unknown'})`,
+            `角色展示背景载入失败 (${response?.status ?? 'unknown'})`,
           );
           error.status = response?.status ?? null;
           throw error;

@@ -36,12 +36,12 @@ export function terrainPatchGrid(terrain) {
     rows: Math.ceil(terrain.height / TERRAIN_PATCH_TILE_CELLS),
     tileCells: TERRAIN_PATCH_TILE_CELLS,
     verticesPerSide: TERRAIN_PATCH_VERTICES_PER_SIDE,
-    vertexWorldSpacingX: terrain.mapWidth / (terrain.width + 1),
-    vertexWorldSpacingY: terrain.mapHeight / (terrain.height + 1),
+    vertexWorldSpacingX: terrain.mapWidth / terrain.width,
+    vertexWorldSpacingY: terrain.mapHeight / terrain.height,
     patchWorldSizeX:
-      (terrain.mapWidth / (terrain.width + 1)) * TERRAIN_PATCH_TILE_CELLS,
+      (terrain.mapWidth / terrain.width) * TERRAIN_PATCH_TILE_CELLS,
     patchWorldSizeY:
-      (terrain.mapHeight / (terrain.height + 1)) * TERRAIN_PATCH_TILE_CELLS,
+      (terrain.mapHeight / terrain.height) * TERRAIN_PATCH_TILE_CELLS,
     nominalTilePatchWorldSize: terrain.tileWorldSize * TERRAIN_PATCH_TILE_CELLS,
   };
 }

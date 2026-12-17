@@ -215,7 +215,7 @@ test('植被布局锁定六区真实树草计数、type7 映射回退与四条�
   );
 });
 
-test('统一归档闭合 86 个植被可见模型，剔除 APP_CULLED 碰撞代理并保留 alpha 统计', () => {
+test('统一归档闭合 86 个植被可见模型，剔除 m_bAppCulled 渲染隐藏几何并保留 alpha 统计', () => {
   const archive = getEnvironmentAssetArchive();
   const layout = buildVegetationLayout();
   const summary = environmentAssetSummary();
@@ -298,7 +298,11 @@ test('统一归档闭合 86 个植被可见模型，剔除 APP_CULLED 碰撞代�
   const ggot6 = getEnvironmentMeshPackage('grass-ggot-6');
   assert.equal(ggot6.summary.sourceShapes, 9);
   assert.equal(ggot6.summary.outputShapes, 2);
-  assert.equal(ggot6.summary.skippedCollisionShapes, 7);
+  assert.equal(ggot6.summary.skippedVisibilityShapes, 7);
+  assert.equal(
+    ggot6.summary.skippedVisibilityReasons['ni-av-object-app-culled'],
+    7,
+  );
   assert.equal(ggot6.summary.materialColoredShapes, 0);
   assert.equal(ggot6.summary.textureCount, 1);
   assert.equal(ggot6.summary.materialColorTriangles, 0);
@@ -318,7 +322,11 @@ test('统一归档闭合 86 个植被可见模型，剔除 APP_CULLED 碰撞代�
   const treeB11 = getEnvironmentMeshPackage('tree-b11');
   assert.equal(treeB11.summary.materialColoredShapes, 0);
   assert.equal(treeB11.summary.materialColorTriangles, 0);
-  assert.equal(treeB11.summary.skippedCollisionShapes, 4);
+  assert.equal(treeB11.summary.skippedVisibilityShapes, 4);
+  assert.equal(
+    treeB11.summary.skippedVisibilityReasons['ni-av-object-app-culled'],
+    4,
+  );
   assert.equal(treeB11.summary.outputShapes, 6);
   assert.equal(
     layout.referencedModelAssetIds.includes('tree-b11'),
@@ -415,7 +423,7 @@ test('植被布局 API 提供白名单布局并沿用统一网格与 PNG 接口'
     assert.equal(ggot6.status, 200);
     const mesh = await ggot6.json();
     assert.equal(mesh.summary.materialColoredShapes, 0);
-    assert.equal(mesh.summary.skippedCollisionShapes, 7);
+    assert.equal(mesh.summary.skippedVisibilityShapes, 7);
     assert.equal(mesh.lods[0].primitives.length, 2);
 
     const texture = await fetch(

@@ -18,7 +18,9 @@ const outputDir = path.join(projectRoot, 'output', 'playwright');
 const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ATLAS_00_FILE = /^(?:0003|0074|0093)_00\.png$/;
-const READABILITY_MODE = 'web-replica-readable-vfx-v2';
+const READABILITY_MODE = 'web-replica-readable-vfx-v3';
+const WEB_TIMING_MODE = 'web-readable-accelerated-art-timeline';
+const MAX_WEB_TIMELINE_MS = 320;
 const suffix = Date.now().toString().slice(-8);
 const account = {
   username: `combatfx${suffix}`,
@@ -74,6 +76,8 @@ async function api(endpoint, { method = 'GET', token, body } = {}) {
 
 let browser = null;
 let report = null;
+let combatPerformance = null;
+let combatBaselinePerformance = null;
 
 function decodePng(buffer, label = 'PNG') {
   assert.ok(
@@ -175,17 +179,44 @@ function decodePng(buffer, label = 'PNG') {
   };
 }
 
-function analyzeFeedbackPixels(before, after) {
+function analyzeFeedbackPixels(before, after, effectRegion = null) {
   assert.equal(before.width, after.width, '前后截图宽度不一致');
   assert.equal(before.height, after.height, '前后截图高度不一致');
+  const region = effectRegion
+    ? {
+        left: Math.max(0, Math.floor(effectRegion.x)),
+        top: Math.max(0, Math.floor(effectRegion.y)),
+        right: Math.min(
+          before.width - 1,
+          Math.ceil(effectRegion.x + effectRegion.width) - 1,
+        ),
+        bottom: Math.min(
+          before.height - 1,
+          Math.ceil(effectRegion.y + effectRegion.height) - 1,
+        ),
+      }
+    : null;
   const totalPixels = before.width * before.height;
   let changedPixels = 0;
   let stronglyChangedPixels = 0;
   let nearBlackCoverPixels = 0;
+  let regionPixels = 0;
+  let regionChangedPixels = 0;
+  let regionAllChannelDarkenedPixels = 0;
+  let regionNearBlackCoverPixels = 0;
   let totalAbsoluteDelta = 0;
   let maximumChannelDelta = 0;
   for (let pixel = 0; pixel < totalPixels; pixel += 1) {
     const offset = pixel * 4;
+    const x = pixel % before.width;
+    const y = Math.floor(pixel / before.width);
+    const inRegion = Boolean(
+      region
+      && x >= region.left
+      && x <= region.right
+      && y >= region.top
+      && y <= region.bottom
+    );
     const beforeMax = Math.max(
       before.data[offset],
       before.data[offset + 1],
@@ -197,9 +228,17 @@ function analyzeFeedbackPixels(before, after) {
       after.data[offset + 2],
     );
     let pixelDelta = 0;
+    let maximumSignedDelta = Number.NEGATIVE_INFINITY;
     for (let channel = 0; channel < 3; channel += 1) {
       const delta = Math.abs(
         before.data[offset + channel] - after.data[offset + channel],
+      );
+      const signedBeforeToAfter = (
+        after.data[offset + channel] - before.data[offset + channel]
+      );
+      maximumSignedDelta = Math.max(
+        maximumSignedDelta,
+        signedBeforeToAfter,
       );
       totalAbsoluteDelta += delta;
       pixelDelta = Math.max(pixelDelta, delta);
@@ -213,6 +252,20 @@ function analyzeFeedbackPixels(before, after) {
       && beforeMax >= 42
     ) {
       nearBlackCoverPixels += 1;
+    }
+    if (inRegion) {
+      regionPixels += 1;
+      if (pixelDelta > 18) regionChangedPixels += 1;
+      if (beforeMax >= 70 && maximumSignedDelta <= -12) {
+        regionAllChannelDarkenedPixels += 1;
+      }
+      if (
+        beforeMax >= 90
+        && afterMax <= 70
+        && maximumSignedDelta <= -18
+      ) {
+        regionNearBlackCoverPixels += 1;
+      }
     }
   }
   return {
@@ -233,7 +286,172 @@ function analyzeFeedbackPixels(before, after) {
     nearBlackCoverRatioOfChanges: Number(
       (nearBlackCoverPixels / Math.max(1, changedPixels)).toFixed(4),
     ),
+    ...(region
+      ? {
+          effectRegion: {
+            bounds: region,
+            totalPixels: regionPixels,
+            changedPixels: regionChangedPixels,
+            allChannelDarkenedPixels: regionAllChannelDarkenedPixels,
+            allChannelDarkenedRatio: Number(
+              (regionAllChannelDarkenedPixels / Math.max(1, regionPixels))
+                .toFixed(4),
+            ),
+            nearBlackCoverPixels: regionNearBlackCoverPixels,
+          },
+        }
+      : {}),
   };
+}
+
+function summarizeNumbers(values, digits = 2) {
+  const sorted = values
+    .map(Number)
+    .filter(Number.isFinite)
+    .sort((left, right) => left - right);
+  if (sorted.length === 0) {
+    return { count: 0, average: 0, p50: 0, p95: 0, max: 0 };
+  }
+  const quantile = (fraction) => sorted[
+    Math.min(
+      sorted.length - 1,
+      Math.max(0, Math.ceil(sorted.length * fraction) - 1),
+    )
+  ];
+  const round = (value) => Number(value.toFixed(digits));
+  return {
+    count: sorted.length,
+    average: round(
+      sorted.reduce((total, value) => total + value, 0) / sorted.length,
+    ),
+    p50: round(quantile(0.5)),
+    p95: round(quantile(0.95)),
+    max: round(sorted.at(-1)),
+  };
+}
+
+function summarizeCombatPerformance(raw) {
+  const frames = raw.frames.filter((frame) => Number.isFinite(frame?.rafAt));
+  const uniqueFrames = [];
+  let previousLoopAt = null;
+  for (const frame of frames) {
+    const loopAt = Number(frame?.loop?.at);
+    if (Number.isFinite(loopAt)) {
+      if (loopAt === previousLoopAt) continue;
+      previousLoopAt = loopAt;
+    }
+    uniqueFrames.push(frame);
+  }
+  const gaps = [];
+  for (let index = 1; index < frames.length; index += 1) {
+    const gap = frames[index].rafAt - frames[index - 1].rafAt;
+    if (Number.isFinite(gap) && gap > 0) gaps.push(gap);
+  }
+  const elapsedMs = frames.length > 1
+    ? frames.at(-1).rafAt - frames[0].rafAt
+    : 0;
+  const longDurations = raw.longTasks.map((record) => record.duration);
+  return {
+    sampleMs: Number((raw.endedAt - raw.startedAt).toFixed(2)),
+    rafFrameCount: frames.length,
+    gameFrameCount: uniqueFrames.length,
+    averageFps: elapsedMs > 0
+      ? Number(((frames.length - 1) / elapsedMs * 1_000).toFixed(2))
+      : 0,
+    rafGapMs: summarizeNumbers(gaps),
+    loopTotalMs: summarizeNumbers(
+      uniqueFrames.map((frame) => frame.loop?.totalMs),
+    ),
+    renderTotalMs: summarizeNumbers(
+      uniqueFrames.map((frame) => frame.render?.total),
+    ),
+    actorRenderMs: summarizeNumbers(
+      uniqueFrames.map((frame) => frame.render?.actors),
+    ),
+    actorPoseMs: summarizeNumbers(
+      uniqueFrames.map((frame) => frame.render?.actorPose),
+    ),
+    actorPoseUpdates: summarizeNumbers(
+      uniqueFrames.map((frame) => frame.render?.actorPoseUpdates),
+    ),
+    activeVfxSlots: summarizeNumbers(
+      frames.map((frame) => frame.activeVfxSlots),
+    ),
+    activeFloatSlots: summarizeNumbers(
+      frames.map((frame) => frame.activeFloatSlots),
+    ),
+    longTaskCount: raw.longTasks.length,
+    longTaskOver100Count: longDurations.filter((duration) => duration > 100)
+      .length,
+    longTaskMaxMs: Number(
+      (longDurations.length ? Math.max(...longDurations) : 0).toFixed(2),
+    ),
+  };
+}
+
+async function beginPerformanceSample(page, propertyName) {
+  await page.evaluate((key) => {
+    const state = {
+      active: true,
+      startedAt: performance.now(),
+      endedAt: null,
+      frames: [],
+      longTasks: [],
+      observer: null,
+    };
+    try {
+      state.observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          state.longTasks.push({
+            name: entry.name,
+            startTime: entry.startTime,
+            duration: entry.duration,
+          });
+        }
+      });
+      state.observer.observe({ entryTypes: ['longtask'] });
+    } catch {
+      state.observer = null;
+    }
+    window[key] = state;
+    const sample = (rafAt) => {
+      const canvas = document.querySelector('#gameCanvas');
+      state.frames.push({
+        rafAt,
+        wallAt: performance.now(),
+        loop: canvas?.__gayaxLoopTimings
+          ? { ...canvas.__gayaxLoopTimings }
+          : null,
+        render: canvas?.__gayaxFrameTimings
+          ? { ...canvas.__gayaxFrameTimings }
+          : null,
+        activeVfxSlots: document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+        ).length,
+        activeFloatSlots: document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+        ).length,
+      });
+      if (state.active) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, propertyName);
+}
+
+async function finishPerformanceSample(page, propertyName) {
+  const raw = await page.evaluate((key) => {
+    const state = window[key];
+    state.active = false;
+    state.endedAt = performance.now();
+    state.observer?.disconnect?.();
+    return {
+      startedAt: state.startedAt,
+      endedAt: state.endedAt,
+      frames: state.frames.map((frame) => ({ ...frame })),
+      longTasks: state.longTasks.map((record) => ({ ...record })),
+    };
+  }, propertyName);
+  return summarizeCombatPerformance(raw);
 }
 
 try {
@@ -520,23 +738,36 @@ try {
     return { x, y, width, height };
   };
 
-  const captureFeedbackShot = async (name, crop) => {
+  const captureFeedbackFrame = async (name, crop) => {
     const screenshotPath = path.join(outputDir, name);
     const buffer = await page.screenshot({ path: screenshotPath, clip: crop });
     return {
       artifact: name,
       buffer,
-      pixels: decodePng(buffer, name),
+      crop,
     };
   };
+  const decodeFeedbackFrame = (frame) => ({
+    ...frame,
+    pixels: decodePng(frame.buffer, frame.artifact),
+  });
+  const captureFeedbackShot = async (name, crop) => decodeFeedbackFrame(
+    await captureFeedbackFrame(name, crop),
+  );
 
   const waitForFeedbackPaint = async (
     targetId,
-    { vfxType = null, minOpacity = 0.35, timeout = 4_000 } = {},
+    {
+      vfxType = null,
+      magicBlend = null,
+      minOpacity = 0.35,
+      timeout = 4_000,
+    } = {},
   ) => {
     await page.waitForFunction(({
       targetId: actorId,
       type,
+      blend,
       threshold,
     }) => {
       const floats = Array.from(
@@ -557,6 +788,7 @@ try {
         ),
       ).filter((element) => !type || element.dataset.vfx === type);
       const vfxPainted = vfxElements.some((element) => {
+        if (blend && element.dataset.magicBlend !== blend) return false;
         const before = getComputedStyle(element, '::before');
         const after = getComputedStyle(element, '::after');
         return Math.max(
@@ -568,6 +800,7 @@ try {
     }, {
       targetId: String(targetId),
       type: vfxType,
+      blend: magicBlend,
       threshold: minOpacity,
     }, { timeout });
   };
@@ -643,13 +876,19 @@ try {
         return {
           text: valueElement?.textContent ?? '',
           badge: badgeElement?.textContent ?? '',
+          actorId: element.dataset.actorId ?? '',
           tone: element.dataset.tone ?? '',
           phase: element.dataset.phase ?? '',
           visualSource: element.dataset.visualSource ?? '',
           readability: element.dataset.readability ?? '',
+          originalDelayMs: element.dataset.originalDelayMs ?? '',
+          webDelayMs: element.dataset.webDelayMs ?? '',
+          timingMode: element.dataset.timingMode ?? '',
           delayVariable: element.style.getPropertyValue('--combat-delay'),
           valueAnimationDelay: valueStyle?.animationDelay ?? '',
           badgeAnimationDelay: badgeStyle?.animationDelay ?? '',
+          zIndex: style.zIndex,
+          mixBlendMode: style.mixBlendMode,
           opacity: numericOpacity(style.opacity),
           visibility: style.visibility,
           animationName: style.animationName,
@@ -660,11 +899,7 @@ try {
           badgeAnimationName: badgeStyle?.animationName ?? '',
         };
       });
-      const vfx = Array.from(
-        document.querySelectorAll(
-          '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
-        ),
-      ).map((element) => {
+      const readVfx = (element) => {
         const style = getComputedStyle(element);
         return {
           type: element.dataset.vfx ?? '',
@@ -677,8 +912,14 @@ try {
           artVisualSlot: element.dataset.artVisualSlot ?? null,
           visualSource: element.dataset.visualSource ?? '',
           readability: element.dataset.readability ?? '',
+          originalDelayMs: element.dataset.originalDelayMs ?? '',
+          webDelayMs: element.dataset.webDelayMs ?? '',
+          timingMode: element.dataset.timingMode ?? '',
+          pending: element.dataset.pending === 'true',
           magicAsset: element.dataset.magicAsset ?? null,
           magicFrameIndex: element.dataset.magicFrameIndex ?? null,
+          zIndex: style.zIndex,
+          mixBlendMode: style.mixBlendMode,
           animationDelay: style.animationDelay,
           opacity: numericOpacity(style.opacity),
           visibility: style.visibility,
@@ -688,19 +929,60 @@ try {
           before: pseudoOf(element, '::before'),
           after: pseudoOf(element, '::after'),
         };
-      });
+      };
+      const vfx = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="vfx"][data-active="true"]',
+        ),
+      ).map(readVfx);
+      const pendingVfx = Array.from(
+        document.querySelectorAll(
+          '#combatFxLayer [data-combat-slot="vfx"][data-active="false"][data-pending="true"]',
+        ),
+      ).map(readVfx);
       const nameplate = Array.from(
         document.querySelectorAll(
           '#nameplateLayer .nameplate[data-actor-id]',
         ),
       ).find((element) => element.dataset.actorId === actorId) ?? null;
+      const layer = document.querySelector('#combatFxLayer');
+      const targetPanel = document.querySelector('#targetPanel');
+      const gameCanvas = document.querySelector('#gameCanvas');
+      const layerStyle = layer ? getComputedStyle(layer) : null;
+      const targetPanelStyle = targetPanel ? getComputedStyle(targetPanel) : null;
       return {
         timestamp: performance.now(),
-        readabilityMode: document.querySelector('#combatFxLayer')?.dataset.readability
-          ?? '',
+        readabilityMode: layer?.dataset.readability ?? '',
+        fxLayerAfterCanvas: Boolean(
+          layer
+          && gameCanvas
+          && layer.parentElement === gameCanvas.parentElement
+          && (
+            gameCanvas.compareDocumentPosition(layer)
+            & Node.DOCUMENT_POSITION_FOLLOWING
+          )
+        ),
+        layerCompositing: layerStyle
+          ? {
+              zIndex: layerStyle.zIndex,
+              mixBlendMode: layerStyle.mixBlendMode,
+              isolation: layerStyle.isolation,
+              contain: layerStyle.contain,
+              transform: layerStyle.transform,
+              filter: layerStyle.filter,
+              backdropFilter: layerStyle.backdropFilter,
+              opacity: numericOpacity(layerStyle.opacity),
+              perspective: layerStyle.perspective,
+              willChange: layerStyle.willChange,
+              clipPath: layerStyle.clipPath,
+              maskImage: layerStyle.maskImage,
+            }
+          : null,
+        targetPanelZIndex: targetPanelStyle?.zIndex ?? '',
         reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
         floats,
         vfx,
+        pendingVfx,
         nameplateRect: nameplate ? rectOf(nameplate) : null,
       };
     },
@@ -722,11 +1004,93 @@ try {
     return Array.from(files).sort();
   };
 
+  const assertFeedbackCompositing = (state, label) => {
+    assert.equal(
+      state.fxLayerAfterCanvas,
+      true,
+      `${label} 战斗反馈层必须紧随 3D 画布并处于同一混合场景层级`,
+    );
+    assert.ok(state.layerCompositing, `${label} 缺少战斗反馈层计算样式`);
+    assert.equal(
+      state.layerCompositing.zIndex,
+      'auto',
+      `${label} 战斗反馈层不能通过 z-index 创建隔离的堆叠上下文`,
+    );
+    assert.equal(
+      state.layerCompositing.mixBlendMode,
+      'normal',
+      `${label} 整层战斗反馈不能参与混合，否则跳字与普通特效会串色`,
+    );
+    assert.equal(
+      state.layerCompositing.isolation,
+      'auto',
+      `${label} 战斗反馈层不能显式隔离 screen 混合背景`,
+    );
+    assert.equal(
+      state.layerCompositing.contain,
+      'none',
+      `${label} 战斗反馈层不能通过 contain 创建混合隔离上下文`,
+    );
+    for (const property of [
+      'transform',
+      'filter',
+      'backdropFilter',
+      'perspective',
+      'clipPath',
+      'maskImage',
+    ]) {
+      assert.equal(
+        state.layerCompositing[property],
+        'none',
+        `${label} 战斗反馈层不能设置 ${property} 隔离混合背景`,
+      );
+    }
+    assert.equal(
+      state.layerCompositing.opacity,
+      1,
+      `${label} 战斗反馈层不能以 opacity 创建隔离组`,
+    );
+    assert.equal(
+      state.layerCompositing.willChange,
+      'auto',
+      `${label} 战斗反馈层不能用 will-change 创建隔离组`,
+    );
+    assert.equal(
+      state.targetPanelZIndex,
+      '18',
+      `${label} 目标 HUD 层级发生非预期变化`,
+    );
+    const activeVfx = state.vfx.filter((entry) => (
+      entry.opacity > 0 && entry.visibility !== 'hidden'
+    ));
+    const activeFloats = state.floats.filter((entry) => (
+      entry.opacity > 0 && entry.visibility !== 'hidden'
+    ));
+    assert.ok(activeVfx.length > 0, `${label} 没有激活的 VFX 层`);
+    assert.ok(activeFloats.length > 0, `${label} 没有激活的伤害跳字层`);
+    assert.ok(
+      activeVfx.every((entry) => entry.zIndex === '8'),
+      `${label} VFX 必须固定为 z-index: 8`,
+    );
+    assert.ok(
+      activeFloats.every((entry) => entry.zIndex === '9'),
+      `${label} 伤害跳字必须固定为 z-index: 9`,
+    );
+    assert.ok(
+      activeVfx.every((entry) => (
+        Number(entry.zIndex) < Number(activeFloats[0].zIndex)
+        && Number(entry.zIndex) < Number(state.targetPanelZIndex)
+      )),
+      `${label} 战斗反馈层叠顺序必须为 VFX < 跳字 < 目标 HUD`,
+    );
+  };
+
   const assertPaintedFeedback = (
     state,
     label,
     { requireMagic = true, requireFloat = true } = {},
   ) => {
+    assertFeedbackCompositing(state, label);
     assert.equal(
       state.readabilityMode,
       READABILITY_MODE,
@@ -905,10 +1269,12 @@ try {
     basicCrop,
   );
   connection.entity.lastAttackAt = 0;
+  const basicTriggeredAt = performance.now();
   app.hub.handleBasicAttack(connection, { targetId: target.id });
   try {
     await waitForFeedbackPaint(target.id, {
       vfxType: 'slash',
+      magicBlend: 'screen',
       minOpacity: 0.15,
       timeout: 3000,
     });
@@ -949,19 +1315,19 @@ try {
     }, null, 2));
     throw error;
   }
-  await delay(12);
+  const basicVisibleAfterMs = performance.now() - basicTriggeredAt;
   const basicState = await readFeedbackVisualState(target.id);
+  await delay(12);
   const basicAfter = await captureFeedbackShot(
     'combat-feedback-basic.png',
     basicCrop,
   );
-  const basicPixelDiff = analyzeFeedbackPixels(
-    basicBefore.pixels,
-    basicAfter.pixels,
-  );
   const basicPaintedVfx = assertPaintedFeedback(basicState, '普通攻击');
-  assertPixelFeedback(basicPixelDiff, '普通攻击');
   const basicMagicFiles = assertNoAtlasAt00(basicState, '普通攻击');
+  assert.ok(
+    basicVisibleAfterMs < 250,
+    `普通攻击首帧反馈延迟过高：${basicVisibleAfterMs.toFixed(1)}ms`,
+  );
   assert.ok(
     basicState.floats.some((entry) => /^-\d+$/.test(entry.text)),
     '普通攻击没有显示伤害数值',
@@ -973,13 +1339,47 @@ try {
   const meleeMagic = basicPaintedVfx.find((entry) => (
     /0003_\d{2}\.png/.test(entry.magicAsset ?? '')
   ));
-  if (meleeMagic) {
-    assert.equal(
-      meleeMagic.before.mixBlendMode,
-      'screen',
-      '0003 黑底原版帧必须使用 screen 混合，避免黑块覆盖场景',
-    );
-  }
+  assert.ok(meleeMagic, '普通攻击没有绘制 0003 近战原版帧');
+  const basicPixelDiff = analyzeFeedbackPixels(
+    basicBefore.pixels,
+    basicAfter.pixels,
+    {
+      x: meleeMagic.rect.x - basicAfter.crop.x,
+      y: meleeMagic.rect.y - basicAfter.crop.y,
+      width: meleeMagic.rect.width,
+      height: meleeMagic.rect.height,
+    },
+  );
+  assertPixelFeedback(basicPixelDiff, '普通攻击');
+  assert.ok(
+    basicPixelDiff.effectRegion.allChannelDarkenedPixels <= 24,
+    `0003 特效区域出现整块压暗，疑似黑底覆盖：${JSON.stringify(basicPixelDiff.effectRegion)}`,
+  );
+  assert.equal(
+    basicPixelDiff.effectRegion.nearBlackCoverPixels,
+    0,
+    `0003 特效区域出现近黑覆盖：${JSON.stringify(basicPixelDiff.effectRegion)}`,
+  );
+  assert.equal(
+    meleeMagic.magicAsset,
+    '0003_01.png',
+    '普通攻击首帧必须命中 0003_01 黑底 screen 帧',
+  );
+  assert.equal(
+    meleeMagic.mixBlendMode,
+    'screen',
+    '0003 黑底原版帧必须由 VFX 父级执行 screen 混合，避免黑块覆盖场景',
+  );
+  assert.equal(
+    meleeMagic.before.mixBlendMode,
+    'normal',
+    '0003::before 不能再重复 screen 混合，否则会与场景发生双重合成',
+  );
+  assert.doesNotMatch(
+    meleeMagic.before.filter,
+    /drop-shadow/,
+    '0003::before 不能对不透明黑底方图应用 drop-shadow，否则会出现矩形橙色光边',
+  );
 
   await waitForFeedbackClear();
   await delay(250);
@@ -991,18 +1391,130 @@ try {
   connection.entity.skillCooldowns = {};
   connection.entity.lastAttackAt = 0;
   connection.entity.mp = connection.entity.maxMp;
+  const fireTriggeredAt = performance.now();
   app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
+  await page.waitForFunction(({ targetId }) => {
+    const activeFloat = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
+      ),
+    ).some((element) => {
+      if (element.dataset.actorId !== targetId) return false;
+      const value = element.querySelector('.combat-float-value');
+      return value
+        && Number.parseFloat(getComputedStyle(value).opacity) >= 0.35;
+    });
+    const pendingHit = Array.from(
+      document.querySelectorAll(
+        '#combatFxLayer [data-combat-slot="vfx"][data-active="false"][data-pending="true"]',
+      ),
+    ).some((element) => (
+      element.dataset.actorId === targetId
+      && element.dataset.artStage === 'hit'
+    ));
+    return activeFloat && pendingHit;
+  }, {
+    targetId: target.id,
+  }, { timeout: 1500 });
+  const fireVisibleAfterMs = performance.now() - fireTriggeredAt;
+  const fireImmediateState = await readFeedbackVisualState(target.id);
+  const fireImmediateFloat = fireImmediateState.floats.find((entry) => (
+    entry.actorId === target.id || /^-\d+$/.test(entry.text)
+  ));
+  const fireImmediateHit = fireImmediateState.pendingVfx.find((entry) => (
+    entry.actorId === target.id && entry.artStage === 'hit'
+  ));
+  assert.ok(
+    fireVisibleAfterMs < 250,
+    `舞动的火花首帧跳字延迟过高：${fireVisibleAfterMs.toFixed(1)}ms`,
+  );
+  assert.ok(fireImmediateState.floats.length > 0, '技能事件到达时没有立即显示伤害跳字');
+  assert.ok(fireImmediateFloat, '技能首帧跳字缺少可见状态');
+  assert.equal(
+    fireImmediateFloat.originalDelayMs,
+    '2500',
+    '技能跳字必须保留原版 2500ms 命中延迟证据',
+  );
+  assert.equal(fireImmediateFloat.webDelayMs, '0');
+  assert.equal(fireImmediateFloat.timingMode, WEB_TIMING_MODE);
+  assert.equal(fireImmediateFloat.delayVariable, '0ms');
+  assert.ok(
+    fireImmediateFloat.valueOpacity > 0.15,
+    '技能事件到达时伤害跳字首帧必须可见',
+  );
+  assert.ok(fireImmediateHit, '命中爆点应在延迟期间占用槽位并保持待触发状态');
+  assert.equal(fireImmediateHit.pending, true);
+  assert.equal(fireImmediateHit.originalDelayMs, '2900');
+  assert.ok(
+    Number(fireImmediateHit.webDelayMs) > 0
+    && Number(fireImmediateHit.webDelayMs) <= MAX_WEB_TIMELINE_MS,
+    `命中爆点 Web 延迟越界：${fireImmediateHit.webDelayMs}ms`,
+  );
+  assert.equal(fireImmediateHit.timingMode, WEB_TIMING_MODE);
+  const beforeMoveNameplate = fireImmediateState.nameplateRect;
+  assert.ok(beforeMoveNameplate, '命中重投影前目标名字牌必须可见');
+  const beforeMoveCenterX = beforeMoveNameplate.x + beforeMoveNameplate.width / 2;
+  target.x = Number(target.x) + 24;
+  app.hub.broadcastSnapshot(connection.runtime);
+  await page.waitForFunction(({
+    targetId,
+    previousCenterX,
+  }) => {
+    const plate = Array.from(
+      document.querySelectorAll('#nameplateLayer .nameplate[data-actor-id]'),
+    ).find((element) => element.dataset.actorId === targetId);
+    if (!plate) return false;
+    const rect = plate.getBoundingClientRect();
+    return Math.abs(rect.x + rect.width / 2 - previousCenterX) >= 6;
+  }, {
+    targetId: target.id,
+    previousCenterX: beforeMoveCenterX,
+  }, { timeout: 1000 });
+  const fireMovedState = await readFeedbackVisualState(target.id);
+  const afterMoveNameplate = fireMovedState.nameplateRect;
+  assert.ok(afterMoveNameplate, '移动目标后名字牌必须保持可见');
+  const afterMoveCenterX = afterMoveNameplate.x + afterMoveNameplate.width / 2;
+  assert.ok(
+    Math.abs(afterMoveCenterX - beforeMoveCenterX) >= 6,
+    '目标移动后投影坐标未变化，无法验证命中重投影',
+  );
+  const pendingHitAfterMove = fireMovedState.pendingVfx.find((entry) => (
+    entry.actorId === target.id && entry.artStage === 'hit'
+  ));
+  assert.ok(
+    pendingHitAfterMove && pendingHitAfterMove.pending,
+    '目标移动后命中爆点应保持待触发状态并等待显示时重投影',
+  );
+
   await waitForArtStage('start', {
     actorId: connection.entity.id,
     minOpacity: 0.2,
     timeout: 3000,
   });
-  await delay(15);
+  await waitForArtStage('charge', {
+    actorId: connection.entity.id,
+    minOpacity: 0.2,
+    timeout: 3000,
+  });
+  await delay(10);
   const fireCastState = await readFeedbackVisualState(target.id);
-  const fireCastShot = await captureFeedbackShot(
+  const fireCastFrame = await captureFeedbackFrame(
     'combat-feedback-skill.png',
     fireCrop,
   );
+
+  await waitForArtStage('hit', {
+    actorId: target.id,
+    minOpacity: 0.35,
+    timeout: 6000,
+  });
+  const fireHitState = await readFeedbackVisualState(target.id);
+  const fireHitFrame = await captureFeedbackFrame(
+    'combat-feedback-skill-burst.png',
+    fireCrop,
+  );
+  const fireCastShot = decodeFeedbackFrame(fireCastFrame);
+  const fireHitShot = decodeFeedbackFrame(fireHitFrame);
   const fireCastPixelDiff = analyzeFeedbackPixels(
     fireBefore.pixels,
     fireCastShot.pixels,
@@ -1010,7 +1522,6 @@ try {
   const fireCastPaintedVfx = assertPaintedFeedback(
     fireCastState,
     '舞动的火花施法阶段',
-    { requireFloat: false },
   );
   assertPixelFeedback(fireCastPixelDiff, '舞动的火花施法阶段');
   const fireCastMagicFiles = assertNoAtlasAt00(
@@ -1018,12 +1529,14 @@ try {
     '舞动的火花施法阶段',
   );
   assert.ok(
-    fireCastState.floats.every((entry) => (
-      entry.delayVariable === '2500ms'
-      && Number.parseFloat(entry.valueAnimationDelay) === 2.5
-      && entry.valueOpacity < 0.05
+    fireCastState.floats.some((entry) => (
+      entry.originalDelayMs === '2500'
+      && entry.webDelayMs === '0'
+      && entry.timingMode === WEB_TIMING_MODE
+      && entry.delayVariable === '0ms'
+      && entry.valueOpacity > 0.15
     )),
-    '舞动的火花伤害跳字必须延迟到 Art 命中阶段显示',
+    '舞动的火花伤害跳字应在事件到达时立即可见并保留原版延迟元数据',
   );
   assert.ok(
     fireCastPaintedVfx.some((entry) => (
@@ -1031,8 +1544,31 @@ try {
       && entry.artStage === 'start'
       && entry.artVisualId === '65'
       && entry.magicAsset === '0065_00.png'
+      && entry.originalDelayMs === '400'
+      && Number(entry.webDelayMs) > 0
+      && Number(entry.webDelayMs) <= MAX_WEB_TIMELINE_MS
+      && entry.timingMode === WEB_TIMING_MODE
     )),
     '舞动的火花施法阶段未绘制 Art 31 start / visual 65',
+  );
+  const fireCastCharge = [
+    ...fireCastState.pendingVfx,
+    ...fireCastState.vfx,
+  ].find((entry) => (
+    entry.type === 'burst'
+    && entry.skillId === '20'
+    && entry.artId === '31'
+    && entry.artStage === 'charge'
+  ));
+  assert.ok(
+    fireCastCharge
+      && fireCastCharge.artVisualId === '26'
+      && fireCastCharge.magicAsset === '0026_00.png'
+      && fireCastCharge.originalDelayMs === '750'
+      && Number(fireCastCharge.webDelayMs) > 0
+      && Number(fireCastCharge.webDelayMs) <= MAX_WEB_TIMELINE_MS
+      && fireCastCharge.timingMode === WEB_TIMING_MODE,
+    '舞动的火花蓄力阶段未按可读时间线映射 Art 31 charge / visual 26',
   );
   assert.ok(
     fireCastState.vfx.some((entry) => (
@@ -1043,29 +1579,7 @@ try {
       && entry.artVisualId === '26'
       && entry.magicAsset === '0026_00.png'
     )),
-    '舞动的火花蓄力阶段未映射 Art 31 charge / visual 26',
-  );
-
-  await waitForArtStage('hit', {
-    actorId: target.id,
-    minOpacity: 0.35,
-    timeout: 6000,
-  });
-  await page.waitForFunction((targetId) => Array.from(
-    document.querySelectorAll(
-      '#combatFxLayer [data-combat-slot="float"][data-active="true"]',
-    ),
-  ).some((element) => {
-    if (element.dataset.actorId !== targetId) return false;
-    const value = element.querySelector('.combat-float-value');
-    return value
-      && Number.parseFloat(getComputedStyle(value).opacity) >= 0.35;
-  }), target.id, { timeout: 2000 });
-  await delay(25);
-  const fireHitState = await readFeedbackVisualState(target.id);
-  const fireHitShot = await captureFeedbackShot(
-    'combat-feedback-skill-burst.png',
-    fireCrop,
+    '舞动的火花蓄力阶段未实际激活特效',
   );
   const fireHitPixelDiff = analyzeFeedbackPixels(
     fireBefore.pixels,
@@ -1095,10 +1609,47 @@ try {
       && entry.artVisualId === '27'
       && entry.actorId === target.id
       && /^0027_\d{2}\.png$/.test(entry.magicAsset ?? '')
+      && entry.originalDelayMs === '2900'
+      && Number(entry.webDelayMs) > 0
+      && Number(entry.webDelayMs) <= MAX_WEB_TIMELINE_MS
+      && entry.timingMode === WEB_TIMING_MODE
     )),
     '舞动的火花命中阶段未绘制 Art 31 hit / visual 27',
   );
   assert.ok(fireHitState.nameplateRect, '命中时目标名字牌必须可见');
+  const fireHitVfx = fireHitPaintedVfx.find((entry) => (
+    entry.actorId === target.id && entry.artStage === 'hit'
+  ));
+  assert.ok(fireHitVfx, '命中时未找到目标对应的 Art 命中特效');
+  const hitVfxCenterX = fireHitVfx.rect.x + fireHitVfx.rect.width / 2;
+  const hitNameplateCenterX = fireHitState.nameplateRect.x
+    + fireHitState.nameplateRect.width / 2;
+  const hitOffsetFromCurrentTargetPx = Math.abs(
+    hitVfxCenterX - hitNameplateCenterX,
+  );
+  const hitOffsetFromBeforeMovePx = Math.abs(hitVfxCenterX - beforeMoveCenterX);
+  const targetMoveFeedback = {
+    beforeMoveNameplate: beforeMoveNameplate,
+    afterMoveNameplate: afterMoveNameplate,
+    hitTimeNameplate: fireHitState.nameplateRect,
+    nameplateShiftPx: Number(
+      Math.abs(afterMoveCenterX - beforeMoveCenterX).toFixed(1),
+    ),
+    hitVfxCenterX: Number(hitVfxCenterX.toFixed(1)),
+    hitNameplateCenterX: Number(hitNameplateCenterX.toFixed(1)),
+    hitOffsetFromCurrentTargetPx: Number(
+      hitOffsetFromCurrentTargetPx.toFixed(1),
+    ),
+    hitOffsetFromBeforeMovePx: Number(hitOffsetFromBeforeMovePx.toFixed(1)),
+  };
+  assert.ok(
+    hitOffsetFromCurrentTargetPx <= 24,
+    `命中特效未重投影到目标新位置：${JSON.stringify(targetMoveFeedback)}`,
+  );
+  assert.ok(
+    hitOffsetFromCurrentTargetPx < hitOffsetFromBeforeMovePx,
+    `命中特效仍停留在目标旧位置：${JSON.stringify(targetMoveFeedback)}`,
+  );
   assert.ok(
     fireHitState.floats.some((entry) => (
       entry.rect.y + entry.rect.height <= fireHitState.nameplateRect.y + 2
@@ -1391,6 +1942,68 @@ try {
   assert.equal(playerDamageFlashState.numberAnimationName, 'none');
   assert.notEqual(playerDamageFlashState.backgroundImage, 'none');
 
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await waitForFeedbackClear();
+  connection.entity.skillCooldowns = {};
+  connection.entity.lastAttackAt = 0;
+  connection.entity.mp = connection.entity.maxMp;
+  target.hp = Math.max(5000, Number(target.maxHp) || 0);
+  target.maxHp = target.hp;
+  app.hub.broadcastSnapshot(connection.runtime);
+  await delay(180);
+  await beginPerformanceSample(page, '__gayaxCombatBaseline');
+  await delay(1000);
+  combatBaselinePerformance = await finishPerformanceSample(
+    page,
+    '__gayaxCombatBaseline',
+  );
+  await beginPerformanceSample(page, '__gayaxCombatPerf');
+  app.hub.handleSkill(connection, { skillId: 20, targetId: target.id });
+  await waitForArtStage('hit', {
+    actorId: target.id,
+    minOpacity: 0.35,
+    timeout: 3000,
+  });
+  await delay(800);
+  combatPerformance = await finishPerformanceSample(
+    page,
+    '__gayaxCombatPerf',
+  );
+  const minimumCombatFps = Math.max(
+    24,
+    Math.min(40, combatBaselinePerformance.averageFps * 0.85),
+  );
+  assert.ok(
+    combatPerformance.averageFps >= minimumCombatFps,
+    `技能期间平均帧率过低：${combatPerformance.averageFps} < ${minimumCombatFps}`,
+  );
+  assert.ok(
+    combatPerformance.rafGapMs.p95 <= 45,
+    `技能期间帧间隔 P95 过高：${combatPerformance.rafGapMs.p95}ms`,
+  );
+  assert.ok(
+    combatPerformance.loopTotalMs.p95 <= 30,
+    `技能期间主循环 P95 过高：${combatPerformance.loopTotalMs.p95}ms`,
+  );
+  assert.ok(
+    combatPerformance.renderTotalMs.p95 <= 30,
+    `技能期间渲染 P95 过高：${combatPerformance.renderTotalMs.p95}ms`,
+  );
+  assert.ok(
+    combatPerformance.actorPoseUpdates.max <= 2,
+    `技能期间骨骼姿态预算越界：${combatPerformance.actorPoseUpdates.max}`,
+  );
+  assert.ok(
+    combatPerformance.activeVfxSlots.max >= 2,
+    '技能性能采样期间未捕获并发 VFX',
+  );
+  assert.equal(
+    combatPerformance.longTaskOver100Count,
+    0,
+    '技能期间出现超过 100ms 长任务',
+  );
+  await waitForFeedbackClear();
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => (
     window.innerWidth === 390 && window.innerHeight === 844
@@ -1482,9 +2095,13 @@ try {
       state: basicState,
       magicFiles: basicMagicFiles,
       pixelDiff: basicPixelDiff,
+      visibleAfterMs: Number(basicVisibleAfterMs.toFixed(1)),
     },
     skill: {
       artId: 31,
+      visibleAfterMs: Number(fireVisibleAfterMs.toFixed(1)),
+      immediate: fireImmediateState,
+      targetMoveFeedback,
       cast: {
         state: fireCastState,
         magicFiles: fireCastMagicFiles,
@@ -1503,6 +2120,8 @@ try {
       pixelDiff: reducedPixelDiff,
       playerDamageFlash: playerDamageFlashState,
     },
+    combatPerformance,
+    combatBaselinePerformance,
     monsterAttacks,
     mobile: {
       viewport: mobileLayout.viewport,
@@ -1535,6 +2154,8 @@ try {
   console.error(JSON.stringify({
     status: 'failed',
     error: error?.stack || String(error),
+    combatBaselinePerformance,
+    combatPerformance,
     diagnostics,
     serverErrors,
   }, null, 2));

@@ -599,6 +599,9 @@ function buildWorld(zone) {
     id: zone.id,
     name: zone.name,
     tagline: `原版 Zone ${zone.id} · ${width}×${height} 服务端坐标域`,
+    playerTagline: starterVillage
+      ? `${starterVillage.countryName} · ${starterVillage.villageName}`
+      : '探索区域',
     width,
     height,
     spawn,
@@ -648,6 +651,7 @@ export function publicWorld(world) {
     id: world.id,
     name: world.name,
     tagline: world.tagline,
+    playerTagline: world.playerTagline,
     width: world.width,
     height: world.height,
     spawn: world.spawn,
@@ -687,6 +691,7 @@ export function worldSummary(world) {
     id: world.id,
     name: world.name,
     tagline: world.tagline,
+    playerTagline: world.playerTagline,
     capacity: 64,
     spawn: world.spawn,
     spawnHeading: world.spawnHeading,

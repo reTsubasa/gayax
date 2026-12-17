@@ -9,9 +9,40 @@ import {
   createCombatFeedbackRuntime,
 } from './combat-feedback.js';
 import { createGameFramePacer } from './frame-pacing.js';
+import {
+  MOVEMENT_KEY_DIRECTIONS,
+  hotbarKeyLabel,
+  isComposingKeyboardEvent,
+  isInteractiveKeyboardTarget,
+  isTypingKeyboardTarget,
+  resolveKeyboardCommand,
+} from './input-keymap.js';
 import { createMagicAssetClient } from './magic-assets.js';
 import {
+  ITEM_CARD_CONTEXTS,
+  buildItemCardModel,
+  createItemCardOverlay,
+} from './item-card.js';
+import {
+  createVisualMotionState,
+  resetVisualMotion,
+  sampleActorMotion,
+  stepVisualMotion,
+} from './movement-feel.js';
+import {
+  beginJumpPrediction,
+  canStartJumpPrediction,
+  createJumpPredictionState,
+  expireJumpPrediction,
+  normalizeJumpRules,
+  reconcileJumpAck,
+  reconcileJumpSnapshot,
+  rejectJumpPrediction,
+  stepJumpPrediction,
+} from './jump-prediction.js';
+import {
   PREDICTION_CHARACTER_RADIUS,
+  canOccupyPrediction,
   createPredictionState,
   reconcilePrediction,
   stepPrediction,
@@ -25,6 +56,7 @@ import {
   selectActionBarSkills,
 } from './skill-ui.js';
 import { findTravelRoute } from './travel-route.js';
+import { decodeUiIconCode } from './ui-icons.js';
 import {
   createWorldRenderer,
   ENVIRONMENT_MODEL_BASE_PATH,
@@ -36,23 +68,52 @@ import {
   VILLAGE_PROP_MESH_BASE_PATH,
   VILLAGE_PROP_TEXTURE_BASE_PATH,
 } from './world-renderer.js';
+import {
+  fitZoneMapLayout,
+  resolveZoneEntryAnnouncement,
+  resolveZoneMapArrow,
+  resolveZoneMapCanvasLabel,
+  resolveZoneMapSource,
+  resolveZonePlaceName,
+  worldRectToZoneMapCanvasRect,
+  worldToZoneMapCanvasPoint,
+} from './zone-map-ux.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
 const MOB_DEATH_LINGER_MS = 2200;
+const ZONE_ENTRY_ANNOUNCEMENT_MS = 5200;
 const ACTOR_INTERPOLATION_DELAY_MS = 120;
 const MAX_ACTOR_MOTION_SAMPLES = 6;
-const gameFramePacer = createGameFramePacer();
-const keyDirections = new Map([
-  ['KeyW', 'forward'],
-  ['ArrowUp', 'forward'],
-  ['KeyS', 'backward'],
-  ['ArrowDown', 'backward'],
-  ['KeyA', 'left'],
-  ['ArrowLeft', 'left'],
-  ['KeyD', 'right'],
-  ['ArrowRight', 'right'],
+const JUMP_REJECTION_CODES = new Set([
+  'STALE_JUMP_INPUT',
+  'PLAYER_DEAD',
+  'RATE_LIMITED',
+  'JUMP_NOT_GROUNDED',
+  'JUMP_COOLDOWN',
 ]);
+const TERRAIN_PATCH_ERROR_MESSAGES = new Map([
+  ['WORLD_NOT_FOUND', '找不到该地图'],
+  ['TERRAIN_MISSING', '该区域场景暂时无法使用'],
+  ['INVALID_TERRAIN_PATCH', '区域位置无效'],
+  ['TERRAIN_PATCH_OUT_OF_RANGE', '该区域暂时无法载入'],
+]);
+const gameFramePacer = createGameFramePacer();
+const keyDirections = new Map(Object.entries(MOVEMENT_KEY_DIRECTIONS));
+const panelCardByKind = Object.freeze({
+  character: 'character',
+  inventory: 'inventory',
+  skills: 'skills',
+  quests: 'utility',
+  world: 'utility',
+});
+const panelKindLabels = Object.freeze({
+  character: '角色',
+  inventory: '背包',
+  skills: '技能',
+  quests: '任务',
+  world: '地图',
+});
 const characterStatDefinitions = [
   { key: 'STR', label: '力量' },
   { key: 'DEX', label: '敏捷' },
@@ -108,6 +169,30 @@ const equipmentSlotLabels = {
   armor_feet: '足部',
   armor_legs: '腿甲',
 };
+const equipmentSlotBodyZones = Object.freeze({
+  weapon_L: 'weapons',
+  weapon_R: 'weapons',
+  weapon_2hand: 'weapons',
+  weapon_range: 'weapons',
+  weapon_ammo: 'weapons',
+  ear_L: 'head',
+  ear_R: 'head',
+  neck: 'head',
+  chest: 'torso',
+  wrist_L: 'arms',
+  wrist_R: 'arms',
+  finger_L: 'arms',
+  finger_R: 'arms',
+  surcoat: 'torso',
+  waist: 'torso',
+  legs: 'legs',
+  armor_head: 'head',
+  armor_shoulder: 'torso',
+  armor_chest: 'torso',
+  armor_hand: 'arms',
+  armor_feet: 'legs',
+  armor_legs: 'legs',
+});
 const travelRoleLabels = {
   capital: '国家首都 · 中转锚点',
   field: '国家野外 · 新手区域',
@@ -129,15 +214,6 @@ const npcRoleLabels = {
   nationalityOfficerId: '国籍官员',
   questProviderId: '任务提供',
   pathId: '路径',
-};
-const npcEventLabels = {
-  idle: '待机',
-  patrol: '巡逻',
-  agro: '警戒',
-  battle: '战斗',
-  flee: '逃跑',
-  kill: '击杀',
-  killed: '倒下',
 };
 const questStatusLabels = {
   not_started: '可接取',
@@ -172,6 +248,7 @@ const state = {
   ws: null,
   wsSeq: 0,
   inputSeq: 0,
+  jumpSeq: 0,
   gameActive: false,
   gameReady: false,
   magicVisualResolver: null,
@@ -189,7 +266,10 @@ const state = {
   travel: null,
   gameplayRules: null,
   skillNames: new Map(),
+  skillIcons: new Map(),
   skillNameRequests: new Set(),
+  uiIconManifest: null,
+  uiIconManifestPromise: null,
   attackReadyAt: 0,
   skillReadyAt: new Map(),
   travelReadyAt: 0,
@@ -200,6 +280,11 @@ const state = {
   pendingLearnSkillId: null,
   pendingCombat: null,
   inventoryCache: null,
+  inventoryLoadPromise: null,
+  inventoryLoadKey: '',
+  inventoryLoadSeq: 0,
+  inventoryLoadError: null,
+  inventoryMutationSeq: 0,
   inventoryLoadingSeq: 0,
   quests: [],
   npcDialog: null,
@@ -219,11 +304,18 @@ const state = {
   lastFrameAt: 0,
   snapshotIntervalMs: 100,
   characterRadius: PREDICTION_CHARACTER_RADIUS,
-  lastMinimapAt: 0,
+  jumpRules: null,
+  serverTick: null,
+  lastWorldSnapshotTick: null,
+  lastZoneMapAt: 0,
   lastNameplatesAt: 0,
   lastPortalLabelsAt: 0,
   lastAssetDiagnosticsAt: 0,
-  minimapImage: null,
+  zoneMap: null,
+  zoneMapGeneration: 0,
+  lastZoneAnnouncementKey: null,
+  zoneAnnouncementTimer: null,
+  pendingZoneEntryMode: null,
   nameplates: new Map(),
   portalLabels: new Map(),
   selectedTarget: null,
@@ -240,12 +332,332 @@ const state = {
   selfHitUntil: 0,
   modalBusy: false,
   menuOpen: false,
-  drawerOpen: null,
+  chatComposing: false,
+  openPanels: new Set(),
+  panelOrder: [],
+  utilityPanelKind: 'world',
   cameraDrag: null,
   pointerDown: null,
   initialPatchCount: 0,
   initialPatchTarget: 9,
 };
+
+function preloadUiIconManifest() {
+  if (state.uiIconManifestPromise) return state.uiIconManifestPromise;
+  state.uiIconManifestPromise = api('/api/ui-icons/manifest')
+    .then((manifest) => {
+      state.uiIconManifest = manifest;
+      refreshOpenUiIconViews();
+      return manifest;
+    })
+    .catch(() => {
+      state.uiIconManifest = null;
+      refreshOpenUiIconViews();
+      return null;
+    });
+  return state.uiIconManifestPromise;
+}
+
+function refreshOpenUiIconViews() {
+  if (state.gameActive && state.playerInfo) {
+    renderActionBar();
+  }
+  if (isPanelOpen('character')) {
+    renderCharacterDrawer();
+  }
+  if (isPanelOpen('inventory') && Array.isArray(state.inventoryCache)) {
+    renderInventoryDrawer(state.inventoryCache);
+  }
+  if (isPanelOpen('skills')) {
+    renderSkillsDrawer();
+  }
+}
+
+function panelCardId(kind) {
+  return panelCardByKind[kind] ?? null;
+}
+
+function isPanelOpen(kind) {
+  if (kind === 'utility') return state.openPanels.has('utility');
+  const cardId = panelCardId(kind);
+  if (!cardId || !state.openPanels.has(cardId)) return false;
+  if (cardId === 'utility') return state.utilityPanelKind === kind;
+  return true;
+}
+
+function hasOpenPanels() {
+  return state.openPanels.size > 0;
+}
+
+function panelCardElement(kind) {
+  const cardId = panelCardId(kind);
+  if (!cardId) return null;
+  return document.querySelector(`[data-panel-card="${cardId}"]`);
+}
+
+function panelBodyFor(kind) {
+  if (kind === 'character') return $('#drawerBody');
+  if (kind === 'inventory') return $('#inventoryDrawerBody');
+  if (kind === 'skills') return $('#skillsDrawerBody');
+  if (kind === 'quests' || kind === 'world') return $('#utilityDrawerBody');
+  return null;
+}
+
+function panelTitleFor(kind) {
+  if (kind === 'character') return $('#drawerTitle');
+  if (kind === 'inventory') return $('#inventoryDrawerTitle');
+  if (kind === 'skills') return $('#skillsDrawerTitle');
+  if (kind === 'quests' || kind === 'world') return $('#utilityDrawerTitle');
+  return null;
+}
+
+function syncPanelChrome() {
+  for (const kind of ['character', 'inventory', 'skills', 'world', 'quests']) {
+    for (const button of document.querySelectorAll(`[data-panel="${kind}"]`)) {
+      button.setAttribute('aria-expanded', String(isPanelOpen(kind)));
+      button.classList.toggle('is-open', isPanelOpen(kind));
+    }
+  }
+  for (const card of document.querySelectorAll('[data-panel-card]')) {
+    const cardId = card.dataset.panelCard;
+    card.hidden = !state.openPanels.has(cardId);
+  }
+  const utilityDrawer = $('#utilityDrawer');
+  if (utilityDrawer) {
+    if (isPanelOpen('utility')) {
+      utilityDrawer.dataset.activePanel = state.utilityPanelKind;
+    } else {
+      delete utilityDrawer.dataset.activePanel;
+    }
+  }
+  const kicker = $('#utilityDrawerKicker');
+  if (kicker && isPanelOpen('utility')) {
+    kicker.textContent = state.utilityPanelKind === 'quests'
+      ? 'QUESTS'
+      : 'WORLD MAP';
+  }
+}
+
+function closeAllPanels() {
+  closeItemCard('close-panels');
+  state.openPanels.clear();
+  state.panelOrder = [];
+  state.inventoryLoadingSeq += 1;
+  syncPanelChrome();
+  updatePortalPrompt();
+  updateTravelRouteResume();
+}
+
+function closePanel(kind) {
+  const cardId = panelCardId(kind);
+  if (!cardId) return;
+  if (
+    cardId === 'utility'
+    && kind !== 'utility'
+    && state.utilityPanelKind !== kind
+  ) {
+    return;
+  }
+  closeItemCard('close-panel');
+  state.openPanels.delete(cardId);
+  state.panelOrder = state.panelOrder.filter((entry) => entry !== cardId);
+  if (cardId === 'inventory') state.inventoryLoadingSeq += 1;
+  syncPanelChrome();
+  updatePortalPrompt();
+  updateTravelRouteResume();
+}
+
+function closeTopPanel() {
+  const cardId = state.panelOrder[state.panelOrder.length - 1];
+  if (!cardId) return false;
+  if (cardId === 'utility') closePanel(state.utilityPanelKind);
+  else closePanel(cardId);
+  return true;
+}
+
+function togglePanel(kind) {
+  if (!kind || !panelCardId(kind)) return;
+  if (isPanelOpen(kind)) {
+    closePanel(kind);
+    return;
+  }
+  openPanel(kind);
+}
+
+function setPanelOpen(kind, open) {
+  const cardId = panelCardId(kind);
+  if (!cardId) return;
+  if (
+    cardId === 'utility'
+    && kind !== 'utility'
+    && !open
+    && state.utilityPanelKind !== kind
+  ) {
+    return;
+  }
+  if (cardId === 'utility' && kind !== 'utility' && open) {
+    state.utilityPanelKind = kind;
+  }
+  state.panelOrder = state.panelOrder.filter((entry) => entry !== cardId);
+  if (open) {
+    state.openPanels.add(cardId);
+    state.panelOrder.push(cardId);
+  } else {
+    state.openPanels.delete(cardId);
+  }
+  syncPanelChrome();
+  updatePortalPrompt();
+  updateTravelRouteResume();
+}
+
+function resolveGameIcon(iconCode) {
+  const resolved = decodeUiIconCode(iconCode);
+  if (!resolved) return null;
+  const manifest = state.uiIconManifest;
+  if (
+    manifest?.status !== 'ready'
+    || !Array.isArray(manifest.atlases)
+    || !manifest.atlases.some((atlas) => (
+      typeof atlas?.fileName === 'string'
+      && atlas.fileName.toLowerCase() === resolved.fileName.toLowerCase()
+    ))
+  ) {
+    return null;
+  }
+  return resolved;
+}
+
+function createGameIconElement(iconCode, { label = '' } = {}) {
+  const icon = document.createElement('span');
+  icon.className = 'game-icon';
+  const resolved = resolveGameIcon(iconCode);
+  if (!resolved) {
+    icon.classList.add('is-placeholder');
+    icon.textContent = Array.from(String(label).trim())[0] || '·';
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+  }
+  icon.classList.add('is-original');
+  icon.dataset.iconCode = String(resolved.iconCode);
+  icon.dataset.iconAtlas = resolved.fileName;
+  icon.dataset.iconRow = String(resolved.row);
+  icon.dataset.iconColumn = String(resolved.column);
+  icon.style.backgroundImage = `url("${resolved.url}")`;
+  icon.style.backgroundPosition = resolved.backgroundPosition;
+  icon.style.backgroundSize = resolved.backgroundSize;
+  icon.style.backgroundRepeat = 'no-repeat';
+  if (label) {
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', label);
+    icon.title = label;
+  } else {
+    icon.setAttribute('aria-hidden', 'true');
+  }
+  return icon;
+}
+
+let itemCardOverlay = null;
+
+function handleItemCardAction(action, controls = {}) {
+  if (action.kind === 'equip') {
+    return equipInventoryItem(action.entry.id, action.slot, controls.button);
+  }
+  if (action.kind === 'unequip') {
+    return unequipInventorySlot(action.slot, controls.button);
+  }
+  if (action.kind === 'buy') {
+    return buyFromNpc(action.offer, controls.input?.value ?? '1', controls.input);
+  }
+  if (action.kind === 'sell') {
+    return sellToNpc(action.entry);
+  }
+  return undefined;
+}
+
+function getItemCardOverlay() {
+  if (itemCardOverlay) return itemCardOverlay;
+  const popover = $('#itemCardPopover');
+  if (!popover) return null;
+  itemCardOverlay = createItemCardOverlay({
+    documentRef: document,
+    popover,
+    iconFactory: (iconCode, options) => createGameIconElement(iconCode, options),
+    onAction: handleItemCardAction,
+  });
+  return itemCardOverlay;
+}
+
+function closeItemCard(reason = 'context-change') {
+  itemCardOverlay?.close(reason);
+}
+
+function buildItemCardForEntry({
+  context,
+  entry = null,
+  item = null,
+  offer = null,
+  unitPrice = null,
+  sellUnitPrice = null,
+  maxQuantity = null,
+  catalogQuantity = null,
+  sellable = true,
+  blockedReason = null,
+  pending = false,
+  pendingKey = null,
+  actionsLocked = false,
+}) {
+  const rawItem = item || offer?.item || entry?.item || {};
+  return buildItemCardModel({
+    context,
+    entry,
+    item: rawItem,
+    offer,
+    equippedSlot: entry?.equippedSlot ?? null,
+    slots: equipmentSlotsForItem(rawItem),
+    slotOrder: equipmentSlotOrder,
+    slotLabels: equipmentSlotLabels,
+    unitPrice,
+    sellUnitPrice,
+    maxQuantity,
+    catalogQuantity,
+    sellable,
+    blockedReason,
+    pending,
+    pendingKey,
+    actionsLocked,
+  });
+}
+
+function createGameItemCardTile(model, options = {}) {
+  const overlay = getItemCardOverlay();
+  if (overlay) return overlay.createTile(model, options);
+  const fallback = document.createElement('button');
+  fallback.type = 'button';
+  fallback.className = 'item-card-tile is-unavailable';
+  fallback.disabled = true;
+  fallback.append(createGameIconElement(model.icon, { label: model.name }));
+  return fallback;
+}
+
+function skillIconIdFor(skillId) {
+  const iconCode = state.skillIcons.get(Number(skillId));
+  return resolveGameIcon(iconCode) ? iconCode : null;
+}
+
+function createSkillGlyphElement(skillId, presentation, label = '') {
+  const element = document.createElement('b');
+  element.className = 'skill-glyph';
+  const iconCode = skillIconIdFor(skillId);
+  if (iconCode === null) {
+    element.textContent = presentation?.glyph || '技';
+    return element;
+  }
+  element.classList.add('has-ui-icon');
+  element.append(createGameIconElement(iconCode, {
+    label: label || skillDisplayName(skillId),
+  }));
+  return element;
+}
 
 function playCombatArtSound(cue) {
   const url = typeof cue?.url === 'string' ? cue.url : '';
@@ -344,28 +756,17 @@ function setBusy(button, busy, busyText = '处理中…') {
   button.textContent = busy ? busyText : button.dataset.label;
 }
 
-function readyAssetCount(entries = []) {
-  return entries.filter((entry) => (
-    entry?.status === 'ready' || entry?.status === 'partial'
-  )).length;
-}
-
 function characterStageStatusText(snapshot, subject = '角色') {
   const status = snapshot?.status ?? 'idle';
-  const errorMessage = snapshot?.error?.message
-    ? `：${snapshot.error.message}`
-    : '';
   if (status === 'ready') {
-    const textureCount = readyAssetCount(snapshot.appearanceTextures);
-    const weaponCount = readyAssetCount(snapshot.weaponAttachments);
-    const degraded = snapshot.degraded ? ' · 含降级资源' : '';
-    return `真实 3D 已就绪 · ${textureCount} 张装备/外观贴图 · ${weaponCount} 件持械${degraded}`;
+    const degraded = snapshot.degraded ? ' · 部分外观未完整显示' : '';
+    return `角色展示已就绪${degraded}`;
   }
-  if (status === 'loading') return `正在载入${subject}的原版模型、贴图与地形…`;
+  if (status === 'loading') return `正在准备${subject}的造型与装备…`;
   if (status === 'updating') return `正在刷新${subject}的外观与装备…`;
-  if (status === 'recovering') return 'WebGL 上下文恢复中…';
-  if (status === 'error') return `3D 舞台载入失败${errorMessage}`;
-  return `等待${subject}的 3D 预览`;
+  if (status === 'recovering') return '画面恢复中…';
+  if (status === 'error') return '角色展示暂时无法载入，请稍后重试';
+  return `等待${subject}的角色形象`;
 }
 
 function applyStageFrameState(selector, snapshot) {
@@ -475,7 +876,7 @@ function resetPreviewStageCopy() {
   $('#characterPreviewMeta').textContent = '拖动旋转 · 滚轮缩放 · 双击复位';
 }
 
-function invalidatePreviewStage(message = '分配完属性后加载真实角色模型') {
+function invalidatePreviewStage(message = '分配完属性后显示角色形象') {
   state.characterPreviewStageRequestSeq += 1;
   if (state.characterPreviewStage) {
     try {
@@ -522,6 +923,26 @@ function clearSession() {
   state.token = null;
   state.user = null;
   localStorage.removeItem(storageKey);
+}
+
+async function loadAppVersion() {
+  const element = $('#appVersion');
+  if (!element) return;
+  try {
+    const payload = await api('/api/version', { auth: false });
+    const version = typeof payload?.version === 'string'
+      ? payload.version.trim()
+      : '';
+    if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+      element.hidden = true;
+      return;
+    }
+    element.dataset.version = version;
+    element.textContent = `v${version}`;
+    element.hidden = false;
+  } catch {
+    element.hidden = true;
+  }
 }
 
 function switchAuthTab(mode) {
@@ -621,8 +1042,8 @@ async function logout() {
   }
   resetPreviewStageCopy();
   $('#lobbyStageName').textContent = '等待选择角色';
-  $('#lobbyStageMeta').textContent = '真实装备贴图 · 骨骼待机动作 · 地形背景';
-  $('#lobbyStageStatus').textContent = '选择角色后加载原版 3D 模型';
+  $('#lobbyStageMeta').textContent = '装备外观 · 待机动作 · 场景背景';
+  $('#lobbyStageStatus').textContent = '选择角色后查看角色形象';
   $('#characterName').value = '';
   showView('title');
   switchAuthTab('login');
@@ -681,7 +1102,7 @@ async function openCharacterCreator() {
   setBusy(trigger, true, '正在读取档案…');
   try {
     if (!state.characterOptions) {
-      $('#characterOriginLore').textContent = '正在读取原版建角档案…';
+      $('#characterOriginLore').textContent = '正在读取角色档案…';
       const tokenAtRequest = state.token;
       if (!state.characterOptionsPromise) {
         const request = api('/api/character-options')
@@ -726,7 +1147,7 @@ function returnToLobbyFromCreate() {
   state.characterPreviewSeq += 1;
   clearTimeout(state.characterPreviewTimer);
   state.characterPreviewTimer = null;
-  invalidatePreviewStage('分配完属性后加载真实角色模型');
+  invalidatePreviewStage('分配完属性后显示角色形象');
   resetPreviewStageCopy();
   showView('lobby');
   window.scrollTo(0, 0);
@@ -755,7 +1176,7 @@ function renderCharacters() {
     title.textContent = '账号下还没有角色';
     const copy = document.createElement('span');
     copy.textContent =
-      '点击上方“创建新角色”进入独立建角页面并预览真实外观；出生地默认为种族所属国家的新手村，也可在三国新手村中显式选择。';
+      '点击上方“创建新角色”配置你的冒险者；出生地默认为种族所属国家的新手村，也可在三国新手村中选择。';
     empty.append(title, copy);
     list.append(empty);
     return;
@@ -778,7 +1199,6 @@ function renderCharacters() {
     name.textContent = character.name;
     const detail = document.createElement('small');
     const identityParts = [
-      legacy ? '旧版占位档案 · 无原版外观' : null,
       `Lv.${character.level}`,
       [character.race?.name, character.class?.name].filter(Boolean).join(' '),
       `HP ${character.hp}/${character.maxHp}`,
@@ -787,8 +1207,7 @@ function renderCharacters() {
     const location = document.createElement('small');
     location.className = 'character-location';
     location.textContent = [
-      `上次下线：${world?.name ?? `Zone ${character.worldId}`}`,
-      `Zone ${character.worldId}`,
+      `上次下线：${world?.name ?? '当前区域'}`,
       `(${Math.round(character.x)}, ${Math.round(character.y)})`,
     ].join(' · ');
     identity.append(name, detail, location);
@@ -809,7 +1228,7 @@ function renderCharacters() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'enter-button';
-    button.textContent = legacy ? '进入旧版档案' : '继续冒险';
+    button.textContent = '继续冒险';
     button.addEventListener('click', () => {
       selectRosterCharacter(character, { reloadStage: false });
       void enterWorld(character, button);
@@ -841,7 +1260,6 @@ function openDeleteCharacterDialog(character) {
   $('#deleteCharacterMeta').textContent = [
     `Lv.${character.level}`,
     [character.race?.name, character.class?.name].filter(Boolean).join(' '),
-    `Zone ${character.worldId}`,
     world?.name,
   ].filter(Boolean).join(' · ');
   const dialog = $('#deleteCharacterDialog');
@@ -964,24 +1382,23 @@ async function activateSelectedLobbyCharacter() {
   const enterButton = $('#lobbyStageEnter');
   if (!character) {
     name.textContent = '等待选择角色';
-    meta.textContent = '真实装备贴图 · 骨骼待机动作 · 地形背景';
-    status.textContent = '创建角色后在这里查看真实 3D 外观';
+    meta.textContent = '装备外观 · 待机动作 · 场景背景';
+    status.textContent = '创建角色后在这里查看角色形象';
     enterButton.disabled = true;
     enterButton.textContent = '继续冒险';
     applyStageFrameState('#lobbyStageCanvas', { status: 'idle' });
     return;
   }
   const world = state.worlds.find((item) => item.id === character.worldId);
-  const legacy = isLegacyCharacter(character);
   name.textContent = character.name;
   meta.textContent = [
     `Lv.${character.level}`,
     [character.race?.name, character.class?.name].filter(Boolean).join(' '),
-    `${world?.name ?? `Zone ${character.worldId}`}（Zone ${character.worldId}）`,
+    world?.name ?? '未知区域',
     `上次位置 (${Math.round(character.x)}, ${Math.round(character.y)})`,
   ].filter(Boolean).join(' · ');
   enterButton.disabled = false;
-  enterButton.dataset.label = legacy ? '进入旧版档案' : '继续冒险';
+  enterButton.dataset.label = '继续冒险';
   enterButton.textContent = enterButton.dataset.label;
   status.textContent = setStageFrameStatus(
     '#lobbyStageCanvas',
@@ -1012,8 +1429,8 @@ async function activateSelectedLobbyCharacter() {
 
 function showCharacterOptionsError(error) {
   $('#characterOriginLore').textContent =
-    `建角档案读取失败：${error?.message || '服务暂不可用'}`;
-  $('#characterFormMeta').textContent = '建角数据不可用';
+    '创建角色选项读取失败，请稍后重试';
+  $('#characterFormMeta').textContent = '角色创建暂不可用';
   const starterSelect = $('#characterStarterVillage');
   const unavailable = document.createElement('option');
   unavailable.value = '';
@@ -1021,14 +1438,14 @@ function showCharacterOptionsError(error) {
   starterSelect.replaceChildren(unavailable);
   starterSelect.disabled = true;
   $('#characterStarterNote').textContent = '无法读取三国新手村，请稍后重试。';
-  $('#characterSpawnSummary').textContent = '三国新手村映射暂不可用';
+  $('#characterSpawnSummary').textContent = '三国新手村暂不可用';
   $('#characterAllocation').replaceChildren();
   $('#characterPointsLeft').textContent = '无法分配';
   $('#characterStatsPreview').textContent = '—';
   $('#characterResourcesPreview').textContent = '—';
   $('#characterLoadoutPreview').textContent = '—';
   $('#characterSpawnPreview').textContent = '—';
-  invalidatePreviewStage('建角数据不可用，无法生成 3D 预览');
+  invalidatePreviewStage('角色创建选项暂不可用，无法显示角色预览');
   const submit = $('#characterForm button[type="submit"]');
   if (submit) submit.disabled = true;
 }
@@ -1126,8 +1543,7 @@ function renderStarterVillageOptions({
     option.textContent = [
       village.villageName,
       village.countryName,
-      `Zone ${village.zoneId}`,
-      isRecommended ? '当前种族推荐' : `CreateLocID ${village.createLocationId}`,
+      isRecommended ? '推荐出生地' : '新手村',
     ].join(' · ');
     select.append(option);
   }
@@ -1147,27 +1563,25 @@ function updateStarterVillageNote() {
     if (summary) summary.textContent = '暂无可用的三国新手村出生点';
     if (preview) preview.textContent = '—';
     note.textContent =
-      '三国新手村数据暂不可用，请重新载入建角档案。';
+      '出生地选项暂不可用，请稍后重试。';
     return;
   }
   const isRecommended = recommended?.id === village.id;
   note.textContent = [
-    `已选 ${village.countryName} · ${village.villageName}（Zone ${village.zoneId}）`,
+    `已选 ${village.countryName} · ${village.villageName}`,
     isRecommended
       ? `当前为${race?.name ?? '该种族'}推荐出生地`
       : `已覆盖默认推荐 ${recommended?.villageName ?? '新手村'}`,
-    `原版 CreateLocID ${village.createLocationId}`,
-    `Portal ${village.portalId}`,
-    '仅开放三国新手村，其他地图经由世界内传送抵达',
+    '可从新手村出发探索大陆',
   ].join(' · ');
-  note.title = village.confidenceNote || village.description || '';
+  note.removeAttribute('title');
   if (summary) {
     summary.textContent =
-      `${village.countryName} · ${village.villageName} · Zone ${village.zoneId} · (${Math.round(village.spawn.x)}, ${Math.round(village.spawn.y)})`;
+      `${village.countryName} · ${village.villageName}`;
   }
   if (preview) {
     preview.textContent =
-      `${village.countryName} · ${village.villageName} · Zone ${village.zoneId} · CreateLocID ${village.createLocationId}`;
+      `${village.countryName} · ${village.villageName}`;
   }
 }
 
@@ -1258,7 +1672,7 @@ function renderCharacterPreview(preview) {
   const equippedNames = equippedItems.map((item) => (
     catalog[String(item.itemId)]?.name
     || catalog[String(item.itemId)]?.englishName
-    || `#${item.itemId}`
+    || '未知装备'
   ));
   const visibleNames = equippedNames.slice(0, 3).join('、');
   const more = equippedNames.length > 3 ? ` 等 ${equippedNames.length} 件` : '';
@@ -1332,7 +1746,7 @@ function refreshCharacterAllocationState(schedulePreview) {
     clearTimeout(state.characterPreviewTimer);
     state.characterPreviewTimer = null;
     invalidatePreviewStage(
-      '属性点尚未分配完整；分配完成后刷新真实 3D 预览',
+      '属性点尚未分配完整；分配完成后显示角色预览',
     );
     $('#characterResourcesPreview').textContent = `请分配剩余 ${remaining} 点`;
     $('#characterLoadoutPreview').textContent = '点数完整后推演默认行装';
@@ -1374,11 +1788,11 @@ async function refreshCharacterPreview() {
   } catch (error) {
     if (requestId !== state.characterPreviewSeq) return;
     state.characterPreview = null;
-    $('#characterResourcesPreview').textContent = `推演失败：${error.message}`;
+    $('#characterResourcesPreview').textContent = '角色预览生成失败，请稍后重试';
     $('#characterLoadoutPreview').textContent = '—';
     applyStageFrameState('#characterPreviewCanvas', { status: 'error' });
     $('#characterPreviewStageStatus').textContent =
-      `建角推演失败：${error.message}`;
+      '角色预览生成失败，请稍后重试';
   }
   updateCharacterSubmitState();
 }
@@ -1408,17 +1822,17 @@ function resetCharacterCreatorDraft() {
   }
   const firstColor = $('#characterForm input[name="color"]');
   if (firstColor) firstColor.checked = true;
-  invalidatePreviewStage('分配完属性后加载真实角色模型');
+  invalidatePreviewStage('分配完属性后显示角色形象');
   resetPreviewStageCopy();
   $('#characterResourcesPreview').textContent = '—';
   $('#characterLoadoutPreview').textContent = '—';
-  $('#characterFormMeta').textContent = '原版八族八职 · 三国新手村可选';
+  $('#characterFormMeta').textContent = '八族八职 · 三国新手村可选';
 }
 
 function populateCharacterCreator() {
   const options = state.characterOptions;
   if (!options) return;
-  $('#characterFormMeta').textContent = '原版八族八职 · 三国新手村可选';
+  $('#characterFormMeta').textContent = '八族八职 · 三国新手村可选';
   const previousRaceId = Number($('#characterRace').value);
   const raceId = fillCharacterSelect(
     $('#characterRace'),
@@ -1447,7 +1861,7 @@ function populateCharacterCreator() {
     resetToRecommended: resetAllocationForRace
       || !state.starterVillageManualSelection,
   });
-  invalidatePreviewStage('正在生成真实 3D 角色预览…');
+  invalidatePreviewStage('正在生成角色预览…');
   renderCharacterAllocationInputs();
   updateCharacterOriginLore(context);
   updateCharacterPreviewCaption(context);
@@ -1461,7 +1875,7 @@ $('#characterRace').addEventListener('change', () => {
   renderStarterVillageOptions({
     resetToRecommended: !state.starterVillageManualSelection,
   });
-  invalidatePreviewStage('种族已变化，正在生成新的 3D 预览…');
+  invalidatePreviewStage('种族已变化，正在更新角色预览…');
   resetCharacterAllocation(context.race);
   renderCharacterAllocationInputs();
   updateCharacterOriginLore(context);
@@ -1472,7 +1886,7 @@ $('#characterRace').addEventListener('change', () => {
 
 $('#characterClass').addEventListener('change', () => {
   const context = selectedCharacterOptions();
-  invalidatePreviewStage('职业已变化，正在生成新的 3D 预览…');
+  invalidatePreviewStage('职业已变化，正在更新角色预览…');
   updateCharacterOriginLore(context);
   updateCharacterPreviewCaption(context);
   updateStarterVillageNote();
@@ -1481,7 +1895,7 @@ $('#characterClass').addEventListener('change', () => {
 
 $('#characterGender').addEventListener('change', () => {
   const context = selectedCharacterOptions();
-  invalidatePreviewStage('性别已变化，正在生成新的 3D 预览…');
+  invalidatePreviewStage('性别已变化，正在更新角色预览…');
   updateCharacterPreviewCaption(context);
   refreshCharacterAllocationState(true);
 });
@@ -1490,7 +1904,7 @@ $('#characterStarterVillage').addEventListener('change', () => {
   state.starterVillageManualSelection = true;
   updateStarterVillageNote();
   updateCharacterPreviewCaption();
-  invalidatePreviewStage('出生地已切换，正在生成对应地形背景的 3D 预览…');
+  invalidatePreviewStage('出生地已切换，正在更新角色预览…');
   refreshCharacterAllocationState(true);
 });
 
@@ -1675,7 +2089,9 @@ function connectGameSocket(ticket) {
   state.intentionalClose = false;
   state.wsSeq = 0;
   state.inputSeq = 0;
+  state.jumpSeq = 0;
   state.lastMoveVector = '0,0';
+  state.lastZoneAnnouncementKey = null;
   const socket = new WebSocket(websocketUrl());
   state.ws = socket;
   socket.addEventListener('open', () => {
@@ -1716,6 +2132,9 @@ function handleSocketMessage(message) {
       break;
     case 'world.snapshot':
       applyWorldSnapshot(payload);
+      break;
+    case 'input.ack':
+      handleInputAck(payload);
       break;
     case 'chat.event':
       appendChatMessage(payload, false);
@@ -1786,11 +2205,28 @@ function registerSkillNames(player) {
     if (Number.isSafeInteger(id) && id > 0 && skill.name) {
       state.skillNames.set(id, skill.name);
     }
+    if (
+      Number.isSafeInteger(id)
+      && id > 0
+      && Number.isSafeInteger(Number(skill.iconId ?? skill.icon))
+    ) {
+      state.skillIcons.set(id, Number(skill.iconId ?? skill.icon));
+    }
   }
   if (player.skill && typeof player.skill === 'object') {
     const id = Number(player.skill.skillId ?? player.skill.id);
     if (Number.isSafeInteger(id) && id > 0 && player.skill.name) {
       state.skillNames.set(id, player.skill.name);
+    }
+    if (
+      Number.isSafeInteger(id)
+      && id > 0
+      && Number.isSafeInteger(Number(player.skill.iconId ?? player.skill.icon))
+    ) {
+      state.skillIcons.set(
+        id,
+        Number(player.skill.iconId ?? player.skill.icon),
+      );
     }
   }
 }
@@ -1801,8 +2237,8 @@ function ensureSkillNames(ids) {
     if (
       !Number.isSafeInteger(skillId)
       || skillId < 1
-      || state.skillNames.has(skillId)
       || state.skillNameRequests.has(skillId)
+      || (state.skillNames.has(skillId) && state.skillIcons.has(skillId))
     ) {
       continue;
     }
@@ -1812,13 +2248,19 @@ function ensureSkillNames(ids) {
         if (result?.skill?.name) {
           state.skillNames.set(skillId, result.skill.name);
         }
+        if (result?.skill && typeof result.skill === 'object') {
+          const iconCode = Number(result.skill.iconId ?? result.skill.icon);
+          if (Number.isSafeInteger(iconCode)) {
+            state.skillIcons.set(skillId, iconCode);
+          }
+        }
       })
       .catch(() => {})
       .finally(() => {
         state.skillNameRequests.delete(skillId);
         renderActionBar();
         refreshActionBarState();
-        if (state.drawerOpen === 'character') renderCharacterDrawer();
+        if (isPanelOpen('character')) renderCharacterDrawer();
       });
   }
 }
@@ -2041,12 +2483,15 @@ function hideDeathOverlay() {
 function restoreAliveState({
   x = null,
   y = null,
+  z = null,
   reason = null,
   announce = false,
 } = {}) {
   const self = state.players.get(state.selfId);
   const nextX = finiteNumberOrNull(x);
   const nextY = finiteNumberOrNull(y);
+  const nextZ = finiteNumberOrNull(z);
+  const at = performance.now();
   if (self) {
     clearActorAnimation(self);
     if (nextX !== null) {
@@ -2057,7 +2502,14 @@ function restoreAliveState({
       self.y = nextY;
       self.ry = nextY;
     }
-    resetActorMotion(self, performance.now());
+    self.z = nextZ ?? jumpGroundForActor(self, {
+      x: self.x,
+      y: self.y,
+    });
+    self.vz = 0;
+    self.grounded = true;
+    resetActorMotion(self, at);
+    resetSelfPrediction(self, predictionClockTimestamp(at));
   }
   hideDeathOverlay();
   clearMovement();
@@ -2071,7 +2523,7 @@ function restoreAliveState({
   if (state.renderer && state.gameReady) {
     state.renderer.setActors(actorSnapshot());
   }
-  drawMinimap();
+  drawZoneMap();
   if (announce) {
     const reasonText = reason === 'auto'
       ? '系统已将你送回当前地图的安全复活点'
@@ -2095,6 +2547,14 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
       color: player.color ?? self.color,
       level: player.level ?? self.level,
       xp: player.xp ?? self.xp ?? 0,
+      xpRequired: player.xpRequired ?? self.xpRequired ?? null,
+      xpPercent: player.xpPercent ?? self.xpPercent ?? null,
+      skillXp: player.skillXp ?? self.skillXp ?? 0,
+      skillXpPortion: player.skillXpPortion ?? self.skillXpPortion ?? 40,
+      skillLevel: player.skillLevel ?? self.skillLevel ?? 1,
+      skillXpInLevel: player.skillXpInLevel ?? self.skillXpInLevel ?? 0,
+      skillXpRequired: player.skillXpRequired ?? self.skillXpRequired ?? null,
+      skillXpPercent: player.skillXpPercent ?? self.skillXpPercent ?? null,
       gold: player.gold ?? self.gold ?? 0,
       hp: player.hp ?? self.hp,
       maxHp: player.maxHp ?? self.maxHp,
@@ -2111,6 +2571,13 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
     }
     const nextX = finiteNumberOrNull(player.x);
     const nextY = finiteNumberOrNull(player.y);
+    const nextZ = finiteNumberOrNull(player.z);
+    const nextVz = finiteNumberOrNull(player.vz);
+    const nextJumpSeq = Number(player.jumpSeq);
+    const hasVerticalUpdate = Object.hasOwn(player, 'z')
+      || Object.hasOwn(player, 'vz')
+      || Object.hasOwn(player, 'grounded')
+      || Object.hasOwn(player, 'jumpSeq');
     if (nextX !== null) {
       self.x = nextX;
       if (wasDead || player.dead === false) self.rx = nextX;
@@ -2119,7 +2586,13 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
       self.y = nextY;
       if (wasDead || player.dead === false) self.ry = nextY;
     }
-    if (nextX !== null || nextY !== null) {
+    if (nextZ !== null) self.z = nextZ;
+    if (nextVz !== null) self.vz = nextVz;
+    if (typeof player.grounded === 'boolean') self.grounded = player.grounded;
+    if (Number.isSafeInteger(nextJumpSeq) && nextJumpSeq >= 0) {
+      self.jumpSeq = nextJumpSeq;
+    }
+    if (nextX !== null || nextY !== null || hasVerticalUpdate) {
       resetSelfPrediction(self);
     }
   }
@@ -2145,7 +2618,8 @@ function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
   updateHud();
   renderActionBar();
   refreshActionBarState();
-  if (state.drawerOpen === 'character') renderCharacterDrawer();
+  if (isPanelOpen('character')) renderCharacterDrawer();
+  if (isPanelOpen('skills')) renderSkillsDrawer();
   if (state.npcDialog) updateNpcDialogDynamic();
 }
 
@@ -2165,6 +2639,16 @@ function handlePlayerDied(payload = {}) {
     self.hp = 0;
     self.dead = true;
     triggerActorAnimation(self, 'death');
+    const groundZ = jumpGroundForActor(self);
+    self.z = groundZ;
+    self.vz = 0;
+    self.grounded = true;
+    resetSelfJumpPrediction(self, predictionClockTimestamp(), {
+      z: groundZ,
+      vz: 0,
+      grounded: true,
+      jumpSeq: self.jumpSeq,
+    });
   }
   if (state.playerInfo) {
     state.playerInfo.hp = 0;
@@ -2225,6 +2709,7 @@ function handlePlayerRespawned(payload = {}) {
   restoreAliveState({
     x: finiteNumberOrNull(payload.x) ?? finiteNumberOrNull(player.x),
     y: finiteNumberOrNull(payload.y) ?? finiteNumberOrNull(player.y),
+    z: finiteNumberOrNull(payload.z) ?? finiteNumberOrNull(player.z),
     reason: payload.reason ?? null,
     announce: true,
   });
@@ -2410,6 +2895,7 @@ function handleCombatReward(payload) {
   if (payload.player) applyPlayerPayload(payload.player);
   const rewards = [];
   if (payload.xp) rewards.push(`${payload.xp} 经验`);
+  if (payload.skillXp) rewards.push(`${payload.skillXp} 技能经验`);
   if (payload.gold) rewards.push(`${payload.gold} 金币`);
   if (payload.drops?.length) {
     const names = payload.drops.map((drop) => (
@@ -2430,8 +2916,16 @@ function handleCombatReward(payload) {
       'is-warning',
     );
   }
-  if (state.drawerOpen === 'inventory') reloadInventoryDrawer();
-  if (state.drawerOpen === 'character') renderCharacterDrawer();
+  if (payload.drops?.length || payload.skippedDrops?.length) {
+    state.inventoryCache = null;
+    state.inventoryLoadPromise = null;
+    state.inventoryLoadKey = '';
+    state.inventoryLoadSeq += 1;
+    state.inventoryLoadError = null;
+  }
+  if (isPanelOpen('inventory')) reloadInventoryDrawer();
+  if (isPanelOpen('character')) renderCharacterDrawer();
+  if (isPanelOpen('skills')) renderSkillsDrawer();
 }
 
 function handleSkillLearned(payload) {
@@ -2449,13 +2943,14 @@ function handleSkillLearned(payload) {
   if (self && payload.skillPoints !== undefined) {
     self.skillPoints = payload.skillPoints;
   }
-  const skillName = payload.skill?.name || `技能 #${payload.skill?.id ?? '?'}`;
+  const skillName = payload.skill?.name || '未知技能';
   appendCombatMessage(`习得 ${skillName}（剩余 ${payload.skillPoints ?? 0} 技能点）`, 'is-skill');
   showToast(`已习得技能：${skillName}`);
   updateHud();
   renderActionBar();
   refreshActionBarState();
-  if (state.drawerOpen === 'character') renderCharacterDrawer();
+  if (isPanelOpen('character')) renderCharacterDrawer();
+  if (isPanelOpen('skills')) renderSkillsDrawer();
 }
 
 function normalizeQuestList(raw) {
@@ -2524,7 +3019,7 @@ function questRewardText(quest) {
   if (Array.isArray(reward.items) && reward.items.length > 0) {
     parts.push(`物品 ${reward.items.length} 件`);
   }
-  return parts.join(' · ') || '奖励以服务端结算为准';
+  return parts.join(' · ') || '完成委托后领取奖励';
 }
 
 function updateQuestHud() {
@@ -2537,18 +3032,18 @@ function updateQuestHud() {
     || quests[0]
     || null;
   if (!current) {
-    element.textContent = '任务：前往 Zone 199 与真实 Quester NPC 交谈';
+    element.textContent = '任务：前往北海之国寻找任务发布者';
     return;
   }
-  const title = current.title || '临时试炼';
+  const title = current.title || '冒险委托';
   if (current.status === 'ready') {
-    element.textContent = `任务：${title} · 可返回原版 Quester 交付`;
+    element.textContent = `任务：${title} · 可交付`;
   } else if (current.status === 'active') {
     element.textContent = `任务：${title} · ${questProgressText(current)}`;
   } else if (current.status === 'rewarded') {
     element.textContent = `任务：${title} · 已完成`;
   } else {
-    element.textContent = `任务：${title} · 可接取（需与 Quester 对话）`;
+    element.textContent = `任务：${title} · 可接取`;
   }
 }
 
@@ -2655,6 +3150,7 @@ function handleNpcDialog(payload) {
 }
 
 function closeNpcDialog({ restoreFocus = true } = {}) {
+  closeItemCard('close-npc-dialog');
   const returnFocus = state.npcDialogReturnFocus;
   state.npcDialog = null;
   state.npcDialogPending = false;
@@ -2763,8 +3259,8 @@ function renderNpcDialogQuests(section, dialog) {
     appendTextElement(
       section,
       'p',
-      'rules-note',
-      '当前 Quester 没有可展示的任务。任务定义缺失部分不会冒充原版任务线。',
+      'drawer-empty',
+      '暂时没有可接取的任务。',
     );
     return;
   }
@@ -2777,10 +3273,9 @@ function renderNpcDialogQuests(section, dialog) {
     const copy = document.createElement('div');
     copy.className = 'npc-quest-copy';
     appendTextElement(copy, 'span', `quest-status is-${quest.status || 'not_started'}`, questStatusLabels[quest.status] || '未知状态');
-    appendTextElement(copy, 'strong', '', quest.title || '临时试炼');
+    appendTextElement(copy, 'strong', '', quest.title || '冒险委托');
     if (quest.summary) appendTextElement(copy, 'small', '', quest.summary);
     appendTextElement(copy, 'small', '', `目标：${questProgressText(quest)} · 奖励：${questRewardText(quest)}`);
-    if (quest.evidenceNote) appendTextElement(copy, 'small', '', quest.evidenceNote);
     card.append(copy);
 
     if (quest.status === 'not_started') {
@@ -2811,18 +3306,12 @@ function renderNpcDialogQuests(section, dialog) {
     list.append(card);
   }
   section.append(list);
-  appendTextElement(
-    section,
-    'p',
-    'rules-note',
-    '反汇编已恢复 NewQuest/NewQuestStep 结构，但提取包缺少 NewQuest/NewQuestStep 数据表与任务定义；任务目标、流程与奖励属于 web-replica-temporary 临时剧本。',
-  );
 }
 
 function renderNpcDialogShop(section, shop) {
   const toolbar = document.createElement('div');
   toolbar.className = 'npc-dialog-toolbar';
-  appendTextElement(toolbar, 'span', 'rules-note', `商人模板 #${shop.merchantId ?? '—'} · 原版 Goods 清单`);
+  appendTextElement(toolbar, 'span', 'rules-note', '商品与价格');
   const goldWrap = document.createElement('span');
   goldWrap.className = 'npc-gold-badge';
   goldWrap.append('持有金币 ');
@@ -2838,54 +3327,35 @@ function renderNpcDialogShop(section, shop) {
   offerHeading.textContent = '购买商品';
   section.append(offerHeading);
   if (offers.length === 0) {
-    appendTextElement(section, 'p', 'drawer-empty', '该商人没有可报价的原版商品。');
+    appendTextElement(section, 'p', 'drawer-empty', '商店暂时没有可售商品。');
   } else {
     const list = document.createElement('div');
-    list.className = 'npc-shop-list';
+    list.className = 'npc-shop-list item-card-grid';
     for (const offer of offers) {
       const itemId = Number(offer.itemId ?? offer.itemKey);
       const maxQuantity = Math.max(1, Number(offer.maxQuantity ?? 1));
       const unitPrice = Number(offer.unitPrice ?? offer.price ?? offer.cost ?? 0);
-      const card = document.createElement('article');
-      card.className = 'npc-offer';
-      card.dataset.shopItemId = String(itemId);
-      const copy = document.createElement('div');
-      copy.className = 'npc-offer-copy';
-      appendTextElement(copy, 'strong', '', offer.name || offer.item?.name || `物品 #${itemId}`);
-      const stats = itemStatsText(offer.item);
-      appendTextElement(
-        copy,
-        'small',
-        '',
-        [
-          `Item #${itemId}`,
-          stats || '无直接战斗属性',
-          `原表数量 ${offer.catalogQuantity ?? offer.quantity ?? '—'}`,
-        ].filter(Boolean).join(' · '),
-      );
-      appendTextElement(copy, 'span', 'npc-offer-price', `单价 ${unitPrice} 金`);
-      card.append(copy);
-
-      const actions = document.createElement('div');
-      actions.className = 'npc-offer-actions';
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.min = '1';
-      input.max = String(maxQuantity);
-      input.value = '1';
-      input.setAttribute('aria-label', `${offer.name || '商品'}购买数量`);
-      input.dataset.shopQuantity = String(itemId);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.shopAction = 'buy';
       const pending = state.shopPendingKey === `buy:${itemId}`;
-      button.disabled = state.shopPendingKey !== null;
-      input.disabled = state.shopPendingKey !== null;
-      button.textContent = pending ? '购买中…' : '购买';
-      button.addEventListener('click', () => buyFromNpc(offer, input.value, input));
-      actions.append(input, button);
-      card.append(actions);
-      list.append(card);
+      const model = buildItemCardForEntry({
+        context: ITEM_CARD_CONTEXTS.SHOP_BUY,
+        offer,
+        item: offer.item ?? {},
+        unitPrice,
+        maxQuantity,
+        catalogQuantity: offer.catalogQuantity ?? offer.quantity ?? null,
+        pending,
+        pendingKey: pending ? `buy:${itemId}` : null,
+        actionsLocked: state.shopPendingKey !== null,
+      });
+      list.append(createGameItemCardTile(model, {
+        className: 'npc-offer',
+        dataset: {
+          shopItemId: itemId,
+          unitPrice,
+          maxQuantity,
+          catalogQuantity: offer.catalogQuantity ?? offer.quantity ?? '',
+        },
+      }));
     }
     section.append(list);
   }
@@ -2898,66 +3368,58 @@ function renderNpcDialogShop(section, shop) {
     appendTextElement(section, 'p', 'drawer-empty', '背包中没有可展示的物品。');
   } else {
     const list = document.createElement('div');
-    list.className = 'npc-sell-list';
+    list.className = 'npc-sell-list item-card-grid';
     for (const entry of inventory) {
-      const card = document.createElement('article');
-      card.className = 'npc-sell-row';
-      card.dataset.inventoryItemId = String(entry.id);
-      const copy = document.createElement('div');
-      copy.className = 'npc-sell-copy';
-      appendTextElement(copy, 'strong', '', entry.item?.name || `物品 #${entry.itemKey}`);
       const unitPrice = Number(entry.sellUnitPrice ?? 0);
-      const reason = entry.equippedSlot
+      const blockedReason = entry.equippedSlot
         ? `已装备于${equipmentSlotLabel(entry.equippedSlot)}，不可出售`
         : entry.sellable === false
           ? '该物品不符合出售条件'
-          : `数量 ${entry.quantity} · 单价 ${unitPrice} 金`;
-      appendTextElement(copy, 'small', '', reason);
-      card.append(copy);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.shopAction = 'sell';
+          : null;
       const blocked = Boolean(entry.equippedSlot)
         || entry.sellable === false
         || !Number.isFinite(unitPrice)
         || unitPrice <= 0;
       const pending = state.shopPendingKey === `sell:${entry.id}`;
-      button.disabled = blocked || state.shopPendingKey !== null;
-      button.textContent = pending ? '出售中…' : `卖 1 · +${unitPrice || 0} 金`;
-      button.addEventListener('click', () => sellToNpc(entry));
-      card.append(button);
-      list.append(card);
+      const model = buildItemCardForEntry({
+        context: ITEM_CARD_CONTEXTS.SHOP_SELL,
+        entry,
+        item: entry.item ?? {},
+        sellUnitPrice: unitPrice,
+        sellable: !blocked,
+        blockedReason,
+        pending,
+        pendingKey: pending ? `sell:${entry.id}` : null,
+        actionsLocked: state.shopPendingKey !== null,
+      });
+      list.append(createGameItemCardTile(model, {
+        className: blocked ? 'npc-sell-row is-blocked' : 'npc-sell-row',
+        dataset: {
+          inventoryItemId: entry.id,
+          sellUnitPrice: unitPrice,
+          sellBlocked: blocked,
+        },
+      }));
     }
     section.append(list);
   }
-  const shopNotes = [
-    shop.ruleNote || shop.note,
-    shop.sellRuleNote,
-  ].filter(Boolean);
-  appendTextElement(
-    section,
-    'p',
-    'rules-note',
-    shopNotes.length > 0
-      ? shopNotes.join(' ')
-      : '商品归属来自原版 Goods，基础价来自 Item.cost；成交倍率与库存上限当前属于 web-replica-temporary。',
-  );
 }
 
 function renderNpcDialog({ resetScroll = false } = {}) {
   const dialog = state.npcDialog;
   if (!dialog) {
+    closeItemCard('render-npc-dialog');
     $('#npcDialog').hidden = true;
     return;
   }
+  closeItemCard('render-npc-dialog');
   const target = resolveActor(dialog.targetId) || state.selectedTarget;
   const roles = dialog.roles || target?.roles || {};
   const roleEntries = npcRoleEntries(roles);
   $('#npcDialogName').textContent = dialog.npcName || target?.name || '城镇 NPC';
   $('#npcDialogMeta').textContent = [
-    dialog.mobId ? `Mob #${dialog.mobId}` : null,
-    state.world?.id ? `Zone ${state.world.id}` : null,
-    roleEntries.map((entry) => `${entry.label} #${entry.value}`).join(' · ') || '无服务身份',
+    state.world?.name || null,
+    Array.from(new Set(roleEntries.map((entry) => entry.label))).join(' · '),
   ].filter(Boolean).join(' · ');
 
   const body = $('#npcDialogBody');
@@ -2965,58 +3427,18 @@ function renderNpcDialog({ resetScroll = false } = {}) {
   const bodyHadFocus = body.contains(document.activeElement);
   body.replaceChildren();
 
-  const identity = createNpcDialogSection(body, '真实服务身份');
-  const tags = document.createElement('div');
-  tags.className = 'npc-role-tags';
-  if (roleEntries.length === 0) {
-    appendTextElement(tags, 'span', '', '未标注服务职责');
-  } else {
-    for (const entry of roleEntries) {
-      appendTextElement(tags, 'span', '', `${entry.label} #${entry.value}`);
-    }
-  }
-  identity.append(tags);
-  appendTextElement(
-    identity,
-    'p',
-    'npc-service-note',
-    '身份与位置来自 NPCSpawn → SpawnGroup → Mob 的真实引用；银行、强化、公会等未恢复协议的业务本轮只展示身份。',
-  );
-
-  const saySection = createNpcDialogSection(body, '原版行为台词');
   const says = Array.isArray(dialog.originalSay) ? dialog.originalSay : [];
-  if (says.length === 0) {
-    appendTextElement(
-      saySection,
-      'p',
-      'npc-service-note',
-      '该 NPC 没有可用的正概率中文 NPCSay 台词。',
-    );
-  } else {
+  if (says.length > 0) {
+    const saySection = createNpcDialogSection(body, '对话');
     const list = document.createElement('div');
     list.className = 'npc-say-list';
     for (const say of says) {
       const line = document.createElement('p');
       line.className = 'npc-say';
       line.textContent = say.text || say.line || say.content || '—';
-      const meta = [
-        npcEventLabels[say.event] || say.event,
-        Number.isFinite(Number(say.probability)) ? `${Number(say.probability)}%` : null,
-        say.lineId ? `#${say.lineId}` : null,
-      ].filter(Boolean).join(' · ');
-      if (meta) {
-        line.title = meta;
-        appendTextElement(list, 'small', 'rules-note', meta);
-      }
       list.append(line);
     }
     saySection.append(list);
-    appendTextElement(
-      saySection,
-      'p',
-      'rules-note',
-      '台词来自 NPCSay 正概率槽位与 string_npcsay.txt 原文；原版随机触发函数未恢复，因此这里仅原样展示。',
-    );
   }
 
   if (hasNpcRole(roles, 'questerId') || (Array.isArray(dialog.quests) && dialog.quests.length > 0)) {
@@ -3025,10 +3447,7 @@ function renderNpcDialog({ resetScroll = false } = {}) {
   }
 
   if (dialog.shop && typeof dialog.shop === 'object') {
-    const shopSection = createNpcDialogSection(
-      body,
-      `商店 · Merchant #${dialog.shop.merchantId ?? '—'}`,
-    );
+    const shopSection = createNpcDialogSection(body, '商店');
     renderNpcDialogShop(shopSection, dialog.shop);
   } else if (hasNpcRole(roles, 'merchantId')) {
     const shopSection = createNpcDialogSection(body, '商店');
@@ -3040,13 +3459,6 @@ function renderNpcDialog({ resetScroll = false } = {}) {
     );
   }
 
-  const boundary = createNpcDialogSection(body, '证据与边界');
-  appendTextElement(
-    boundary,
-    'p',
-    'rules-note',
-    'NPC 位置、职能 ID、原始台词、Goods/Item 引用来自原版数据；买卖成交规则、库存上限与临时试炼剧本明确标记 web-replica-temporary，客户端不提交或推导价格与进度。',
-  );
   if (bodyHadFocus) {
     $('#npcDialogClose').focus({ preventScroll: true });
   }
@@ -3112,8 +3524,9 @@ function handleShopUpdated(payload) {
     appendCombatMessage(message, 'is-reward');
     showToast(message);
   }
-  if (state.drawerOpen === 'inventory') reloadInventoryDrawer();
-  if (state.drawerOpen === 'character') renderCharacterDrawer();
+  if (isPanelOpen('inventory')) reloadInventoryDrawer();
+  if (isPanelOpen('character')) renderCharacterDrawer();
+  if (isPanelOpen('skills')) renderSkillsDrawer();
   updateHud();
 }
 
@@ -3123,11 +3536,20 @@ function describeQuestRewardPayload(payload, quest) {
     ? payload.reward
     : {};
   const parts = [];
-  const xp = Number(payload.xp ?? payloadReward.xp ?? reward.xp ?? 0);
+  const split = payload.rewardXpSplit && typeof payload.rewardXpSplit === 'object'
+    ? payload.rewardXpSplit
+    : {};
+  const xp = Number(
+    payload.xpGained ?? split.xp ?? payload.xp ?? payloadReward.xp ?? reward.xp ?? 0,
+  );
+  const skillXp = Number(payload.skillXpGained ?? split.skillXp ?? 0);
   const gold = Number(payload.gold ?? payloadReward.gold ?? reward.gold ?? 0);
   if (xp > 0) parts.push(`${xp} 经验`);
+  if (skillXp > 0) parts.push(`${skillXp} 技能经验`);
   if (gold > 0) parts.push(`${gold} 金币`);
-  if (Number(payload.levelUps) > 0) parts.push(`升至 Lv.${payload.level ?? state.playerInfo?.level ?? '?'}`);
+  if (Number(payload.levelUps) > 0 || payload.leveledUp) {
+    parts.push(`升至 Lv.${payload.level ?? state.playerInfo?.level ?? '?'}`);
+  }
   return parts.join('、');
 }
 
@@ -3143,12 +3565,12 @@ function handleQuestUpdated(payload) {
       : normalizeQuestList(state.npcDialog.quests);
     renderNpcDialog();
   }
-  if (state.drawerOpen === 'quests') renderQuestDrawer();
+  if (isPanelOpen('quests')) renderQuestDrawer();
 
   const changed = state.quests.find(
     (quest) => quest.id === String(payload.changedQuestId ?? ''),
   ) || null;
-  const title = changed?.title || '临时试炼';
+  const title = changed?.title || '冒险委托';
   if (payload.reason === 'accept') {
     const message = `已接取任务：${title} · ${changed ? questProgressText(changed) : ''}`;
     appendCombatMessage(message, 'is-skill');
@@ -3158,8 +3580,9 @@ function handleQuestUpdated(payload) {
     const message = `任务完成：${title}${rewardText ? ` · 获得 ${rewardText}` : ''}`;
     appendCombatMessage(message, 'is-levelup');
     showToast(message, 3600);
-    if (state.drawerOpen === 'inventory') reloadInventoryDrawer();
-    if (state.drawerOpen === 'character') renderCharacterDrawer();
+    if (isPanelOpen('inventory')) reloadInventoryDrawer();
+    if (isPanelOpen('character')) renderCharacterDrawer();
+    if (isPanelOpen('skills')) renderSkillsDrawer();
   } else if (
     payload.reason === 'ready'
     || (payload.reason === 'progress' && changed?.status === 'ready')
@@ -3180,6 +3603,7 @@ async function handleTravelArrived(payload) {
   if (state.travelRouteTargetId === String(payload.world?.id ?? '')) {
     state.travelRouteTargetId = null;
   }
+  state.pendingZoneEntryMode = 'travel';
   await startGameSession(payload);
   if (
     !state.gameReady
@@ -3187,6 +3611,7 @@ async function handleTravelArrived(payload) {
   ) {
     return;
   }
+  announceZoneEntry(payload, { mode: 'travel' });
   updateTravelRouteResume();
   const target = payload.world?.name || '目标地图';
   const activeRoute = activeTravelRoute();
@@ -3202,8 +3627,8 @@ async function handleTravelArrived(payload) {
       {
         system: true,
         text:
-          `逐站路线还剩 ${remainingHops} 跳：下一站 ${nextName}（Zone ${nextHop.to}），`
-          + `终点 ${activeRoute.targetNode.name}（Zone ${activeRoute.targetNode.id}）。`
+          `逐站路线还剩 ${remainingHops} 跳：下一站 ${nextName}，`
+          + `终点 ${activeRoute.targetNode.name}。`
           + '点击“打开地图继续”。',
       },
       true,
@@ -3214,6 +3639,10 @@ async function handleTravelArrived(payload) {
 }
 
 function handleServerError(payload) {
+  if (isJumpRejectionError(payload)) {
+    handleJumpRejectionError(payload);
+    return;
+  }
   if (state.respawnPending) {
     state.respawnPending = false;
     updateDeathCountdown();
@@ -3244,12 +3673,12 @@ function handleServerError(payload) {
   }
   if (state.pendingLearnSkillId !== null) {
     state.pendingLearnSkillId = null;
-    if (state.drawerOpen === 'character') renderCharacterDrawer();
+    if (isPanelOpen('character')) renderCharacterDrawer();
   }
   if (state.travelPendingId !== null) {
     state.travelPendingId = null;
     state.travelReadyAt = 0;
-    if (state.drawerOpen === 'world') renderWorldDrawer();
+    if (isPanelOpen('world')) renderWorldDrawer();
     updatePortalPrompt();
   }
   if (state.npcDialogPending) {
@@ -3261,7 +3690,7 @@ function handleServerError(payload) {
     state.questPendingKey = null;
     if (state.npcDialog) renderNpcDialog();
   }
-  showToast(payload.message || '服务器拒绝了该操作');
+  showToast(payload.message || '操作未能执行，请稍后再试');
   refreshActionBarState();
 }
 
@@ -3276,12 +3705,70 @@ function actorSnapshot() {
   };
 }
 
+function terrainHeightForActor(actor, position = null) {
+  const x = finiteNumberOrNull(position?.x)
+    ?? finiteNumberOrNull(actor?.prediction?.x)
+    ?? finiteNumberOrNull(actor?.rx)
+    ?? finiteNumberOrNull(actor?.x);
+  const y = finiteNumberOrNull(position?.y)
+    ?? finiteNumberOrNull(actor?.prediction?.y)
+    ?? finiteNumberOrNull(actor?.ry)
+    ?? finiteNumberOrNull(actor?.y);
+  if (x === null || y === null || !state.renderer?.sampleTerrainHeight) {
+    return null;
+  }
+  return finiteNumberOrNull(state.renderer.sampleTerrainHeight(x, y));
+}
+
+function jumpGroundForActor(actor, position = null) {
+  const sampled = terrainHeightForActor(actor, position);
+  if (sampled !== null) return sampled;
+  return finiteNumberOrNull(actor?.jumpPrediction?.lastGroundZ)
+    ?? finiteNumberOrNull(actor?.z)
+    ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+    ?? 0;
+}
+
+function syncSelfJumpRenderState(actor) {
+  const jump = actor?.jumpPrediction;
+  if (!jump) return;
+  const visualZ = finiteNumberOrNull(jump.visualZ);
+  if (visualZ !== null) actor.rz = visualZ;
+}
+
+function resetSelfJumpPrediction(
+  actor,
+  at = performance.now(),
+  authoritative = actor,
+) {
+  if (!actor) return null;
+  const rules = normalizeJumpRules(state.jumpRules ?? {});
+  const authoritativeZ = finiteNumberOrNull(authoritative?.z)
+    ?? terrainHeightForActor(actor);
+  const jump = createJumpPredictionState({
+    z: authoritativeZ ?? rules.terrainFallback,
+    vz: finiteNumberOrNull(authoritative?.vz) ?? 0,
+    grounded: authoritative?.grounded !== false,
+    jumpSeq: authoritative?.jumpSeq ?? 0,
+    rules,
+    at,
+  });
+  actor.jumpPrediction = jump;
+  syncSelfJumpRenderState(actor);
+  return jump;
+}
+
 function actorMotionSample(actor, receivedAt) {
-  return {
+  const sample = {
     at: receivedAt,
     x: finiteNumberOrNull(actor?.x) ?? 0,
     y: finiteNumberOrNull(actor?.y) ?? 0,
   };
+  const z = finiteNumberOrNull(actor?.z);
+  const vz = finiteNumberOrNull(actor?.vz);
+  if (z !== null) sample.z = z;
+  if (vz !== null) sample.vz = vz;
+  return sample;
 }
 
 function resetActorMotion(
@@ -3293,10 +3780,18 @@ function resetActorMotion(
   const sample = actorMotionSample(actor, receivedAt);
   actor.rx = sample.x;
   actor.ry = sample.y;
+  const explicitZ = finiteNumberOrNull(actor.z);
+  if (explicitZ !== null) actor.rz = explicitZ;
+  else delete actor.rz;
+  actor.motionVelocity = { x: 0, y: 0, z: 0 };
   actor.motionSamples = [{
     ...sample,
     at: receivedAt - Math.max(16, intervalMs),
   }];
+  if (sameActorId(actor.id, state.selfId)) {
+    if (!actor.visual) actor.visual = createVisualMotionState(sample);
+    else resetVisualMotion(actor.visual, sample);
+  }
 }
 
 function resetSelfPrediction(
@@ -3310,8 +3805,22 @@ function resetSelfPrediction(
     y: finiteNumberOrNull(position?.y) ?? finiteNumberOrNull(actor.y) ?? 0,
     at,
   });
-  actor.rx = actor.prediction.x;
-  actor.ry = actor.prediction.y;
+  if (!actor.visual) {
+    actor.visual = createVisualMotionState({
+      x: actor.prediction.x,
+      y: actor.prediction.y,
+      at,
+    });
+  } else {
+    resetVisualMotion(actor.visual, {
+      x: actor.prediction.x,
+      y: actor.prediction.y,
+      at,
+    });
+  }
+  actor.rx = actor.visual.x;
+  actor.ry = actor.visual.y;
+  resetSelfJumpPrediction(actor, at, position);
 }
 
 function predictionClockTimestamp(fallback = performance.now()) {
@@ -3323,6 +3832,15 @@ function updateSelfPrediction(actor, timestamp) {
   if (!actor) return;
   if (!actor.prediction) resetSelfPrediction(actor, timestamp);
   const [dirX, dirY] = movementVector();
+  const activeMovement = !state.dead
+    && !state.menuOpen
+    && Math.hypot(dirX, dirY) > 0.001;
+  actor.isMoving = activeMovement;
+  if (activeMovement) {
+    const arrow = resolveZoneMapArrow({ dirX, dirY, moving: true });
+    actor.dirX = arrow.x;
+    actor.dirY = arrow.y;
+  }
   stepPrediction(actor.prediction, {
     timestamp,
     dirX,
@@ -3331,16 +3849,50 @@ function updateSelfPrediction(actor, timestamp) {
     world: state.world,
     radius: state.characterRadius,
   });
-  actor.rx = actor.prediction.x;
-  actor.ry = actor.prediction.y;
+  if (!actor.visual) {
+    actor.visual = createVisualMotionState({
+      x: actor.prediction.x,
+      y: actor.prediction.y,
+      at: timestamp,
+    });
+  }
+  stepVisualMotion(actor.visual, {
+    timestamp,
+    x: actor.prediction.x,
+    y: actor.prediction.y,
+    canOccupy: (x, y) => canOccupyPrediction(
+      state.world,
+      x,
+      y,
+      state.characterRadius,
+    ),
+  });
+  actor.rx = actor.visual.x;
+  actor.ry = actor.visual.y;
+  if (!actor.jumpPrediction) {
+    resetSelfJumpPrediction(actor, timestamp);
+  }
+  expireJumpPrediction(actor.jumpPrediction, { timestamp });
+  stepJumpPrediction(actor.jumpPrediction, {
+    timestamp,
+    groundZ: terrainHeightForActor(actor),
+    rules: state.jumpRules,
+  });
+  syncSelfJumpRenderState(actor);
 }
 
-function reconcileSelfPrediction(actor, incoming, receivedAt) {
+function reconcileSelfPrediction(
+  actor,
+  incoming,
+  receivedAt,
+  snapshotContext = {},
+) {
   if (!actor || !incoming) return;
+  const jumpTimestamp = predictionClockTimestamp(receivedAt);
   if (!actor.prediction) {
     resetSelfPrediction(
       actor,
-      predictionClockTimestamp(receivedAt),
+      jumpTimestamp,
       incoming,
     );
   }
@@ -3359,6 +3911,77 @@ function reconcileSelfPrediction(actor, incoming, receivedAt) {
   actor.prediction.blockedY = active
     && Boolean(incoming.moveBlockedY)
     && dirY * (finiteNumberOrNull(incoming.dirY) ?? 0) > 0;
+  if (!actor.jumpPrediction) {
+    resetSelfJumpPrediction(actor, jumpTimestamp, incoming);
+  }
+  const jumpResult = reconcileJumpSnapshot(actor.jumpPrediction, {
+    jumpSeq: incoming.jumpSeq,
+    z: incoming.z,
+    vz: incoming.vz,
+    grounded: incoming.grounded,
+    timestamp: jumpTimestamp,
+    tick: snapshotContext.tick,
+  });
+  syncSelfJumpRenderState(actor);
+  return jumpResult;
+}
+
+function rollbackSelfJumpPrediction(actor, timestamp = performance.now()) {
+  if (!actor) return null;
+  const at = predictionClockTimestamp(timestamp);
+  if (!actor.jumpPrediction) {
+    resetSelfJumpPrediction(actor, at);
+  }
+  const result = rejectJumpPrediction(actor.jumpPrediction, {
+    timestamp: at,
+    z: finiteNumberOrNull(actor.z),
+    vz: finiteNumberOrNull(actor.vz),
+    grounded: typeof actor.grounded === 'boolean' ? actor.grounded : true,
+  });
+  syncSelfJumpRenderState(actor);
+  return result;
+}
+
+function handleInputAck(payload = {}) {
+  const tick = finiteNumberOrNull(payload.tick);
+  if (tick !== null) state.serverTick = tick;
+  if (payload.inputType !== 'jump') return;
+  const self = state.players.get(state.selfId);
+  if (!self) return;
+  const at = predictionClockTimestamp();
+  if (!self.jumpPrediction) resetSelfJumpPrediction(self, at, self);
+  reconcileJumpAck(self.jumpPrediction, {
+    jumpSeq: payload.jumpSeq,
+    accepted: payload.accepted !== false,
+    z: payload.z,
+    vz: payload.vz,
+    grounded: payload.grounded,
+    timestamp: at,
+  });
+  syncSelfJumpRenderState(self);
+}
+
+function isJumpRejectionError(payload) {
+  const code = String(payload?.code ?? '');
+  if (!JUMP_REJECTION_CODES.has(code)) return false;
+  if (code === 'STALE_JUMP_INPUT' || code === 'JUMP_NOT_GROUNDED' || code === 'JUMP_COOLDOWN') {
+    return true;
+  }
+  if (code === 'RATE_LIMITED') {
+    return /跳跃/.test(String(payload?.message ?? ''));
+  }
+  const self = state.players.get(state.selfId);
+  return code === 'PLAYER_DEAD' && self?.jumpPrediction?.pendingSeq !== null;
+}
+
+function handleJumpRejectionError(payload) {
+  const self = state.players.get(state.selfId);
+  if (!self) return;
+  rollbackSelfJumpPrediction(self, performance.now());
+  refreshActionBarState();
+  if (payload?.code === 'RATE_LIMITED') {
+    showToast(payload.message || '跳跃输入过于频繁');
+  }
 }
 
 function recordActorMotionSample(
@@ -3399,36 +4022,30 @@ function updateActorMotion(actor, timestamp) {
   if (!Array.isArray(samples) || samples.length === 0) {
     actor.rx = finiteNumberOrNull(actor.x) ?? 0;
     actor.ry = finiteNumberOrNull(actor.y) ?? 0;
+    const z = finiteNumberOrNull(actor.z);
+    if (z !== null) actor.rz = z;
+    else delete actor.rz;
+    actor.motionVelocity = { x: 0, y: 0, z: 0 };
     return;
   }
   const renderAt = timestamp - Math.max(
     ACTOR_INTERPOLATION_DELAY_MS,
     state.snapshotIntervalMs * 1.2,
   );
-  if (renderAt <= samples[0].at) {
-    actor.rx = samples[0].x;
-    actor.ry = samples[0].y;
-    return;
+  const sampled = sampleActorMotion(samples, renderAt);
+  actor.rx = sampled.x;
+  actor.ry = sampled.y;
+  if (sampled.z !== null) actor.rz = sampled.z;
+  else {
+    const z = finiteNumberOrNull(actor.z);
+    if (z !== null) actor.rz = z;
+    else delete actor.rz;
   }
-  const latest = samples[samples.length - 1];
-  if (renderAt >= latest.at) {
-    actor.rx = latest.x;
-    actor.ry = latest.y;
-    return;
-  }
-  let left = samples[0];
-  let right = samples[1];
-  for (let index = 1; index < samples.length; index += 1) {
-    if (renderAt <= samples[index].at) {
-      left = samples[index - 1];
-      right = samples[index];
-      break;
-    }
-  }
-  const span = Math.max(1, right.at - left.at);
-  const ratio = Math.max(0, Math.min(1, (renderAt - left.at) / span));
-  actor.rx = left.x + (right.x - left.x) * ratio;
-  actor.ry = left.y + (right.y - left.y) * ratio;
+  actor.motionVelocity = {
+    x: sampled.vx,
+    y: sampled.vy,
+    z: sampled.vz,
+  };
 }
 
 function updateActorMotions(timestamp) {
@@ -3471,8 +4088,10 @@ function terrainPatchFetcher(worldId, onProgress) {
     );
     if (!response.ok) {
       const errorBody = await response.json().catch(() => null);
+      const code = errorBody?.error?.code;
       throw new Error(
-        errorBody?.error?.message || `地形切片载入失败 (${response.status})`,
+        TERRAIN_PATCH_ERROR_MESSAGES.get(code)
+          || '区域场景载入失败，请稍后重试',
       );
     }
     onProgress?.();
@@ -3483,6 +4102,10 @@ function terrainPatchFetcher(worldId, onProgress) {
 async function startGameSession(payload) {
   state.sessionGeneration += 1;
   const sessionGeneration = state.sessionGeneration;
+  const zoneEntryMode = state.pendingZoneEntryMode === 'travel'
+    ? 'travel'
+    : 'initial';
+  state.pendingZoneEntryMode = null;
   state.enteringWorld = false;
   stopDeathCountdown();
   resetHitFeedback();
@@ -3515,6 +4138,9 @@ async function startGameSession(payload) {
     finiteNumberOrNull(payload.movementRules?.characterRadius)
       ?? PREDICTION_CHARACTER_RADIUS,
   );
+  state.jumpRules = normalizeJumpRules(payload.movementRules?.jump ?? {});
+  state.serverTick = finiteNumberOrNull(payload.tick);
+  state.lastWorldSnapshotTick = null;
   if (payload.world?.id) state.selectedWorldId = String(payload.world.id);
   state.travel = payload.travel ?? null;
   state.gameplayRules = payload.gameplayRules
@@ -3529,6 +4155,11 @@ async function startGameSession(payload) {
   state.pendingLearnSkillId = null;
   state.pendingCombat = null;
   state.inventoryCache = null;
+  state.inventoryLoadPromise = null;
+  state.inventoryLoadKey = '';
+  state.inventoryLoadSeq += 1;
+  state.inventoryLoadError = null;
+  state.inventoryMutationSeq += 1;
   state.quests = normalizeQuestList(payload.quests);
   state.npcDialog = null;
   state.npcDialogPending = false;
@@ -3578,6 +4209,7 @@ async function startGameSession(payload) {
   updateQuestHud();
 
   const self = state.players.get(state.selfId);
+  const zonePlaceName = resolveZonePlaceName(payload.world, payload.travel);
   const reconnectDead = payload.player?.dead === true;
   if (self && state.playerInfo) {
     for (const field of ['hp', 'maxHp', 'mp', 'maxMp', 'sp', 'maxSp']) {
@@ -3601,11 +4233,8 @@ async function startGameSession(payload) {
   $('#hudSkillPoints').textContent = `技能 ${payload.player.skillPoints ?? 0}`;
   $('#hudAvatar').style.setProperty('--character-color', payload.player.color);
   $('#hudWorldName').textContent = payload.world.name;
-  $('#hudZoneMeta').textContent = payload.world.terrain
-    ? `真实 3D 地形 · ${payload.world.terrain.mapWidth} × ${payload.world.terrain.mapHeight}`
-    : payload.world.interiorScene
-      ? `原版室内场景 · ${payload.world.interiorScene.primitiveCount} 网格 · ${payload.world.interiorScene.triangleCount} 三角面`
-      : '真实 3D 地形尚未导入';
+  $('#zoneMapTitle').textContent = zonePlaceName;
+  $('#hudZoneMeta').textContent = payload.world.playerTagline || '探索区域';
   const starterNode = payload.travel?.node?.starterVillage
     ? payload.travel.node
     : null;
@@ -3613,41 +4242,23 @@ async function startGameSession(payload) {
     ? `${starterNode.countryName} · ${starterNode.villageName}`
     : `探索 ${payload.world.name}`;
   $('#objectiveText').textContent = self
-    ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走入原版衔接区自动换图或打开路线规划`
+    ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走入区域通道自动换图或打开地图规划路线`
     : '查看周围环境';
   $('#chatMessages').replaceChildren();
-  appendChatMessage(
-    {
-      system: true,
-      text: starterNode
-        ? `你降临在 ${starterNode.countryName}·${starterNode.villageName}（Zone ${payload.world.id}）。`
-        : `你踏入了 ${payload.world.name}。`,
-    },
-    true,
-  );
+  announceZoneEntry(payload, { mode: zoneEntryMode });
   renderActionBar();
   refreshActionBarState();
-  const terrainPreview = payload.world.terrain?.preview;
-  state.minimapImage = null;
-  if (terrainPreview?.dataUrl) {
-    const image = new Image();
-    image.addEventListener('load', () => {
-      if (state.world?.id === payload.world.id) {
-        state.minimapImage = image;
-      }
-    });
-    image.src = terrainPreview.dataUrl;
-  }
-  drawMinimap();
+  state.lastZoneMapAt = 0;
+  initializeZoneMap(payload.world, payload.travel);
 
   $('#gameLoading').hidden = false;
   $('#gameError').hidden = true;
   $('#loadingTitle').textContent = `正在进入 ${payload.world.name}`;
   $('#loadingDetail').textContent = payload.world.terrain
-    ? '读取玩家周围的真实高程与 tinfo 切片…'
+    ? '正在铺设地形、道路与周围景物…'
     : payload.world.interiorScene
-      ? '读取原版 NIF 室内场景、材质贴图与碰撞外装饰…'
-      : '该区域缺少真实地形，载入平坦调试网格…';
+      ? '正在铺设室内场景、材质与陈设…'
+      : '正在准备区域场景…';
   disposeCharacterStages();
   showView('game');
   if (state.dead) showDeathOverlay();
@@ -3674,7 +4285,7 @@ async function startGameSession(payload) {
         );
         if (!state.gameReady) {
           $('#loadingDetail').textContent =
-            `读取真实高程切片 ${state.initialPatchCount} / ${state.initialPatchTarget}`;
+            `正在铺设地形 ${state.initialPatchCount} / ${state.initialPatchTarget}`;
         }
       }),
     });
@@ -3721,11 +4332,21 @@ function showGameError(error) {
   state.gameReady = false;
   $('#gameLoading').hidden = true;
   $('#gameError').hidden = false;
-  $('#gameErrorText').textContent = error?.message || '3D 渲染器初始化失败';
+  $('#gameErrorText').textContent = error?.message || '世界场景载入失败';
 }
 
 function applyWorldSnapshot(payload) {
   const receivedAt = performance.now();
+  const serverTick = finiteNumberOrNull(payload.tick);
+  if (
+    serverTick !== null
+    && state.lastWorldSnapshotTick !== null
+    && serverTick <= state.lastWorldSnapshotTick
+  ) {
+    return;
+  }
+  if (serverTick !== null) state.lastWorldSnapshotTick = serverTick;
+  if (serverTick !== null) state.serverTick = serverTick;
   if (Number.isFinite(Number(payload.snapshotRate))) {
     state.snapshotIntervalMs = Math.max(
       16,
@@ -3739,12 +4360,17 @@ function applyWorldSnapshot(payload) {
     if (existing) {
       recordActorMotionSample(existing, incoming, receivedAt);
       if (sameActorId(incoming.id, state.selfId)) {
-        reconcileSelfPrediction(existing, incoming, receivedAt);
+        reconcileSelfPrediction(existing, incoming, receivedAt, {
+          tick: serverTick,
+        });
       }
       Object.assign(existing, incoming);
-      if (existing.prediction) {
-        existing.rx = existing.prediction.x;
-        existing.ry = existing.prediction.y;
+      if (existing.prediction && existing.visual) {
+        existing.rx = existing.visual.x;
+        existing.ry = existing.visual.y;
+      }
+      if (sameActorId(incoming.id, state.selfId)) {
+        syncSelfJumpRenderState(existing);
       }
       if (incoming.dead === false && existing.animationAction === 'death') {
         clearActorAnimation(existing);
@@ -3849,6 +4475,18 @@ function updateHud() {
     `MP ${Math.round(self.mp ?? 0)} / ${Math.round(self.maxMp ?? 0)}`;
   $('#hudSpText').textContent =
     `SP ${Math.round(self.sp ?? 0)} / ${Math.round(self.maxSp ?? 0)}`;
+  const experience = experienceSnapshot({
+    ...self,
+    ...state.playerInfo,
+  });
+  $('#hudXpFill').style.width = `${experience.xpPercent}%`;
+  $('#hudXpText').textContent = experience.xpRequired
+    ? `EXP ${experience.xp} / ${experience.xpRequired}`
+    : `EXP MAX · ${experience.xp}`;
+  $('#hudSkillXpFill').style.width = `${experience.skillXpPercent}%`;
+  $('#hudSkillXpText').textContent = experience.skillXpRequired
+    ? `技能 Lv.${experience.skillLevel} · ${experience.skillXpInLevel} / ${experience.skillXpRequired}`
+    : `技能 EXP ${experience.skillXp}`;
   $('#hudCoords').textContent = `${Math.round(self.rx)}, ${Math.round(self.ry)}`;
   $('#hudOnline').textContent = `${state.players.size} 人在线`;
   $('#hudLevel').textContent = `Lv.${state.playerInfo?.level ?? self.level ?? 1}`;
@@ -3858,7 +4496,7 @@ function updateHud() {
     ? `${state.travel.node.countryName}·${state.travel.node.villageName}`
     : state.world?.name || '探索';
   $('#objectiveText').textContent =
-    `${objectivePrefix} · ${Math.round(self.rx)}, ${Math.round(self.ry)} · 走入原版衔接区自动换图 · 点击目标后按 1 攻击`;
+    `${objectivePrefix} · ${Math.round(self.rx)}, ${Math.round(self.ry)} · 走入区域通道自动换图 · Tab 选敌 · 1 攻击 · Space 跳跃 · F 交互`;
   updateQuestHud();
   updateTravelRouteResume();
   if (state.selectedTarget) updateTargetPanel();
@@ -3899,7 +4537,7 @@ function updatePortalPrompt() {
     && !state.dead
     && !state.menuOpen
     && !state.npcDialog
-    && !state.drawerOpen
+    && !hasOpenPanels()
   );
   const nearby = canShow ? findNearbyPortal(self) : null;
   state.nearbyPortalId = nearby?.id ?? null;
@@ -3914,18 +4552,14 @@ function updatePortalPrompt() {
   prompt.dataset.destinationWorld = nearby.destinationZoneId;
   prompt.classList.remove('is-derived');
   prompt.dataset.transitionMode = nearby.transitionMode;
-  $('#portalPromptSource').textContent = nearby.routeCombinedZoneMapping
-    ? '原版组合区成员边界'
-    : `原版 ZoningPoint · ZPID ${nearby.routeZpid}`;
-  $('#portalPromptName').textContent = `进入衔接区自动前往 ${nearby.destinationName}`;
+  $('#portalPromptSource').textContent = '区域通道';
+  $('#portalPromptName').textContent = `前往 ${nearby.destinationName}`;
   $('#portalPromptMeta').textContent = [
-    edgeEvidenceLabel(nearby.routeSource),
     ...(nearby.routeTicketRequired
-      ? [`票券 ${nearby.routeTicket.needItemId} ${nearby.routeTicket.item?.localizedName ?? ''}（暂未强制）`]
+      ? [`需票券 ${nearby.routeTicket.item?.localizedName ?? nearby.routeTicket.needItemId}`]
       : []),
-    `Zone ${nearby.destinationZoneId}`,
-    `距离触发区 ${Math.round(nearby.distance)} 格`,
-    '走入后自动换图',
+    `距离通道 ${Math.round(nearby.distance)} 格`,
+    '走入后自动前往',
   ].join(' · ');
   const button = $('#portalTravelButton');
   button.hidden = true;
@@ -4025,9 +4659,7 @@ function updatePortalLabels() {
       cache.nameNode.textContent = nameText;
       cache.nameText = nameText;
     }
-    const metaText = portal.exactAnchor
-      ? `原版 Portal ${portal.anchorPortalId} · ${portal.modelAssetId}`
-      : `Web 临时门位 · ${portal.modelAssetId}`;
+    const metaText = '传送至相邻区域';
     if (cache.metaText !== metaText && cache.metaNode) {
       cache.metaNode.textContent = metaText;
       cache.metaText = metaText;
@@ -4045,7 +4677,8 @@ function updatePortalLabels() {
 }
 
 function publishCharacterAssetDiagnostics(timestamp) {
-  if (timestamp - state.lastAssetDiagnosticsAt < 500) return;
+  const intervalMs = window.__gayaxCaptureCamera === true ? 50 : 500;
+  if (timestamp - state.lastAssetDiagnosticsAt < intervalMs) return;
   const assets = state.renderer?.getCharacterAssetState?.();
   if (!assets) return;
   const models = Object.fromEntries(assets.models.map((model) => [
@@ -4058,6 +4691,8 @@ function publishCharacterAssetDiagnostics(timestamp) {
       batches: model.batchCount,
       triangles: model.triangleCount,
       textures: model.textureCount,
+      modelHeightClientUnits: model.modelHeightClientUnits ?? null,
+      modelHeightWorldUnits: model.modelHeightWorldUnits ?? null,
       hasGpu: model.hasGpu,
       animationStatus: model.animationStatus,
       animationActions: model.animationActions,
@@ -4231,6 +4866,7 @@ function publishCharacterAssetDiagnostics(timestamp) {
       },
     },
     render: assets.render,
+    renderSurface: assets.renderSurface ?? null,
     camera: state.renderer.getCamera?.() ?? null,
     equipmentView: state.renderer.getEquipmentViewState?.() ?? null,
     scheduler: state.renderer.getSchedulerDiagnostics?.() ?? null,
@@ -4242,6 +4878,11 @@ function publishCharacterAssetDiagnostics(timestamp) {
       renderY: self.ry,
       predictedX: self.prediction?.x ?? self.rx,
       predictedY: self.prediction?.y ?? self.ry,
+      visualX: self.visual?.x ?? self.rx,
+      visualY: self.visual?.y ?? self.ry,
+      visualVx: self.visual?.vx ?? 0,
+      visualVy: self.visual?.vy ?? 0,
+      visualLag: self.visual?.lagDistance ?? 0,
       predictionError: self.prediction
         ? Math.hypot(
           (self.prediction?.x ?? self.rx) - self.x,
@@ -4293,6 +4934,11 @@ function startGameLoop() {
       authoritativeY: selfActor.y,
       predictedX: selfActor.prediction?.x ?? selfActor.rx,
       predictedY: selfActor.prediction?.y ?? selfActor.ry,
+      visualX: selfActor.visual?.x ?? selfActor.rx,
+      visualY: selfActor.visual?.y ?? selfActor.ry,
+      visualVx: selfActor.visual?.vx ?? 0,
+      visualVy: selfActor.visual?.vy ?? 0,
+      visualLag: selfActor.visual?.lagDistance ?? 0,
       predictionError: selfActor.prediction
         ? Math.hypot(
           (selfActor.prediction?.x ?? selfActor.rx) - selfActor.x,
@@ -4306,10 +4952,32 @@ function startGameLoop() {
       terrainCollisionUsable: isTerrainCollisionSnapshotUsable(
         state.world?.terrainCollision,
       ),
+      z: finiteNumberOrNull(selfActor.z),
+      rz: finiteNumberOrNull(selfActor.rz),
+      vz: finiteNumberOrNull(selfActor.vz),
+      grounded: selfActor.grounded !== false,
+      jumpSeq: selfActor.jumpSeq ?? 0,
+      jumpPrediction: selfActor.jumpPrediction
+        ? {
+          z: selfActor.jumpPrediction.z,
+          vz: selfActor.jumpPrediction.vz,
+          grounded: selfActor.jumpPrediction.grounded,
+          visualZ: selfActor.jumpPrediction.visualZ,
+          visualOffset: selfActor.jumpPrediction.visualOffset,
+          source: selfActor.jumpPrediction.source,
+          pendingSeq: selfActor.jumpPrediction.pendingSeq,
+          confirmedSeq: selfActor.jumpPrediction.confirmedSeq,
+          authoritySeq: selfActor.jumpPrediction.authoritySeq,
+          ackLatencyMs: selfActor.jumpPrediction.ackLatencyMs,
+        }
+        : null,
     } : null;
     state.renderer.setActors(actorSnapshot());
     const renderStartedAt = performance.now();
     state.renderer.render(timestamp);
+    if (window.__gayaxCaptureCamera === true) {
+      gameCanvas.__gayaxCameraState = state.renderer.getCamera?.() ?? null;
+    }
     gameCanvas.__gayaxFrameTimings = state.renderer.getFrameTimings?.() ?? null;
     const diagnosticsStartedAt = performance.now();
     try {
@@ -4328,9 +4996,9 @@ function startGameLoop() {
       updatePortalLabels();
     }
     const hudStartedAt = performance.now();
-    if (timestamp - state.lastMinimapAt > 120) {
-      state.lastMinimapAt = timestamp;
-      drawMinimap();
+    if (timestamp - state.lastZoneMapAt > 80) {
+      state.lastZoneMapAt = timestamp;
+      drawZoneMap();
       updateHud();
     }
     gameCanvas.__gayaxLoopTimings = {
@@ -4348,13 +5016,42 @@ function startGameLoop() {
   state.animationFrame = requestAnimationFrame(frame);
 }
 
-function appendChatMessage(message, system) {
+function announceZoneEntry(payload, { mode = 'initial' } = {}) {
+  const announcement = resolveZoneEntryAnnouncement(payload, {
+    mode,
+    previousKey: state.lastZoneAnnouncementKey,
+  });
+  if (!announcement.shouldAnnounce) return announcement;
+  state.lastZoneAnnouncementKey = announcement.key;
+  const liveRegion = $('#zoneAnnouncement');
+  if (liveRegion) {
+    liveRegion.dataset.zoneId = announcement.worldId;
+    liveRegion.dataset.mode = mode;
+    liveRegion.textContent = announcement.text;
+    liveRegion.classList.add('is-visible');
+  }
+  clearTimeout(state.zoneAnnouncementTimer);
+  state.zoneAnnouncementTimer = window.setTimeout(() => {
+    liveRegion?.classList.remove('is-visible');
+  }, ZONE_ENTRY_ANNOUNCEMENT_MS);
+  appendChatMessage(
+    { system: true, text: announcement.text },
+    true,
+    { announce: false },
+  );
+  return announcement;
+}
+
+function appendChatMessage(message, system, options = {}) {
   const container = $('#chatMessages');
   const line = document.createElement('div');
   line.className = 'chat-line';
   if (system || message.system) {
     line.classList.add('is-system');
     line.textContent = message.text;
+    if (options.announce === false) {
+      line.setAttribute('aria-hidden', 'true');
+    }
   } else {
     line.style.setProperty('--chat-color', message.color || '#f3c969');
     const speaker = document.createElement('strong');
@@ -4370,6 +5067,7 @@ function appendChatMessage(message, system) {
 
 $('#chatForm').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (state.chatComposing) return;
   const input = $('#chatInput');
   const text = input.value.trim();
   if (!text || !state.gameActive || state.dead) return;
@@ -4379,14 +5077,22 @@ $('#chatForm').addEventListener('submit', (event) => {
   }
 });
 
+$('#chatInput').addEventListener('compositionstart', () => {
+  state.chatComposing = true;
+});
+$('#chatInput').addEventListener('compositionend', () => {
+  state.chatComposing = false;
+});
+$('#chatInput').addEventListener('blur', () => {
+  state.chatComposing = false;
+});
 $('#chatInput').addEventListener('focus', clearMovement);
 $('#chatToggle').addEventListener('click', () => {
   $('#chatInput').focus();
 });
 
 function isTypingTarget(target) {
-  return target instanceof HTMLElement
-    && (target.matches('input, textarea, select') || target.isContentEditable);
+  return isTypingKeyboardTarget(target);
 }
 
 function clearMovement({ allowWhileDead = false } = {}) {
@@ -4436,6 +5142,39 @@ function syncMovementInput({ allowWhileDead = false } = {}) {
   state.inputSeq += 1;
   sendEnvelope('input.move', { dx, dy, seq: state.inputSeq });
   $('.hud-controls')?.classList.add('is-hidden');
+}
+
+function sendJumpInput() {
+  if (
+    !state.gameActive
+    || state.menuOpen
+    || state.dead
+    || state.npcDialog
+    || state.npcDialogPending
+  ) {
+    return false;
+  }
+  const self = state.players.get(state.selfId);
+  const at = predictionClockTimestamp();
+  if (self) {
+    if (!self.jumpPrediction) resetSelfJumpPrediction(self, at);
+    if (!canStartJumpPrediction(self.jumpPrediction, at)) return false;
+  }
+  const seq = state.jumpSeq + 1;
+  if (!sendEnvelope('input.jump', { seq })) return false;
+  state.jumpSeq = seq;
+  if (self) {
+    const groundZ = jumpGroundForActor(self);
+    const started = beginJumpPrediction(self.jumpPrediction, {
+      seq,
+      timestamp: at,
+      z: finiteNumberOrNull(self.jumpPrediction.z) ?? groundZ,
+      groundZ,
+      rules: state.jumpRules,
+    });
+    if (started) syncSelfJumpRenderState(self);
+  }
+  return true;
 }
 
 function basicAttackRange() {
@@ -4544,7 +5283,72 @@ function updateAutoApproach(timestamp) {
   }
 }
 
+function cycleHostileTarget() {
+  if (!state.gameActive || !state.gameReady || state.dead) return;
+  const self = state.players.get(state.selfId);
+  const candidates = Array.from(state.mobs.values())
+    .filter((mob) => (
+      mob
+      && !mob.dead
+      && !state.dyingMobs.has(mob.id)
+      && !mob.hasNpcRoles
+      && Number.isFinite(Number(mob.x))
+      && Number.isFinite(Number(mob.y))
+    ))
+    .sort((left, right) => {
+      const leftDistance = self
+        ? Math.hypot(Number(left.x) - Number(self.x), Number(left.y) - Number(self.y))
+        : 0;
+      const rightDistance = self
+        ? Math.hypot(Number(right.x) - Number(self.x), Number(right.y) - Number(self.y))
+        : 0;
+      return leftDistance - rightDistance
+        || String(left.id).localeCompare(String(right.id));
+    });
+  if (candidates.length === 0) {
+    showToast('附近没有可选择的敌对目标');
+    return;
+  }
+  const selectedId = String(state.selectedTarget?.id ?? '');
+  const currentIndex = candidates.findIndex(
+    (mob) => String(mob.id) === selectedId,
+  );
+  const next = candidates[(currentIndex + 1) % candidates.length];
+  selectActorTarget(next);
+  showToast(`已选择 ${next.name || '未知目标'}`);
+}
+
+function handleInteractShortcut() {
+  if (!state.gameActive || !state.gameReady || state.dead || state.npcDialog) return;
+  const portal = worldPortals().find(
+    (entry) => entry.id === state.nearbyPortalId,
+  );
+  if (portal) {
+    requestTravel(portal.destinationZoneId);
+    return;
+  }
+  if (state.selectedTarget?.hasNpcRoles && state.selectedTarget.entityKind === 'mob') {
+    interactWithSelectedTarget();
+    return;
+  }
+  showToast('附近没有可交互目标');
+}
+
+function activateHotbarSlot(slot) {
+  const button = document.querySelector(
+    `#actionSlots .action-slot[data-slot="${slot}"]`,
+  );
+  if (!button || button.dataset.actionKind === 'empty') return;
+  if (button.dataset.actionKind === 'basic') {
+    performBasicAttack();
+    return;
+  }
+  const skillId = Number(button.dataset.skillId);
+  if (Number.isSafeInteger(skillId) && skillId > 0) performSkill(skillId);
+}
+
 window.addEventListener('keydown', (event) => {
+  if (state.chatComposing || isComposingKeyboardEvent(event)) return;
   if (state.dead) {
     if (event.code === 'Escape') event.preventDefault();
     return;
@@ -4552,53 +5356,67 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     if (state.npcDialog) closeNpcDialog();
     else if (state.menuOpen) closeGameMenu();
-    else if (state.drawerOpen) closeDrawer();
-    else if (document.activeElement === $('#chatInput')) $('#chatInput').blur();
+    else if (!closeTopPanel()) {
+      if (document.activeElement === $('#chatInput')) $('#chatInput').blur();
+      else if (state.gameActive) openGameMenu();
+    }
     return;
   }
   if (state.npcDialog) {
     if (event.key === 'Tab') trapNpcDialogFocus(event);
     return;
   }
-  if (
-    event.code === 'Enter'
-    && state.gameActive
-    && !isTypingTarget(event.target)
-    && !state.menuOpen
-  ) {
+  const command = resolveKeyboardCommand(event, {
+    typingTarget: isTypingTarget(event.target),
+    modalOpen: state.menuOpen,
+    composing: state.chatComposing,
+    interactiveTarget: isInteractiveKeyboardTarget(event.target),
+  });
+  if (!command || !state.gameActive) return;
+  if (event.repeat && !command.allowRepeat) {
+    event.preventDefault();
+    return;
+  }
+  if (command.type === 'movement') {
+    event.preventDefault();
+    state.autoApproach = null;
+    state.keys.add(event.code);
+    syncMovementInput();
+    return;
+  }
+  if (command.type === 'toggle-panel') {
+    event.preventDefault();
+    togglePanel(command.panel);
+    return;
+  }
+  if (command.type === 'hotbar-slot') {
+    event.preventDefault();
+    activateHotbarSlot(command.slot);
+    return;
+  }
+  if (command.type === 'jump') {
+    event.preventDefault();
+    sendJumpInput();
+    return;
+  }
+  if (command.type === 'interact') {
+    event.preventDefault();
+    handleInteractShortcut();
+    return;
+  }
+  if (command.type === 'next-target') {
+    event.preventDefault();
+    cycleHostileTarget();
+    return;
+  }
+  if (command.type === 'focus-chat') {
     event.preventDefault();
     $('#chatInput').focus();
-    return;
   }
-  if (
-    state.gameActive
-    && !state.menuOpen
-    && !isTypingTarget(event.target)
-    && /^Digit[1-6]$/.test(event.code)
-  ) {
-    const shortcut = event.code.slice(-1);
-    const button = document.querySelector(
-      `#actionSlots .action-slot[data-shortcut="${shortcut}"]`,
-    );
-    event.preventDefault();
-    if (button && !button.disabled) button.click();
-    return;
-  }
-  if (
-    !state.gameActive
-    || state.menuOpen
-    || isTypingTarget(event.target)
-    || !keyDirections.has(event.code)
-  ) {
-    return;
-  }
-  event.preventDefault();
-  state.autoApproach = null;
-  state.keys.add(event.code);
-  syncMovementInput();
 });
 
 window.addEventListener('keyup', (event) => {
+  if (state.chatComposing || isComposingKeyboardEvent(event)) return;
   if (!keyDirections.has(event.code)) return;
   if (state.gameActive && !isTypingTarget(event.target)) event.preventDefault();
   state.keys.delete(event.code);
@@ -4636,15 +5454,16 @@ function skillPresentationFor(skillId) {
 }
 
 function skillDisplayName(skillId) {
-  return state.skillNames.get(Number(skillId)) || `技能 #${skillId}`;
+  return state.skillNames.get(Number(skillId)) || '未知技能';
 }
 
 function createActionButton({
   kind,
-  shortcut,
+  slot,
   glyph,
   label,
   skillId = null,
+  iconId = null,
   title = '',
 }) {
   const button = document.createElement('button');
@@ -4652,14 +5471,20 @@ function createActionButton({
   button.className = 'action-slot';
   button.classList.toggle('is-basic', kind === 'basic');
   button.dataset.actionKind = kind;
-  button.dataset.shortcut = String(shortcut);
+  button.dataset.slot = String(slot);
+  button.dataset.shortcut = hotbarKeyLabel(slot);
   if (skillId !== null) button.dataset.skillId = String(skillId);
   button.title = title || label;
   const key = document.createElement('kbd');
-  key.textContent = String(shortcut);
+  key.textContent = hotbarKeyLabel(slot);
   const icon = document.createElement('span');
   icon.className = 'slot-glyph';
-  icon.textContent = glyph;
+  if (resolveGameIcon(iconId)) {
+    icon.classList.add('has-ui-icon');
+    icon.append(createGameIconElement(iconId, { label }));
+  } else {
+    icon.textContent = glyph;
+  }
   const name = document.createElement('span');
   name.className = 'slot-label';
   name.textContent = label;
@@ -4675,13 +5500,34 @@ function createActionButton({
   return button;
 }
 
+function createEmptyActionSlot(slot) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'action-slot is-empty';
+  button.disabled = true;
+  button.dataset.actionKind = 'empty';
+  button.dataset.slot = String(slot);
+  button.dataset.shortcut = hotbarKeyLabel(slot);
+  button.title = `快捷栏槽 ${slot + 1} · 尚未指派技能`;
+  const key = document.createElement('kbd');
+  key.textContent = hotbarKeyLabel(slot);
+  const icon = document.createElement('span');
+  icon.className = 'slot-glyph';
+  icon.textContent = '·';
+  const name = document.createElement('span');
+  name.className = 'slot-label';
+  name.textContent = '空槽';
+  button.append(key, icon, name);
+  return button;
+}
+
 function renderActionBar() {
   const container = $('#actionSlots');
   if (!container) return;
   container.replaceChildren();
   container.append(createActionButton({
     kind: 'basic',
-    shortcut: 1,
+    slot: 0,
     glyph: '刃',
     label: '普通攻击',
     title: '对当前敌对目标发动普通攻击（快捷键 1）',
@@ -4689,21 +5535,27 @@ function renderActionBar() {
   const learned = selectActionBarSkills(state.playerInfo?.learnedSkills, {
     runtimeCatalog: state.gameplayRules?.skillRuntime ?? {},
     effects: state.gameplayRules?.skillEffects ?? {},
-    limit: 5,
+    limit: 9,
   });
-  learned.forEach((entry, index) => {
+  for (let slot = 1; slot < 10; slot += 1) {
+    const entry = learned[slot - 1];
+    if (!entry) {
+      container.append(createEmptyActionSlot(slot));
+      continue;
+    }
     const { presentation } = entry;
     const name = skillDisplayName(entry.skillId);
     container.append(createActionButton({
       kind: 'skill',
-      shortcut: index + 2,
+      slot,
       glyph: presentation.glyph,
       label: name,
       skillId: entry.skillId,
+      iconId: skillIconIdFor(entry.skillId),
       title:
-        `${name} Lv.${entry.level} · ${presentation.statusLabel} · ${presentation.detailLabel}`,
+        `${name} Lv.${entry.level} · ${presentation.statusLabel} · ${presentation.detailLabel} · 槽 ${slot + 1}`,
     }));
-  });
+  }
   refreshActionBarState();
 }
 
@@ -4727,6 +5579,7 @@ function refreshActionBarState() {
   const now = Date.now();
   for (const button of document.querySelectorAll('#actionSlots .action-slot')) {
     const kind = button.dataset.actionKind;
+    if (kind === 'empty') continue;
     const cooldownText = button.querySelector('.slot-cooldown-text');
     const mask = button.querySelector('.slot-cooldown');
     if (kind === 'basic') {
@@ -4850,7 +5703,7 @@ function performSkill(skillId) {
   if (state.dead) return;
   const presentation = skillPresentationFor(skillId);
   if (!presentation.castable) {
-    showToast(presentation.detailLabel || '该技能效果尚未确认，暂不可施放');
+    showToast(presentation.detailLabel || '该技能暂时无法施放');
     return;
   }
   const now = Date.now();
@@ -4958,16 +5811,15 @@ function updateTargetPanel() {
   $('#targetKind').textContent = isPlayer
     ? '冒险者'
     : isMob
-      ? target.hasNpcRoles ? '城镇 NPC / 刷怪点' : '原版野外生物'
-      : '世界实体';
-  $('#targetName').textContent = target.name || `#${target.id}`;
+      ? target.hasNpcRoles ? '城镇 NPC' : '野外生物'
+      : '世界目标';
+  $('#targetName').textContent = target.name || '未知目标';
   const level = formatLevel(target.level);
   const detail = isPlayer
     ? `${level} · 玩家`
     : [
         level,
-        target.mobId ? `Mob #${target.mobId}` : null,
-        target.hasNpcRoles ? '含 NPC 职责' : '原版刷怪点',
+        target.hasNpcRoles ? '城镇 NPC' : null,
       ].filter(Boolean).join(' · ');
   $('#targetMeta').textContent = detail;
   const maxHp = Math.max(1, Number(target.maxHp ?? target.baseHp ?? 1));
@@ -5012,7 +5864,7 @@ function updateTargetPanel() {
     : !isMob
       ? '当前目标不可攻击'
       : target.hasNpcRoles
-        ? '可交互 · 普通攻击由服务器拒绝'
+        ? '可交互 · 城镇 NPC 不可攻击'
         : `${state.autoApproach ? '自动接近中' : '按 1 或点击攻击'}${rangeHint}`;
 }
 
@@ -5366,7 +6218,7 @@ function updateNameplates() {
     }
     const nameText = kind === 'player' && isSelf
       ? `${actor.name} · 你`
-      : actor.name || `#${actor.id}`;
+      : actor.name || (kind === 'player' ? '未知冒险者' : '未知目标');
     if (cache.nameText !== nameText && cache.nameNode) {
       cache.nameNode.textContent = nameText;
       cache.nameText = nameText;
@@ -5392,63 +6244,346 @@ function updateNameplates() {
   }
 }
 
-function drawMinimap() {
-  const canvas = $('#minimapCanvas');
-  const ctx = canvas.getContext('2d');
-  const width = canvas.width;
-  const height = canvas.height;
-  const world = state.world;
-  ctx.clearRect(0, 0, width, height);
+const ZONE_MAP_PADDING = 7;
+
+function updateZoneMapSourceStatus() {
+  const zoneMap = state.zoneMap;
+  if (!zoneMap) return;
+  const failedLayer = Array.from(zoneMap.images.values()).some(
+    (entry) => entry.status === 'failed',
+  );
+  const failedFallback = zoneMap.plan.hasTerrainFallback
+    && zoneMap.fallbackStatus === 'failed';
+  const failureSuffix = failedLayer || failedFallback
+    ? ' · 部分地图细节未能载入'
+    : '';
+  const source = $('#zoneMapSource');
+  if (source) source.textContent = `${zoneMap.plan.label}${failureSuffix}`;
+  const canvas = $('#zoneMapCanvas');
+  if (canvas) {
+    canvas.setAttribute(
+      'aria-label',
+      `${resolveZoneMapCanvasLabel({
+        title: zoneMap.title,
+        plan: zoneMap.plan,
+      })}${failureSuffix}`,
+    );
+    canvas.dataset.mapCoverage = zoneMap.plan.coverageRatio.toFixed(3);
+    canvas.dataset.baseMapLayers = String(zoneMap.plan.layers.length);
+    canvas.dataset.terrainFallback = String(zoneMap.plan.hasTerrainFallback);
+  }
+}
+
+function initializeZoneMap(world, travel) {
+  state.zoneMapGeneration += 1;
+  const generation = state.zoneMapGeneration;
+  const plan = resolveZoneMapSource(world?.clientMap ?? null, world ?? {});
+  const title = resolveZonePlaceName(world, travel);
+  const zoneMap = {
+    generation,
+    worldId: String(world?.id ?? ''),
+    title,
+    plan,
+    images: new Map(),
+    fallbackImage: null,
+    fallbackStatus: 'idle',
+    assetRevision: 0,
+    fallbackRevision: 0,
+    baseCanvas: null,
+    baseCacheKey: '',
+    selfRotation: 0,
+  };
+  state.zoneMap = zoneMap;
+  const titleNode = $('#zoneMapTitle');
+  if (titleNode) titleNode.textContent = title;
+  updateZoneMapSourceStatus();
+
+  const terrainPreviewUrl = world?.terrain?.preview?.dataUrl;
+  if (terrainPreviewUrl) {
+    zoneMap.fallbackStatus = 'loading';
+    const image = new Image();
+    image.decoding = 'async';
+    image.addEventListener('load', () => {
+      if (state.zoneMapGeneration !== generation || state.zoneMap !== zoneMap) {
+        return;
+      }
+      zoneMap.fallbackImage = image;
+      zoneMap.fallbackStatus = 'loaded';
+      zoneMap.fallbackRevision += 1;
+      zoneMap.baseCacheKey = '';
+      drawZoneMap();
+    });
+    image.addEventListener('error', () => {
+      if (state.zoneMapGeneration !== generation || state.zoneMap !== zoneMap) {
+        return;
+      }
+      zoneMap.fallbackStatus = 'failed';
+      zoneMap.fallbackRevision += 1;
+      zoneMap.baseCacheKey = '';
+      updateZoneMapSourceStatus();
+      drawZoneMap();
+    });
+    image.src = terrainPreviewUrl;
+  } else {
+    zoneMap.fallbackStatus = 'missing';
+  }
+
+  for (const layer of plan.layers) {
+    if (zoneMap.images.has(layer.assetUrl)) continue;
+    const entry = { image: null, status: 'loading' };
+    zoneMap.images.set(layer.assetUrl, entry);
+    const image = new Image();
+    image.decoding = 'async';
+    entry.image = image;
+    image.addEventListener('load', () => {
+      if (state.zoneMapGeneration !== generation || state.zoneMap !== zoneMap) {
+        return;
+      }
+      entry.status = 'loaded';
+      zoneMap.assetRevision += 1;
+      zoneMap.baseCacheKey = '';
+      updateZoneMapSourceStatus();
+      drawZoneMap();
+    });
+    image.addEventListener('error', () => {
+      if (state.zoneMapGeneration !== generation || state.zoneMap !== zoneMap) {
+        return;
+      }
+      entry.status = 'failed';
+      zoneMap.assetRevision += 1;
+      zoneMap.baseCacheKey = '';
+      updateZoneMapSourceStatus();
+      drawZoneMap();
+    });
+    image.src = layer.assetUrl;
+  }
+
+  drawZoneMap();
+}
+
+function drawZoneMapFallbackPattern(ctx, bounds) {
+  ctx.strokeStyle = 'rgba(236, 177, 102, 0.16)';
+  ctx.lineWidth = 1;
+  for (
+    let offset = -bounds.height;
+    offset <= bounds.width + bounds.height;
+    offset += 11
+  ) {
+    ctx.beginPath();
+    ctx.moveTo(bounds.x + offset, bounds.y + bounds.height);
+    ctx.lineTo(bounds.x + offset + bounds.height, bounds.y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(152, 198, 180, 0.08)';
+  for (let x = bounds.x; x <= bounds.x + bounds.width; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, bounds.y);
+    ctx.lineTo(x, bounds.y + bounds.height);
+    ctx.stroke();
+  }
+  for (let y = bounds.y; y <= bounds.y + bounds.height; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(bounds.x, y);
+    ctx.lineTo(bounds.x + bounds.width, y);
+    ctx.stroke();
+  }
+}
+
+function buildZoneMapBaseCanvas({
+  width,
+  height,
+  worldWidth,
+  worldHeight,
+  layout,
+  zoneMap,
+}) {
+  const buffer = document.createElement('canvas');
+  buffer.width = width;
+  buffer.height = height;
+  const ctx = buffer.getContext('2d');
+  if (!ctx) return buffer;
+  ctx.fillStyle = '#07100d';
+  ctx.fillRect(0, 0, width, height);
+  const bounds = {
+    x: layout.originX,
+    y: layout.originY,
+    width: layout.drawWidth,
+    height: layout.drawHeight,
+  };
   ctx.save();
   ctx.beginPath();
-  ctx.arc(width / 2, height / 2, width / 2 - 2, 0, Math.PI * 2);
+  ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
   ctx.clip();
-  const gradient = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.45,
-    8,
-    width * 0.5,
-    height * 0.5,
-    width * 0.6,
+  const backdrop = ctx.createLinearGradient(
+    bounds.x,
+    bounds.y,
+    bounds.x + bounds.width,
+    bounds.y + bounds.height,
   );
-  gradient.addColorStop(0, '#263c35');
-  gradient.addColorStop(1, '#080f10');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, width, height);
-  if (!world) {
-    ctx.restore();
-    return;
-  }
-  const mapWidth = world.width;
-  const mapHeight = world.height;
-  const scale = Math.min((width - 12) / mapWidth, (height - 12) / mapHeight);
-  const drawWidth = mapWidth * scale;
-  const drawHeight = mapHeight * scale;
-  const originX = (width - drawWidth) / 2;
-  const originY = (height - drawHeight) / 2;
-  if (state.minimapImage) {
-    ctx.globalAlpha = 0.78;
-    ctx.drawImage(state.minimapImage, originX, originY, drawWidth, drawHeight);
+  backdrop.addColorStop(0, '#21392f');
+  backdrop.addColorStop(0.55, '#13261f');
+  backdrop.addColorStop(1, '#09130f');
+  ctx.fillStyle = backdrop;
+  ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+  if (zoneMap.fallbackImage && zoneMap.plan.hasTerrainFallback) {
+    ctx.globalAlpha = 0.46;
+    ctx.drawImage(
+      zoneMap.fallbackImage,
+      bounds.x,
+      bounds.y,
+      bounds.width,
+      bounds.height,
+    );
     ctx.globalAlpha = 1;
   }
-  const toMap = (actor) => ({
-    x: originX + Math.max(0, Math.min(1, actor.rx / mapWidth)) * drawWidth,
-    y: originY + Math.max(0, Math.min(1, actor.ry / mapHeight)) * drawHeight,
+  if (zoneMap.plan.hasTerrainFallback) {
+    drawZoneMapFallbackPattern(ctx, bounds);
+  }
+  for (const layer of zoneMap.plan.layers) {
+    const entry = zoneMap.images.get(layer.assetUrl);
+    if (!entry || entry.status !== 'loaded' || !entry.image) continue;
+    const rect = worldRectToZoneMapCanvasRect(layer.worldRect, {
+      worldWidth,
+      worldHeight,
+      layout,
+    });
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(entry.image, rect.x, rect.y, rect.width, rect.height);
+  }
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(217, 179, 108, 0.72)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(
+    bounds.x + 0.5,
+    bounds.y + 0.5,
+    Math.max(0, bounds.width - 1),
+    Math.max(0, bounds.height - 1),
+  );
+  if (zoneMap.plan.hasTerrainFallback) {
+    const label = zoneMap.plan.layers.length > 0
+      ? '区域地图 · 部分为地形绘制'
+      : '区域地形图';
+    ctx.font = '600 9px "Microsoft YaHei", "Noto Sans SC", sans-serif';
+    const textWidth = Math.ceil(ctx.measureText(label).width);
+    const chipX = bounds.x + 5;
+    const chipY = bounds.y + bounds.height - 18;
+    ctx.fillStyle = 'rgba(5, 13, 10, 0.82)';
+    ctx.fillRect(chipX, chipY, textWidth + 10, 14);
+    ctx.strokeStyle = 'rgba(236, 177, 102, 0.46)';
+    ctx.strokeRect(chipX + 0.5, chipY + 0.5, textWidth + 9, 13);
+    ctx.fillStyle = '#f0d19c';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, chipX + 5, chipY + 7.5);
+  }
+  return buffer;
+}
+
+function drawZoneMapPlayerArrow(ctx, point, arrow) {
+  ctx.save();
+  ctx.translate(point.x, point.y);
+  ctx.strokeStyle = 'rgba(255, 244, 214, 0.44)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, arrow.isMoving ? 10.5 : 8.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.rotate(arrow.rotation);
+  ctx.fillStyle = arrow.isMoving ? '#fff6dc' : '#ead39d';
+  ctx.strokeStyle = '#161108';
+  ctx.lineWidth = 1.8;
+  if (arrow.isMoving) {
+    ctx.shadowColor = 'rgba(255, 225, 150, 0.9)';
+    ctx.shadowBlur = 8;
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, -10.5);
+  ctx.lineTo(7.2, 6.5);
+  ctx.lineTo(0, 3.2);
+  ctx.lineTo(-7.2, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawZoneMap() {
+  const canvas = $('#zoneMapCanvas');
+  const world = state.world;
+  const zoneMap = state.zoneMap;
+  if (!canvas || !world || !zoneMap) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const width = canvas.width;
+  const height = canvas.height;
+  const worldWidth = Math.max(
+    1,
+    finiteNumberOrNull(world.width)
+      ?? finiteNumberOrNull(world.terrain?.mapWidth)
+      ?? 1,
+  );
+  const worldHeight = Math.max(
+    1,
+    finiteNumberOrNull(world.height)
+      ?? finiteNumberOrNull(world.terrain?.mapHeight)
+      ?? 1,
+  );
+  const layout = fitZoneMapLayout({
+    canvasWidth: width,
+    canvasHeight: height,
+    worldWidth,
+    worldHeight,
+    padding: ZONE_MAP_PADDING,
   });
+  const cacheKey = [
+    zoneMap.generation,
+    zoneMap.assetRevision,
+    zoneMap.fallbackRevision,
+    width,
+    height,
+  ].join(':');
+  if (!zoneMap.baseCanvas || zoneMap.baseCacheKey !== cacheKey) {
+    zoneMap.baseCanvas = buildZoneMapBaseCanvas({
+      width,
+      height,
+      worldWidth,
+      worldHeight,
+      layout,
+      zoneMap,
+    });
+    zoneMap.baseCacheKey = cacheKey;
+  }
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(zoneMap.baseCanvas, 0, 0);
+  const pointFor = (x, y) => worldToZoneMapCanvasPoint(x, y, {
+    worldWidth,
+    worldHeight,
+    layout,
+  });
+  const toMap = (actor) => pointFor(
+    actor?.rx ?? actor?.x ?? 0,
+    actor?.ry ?? actor?.y ?? 0,
+  );
+
   for (const mob of state.mobs.values()) {
     const point = toMap(mob);
-    ctx.fillStyle = mob.hasNpcRoles ? 'rgba(244,197,107,0.85)' : 'rgba(221,114,88,0.72)';
+    ctx.fillStyle = mob.hasNpcRoles
+      ? 'rgba(244, 197, 107, 0.9)'
+      : 'rgba(230, 112, 86, 0.82)';
     ctx.beginPath();
-    ctx.arc(point.x, point.y, 1.7, 0, Math.PI * 2);
+    ctx.arc(point.x, point.y, mob.isChief ? 2.7 : 2.1, 0, Math.PI * 2);
     ctx.fill();
   }
   for (const player of state.players.values()) {
     if (player.id === state.selfId) continue;
     const point = toMap(player);
     ctx.fillStyle = player.color || '#9fd8ff';
+    ctx.strokeStyle = '#07100d';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(point.x, point.y, 2.4, 0, Math.PI * 2);
+    ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
   }
   for (const portal of worldPortals()) {
     const boxes = Array.isArray(portal.triggerBoxes)
@@ -5459,55 +6594,54 @@ function drawMinimap() {
     const active = portal.id === state.nearbyPortalId;
     const primaryBox = boxes[0];
     const point = primaryBox
-      ? toMap({
-          rx: (primaryBox.min.x + primaryBox.max.x) / 2,
-          ry: (primaryBox.min.y + primaryBox.max.y) / 2,
-        })
-      : toMap({ rx: portal.x, ry: portal.y });
+      ? pointFor(
+        (primaryBox.min.x + primaryBox.max.x) / 2,
+        (primaryBox.min.y + primaryBox.max.y) / 2,
+      )
+      : pointFor(portal.x, portal.y);
     ctx.strokeStyle = 'rgba(109, 232, 239, 0.94)';
     ctx.fillStyle = 'rgba(109, 232, 239, 0.28)';
     ctx.lineWidth = active ? 2.2 : 1.2;
     ctx.beginPath();
-    ctx.arc(point.x, point.y, active ? 4.6 : 2.8, 0, Math.PI * 2);
+    ctx.arc(point.x, point.y, active ? 5 : 3.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     if (active) {
       for (const box of boxes) {
-        const topLeft = toMap({ rx: box.min.x, ry: box.max.y });
-        const bottomRight = toMap({ rx: box.max.x, ry: box.min.y });
+        const rect = worldRectToZoneMapCanvasRect({
+          minX: box.min.x,
+          minY: box.min.y,
+          maxX: box.max.x,
+          maxY: box.max.y,
+        }, {
+          worldWidth,
+          worldHeight,
+          layout,
+        });
         ctx.strokeRect(
-          topLeft.x,
-          topLeft.y,
-          Math.max(2, bottomRight.x - topLeft.x),
-          Math.max(2, bottomRight.y - topLeft.y),
+          rect.x,
+          rect.y,
+          Math.max(2, rect.width),
+          Math.max(2, rect.height),
         );
       }
       ctx.fillStyle = '#fff4d6';
       ctx.beginPath();
-      ctx.arc(point.x, point.y, 1.5, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, 1.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   const self = state.players.get(state.selfId);
   if (self) {
-    const point = toMap(self);
-    ctx.fillStyle = '#fff4d6';
-    ctx.strokeStyle = '#1b1408';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(point.x, point.y - 6);
-    ctx.lineTo(point.x + 4.5, point.y + 5);
-    ctx.lineTo(point.x - 4.5, point.y + 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const arrow = resolveZoneMapArrow({
+      dirX: self.dirX,
+      dirY: self.dirY,
+      fallbackRotation: zoneMap.selfRotation,
+      moving: Boolean(self.isMoving),
+    });
+    if (arrow.hasDirection) zoneMap.selfRotation = arrow.rotation;
+    drawZoneMapPlayerArrow(ctx, toMap(self), arrow);
   }
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(217,179,108,0.7)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(width / 2, height / 2, width / 2 - 2, 0, Math.PI * 2);
-  ctx.stroke();
 }
 
 function appendTextElement(parent, tag, className, text) {
@@ -5538,9 +6672,14 @@ function learnSkillFromDrawer(skillId) {
 
 function equipmentRenderSummary() {
   const self = state.players.get(state.selfId);
-  const attachments = Array.isArray(self?.appearance?.attachments)
-    ? self.appearance.attachments
-    : [];
+  const attachments = [
+    ...(Array.isArray(self?.appearance?.weaponAttachments)
+      ? self.appearance.weaponAttachments
+      : []),
+    ...(Array.isArray(self?.appearance?.attachments)
+      ? self.appearance.attachments
+      : []),
+  ];
   const renderStats = state.renderer?.getRenderStats?.() ?? {};
   const attachmentErrors = Object.values(
     renderStats.attachmentErrors ?? {},
@@ -5551,8 +6690,13 @@ function equipmentRenderSummary() {
   const selfAttachmentMeshes = Number(renderStats.selfAttachmentMeshes);
   const selfAttachmentLoading = Number(renderStats.selfAttachmentLoading);
   const selfAttachmentErrors = Number(renderStats.selfAttachmentErrors);
+  const attachmentNames = attachments
+    .map((entry) => entry?.itemName ?? entry?.sourceSlotName ?? entry?.targetBoneName)
+    .filter((name) => typeof name === 'string' && name.trim())
+    .map((name) => name.trim());
   return {
     attachmentCount: attachments.length,
+    attachmentNames,
     equippedCount: Number.isFinite(appearanceEquippedCount)
       ? appearanceEquippedCount
       : attachments.length,
@@ -5565,6 +6709,7 @@ function equipmentRenderSummary() {
     attachmentErrors: Number.isFinite(selfAttachmentErrors)
       ? selfAttachmentErrors
       : attachmentErrors,
+    equipmentHighlight: Number(renderStats.selfEquipmentHighlight) || 0,
   };
 }
 
@@ -5593,7 +6738,7 @@ function setEquipmentView(mode) {
   if (mode === 'focus') {
     const result = state.renderer.focusEquipment?.();
     if (!result?.active) {
-      showToast('当前角色模型尚未就绪，暂时无法切换装备近景');
+      showToast('角色形象尚未就绪，暂时无法查看装备细节');
       return;
     }
     syncEquipmentViewControls();
@@ -5618,19 +6763,22 @@ function createEquipmentViewSection(equippedCount = null) {
   } else {
     statusParts.push('当前未穿戴装备');
   }
-  statusParts.push(`当前模型已挂载 ${summary.readyAttachmentMeshes} 件装备网格`);
+  statusParts.push(`${summary.readyAttachmentMeshes} 件装备外观已显示`);
+  if (summary.attachmentNames.length > 0) {
+    statusParts.push(`外观：${summary.attachmentNames.slice(0, 3).join('、')}`);
+  }
   if (summary.loadingAttachments > 0) {
-    statusParts.push(`${summary.loadingAttachments} 件载入中`);
+    statusParts.push(`${summary.loadingAttachments} 件外观加载中`);
   }
   if (summary.attachmentErrors > 0) {
-    statusParts.push(`${summary.attachmentErrors} 个网格/贴图错误`);
+    statusParts.push(`${summary.attachmentErrors} 件外观显示异常`);
   }
-  appendTextElement(section, 'h3', '', '角色与装备近景');
+  appendTextElement(section, 'h3', '', '装备展示');
   appendTextElement(
     section,
     'p',
     'equipment-view-summary',
-    `${statusParts.join(' · ')}。纯属性饰品或缺少独立几何的原版物品不会新增模型。`,
+    `${statusParts.join(' · ')}。部分饰品可能不会改变角色外观。`,
   );
   const actions = document.createElement('div');
   actions.className = 'equipment-view-actions';
@@ -5638,7 +6786,7 @@ function createEquipmentViewSection(equippedCount = null) {
   focusButton.type = 'button';
   focusButton.className = 'drawer-button';
   focusButton.dataset.equipmentView = 'focus';
-  focusButton.textContent = '近景查看装备';
+  focusButton.textContent = '查看装备细节';
   focusButton.disabled = !state.gameReady || !state.renderer;
   focusButton.addEventListener('click', () => setEquipmentView('focus'));
   const resetButton = document.createElement('button');
@@ -5658,8 +6806,323 @@ function createEquipmentViewSection(equippedCount = null) {
   return section;
 }
 
+function commitInventorySnapshot(items) {
+  state.inventoryLoadSeq += 1;
+  state.inventoryLoadingSeq += 1;
+  state.inventoryLoadPromise = null;
+  state.inventoryLoadKey = '';
+  state.inventoryLoadError = null;
+  state.inventoryCache = Array.isArray(items) ? items : [];
+  return state.inventoryCache;
+}
+
+function createInventoryMutationToken() {
+  return {
+    sequence: ++state.inventoryMutationSeq,
+    sessionKey: `${state.sessionGeneration}:${state.selfId}`,
+  };
+}
+
+function isCurrentInventoryMutation(token) {
+  return token.sequence === state.inventoryMutationSeq
+    && token.sessionKey === `${state.sessionGeneration}:${state.selfId}`;
+}
+
+function ensureCharacterInventoryLoaded({ force = false } = {}) {
+  const selfId = state.selfId;
+  if (!selfId) return Promise.resolve(null);
+  const key = `${state.sessionGeneration}:${selfId}`;
+  if (!force && state.inventoryCache !== null) {
+    return Promise.resolve(state.inventoryCache);
+  }
+  if (!force && state.inventoryLoadError) return Promise.resolve(null);
+  if (state.inventoryLoadPromise && state.inventoryLoadKey === key) {
+    return state.inventoryLoadPromise;
+  }
+  state.inventoryLoadError = null;
+  const requestSeq = ++state.inventoryLoadSeq;
+  const request = api(
+    `/api/inventory?characterId=${encodeURIComponent(selfId)}`,
+  )
+    .then((result) => {
+      if (
+        `${state.sessionGeneration}:${state.selfId}` !== key
+        || state.inventoryLoadSeq !== requestSeq
+      ) {
+        return null;
+      }
+      state.inventoryCache = Array.isArray(result?.items)
+        ? result.items
+        : [];
+      return state.inventoryCache;
+    })
+    .catch((error) => {
+      if (
+        `${state.sessionGeneration}:${state.selfId}` === key
+        && state.inventoryLoadSeq === requestSeq
+      ) {
+        state.inventoryLoadError = error?.message || '无法读取当前装备';
+      }
+      return null;
+    })
+    .finally(() => {
+      if (state.inventoryLoadPromise === request) {
+        state.inventoryLoadPromise = null;
+        state.inventoryLoadKey = '';
+      }
+      if (
+        `${state.sessionGeneration}:${state.selfId}` === key
+        && state.inventoryLoadSeq === requestSeq
+        && isPanelOpen('character')
+      ) {
+        renderCharacterDrawer();
+      }
+    });
+  state.inventoryLoadKey = key;
+  state.inventoryLoadPromise = request;
+  return request;
+}
+
+function createCharacterEquipmentSection(items) {
+  const section = document.createElement('section');
+  section.className = 'drawer-section character-equipment-section';
+  const equipped = (Array.isArray(items) ? items : [])
+    .filter((entry) => entry?.equippedSlot)
+    .sort((left, right) => {
+      const leftIndex = equipmentSlotOrder.indexOf(left.equippedSlot);
+      const rightIndex = equipmentSlotOrder.indexOf(right.equippedSlot);
+      return (leftIndex < 0 ? equipmentSlotOrder.length : leftIndex)
+        - (rightIndex < 0 ? equipmentSlotOrder.length : rightIndex);
+    });
+  const heading = document.createElement('div');
+  heading.className = 'drawer-section-heading';
+  appendTextElement(heading, 'h3', '', '当前装备');
+  appendTextElement(
+    heading,
+    'span',
+    'skill-point-badge equipment-count-badge',
+    `${equipped.length} 件`,
+  );
+  section.append(heading);
+
+  if (state.inventoryLoadError && items === null) {
+    appendTextElement(
+      section,
+      'p',
+      'drawer-empty',
+      state.inventoryLoadError,
+    );
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'drawer-button';
+    retry.textContent = '重新读取装备';
+    retry.addEventListener('click', () => {
+      ensureCharacterInventoryLoaded({ force: true });
+      renderCharacterDrawer();
+    });
+    section.append(retry);
+    return section;
+  }
+  if (items === null) {
+    appendTextElement(section, 'p', 'drawer-empty', '正在读取当前装备…');
+    return section;
+  }
+  const equippedBySlot = new Map(
+    equipped.map((entry) => [entry.equippedSlot, entry]),
+  );
+  const paperdollSlots = [...equipmentSlotOrder];
+  for (const entry of equipped) {
+    if (!paperdollSlots.includes(entry.equippedSlot)) {
+      paperdollSlots.push(entry.equippedSlot);
+    }
+  }
+  if (equipped.length === 0) {
+    appendTextElement(section, 'p', 'rules-note', '当前未穿戴装备，可先查看各人体槽位。');
+  }
+
+  const paperdoll = document.createElement('div');
+  paperdoll.className = 'paperdoll-grid';
+  paperdoll.dataset.paperdollGrid = 'true';
+  const axis = document.createElement('div');
+  axis.className = 'paperdoll-axis';
+  axis.setAttribute('aria-hidden', 'true');
+  paperdoll.append(axis);
+
+  const silhouette = document.createElement('div');
+  silhouette.className = 'paperdoll-silhouette';
+  silhouette.setAttribute('aria-hidden', 'true');
+  for (const partClass of [
+    'paperdoll-part is-head',
+    'paperdoll-part is-torso',
+    'paperdoll-part is-arms',
+    'paperdoll-part is-weapons',
+    'paperdoll-part is-legs',
+  ]) {
+    const part = document.createElement('span');
+    part.className = partClass;
+    silhouette.append(part);
+  }
+  paperdoll.append(silhouette);
+
+  for (const slot of paperdollSlots) {
+    const entry = equippedBySlot.get(slot);
+    const slotLabel = equipmentSlotLabel(slot);
+    if (entry) {
+      const model = buildItemCardForEntry({
+        context: ITEM_CARD_CONTEXTS.CHARACTER,
+        entry,
+        item: entry.item ?? {},
+      });
+      const tile = createGameItemCardTile(model, {
+        className: 'equipment-slot-card paperdoll-slot',
+        slotLabel,
+        dataset: {
+          equipmentSlot: slot,
+          paperdollSlot: slot,
+        },
+      });
+      const zone = equipmentSlotBodyZones[slot] || 'torso';
+      const focusZone = () => {
+        paperdoll.dataset.paperdollFocus = zone;
+      };
+      const clearZone = () => {
+        if (paperdoll.dataset.paperdollFocus === zone) {
+          delete paperdoll.dataset.paperdollFocus;
+        }
+      };
+      tile.addEventListener('pointerenter', focusZone);
+      tile.addEventListener('focus', focusZone);
+      tile.addEventListener('pointerleave', clearZone);
+      tile.addEventListener('blur', clearZone);
+      paperdoll.append(tile);
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'paperdoll-slot equipment-slot-empty';
+      empty.dataset.equipmentSlot = slot;
+      empty.dataset.paperdollSlot = slot;
+      empty.dataset.slotLabel = slotLabel;
+      empty.setAttribute('aria-label', `${slotLabel}，未装备`);
+      const mark = document.createElement('span');
+      mark.className = 'equipment-slot-empty-mark';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.textContent = '·';
+      const label = document.createElement('span');
+      label.className = 'equipment-slot-empty-label';
+      label.textContent = slotLabel;
+      empty.append(mark, label);
+      paperdoll.append(empty);
+    }
+  }
+  section.append(paperdoll);
+  return section;
+}
+
+function clampPercent(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0;
+}
+
+function experienceSnapshot(player = state.playerInfo) {
+  const level = Math.max(1, Number(player?.level) || 1);
+  const xp = Math.max(0, Number(player?.xp) || 0);
+  const xpRequiredValue = finiteNumberOrNull(player?.xpRequired);
+  const xpRequired = xpRequiredValue !== null && xpRequiredValue > 0
+    ? Math.floor(xpRequiredValue)
+    : null;
+  const xpPercent = finiteNumberOrNull(player?.xpPercent);
+  const skillXp = Math.max(0, Number(player?.skillXp ?? 0) || 0);
+  const skillLevel = Math.max(1, Number(player?.skillLevel) || 1);
+  const skillXpRequiredValue = finiteNumberOrNull(player?.skillXpRequired);
+  const skillXpRequired = skillXpRequiredValue !== null
+    && skillXpRequiredValue > 0
+    ? Math.floor(skillXpRequiredValue)
+    : null;
+  const skillXpInLevel = Math.max(0, Number(player?.skillXpInLevel) || 0);
+  return {
+    level,
+    xp,
+    xpRequired,
+    xpPercent: clampPercent(
+      xpPercent ?? (xpRequired ? (xp / xpRequired) * 100 : 100),
+    ),
+    skillXp,
+    skillLevel,
+    skillXpInLevel,
+    skillXpRequired,
+    skillXpPercent: clampPercent(
+      player?.skillXpPercent
+      ?? (skillXpRequired
+        ? (skillXpInLevel / skillXpRequired) * 100
+        : 100),
+    ),
+  };
+}
+
+function createExperienceMeter({
+  kind,
+  label,
+  valueText,
+  percent,
+}) {
+  const row = document.createElement('div');
+  row.className = 'experience-meter';
+  row.dataset.experienceKind = kind;
+  const head = document.createElement('div');
+  head.className = 'experience-meter-head';
+  appendTextElement(head, 'strong', '', label);
+  appendTextElement(head, 'span', '', valueText);
+  const track = document.createElement('div');
+  track.className = 'experience-meter-track';
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-label', label);
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  track.setAttribute('aria-valuenow', String(Math.round(percent)));
+  const fill = document.createElement('i');
+  fill.style.width = `${clampPercent(percent)}%`;
+  track.append(fill);
+  row.append(head, track);
+  return row;
+}
+
+function createExperienceSection(player = state.playerInfo) {
+  const experience = experienceSnapshot(player);
+  const section = document.createElement('section');
+  section.className = 'drawer-section experience-section';
+  appendTextElement(section, 'h3', '', '成长经验');
+  section.append(
+    createExperienceMeter({
+      kind: 'character',
+      label: '人物 EXP',
+      valueText: experience.xpRequired
+        ? `${experience.xp} / ${experience.xpRequired}`
+        : `${experience.xp} · 已满级`,
+      percent: experience.xpPercent,
+    }),
+    createExperienceMeter({
+      kind: 'skill',
+      label: `技能 EXP · 修炼 Lv.${experience.skillLevel}`,
+      valueText: experience.skillXpRequired
+        ? `${experience.skillXpInLevel} / ${experience.skillXpRequired}（累计 ${experience.skillXp}）`
+        : `累计 ${experience.skillXp}`,
+      percent: experience.skillXpPercent,
+    }),
+  );
+  appendTextElement(
+    section,
+    'p',
+    'rules-note',
+    '技能经验由角色共享，修炼等级随技能经验累积提升。',
+  );
+  return section;
+}
+
 function renderCharacterDrawer() {
-  if (state.drawerOpen !== 'character') return;
+  if (!isPanelOpen('character')) return;
+  closeItemCard('render-character');
+  if (state.inventoryCache === null && !state.inventoryLoadError) {
+    ensureCharacterInventoryLoaded();
+  }
   $('#drawerTitle').textContent = '角色';
   const body = $('#drawerBody');
   body.replaceChildren();
@@ -5690,7 +7153,18 @@ function renderCharacterDrawer() {
     ['体力', `${Math.round(self?.sp ?? 0)} / ${Math.round(self?.maxSp ?? 0)}`],
     ['五维', statsText],
     ['战斗属性', combatText],
-    ['经验', Number.isFinite(state.playerInfo?.xp) ? state.playerInfo.xp : '—'],
+    ['人物 EXP', (() => {
+      const experience = experienceSnapshot();
+      return experience.xpRequired
+        ? `${experience.xp} / ${experience.xpRequired}`
+        : `${experience.xp} · 已满级`;
+    })()],
+    ['技能 EXP', (() => {
+      const experience = experienceSnapshot();
+      return experience.skillXpRequired
+        ? `Lv.${experience.skillLevel} · ${experience.skillXpInLevel} / ${experience.skillXpRequired} · 累计 ${experience.skillXp}`
+        : `Lv.${experience.skillLevel} · 累计 ${experience.skillXp}`;
+    })()],
     ['金币', Number.isFinite(state.playerInfo?.gold) ? state.playerInfo.gold : '—'],
     ['所在区域', state.world?.name || '—'],
   ];
@@ -5704,8 +7178,13 @@ function renderCharacterDrawer() {
     grid.append(row);
   }
   body.append(grid);
+  body.append(createExperienceSection());
+  body.append(createCharacterEquipmentSection(state.inventoryCache));
   body.append(createEquipmentViewSection());
+  ensurePlayerSkillNames();
+}
 
+function createSkillTrainingSection() {
   const skillSection = document.createElement('section');
   skillSection.className = 'drawer-section skill-section';
   const skillHeading = document.createElement('div');
@@ -5729,10 +7208,11 @@ function renderCharacterDrawer() {
       const item = document.createElement('div');
       item.className = 'skill-row is-learned';
       const presentation = skillPresentationFor(entry.skillId);
-      appendTextElement(item, 'b', 'skill-glyph', presentation.glyph);
+      const name = skillDisplayName(entry.skillId);
+      item.append(createSkillGlyphElement(entry.skillId, presentation, name));
       const copy = document.createElement('div');
       copy.className = 'skill-copy';
-      appendTextElement(copy, 'strong', '', skillDisplayName(entry.skillId));
+      appendTextElement(copy, 'strong', '', name);
       appendTextElement(
         copy,
         'span',
@@ -5777,9 +7257,11 @@ function renderCharacterDrawer() {
         : skillPresentationFor(skillId);
       const row = document.createElement('div');
       row.className = 'skill-row is-learnable';
+      const name = skill.name || skillDisplayName(skillId);
+      row.append(createSkillGlyphElement(skillId, presentation, name));
       const copy = document.createElement('div');
       copy.className = 'skill-copy';
-      appendTextElement(copy, 'strong', '', skill.name || skillDisplayName(skillId));
+      appendTextElement(copy, 'strong', '', name);
       appendTextElement(
         copy,
         'span',
@@ -5802,9 +7284,18 @@ function renderCharacterDrawer() {
     skillSection,
     'p',
     'rules-note',
-    '职业与等级门槛来自原版 Skill 表。只有显式映射的主动技能可施放；被动技巧、技能系谱与未确认技能保留学习记录，不猜测属性公式或默认伤害。',
+    '满足职业与等级要求后即可学习技能。',
   );
-  body.append(skillSection);
+  return skillSection;
+}
+
+function renderSkillsDrawer() {
+  if (!isPanelOpen('skills')) return;
+  $('#skillsDrawerTitle').textContent = '技能';
+  const body = $('#skillsDrawerBody');
+  body.replaceChildren();
+  body.append(createExperienceSection());
+  body.append(createSkillTrainingSection());
   ensurePlayerSkillNames();
 }
 
@@ -5827,19 +7318,8 @@ function equipmentSlotLabel(slot) {
   return equipmentSlotLabels[slot] || slot || '未知槽位';
 }
 
-function itemStatsText(item) {
-  if (!item) return '';
-  const parts = [];
-  if (item.weaponDamage && Number(item.weaponDamage.max) > 0) {
-    parts.push(`伤害 ${item.weaponDamage.min}-${item.weaponDamage.max}`);
-  }
-  if (Number(item.armorAc) > 0) parts.push(`护甲 ${item.armorAc}`);
-  if (Number(item.attackDelay) > 0) parts.push(`攻击延迟 ${item.attackDelay}`);
-  if (Number(item.compatibleLevel) > 0) parts.push(`需 Lv.${item.compatibleLevel}`);
-  return parts.join(' · ');
-}
-
 async function equipInventoryItem(inventoryItemId, equipSlot, button) {
+  const mutation = createInventoryMutationToken();
   setBusy(button, true, '装备中…');
   try {
     const result = await api('/api/inventory/equip', {
@@ -5850,17 +7330,23 @@ async function equipInventoryItem(inventoryItemId, equipSlot, button) {
         equipSlot,
       },
     });
-    state.inventoryCache = result.items;
+    if (!isCurrentInventoryMutation(mutation)) {
+      setBusy(button, false);
+      return;
+    }
+    const items = commitInventorySnapshot(result.items);
     showToast(`已装备至${equipmentSlotLabel(equipSlot)}`);
     sendEnvelope('player.refresh');
-    if (state.drawerOpen === 'inventory') renderInventoryDrawer(result.items);
+    if (isPanelOpen('inventory')) renderInventoryDrawer(items);
+    if (isPanelOpen('character')) renderCharacterDrawer();
   } catch (error) {
-    showToast(error.message);
+    if (isCurrentInventoryMutation(mutation)) showToast(error.message);
     setBusy(button, false);
   }
 }
 
 async function unequipInventorySlot(equipSlot, button) {
+  const mutation = createInventoryMutationToken();
   setBusy(button, true, '卸下中…');
   try {
     const result = await api('/api/inventory/unequip', {
@@ -5870,25 +7356,31 @@ async function unequipInventorySlot(equipSlot, button) {
         equipSlot,
       },
     });
-    state.inventoryCache = result.items;
+    if (!isCurrentInventoryMutation(mutation)) {
+      setBusy(button, false);
+      return;
+    }
+    const items = commitInventorySnapshot(result.items);
     showToast(`已卸下${equipmentSlotLabel(equipSlot)}`);
     sendEnvelope('player.refresh');
-    if (state.drawerOpen === 'inventory') renderInventoryDrawer(result.items);
+    if (isPanelOpen('inventory')) renderInventoryDrawer(items);
+    if (isPanelOpen('character')) renderCharacterDrawer();
   } catch (error) {
-    showToast(error.message);
+    if (isCurrentInventoryMutation(mutation)) showToast(error.message);
     setBusy(button, false);
   }
 }
 
 function renderInventoryDrawer(items) {
-  if (state.drawerOpen !== 'inventory') return;
-  $('#drawerTitle').textContent = '背包';
-  const body = $('#drawerBody');
+  if (!isPanelOpen('inventory')) return;
+  closeItemCard('render-inventory');
+  $('#inventoryDrawerTitle').textContent = '背包';
+  const body = $('#inventoryDrawerBody');
   body.replaceChildren();
   const equippedCount = items.filter((entry) => entry.equippedSlot).length;
   body.append(createEquipmentViewSection(equippedCount));
   if (!items.length) {
-    appendTextElement(body, 'p', 'drawer-empty', '行囊空空如也。击败怪物可获得原版掉落。');
+    appendTextElement(body, 'p', 'drawer-empty', '行囊空空如也。击败怪物可能获得掉落。');
     return;
   }
   const summary = document.createElement('p');
@@ -5897,70 +7389,40 @@ function renderInventoryDrawer(items) {
     `共 ${items.length} 件物品，已装备 ${equippedCount} 件。装备后角色战斗属性会自动重算并持久化。`;
   body.append(summary);
   const list = document.createElement('div');
-  list.className = 'inventory-grid';
+  list.className = 'inventory-grid item-card-grid';
   for (const entry of items) {
-    const item = entry.item;
-    const slots = equipmentSlotsForItem(item);
-    const card = document.createElement('article');
-    card.className = 'inventory-item';
-    card.classList.toggle('is-equipped', Boolean(entry.equippedSlot));
-    const name = document.createElement('strong');
-    name.textContent = item?.name || `物品 #${entry.itemKey}`;
-    const meta = document.createElement('span');
-    meta.textContent = [
-      `数量 ${entry.quantity}`,
-      entry.equippedSlot
-        ? `已装备 · ${equipmentSlotLabel(entry.equippedSlot)}`
-        : null,
-    ].filter(Boolean).join(' · ');
-    const statsText = itemStatsText(item);
-    const stats = document.createElement('small');
-    stats.className = 'item-stats';
-    stats.textContent = statsText || '无直接战斗属性';
-    card.append(name, meta, stats);
-    if (entry.equippedSlot) {
-      const unequip = document.createElement('button');
-      unequip.type = 'button';
-      unequip.textContent = '卸下';
-      unequip.addEventListener('click', () => {
-        unequipInventorySlot(entry.equippedSlot, unequip);
-      });
-      card.append(unequip);
-    } else if (slots.length > 0) {
-      const actions = document.createElement('div');
-      actions.className = 'item-actions';
-      for (const slot of slots) {
-        const equip = document.createElement('button');
-        equip.type = 'button';
-        equip.textContent = `装备 · ${equipmentSlotLabel(slot)}`;
-        equip.addEventListener('click', () => {
-          equipInventoryItem(entry.id, slot, equip);
-        });
-        actions.append(equip);
-      }
-      card.append(actions);
-    } else {
-      appendTextElement(card, 'span', 'item-unusable', '不可装备');
-    }
-    list.append(card);
+    const model = buildItemCardForEntry({
+      context: ITEM_CARD_CONTEXTS.INVENTORY,
+      entry,
+      item: entry.item ?? {},
+    });
+    list.append(createGameItemCardTile(model, {
+      className: entry.equippedSlot
+        ? 'inventory-item is-equipped'
+        : 'inventory-item',
+      dataset: {
+        inventoryItemId: entry.id,
+      },
+    }));
   }
   body.append(list);
 }
 
 async function reloadInventoryDrawer() {
-  if (state.drawerOpen !== 'inventory') return;
+  if (!isPanelOpen('inventory')) return;
+  closeItemCard('reload-inventory');
   const requestSeq = ++state.inventoryLoadingSeq;
-  $('#drawerTitle').textContent = '背包';
-  const body = $('#drawerBody');
+  $('#inventoryDrawerTitle').textContent = '背包';
+  const body = $('#inventoryDrawerBody');
   body.replaceChildren();
   appendTextElement(body, 'p', 'drawer-empty', '正在整理行囊…');
   try {
     const result = await api(`/api/inventory?characterId=${state.selfId}`);
-    if (state.drawerOpen !== 'inventory' || requestSeq !== state.inventoryLoadingSeq) return;
-    state.inventoryCache = result.items;
-    renderInventoryDrawer(result.items);
+    if (!isPanelOpen('inventory') || requestSeq !== state.inventoryLoadingSeq) return;
+    const items = commitInventorySnapshot(result.items);
+    renderInventoryDrawer(items);
   } catch (error) {
-    if (state.drawerOpen !== 'inventory' || requestSeq !== state.inventoryLoadingSeq) return;
+    if (!isPanelOpen('inventory') || requestSeq !== state.inventoryLoadingSeq) return;
     body.replaceChildren();
     appendTextElement(body, 'p', 'drawer-empty', error.message);
   }
@@ -5975,26 +7437,12 @@ function edgeKindLabel(kind) {
   }[kind] || kind || '传送路线';
 }
 
-function edgeEvidenceLabel(source) {
-  if (source === 'server-zoning-point') return '原版 ZoningPoint';
-  if (source === 'server-combined-zone-split-mapping') return '原版组合区子区映射';
-  if (source === 'web-replica-temporary') return 'Web 临时路线';
-  return source || '传送路线';
-}
-
-function edgeEvidenceTag(edge) {
-  if (edge?.directZoningPoint) return '原版 ZoningPoint';
-  if (edge?.combinedZoneMapping) return '组合区子区映射';
-  if (edge?.webDerived) return 'Web 临时路线';
-  return edgeEvidenceLabel(edge?.source);
-}
-
 function ticketRequirementLabel(ticket) {
   if (!ticket?.required) return '无需票券';
   const itemName = ticket.item?.localizedName
-    ? ` ${ticket.item.localizedName}`
+    ? `「${ticket.item.localizedName}」`
     : '';
-  return `原版票券 ${ticket.needItemId}${itemName}（${ticket.needItemTypeLabel}；当前可通行，Web 暂不强制或扣除）`;
+  return `需票券${itemName}`;
 }
 
 function currentTravelNode() {
@@ -6041,7 +7489,7 @@ function scrollDrawerElementIntoView(
 }
 
 function revealTravelNetworkSection() {
-  const body = $('#drawerBody');
+  const body = $('#utilityDrawerBody');
   const section = body?.querySelector('.travel-network-section');
   if (!body || !section) return;
   scrollDrawerElementIntoView(body, section);
@@ -6050,7 +7498,7 @@ function revealTravelNetworkSection() {
 }
 
 function revealTravelRoutePlanner({ focus = true } = {}) {
-  const body = $('#drawerBody');
+  const body = $('#utilityDrawerBody');
   const planner = body?.querySelector('.travel-route-planner');
   if (!body || !planner) return;
   scrollDrawerElementIntoView(body, planner);
@@ -6071,7 +7519,7 @@ function updateTravelRouteResume() {
     && !state.dead
     && !state.menuOpen
     && !state.npcDialog
-    && !state.drawerOpen
+    && !hasOpenPanels()
     && active
     && active.route.hopCount > 0,
   );
@@ -6091,7 +7539,8 @@ function updateTravelRouteResume() {
         state.dead,
         state.menuOpen,
         state.npcDialog,
-        state.drawerOpen,
+        Array.from(state.openPanels).sort().join(','),
+        state.utilityPanelKind,
         state.world?.id ?? '',
         state.travelRouteTargetId ?? '',
       ].join(':');
@@ -6113,11 +7562,10 @@ function updateTravelRouteResume() {
   const targetLabel = $('#travelRouteResumeTarget');
   if (hopsLabel) hopsLabel.textContent = String(remainingHops);
   if (nextLabel) {
-    nextLabel.textContent = `下一站 · ${nextName}（Zone ${firstHop.to}）`;
+    nextLabel.textContent = `下一站 · ${nextName}`;
   }
   if (targetLabel) {
-    targetLabel.textContent =
-      `终点 · ${active.targetNode.name}（Zone ${active.targetNode.id}）`;
+    targetLabel.textContent = `终点 · ${active.targetNode.name}`;
   }
   panel.setAttribute(
     'aria-label',
@@ -6177,7 +7625,7 @@ function createTravelRouteSection(overview, currentNode, targetNode) {
     step.className = 'travel-route-step';
     step.classList.toggle('is-current', node.id === currentNode.id);
     step.classList.toggle('is-target', node.id === targetNode.id);
-    step.textContent = `${node.id} ${node.name}`;
+    step.textContent = node.name;
     path.append(step);
   });
   section.append(path);
@@ -6191,30 +7639,13 @@ function createTravelRouteSection(overview, currentNode, targetNode) {
     return section;
   }
   const firstHop = route.hops[0];
-  const ticketHops = route.hops.filter((hop) => hop.ticketRequired);
-  const evidenceSummary = [
-    route.zoningPointHopCount > 0
-      ? `ZoningPoint ${route.zoningPointHopCount} 段`
-      : null,
-    route.combinedZoneMappingHopCount > 0
-      ? `组合区子区映射 ${route.combinedZoneMappingHopCount} 段`
-      : null,
-    route.webDerivedHopCount > 0
-      ? `Web 临时补全 ${route.webDerivedHopCount} 段`
-      : null,
-  ].filter(Boolean).join(' / ');
-  const ticketSummary = ticketHops.length > 0
-    ? `；原版票券 ${ticketHops.map(
-        (hop) => hop.ticket?.needItemId,
-      ).join('、')}，当前可通行且 Web 暂不强制或扣除票券`
-    : '';
   appendTextElement(
     section,
     'p',
     'rules-note',
     route.hopCount === 1
-      ? `目标地图与当前地图直接相连；证据：${evidenceSummary}${ticketSummary}。`
-      : `请按顺序逐站传送，每次到达后会自动保留剩余路线；证据：${evidenceSummary}${ticketSummary}。`,
+      ? '目标区域与当前区域直接相连，可立即传送。'
+      : '请按顺序逐站传送，抵达后将自动保留剩余路线。',
   );
   const actions = document.createElement('div');
   actions.className = 'travel-route-actions';
@@ -6255,7 +7686,7 @@ function createTravelNetworkEntry(overview) {
     copy,
     'small',
     '',
-    `${overview?.nodes?.length ?? 17} 张可玩地图已互通 · 选择远处目的地并逐站传送`,
+    `已开放 ${overview?.nodes?.length ?? 17} 个区域 · 选择目的地并逐站传送`,
   );
   appendTextElement(
     button,
@@ -6269,9 +7700,10 @@ function createTravelNetworkEntry(overview) {
 }
 
 function renderWorldDrawer() {
-  if (state.drawerOpen !== 'world') return;
-  $('#drawerTitle').textContent = '世界地图';
-  const body = $('#drawerBody');
+  if (!isPanelOpen('world')) return;
+  $('#utilityDrawerTitle').textContent = '世界地图';
+  $('#utilityDrawerKicker').textContent = 'WORLD MAP';
+  const body = $('#utilityDrawerBody');
   body.replaceChildren();
   const overview = state.characterOptions?.travel ?? null;
   const currentNode = currentTravelNode();
@@ -6285,18 +7717,17 @@ function renderWorldDrawer() {
 
   const currentSection = document.createElement('section');
   currentSection.className = 'drawer-section travel-current';
-  appendTextElement(currentSection, 'h3', '', '当前传送节点');
+  appendTextElement(currentSection, 'h3', '', '当前位置');
   if (currentNode) {
     const title = document.createElement('div');
     title.className = 'travel-title-line';
     appendTextElement(title, 'strong', '', currentNode.name);
-    appendTextElement(title, 'span', 'zone-chip', `ZONE ${currentNode.id}`);
     currentSection.append(title);
     appendTextElement(
       currentSection,
       'p',
       'travel-description',
-      currentNode.description || state.world?.tagline || '',
+      currentNode.playerDescription || state.world?.playerTagline || '',
     );
     const facts = document.createElement('div');
     facts.className = 'travel-facts';
@@ -6310,9 +7741,7 @@ function renderWorldDrawer() {
       facts,
       'span',
       '',
-      currentNode.portalId
-        ? `原版锚点 Portal ${currentNode.portalId}`
-        : '当前 Zone 无原版 Portal 记录',
+      '可通过相邻传送路线前往其他区域',
     );
     currentSection.append(facts);
   } else {
@@ -6346,7 +7775,7 @@ function renderWorldDrawer() {
     neighborSection,
     'p',
     'rules-note',
-    `传送只能前往当前节点直接相连的地图；全部 ${overview?.nodes?.length ?? 17} 张可玩地图均已互通，可通过相邻传送阵逐站抵达任意地图。`,
+    '传送只能前往与当前区域直接相连的地图，可通过相邻传送阵逐站抵达其他区域。',
   );
   if (neighbors.length === 0) {
     appendTextElement(neighborSection, 'p', 'drawer-empty', '当前节点暂无可用路线。');
@@ -6360,21 +7789,16 @@ function renderWorldDrawer() {
       const header = document.createElement('div');
       header.className = 'travel-title-line';
       appendTextElement(header, 'strong', '', neighbor.name);
-      appendTextElement(header, 'span', 'zone-chip', `ZONE ${neighbor.id}`);
       card.append(header);
       const tags = document.createElement('div');
       tags.className = 'travel-tags';
-      const routeTag = document.createElement('span');
-      routeTag.className = edge?.webDerived ? 'is-derived' : 'is-original';
-      routeTag.textContent = edgeEvidenceTag(edge);
       const kindTag = document.createElement('span');
       kindTag.textContent = edgeKindLabel(edge?.kind);
-      tags.append(routeTag, kindTag);
+      tags.append(kindTag);
       if (neighbor.direction?.ticket?.required) {
         const ticketTag = document.createElement('span');
         ticketTag.className = 'is-open';
-        ticketTag.textContent =
-          `当前可通行 · 票券 ${neighbor.direction.ticket.needItemId} 不扣除`;
+        ticketTag.textContent = ticketRequirementLabel(neighbor.direction.ticket);
         tags.append(ticketTag);
       }
       card.append(tags);
@@ -6382,11 +7806,7 @@ function renderWorldDrawer() {
         card,
         'p',
         'travel-description',
-        `${edge?.evidence?.detail || neighbor.description || ''}${
-          neighbor.direction?.ticket?.required
-            ? ` ${ticketRequirementLabel(neighbor.direction.ticket)}。`
-            : ''
-        }`,
+        neighbor.playerDescription || '',
       );
       const button = document.createElement('button');
       button.type = 'button';
@@ -6425,7 +7845,7 @@ function renderWorldDrawer() {
       card,
       'span',
       '',
-      `Zone ${village.zoneId} · CreateLocID ${village.createLocationId} · ${village.confidence === 'documented' ? '证据 A' : '证据 B 推定'}`,
+      '三国新手出生地',
     );
     countryList.append(card);
   }
@@ -6437,12 +7857,11 @@ function renderWorldDrawer() {
     networkSection.className = 'drawer-section travel-network-section';
     networkSection.id = 'travelNetworkSection';
     appendTextElement(networkSection, 'h3', '', '全大陆传送网络');
-    const stats = overview.stats ?? {};
     appendTextElement(
       networkSection,
       'p',
       'rules-note',
-      `全部 ${stats.nodes ?? overview.nodes.length} 个可玩节点已互通 · ${stats.edges ?? 0} 条相邻传送路线 · ZoningPoint ${stats.zoningPointEdges ?? 0} 条 · 组合区子区映射 ${stats.combinedZoneMappingEdges ?? 0} 条 · Web 临时 ${stats.webDerivedEdges ?? 0} 条`,
+      `已开放 ${overview.nodes.length} 个区域，可沿相邻传送路线游览大陆。`,
     );
     const nodes = document.createElement('div');
     nodes.className = 'travel-node-cloud';
@@ -6450,11 +7869,11 @@ function renderWorldDrawer() {
       const chip = document.createElement('span');
       chip.classList.toggle('is-current', node.id === state.world?.id);
       chip.classList.toggle('is-starter', Boolean(node.starterVillage));
-      chip.title = node.description || '';
+      chip.title = node.playerDescription || '';
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.routeWorld = node.id;
-      button.textContent = `${node.id} ${node.name}`;
+      button.textContent = node.name;
       button.disabled = node.id === state.world?.id;
       button.addEventListener('click', () => {
         state.travelRouteTargetId = node.id;
@@ -6472,12 +7891,6 @@ function renderWorldDrawer() {
       'rules-note',
       '点击任意远处节点可生成逐站路线；路线不会跳过邻接地图，传送按钮只发送到当前相邻的下一站。',
     );
-    appendTextElement(
-      networkSection,
-      'p',
-      'rules-note',
-      '原版 ZoningPoint 已恢复 17 条双向边；499↔410 由组合区 499 的 get_player_split_zoneid 成员映射解释。199↔599 双向票券条件已归档，当前无需票券即可通行且不扣除票券。',
-    );
     body.append(networkSection);
   }
 
@@ -6490,18 +7903,18 @@ function renderWorldDrawer() {
     detail,
     'p',
     '',
-    state.world?.tagline || '区域资料读取中',
+    state.world?.playerTagline || state.world?.name || '区域资料读取中',
   );
   if (state.world?.terrain?.preview?.dataUrl) {
     const image = document.createElement('img');
-    image.alt = `${state.world.name} 高程与禁止格派生预览`;
+    image.alt = `${state.world.name} 区域地图`;
     image.src = state.world.terrain.preview.dataUrl;
     detail.append(image);
     appendTextElement(
       detail,
       'p',
       '',
-      '此图由真实 height/tinfo 派生，仅作导航参考。',
+      '地形颜色仅作地图导航参考。',
     );
   }
   terrainSection.append(detail);
@@ -6511,22 +7924,17 @@ function renderWorldDrawer() {
 }
 
 function renderQuestDrawer() {
-  if (state.drawerOpen !== 'quests') return;
-  $('#drawerTitle').textContent = '任务';
-  const body = $('#drawerBody');
+  if (!isPanelOpen('quests')) return;
+  $('#utilityDrawerTitle').textContent = '任务';
+  $('#utilityDrawerKicker').textContent = 'QUESTS';
+  const body = $('#utilityDrawerBody');
   body.replaceChildren();
-  appendTextElement(
-    body,
-    'p',
-    'rules-note',
-    '当前开放的是基于原版 QuesterID 锚点的临时试炼。反汇编已恢复 NewQuest/NewQuestStep 结构，但提取包缺少 NewQuest/NewQuestStep 数据表与任务定义；目标、流程与奖励均标记为 web-replica-temporary。',
-  );
   if (state.quests.length === 0) {
     appendTextElement(
       body,
       'p',
       'drawer-empty',
-      '尚未读取到任务定义。请打开地图前往 Zone 199，与真实 Quester NPC 交谈。',
+      '当前没有可接取的任务。请前往北海之国寻找任务发布者。',
     );
     return;
   }
@@ -6540,44 +7948,42 @@ function renderQuestDrawer() {
     status.className = `quest-status is-${quest.status || 'not_started'}`;
     status.textContent = questStatusLabels[quest.status] || '未知状态';
     card.append(status);
-    appendTextElement(card, 'strong', '', quest.title || '临时试炼');
+    appendTextElement(card, 'strong', '', quest.title || '冒险委托');
     if (quest.summary) appendTextElement(card, 'p', 'travel-description', quest.summary);
     appendTextElement(card, 'small', '', `目标：${questProgressText(quest)}`);
     appendTextElement(card, 'small', '', `奖励：${questRewardText(quest)}`);
-    if (quest.evidenceNote) {
-      appendTextElement(card, 'small', '', quest.evidenceNote);
-    }
-    appendTextElement(
-      card,
-      'small',
-      'rules-note',
-      `来源：${quest.source || 'web-replica-temporary'} · 接取与交付需在真实 Quester NPC 处完成`,
-    );
     list.append(card);
   }
   body.append(list);
-  appendTextElement(
-    body,
-    'p',
-    'rules-note',
-    '可玩区 QuesterID 1–10 均位于 Zone 199：伊昆、叠纹、铁迪克、高拉、阿伊里、伊塔、耶品、米图、耶鲁凯、梅雷。',
-  );
 }
 
-async function openDrawer(kind) {
+async function openPanel(kind) {
   if (!state.gameActive || state.dead) return;
   if (state.npcDialog) closeNpcDialog();
-  state.drawerOpen = kind;
+  const cardId = panelCardId(kind);
+  if (!cardId) return;
+  const alreadyOpen = isPanelOpen(kind);
+  if (cardId === 'utility') state.utilityPanelKind = kind;
+  state.openPanels.add(cardId);
+  state.panelOrder = state.panelOrder.filter((entry) => entry !== cardId);
+  state.panelOrder.push(cardId);
+  syncPanelChrome();
   updatePortalPrompt();
-  const drawer = $('#gameDrawer');
-  const body = $('#drawerBody');
-  drawer.hidden = false;
-  body.replaceChildren();
-  body.scrollTop = 0;
+  updateTravelRouteResume();
+  const body = panelBodyFor(kind);
+  if (!body) return;
+  if (cardId !== 'utility' || !alreadyOpen) {
+    body.replaceChildren();
+    body.scrollTop = 0;
+  }
   if (kind === 'character') {
+    state.inventoryLoadError = null;
+    ensureCharacterInventoryLoaded({ force: true });
     renderCharacterDrawer();
   } else if (kind === 'inventory') {
     reloadInventoryDrawer();
+  } else if (kind === 'skills') {
+    renderSkillsDrawer();
   } else if (kind === 'quests') {
     renderQuestDrawer();
     if (!sendEnvelope('quest.list')) {
@@ -6589,21 +7995,27 @@ async function openDrawer(kind) {
   updateTravelRouteResume();
 }
 
-function closeDrawer() {
-  state.drawerOpen = null;
-  state.inventoryLoadingSeq += 1;
-  $('#gameDrawer').hidden = true;
-  updatePortalPrompt();
-  updateTravelRouteResume();
+function openDrawer(kind) {
+  openPanel(kind);
 }
 
-$('#drawerClose').addEventListener('click', closeDrawer);
+function closeDrawer() {
+  closeTopPanel();
+}
+
+for (const button of document.querySelectorAll('[data-panel-close]')) {
+  button.addEventListener('click', () => {
+    const cardId = button.dataset.panelClose;
+    if (cardId === 'utility') closePanel(state.utilityPanelKind);
+    else closePanel(cardId);
+  });
+}
 $('#travelRouteResume')?.addEventListener('click', () => {
   if (!state.gameActive || state.dead) return;
-  openDrawer('world');
+  openPanel('world');
 });
 for (const button of document.querySelectorAll('[data-drawer]')) {
-  button.addEventListener('click', () => openDrawer(button.dataset.drawer));
+  button.addEventListener('click', () => togglePanel(button.dataset.panel));
 }
 
 function openGameMenu() {
@@ -6611,7 +8023,7 @@ function openGameMenu() {
   state.menuOpen = true;
   clearMovement();
   $('#gameMenu').hidden = false;
-  closeDrawer();
+  closeAllPanels();
   updatePortalPrompt();
 }
 
@@ -6624,7 +8036,8 @@ function closeGameMenu() {
 
 function resetGameMenus() {
   state.menuOpen = false;
-  state.drawerOpen = null;
+  state.chatComposing = false;
+  closeAllPanels();
   state.npcDialog = null;
   state.npcDialogPending = false;
   state.npcDialogReturnFocus = null;
@@ -6632,7 +8045,6 @@ function resetGameMenus() {
   state.questPendingKey = null;
   setNpcDialogBackgroundInert(false);
   $('#gameMenu').hidden = true;
-  $('#gameDrawer').hidden = true;
   $('#npcDialog').hidden = true;
   $('#targetPanel').hidden = true;
   $('#targetInteract').hidden = true;
@@ -6656,6 +8068,7 @@ function leaveWorld({ silent = false } = {}) {
 }
 
 function cleanupGame() {
+  closeItemCard('cleanup-game');
   state.sessionGeneration += 1;
   state.gameActive = false;
   state.gameReady = false;
@@ -6669,6 +8082,23 @@ function cleanupGame() {
   state.respawnCause = null;
   state.ws = null;
   state.world = null;
+  state.jumpRules = null;
+  state.serverTick = null;
+  state.lastWorldSnapshotTick = null;
+  state.zoneMapGeneration += 1;
+  state.zoneMap = null;
+  state.lastZoneMapAt = 0;
+  state.lastZoneAnnouncementKey = null;
+  state.pendingZoneEntryMode = null;
+  clearTimeout(state.zoneAnnouncementTimer);
+  state.zoneAnnouncementTimer = null;
+  const zoneAnnouncement = $('#zoneAnnouncement');
+  if (zoneAnnouncement) {
+    zoneAnnouncement.textContent = '';
+    zoneAnnouncement.classList.remove('is-visible');
+    delete zoneAnnouncement.dataset.zoneId;
+    delete zoneAnnouncement.dataset.mode;
+  }
   state.selfId = null;
   state.playerInfo = null;
   state.travel = null;
@@ -6682,6 +8112,11 @@ function cleanupGame() {
   state.pendingCombat = null;
   state.autoApproach = null;
   state.inventoryCache = null;
+  state.inventoryLoadPromise = null;
+  state.inventoryLoadKey = '';
+  state.inventoryLoadSeq += 1;
+  state.inventoryLoadError = null;
+  state.inventoryMutationSeq += 1;
   state.inventoryLoadingSeq += 1;
   state.quests = [];
   state.npcDialog = null;
@@ -6736,6 +8171,8 @@ setupTouchJoystick();
 
 async function bootstrap() {
   loadMagicVisualResolver();
+  preloadUiIconManifest();
+  loadAppVersion();
   switchAuthTab('login');
   if (!state.token) {
     showView('title');
