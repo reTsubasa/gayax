@@ -871,15 +871,15 @@ try {
       && movement.skippedFrameCount === 0
     ),
     movementSpeedMatchesOriginal100: (
-      movement.averageSpeed >= 78
-      && movement.averageSpeed <= 122
-      && movement.movingFrameSpeedP05 >= 80
-      && movement.medianMovingFrameSpeed >= 90
-      && movement.medianMovingFrameSpeed <= 110
-      && movement.movingFrameSpeedP95 <= 120
-      && movement.movingFrameSpeedMax <= 140
+      movement.averageSpeed >= 8.5
+      && movement.averageSpeed <= 11.5
+      && movement.movingFrameSpeedP05 >= 8.5
+      && movement.medianMovingFrameSpeed >= 9.2
+      && movement.medianMovingFrameSpeed <= 10.8
+      && movement.movingFrameSpeedP95 <= 12
+      && movement.movingFrameSpeedMax <= 14
       && movement.authoritativeSpeeds.length === 1
-      && movement.authoritativeSpeeds[0] === 100
+      && movement.authoritativeSpeeds[0] === 10
     ),
     movementPredictionClockAligned: movement.predictionClockAligned,
     movementFramePacingHealthy: (

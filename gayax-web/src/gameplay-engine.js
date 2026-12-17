@@ -327,6 +327,10 @@ export const GAMEPLAY_RULES = Object.freeze({
     skills: 'Skill.classes.<class>.minLearnLevel / maxSkillLevel',
     mobAiFields:
       'Mob.stats.met / aggroRange / chaseRange / helpRange / runSpeed / wimpyRate / positionType + SpawnGroup.territoryRadius',
+    equipmentWeight:
+      'PC itemsWeight = sum of equipped item.weight; weightPenalty = round(-100 * (itemsWeight - curSTR) / curSTR) when itemsWeight >= curSTR',
+    movementSpeed:
+      'spawn_change_modspeed 0x080c20b8: rawModSpeed = speedMod + baseRunSpeed + weightPenalty + (hp_run_speed[HP percent] - 100), clamp 0..255 for movement at 0.1 world units/s per speed point',
     patrolNodes:
       'PatrolNode ZoneID / PatrolPathID / Serial / WaitTime / X / Y / Z (1829 rows, 229 paths, 190 referenced groups)',
   }),
@@ -389,7 +393,7 @@ export const GAMEPLAY_RULES = Object.freeze({
     mobAiHateAndHelp:
       'E39 initial 10-point hate, no-distance LinkMob help and 60-tick decay are integrated; unresolved get_hate_hv_mod_final uses temporary neutral statusMod=100/finalMod=1, and target selection still does not switch by max hate',
     mobAiMoveSpeed:
-      'raw runSpeed clamped to 60..180 Web units/s; return speed is 1.15x',
+      'signed raw runSpeed preserved; NPC additive HP modifier uses 30/50/70/83/100; fixed/statue subtract 10000; effective speed clamps 0..255 and maps to 0.1 world units/s; evade return uses the same speed',
     mobAiPatrol:
       'PatrolNode coordinates converted from server-global to zone-local; WaitTime honored; ping-pong direction is temporary',
     mobAiWander:
@@ -712,9 +716,14 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
   let weaponDelayValues = [];
   let weaponRanges = [];
   let weaponCount = 0;
+  let equipmentWeight = 0;
 
   for (const { item, equippedSlot, inventoryItemId: rowId } of equippedItems) {
     const stats = item.stats && typeof item.stats === 'object' ? item.stats : {};
+    const itemWeight = Number(item.weight);
+    if (Number.isFinite(itemWeight) && itemWeight > 0) {
+      equipmentWeight += itemWeight;
+    }
     for (const [rawKey, characterKey] of Object.entries(ITEM_STAT_TO_CHARACTER_STAT)) {
       const value = Number(stats[rawKey]);
       if (Number.isFinite(value)) {
@@ -839,6 +848,8 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
     level: context.level,
     stats,
     baseStats,
+    equipmentWeight: Math.round(equipmentWeight * 1_000_000) / 1_000_000,
+    itemsWeight: Math.round(equipmentWeight * 1_000_000) / 1_000_000,
     equipmentPrimaryStats: equipmentPrimary,
     equipmentRawStats,
     flatResourceBonus,
@@ -865,6 +876,7 @@ function resolveCombatStats(character, inventory, itemDefinitions) {
     warnings,
     diagnostics: {
       strengthBonus,
+      equipmentWeight,
       weaponDamageMin,
       weaponDamageMax,
       rawAttackDelay,

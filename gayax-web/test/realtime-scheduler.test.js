@@ -102,7 +102,7 @@ test('200-500ms 调度延迟按固定 50ms 子步精确补齐位移与 tick', ()
     harness.advance(delayMs);
     harness.hub.tick();
 
-    assert.equal(entity.x, 500 + delayMs * 0.1, `${delayMs}ms 位移应精确`);
+    assert.equal(entity.x, 500 + delayMs * 0.01, `${delayMs}ms 位移应精确`);
     assert.equal(harness.runtime.tick, delayMs / 50);
     const diagnostics = harness.hub.schedulerDiagnostics();
     assert.equal(diagnostics.fixedStepMs, 50);
@@ -124,7 +124,7 @@ test('不足一个子步的真实时间会保留到下一次调度而不丢位�
 
   harness.advance(20);
   harness.hub.tick();
-  assert.equal(entity.x, 505);
+  assert.equal(entity.x, 500.5);
   assert.equal(harness.runtime.tick, 1);
   assert.equal(harness.hub.schedulerDiagnostics().lastDroppedMs, 0);
 });
@@ -138,7 +138,7 @@ test('长停顿最多补 500ms 并重同步，随后不会额外跳步', () => {
   harness.advance(2_000);
   harness.hub.tick();
 
-  assert.equal(entity.x, 550);
+  assert.equal(entity.x, 505);
   assert.equal(harness.runtime.tick, 10);
   let diagnostics = harness.hub.schedulerDiagnostics();
   assert.equal(diagnostics.lastSimulatedMs, 500);
@@ -147,12 +147,12 @@ test('长停顿最多补 500ms 并重同步，随后不会额外跳步', () => {
   assert.equal(diagnostics.resyncs, 1);
 
   harness.hub.tick();
-  assert.equal(entity.x, 550);
+  assert.equal(entity.x, 505);
   assert.equal(harness.runtime.tick, 10);
 
   harness.advance(50);
   harness.hub.tick();
-  assert.equal(entity.x, 555);
+  assert.equal(entity.x, 505.5);
   assert.equal(harness.runtime.tick, 11);
   diagnostics = harness.hub.schedulerDiagnostics();
   assert.equal(diagnostics.lastDroppedMs, 0);

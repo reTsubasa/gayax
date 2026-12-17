@@ -11,6 +11,10 @@ import {
   stepMobAi,
 } from './mob-ai.js';
 import {
+  assignMoveSpeedProfile,
+  resolveMobMoveSpeed,
+} from './movement.js';
+import {
   computeHateHvModFinal,
   computeHateHvModStatus,
   ENGAGED_STATUS_FLAG,
@@ -111,6 +115,18 @@ function normalizePlayerMap(players) {
 function round(value, places = 3) {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
+}
+
+function syncMobMoveSpeed(entity) {
+  const profile = resolveMobMoveSpeed({
+    runSpeed: entity.runSpeed,
+    hp: entity.hp,
+    maxHp: entity.maxHp,
+    positionType: entity.positionType,
+    speedMod: entity.speedMod,
+  });
+  assignMoveSpeedProfile(entity, profile);
+  return profile;
 }
 
 function validCoordinate(value) {
@@ -393,6 +409,7 @@ function createEntity({
     spawnOriginMode,
     materialization,
   };
+  syncMobMoveSpeed(entity);
   return initializeMobAiState(entity);
 }
 
@@ -1432,6 +1449,7 @@ export class ZoneMobRuntime {
       totalDamage,
     );
     entity.hp = Math.max(0, entity.hp - appliedDamage);
+    syncMobMoveSpeed(entity);
     entity.lastDamagedAt = atMs;
     entity.lastAttackerId = attackerId;
     let hateAction = null;
@@ -1685,6 +1703,18 @@ export function publicMobEntity(entity) {
     armor: entity.armor,
     attackRange: entity.attackRange,
     attackDelayMs: entity.attackDelayMs,
+    runSpeed: finiteNumber(entity.runSpeed),
+    baseRunSpeed: optionalRound(entity.baseRunSpeed),
+    hpSpeedModifier: optionalRound(entity.hpSpeedModifier),
+    weightSpeedModifier: optionalRound(entity.weightSpeedModifier),
+    positionTypeSpeedModifier: optionalRound(entity.positionTypeSpeedModifier),
+    moveSpeedModifier: optionalRound(entity.moveSpeedModifier),
+    speedMod: optionalRound(entity.speedMod),
+    rawModSpeed: optionalRound(entity.rawModSpeed),
+    rawMoveSpeed: optionalRound(entity.rawMoveSpeed),
+    effectiveMoveSpeed: optionalRound(entity.effectiveMoveSpeed),
+    worldUnitsPerSecond: optionalRound(entity.worldUnitsPerSecond),
+    moveSpeed: optionalRound(entity.moveSpeed),
     patrolPathId: entity.patrolPathId ?? 0,
     aiState: entity.aiState ?? 'idle',
     aggroTargetId: entity.aggroTargetId ?? null,

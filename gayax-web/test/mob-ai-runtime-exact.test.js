@@ -6,6 +6,8 @@ import {
   DEFAULT_INITIAL_HATE,
   ENGAGED_STATUS_FLAG,
 } from '../src/mob-ai-exact.js';
+import { GAYAX_MOB_DEFINITIONS } from '../src/game-data.js';
+import { resolveMobMoveSpeed } from '../src/movement.js';
 import {
   MOB_HATE_COMPAT_DEFAULT_SOURCE,
   MOB_HATE_DECAY_MODIFIER_MODE,
@@ -108,6 +110,31 @@ function directMove(entity, dx, dy) {
   entity.y += dy;
   return { x: entity.x, y: entity.y };
 }
+
+test('全量原表负 runSpeed 与 fixed/statue 实体均解析为静止', () => {
+  const negativeSpeedMobs = GAYAX_MOB_DEFINITIONS.filter(
+    (mob) => Number(mob.runSpeed) < 0,
+  );
+  const fixedOrStatueMobs = GAYAX_MOB_DEFINITIONS.filter(
+    (mob) => mob.positionType === 'fixed' || mob.positionType === 'statue',
+  );
+  assert.equal(negativeSpeedMobs.length, 29);
+  assert.equal(fixedOrStatueMobs.length, 38);
+  for (const mob of [...negativeSpeedMobs, ...fixedOrStatueMobs]) {
+    const profile = resolveMobMoveSpeed({
+      runSpeed: mob.runSpeed,
+      hp: 100,
+      maxHp: 100,
+      positionType: mob.positionType,
+    });
+    assert.equal(
+      profile.effectiveMoveSpeed,
+      0,
+      `${mob.id}/${mob.positionType}/${mob.runSpeed}`,
+    );
+    assert.equal(profile.worldUnitsPerSecond, 0);
+  }
+});
 
 test('MET 精确缩放索敌与追击范围，缺失或 null 回退原规则，0 范围保持被动', () => {
   const exact = createRuntime({

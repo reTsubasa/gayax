@@ -143,66 +143,70 @@ test('initializeMobAiState 补齐状态字段，evadeMobAi 进入脱战且拒绝
 });
 
 test('resolveMobAiProfile 对半径、速度与攻击参数做边界归一化', () => {
-  assert.deepEqual(
-    resolveMobAiProfile({
-      aggroRange: 5,
-      chaseRange: 10,
-      territoryRadius: 1,
-      runSpeed: 9999,
-      attackRange: -1,
-      attackDelayMs: Number.NaN,
-      positionType: 'fixed',
-    }),
-    {
-      aggroRadius: 30,
-      chaseRadius: 60,
-      territoryRadius: 60,
-      leashRadius: 60,
-      moveSpeed: 180,
-      attackRange: 55,
-      attackDelayMs: 1500,
-      canMove: false,
-    },
-  );
+  const fixed = resolveMobAiProfile({
+    aggroRange: 5,
+    chaseRange: 10,
+    territoryRadius: 1,
+    runSpeed: 9999,
+    attackRange: -1,
+    attackDelayMs: Number.NaN,
+    positionType: 'fixed',
+  });
+  assert.equal(fixed.aggroRadius, 30);
+  assert.equal(fixed.chaseRadius, 60);
+  assert.equal(fixed.territoryRadius, 60);
+  assert.equal(fixed.leashRadius, 60);
+  assert.equal(fixed.rawModSpeed, -1);
+  assert.equal(fixed.effectiveMoveSpeed, 0);
+  assert.equal(fixed.worldUnitsPerSecond, 0);
+  assert.equal(fixed.moveSpeed, 0);
+  assert.equal(fixed.attackRange, 55);
+  assert.equal(fixed.attackDelayMs, 1500);
+  assert.equal(fixed.canMove, false);
 
-  assert.deepEqual(
-    resolveMobAiProfile({
-      aggroRange: 9999,
-      chaseRange: 5,
-      territoryRadius: 9999,
-      runSpeed: 1,
-      attackRange: 0,
-      attackDelayMs: 0,
-      positionType: 'statue',
-    }),
-    {
-      aggroRadius: 300,
-      chaseRadius: 300,
-      territoryRadius: 900,
-      leashRadius: 300,
-      moveSpeed: 60,
-      attackRange: 0,
-      attackDelayMs: 0,
-      canMove: false,
-    },
-  );
+  const statue = resolveMobAiProfile({
+    aggroRange: 9999,
+    chaseRange: 5,
+    territoryRadius: 9999,
+    runSpeed: 1,
+    attackRange: 0,
+    attackDelayMs: 0,
+    positionType: 'statue',
+  });
+  assert.equal(statue.aggroRadius, 300);
+  assert.equal(statue.chaseRadius, 300);
+  assert.equal(statue.territoryRadius, 900);
+  assert.equal(statue.leashRadius, 300);
+  assert.equal(statue.rawModSpeed, -9999);
+  assert.equal(statue.effectiveMoveSpeed, 0);
+  assert.equal(statue.moveSpeed, 0);
+  assert.equal(statue.attackRange, 0);
+  assert.equal(statue.attackDelayMs, 0);
+  assert.equal(statue.canMove, false);
 
-  assert.deepEqual(
-    resolveMobAiProfile({
-      aggroRange: 0,
-      positionType: 'randomwalk',
-    }),
-    {
-      aggroRadius: 0,
-      chaseRadius: 300,
-      territoryRadius: 300,
-      leashRadius: 300,
-      moveSpeed: 100,
-      attackRange: 55,
-      attackDelayMs: 1500,
-      canMove: true,
-    },
-  );
+  const fallback = resolveMobAiProfile({
+    aggroRange: 0,
+    positionType: 'randomwalk',
+  });
+  assert.equal(fallback.aggroRadius, 0);
+  assert.equal(fallback.chaseRadius, 300);
+  assert.equal(fallback.territoryRadius, 300);
+  assert.equal(fallback.leashRadius, 300);
+  assert.equal(fallback.rawModSpeed, 100);
+  assert.equal(fallback.effectiveMoveSpeed, 100);
+  assert.equal(fallback.moveSpeed, 10);
+  assert.equal(fallback.attackRange, 55);
+  assert.equal(fallback.attackDelayMs, 1500);
+  assert.equal(fallback.canMove, true);
+
+  const capped = resolveMobAiProfile({
+    aggroRange: 100,
+    runSpeed: 9999,
+    positionType: 'randomwalk',
+  });
+  assert.equal(capped.rawModSpeed, 9999);
+  assert.equal(capped.effectiveMoveSpeed, 255);
+  assert.equal(capped.moveSpeed, 25.5);
 
   const boundedLeash = resolveMobAiProfile({
     aggroRange: 100,
@@ -212,6 +216,49 @@ test('resolveMobAiProfile 对半径、速度与攻击参数做边界归一化', 
   assert.equal(boundedLeash.chaseRadius, 300);
   assert.equal(boundedLeash.territoryRadius, 120);
   assert.equal(boundedLeash.leashRadius, 120);
+});
+
+test('负 runSpeed、fixed/statue 与 NPC HP 档位保持原版速度语义', () => {
+  for (const runSpeed of [-1000, -10000]) {
+    const negative = resolveMobAiProfile({
+      runSpeed,
+      hp: 100,
+      maxHp: 100,
+      aggroRange: 200,
+      positionType: 'randomwalk',
+    });
+    assert.equal(negative.rawModSpeed, runSpeed);
+    assert.equal(negative.effectiveMoveSpeed, 0);
+    assert.equal(negative.worldUnitsPerSecond, 0);
+    assert.equal(negative.canMove, false);
+  }
+
+  const fixed = resolveMobAiProfile({
+    runSpeed: 127,
+    positionType: 'fixed',
+  });
+  assert.equal(fixed.rawModSpeed, -9873);
+  assert.equal(fixed.effectiveMoveSpeed, 0);
+  assert.equal(fixed.positionTypeSpeedModifier, -10000);
+
+  const statue = resolveMobAiProfile({
+    runSpeed: -10000,
+    positionType: 'statue',
+  });
+  assert.equal(statue.rawModSpeed, -20000);
+  assert.equal(statue.effectiveMoveSpeed, 0);
+
+  const wounded = resolveMobAiProfile({
+    runSpeed: 100,
+    hp: 10,
+    maxHp: 100,
+    positionType: 'randomwalk',
+  });
+  assert.equal(wounded.hpPercent, 10);
+  assert.equal(wounded.hpSpeedModifier, -70);
+  assert.equal(wounded.rawModSpeed, 30);
+  assert.equal(wounded.effectiveMoveSpeed, 30);
+  assert.equal(wounded.moveSpeed, 3);
 });
 
 test('新手村安全区按半径判定，区内玩家不会被主动索敌', () => {
@@ -449,7 +496,7 @@ test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级
   assert.equal(chaseResult.state, MOB_AI_STATES.chase);
   assert.equal(chaseResult.targetId, chaserPlayer.id);
   assert.equal(chaseResult.moved, true);
-  assert.equal(lowLevelChaser.x, 25);
+  assert.equal(lowLevelChaser.x, 2.5);
 
   lowLevelChaser.x = 70;
   const attackResult = stepMob(lowLevelChaser, {
@@ -525,22 +572,22 @@ test('真实巡逻路径优先于随机游荡，并遵守 waitTime 与端点往�
   assert.equal(mob.x, 0);
   assert.equal(mob.y, 0);
 
-  for (let index = 0; index < 4; index += 1) {
+  let outboundSteps = 0;
+  while (mob.patrolWaitUntil === null && outboundSteps < 80) {
     now += 250;
     result = stepMob(mob, { now });
+    if (result.moved) outboundSteps += 1;
   }
   assert.equal(result.state, MOB_AI_STATES.patrol);
-  assert.equal(result.moved, true);
-  assert.equal(mob.x, 100);
+  assert.ok(outboundSteps > 0);
+  assert.ok(
+    Math.hypot(mob.x - 100, mob.y) <= MOB_AI_RULES.patrolArrivalRadius,
+  );
   assert.equal(mob.y, 0);
   assert.equal(mob.patrolIndex, 1);
-  assert.equal(mob.dirX, 1);
+  assert.equal(mob.dirX, 0);
   assert.equal(mob.dirY, 0);
-
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(result.moved, false);
-  assert.equal(mob.patrolIndex, 1);
+  assert.ok(mob.patrolWaitUntil !== null);
   assert.equal(mob.patrolWaitUntil, now + 2000);
   const waitUntil = mob.patrolWaitUntil;
 
@@ -556,34 +603,39 @@ test('真实巡逻路径优先于随机游荡，并遵守 waitTime 与端点往�
   assert.equal(mob.patrolIndex, 2);
   assert.equal(mob.patrolWaitUntil, null);
 
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(result.moved, true);
-  assert.equal(mob.y, 25);
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(result.moved, true);
-  assert.equal(mob.y, 50);
-
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(result.moved, false);
+  let secondLegMoved = false;
+  for (let index = 0; index < 80 && mob.patrolDirection === 1; index += 1) {
+    now += 250;
+    result = stepMob(mob, { now });
+    if (result.moved) secondLegMoved = true;
+  }
+  assert.equal(secondLegMoved, true);
   assert.equal(mob.patrolIndex, 1);
   assert.equal(mob.patrolDirection, -1);
+  assert.ok(
+    Math.hypot(mob.x - 100, mob.y - 50)
+      <= MOB_AI_RULES.patrolArrivalRadius,
+  );
 
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(mob.y, 25);
-  assert.equal(mob.dirY, -1);
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(mob.y, 0);
+  let returnMoved = false;
+  let sawNegativeFacing = false;
+  for (
+    let index = 0;
+    index < 80 && mob.patrolWaitUntil === null;
+    index += 1
+  ) {
+    now += 250;
+    result = stepMob(mob, { now });
+    if (result.moved) returnMoved = true;
+    if (mob.dirY < 0) sawNegativeFacing = true;
+  }
+  assert.equal(returnMoved, true);
+  assert.equal(sawNegativeFacing, true);
   assert.equal(mob.patrolIndex, 1);
   assert.equal(mob.patrolDirection, -1);
-
-  now += 250;
-  result = stepMob(mob, { now });
-  assert.equal(result.moved, false);
+  assert.ok(
+    Math.hypot(mob.x - 100, mob.y) <= MOB_AI_RULES.patrolArrivalRadius,
+  );
   assert.equal(mob.patrolWaitUntil, now + 2000);
 });
 
@@ -622,7 +674,7 @@ test('randomwalk 无路径时围绕出生点临时游荡并在到达后暂停', 
   assert.ok(goalDistance >= 12);
   assert.ok(goalDistance <= MOB_AI_RULES.wanderRadius);
   assert.ok(
-    Math.abs(Math.hypot(moveCalls[0].dx, moveCalls[0].dy) - 25) < 1e-9,
+    Math.abs(Math.hypot(moveCalls[0].dx, moveCalls[0].dy) - 2.5) < 1e-9,
   );
   assert.ok(Math.abs((mob.x - mob.homeX) - moveCalls[0].dx) < 1e-9);
   assert.ok(Math.abs((mob.y - mob.homeY) - moveCalls[0].dy) < 1e-9);
@@ -733,7 +785,7 @@ test('追击目标并在进入攻击距离时按冷却返回 attackTargetId', ()
   assert.equal(result.targetId, player.id);
   assert.equal(result.attackTargetId, null);
   assert.equal(result.moved, true);
-  assert.equal(mob.x, 25);
+  assert.equal(mob.x, 2.5);
   assert.equal(mob.aggroTargetId, player.id);
   assert.equal(mob.dirX, 1);
   assert.equal(mob.dirY, 0);
@@ -742,7 +794,7 @@ test('追击目标并在进入攻击距离时按冷却返回 attackTargetId', ()
     now += 250;
     result = stepMob(mob, { now, players: [player] });
   }
-  assert.equal(mob.x, 150);
+  assert.equal(mob.x, 145);
   assert.equal(result.state, MOB_AI_STATES.chase);
   assert.equal(result.attackTargetId, null);
 
@@ -780,7 +832,7 @@ test('chase 与 territory 超限触发脱战，并保留 1 单位边界容差', 
   const withinChase = stepMob(chaseMob, { players: [chasePlayer] });
   assert.equal(withinChase.state, MOB_AI_STATES.chase);
   assert.equal(withinChase.moved, true);
-  assert.equal(chaseMob.x, 25);
+  assert.equal(chaseMob.x, 2.5);
 
   const beyondChasePlayer = makePlayer({ x: 122, y: 0 });
   const beyondChaseMob = makeMob({
@@ -843,7 +895,7 @@ test('chase 与 territory 超限触发脱战，并保留 1 单位边界容差', 
   assert.equal(beyondTerritoryMob.x, 122);
 });
 
-test('脱战后高速回巢，进入 evade 不回血，抵巢时回满并恢复 idle', () => {
+test('脱战后按当前移速回巢，进入 evade 不回血，抵巢时回满并恢复 idle', () => {
   const player = makePlayer({ id: 'player:puller', x: 300, y: 0 });
   const mob = makeMob({
     id: 'mob:returning',
@@ -878,7 +930,7 @@ test('脱战后高速回巢，进入 evade 不回血，抵巢时回满并恢复 
   assert.equal(mob.evadeStartedAt, now);
   assert.deepEqual(moveCalls, []);
 
-  const returnStep = 100 * MOB_AI_RULES.returnSpeedMultiplier * 0.25;
+  const returnStep = 70 * 0.1 * 0.25;
   now += 250;
   let result = stepMob(mob, { now, players: [player], move });
   assert.equal(result.state, MOB_AI_STATES.evade);
@@ -890,19 +942,24 @@ test('脱战后高速回巢，进入 evade 不回血，抵巢时回满并恢复 
   assert.equal(moveCalls.length, 1);
 
   let returnTicks = 1;
-  while (mob.aiState === MOB_AI_STATES.evade && returnTicks < 10) {
+  while (mob.aiState === MOB_AI_STATES.evade && returnTicks < 100) {
     now += 250;
     result = stepMob(mob, { now, players: [player], move });
     returnTicks += 1;
   }
-  assert.ok(returnTicks < 10);
+  assert.ok(returnTicks < 100);
   assert.equal(result.state, MOB_AI_STATES.idle);
   assert.equal(result.targetId, null);
   assert.equal(result.attackTargetId, null);
   assert.equal(result.moved, true);
-  assert.ok(Math.abs(mob.x) < 1e-9);
+  assert.ok(
+    Math.hypot(mob.x - mob.homeX, mob.y - mob.homeY)
+      <= MOB_AI_RULES.patrolArrivalRadius,
+  );
   assert.ok(Math.abs(mob.y) < 1e-9);
   assert.equal(mob.hp, 120);
+  assert.equal(mob.effectiveMoveSpeed, 100);
+  assert.equal(mob.moveSpeed, 10);
   assert.equal(mob.aggroTargetId, null);
   assert.equal(mob.evadeStartedAt, null);
   assert.equal(mob.dirX, 0);

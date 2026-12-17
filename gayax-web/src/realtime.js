@@ -53,8 +53,10 @@ import {
   resolveMerchantOffer,
 } from './npc-gameplay.js';
 import {
+  WORLD_UNITS_PER_SPEED_POINT_PER_SECOND,
+  assignMoveSpeedProfile,
   PLAYER_MOVE_SPEED_SOURCE,
-  resolvePlayerMoveSpeed,
+  resolveMoveSpeedProfile,
 } from './movement.js';
 import { terrainCollisionSnapshot } from './terrain.js';
 import {
@@ -167,7 +169,34 @@ function projectedTransitionArrival(sourceWorld, targetWorld, direction, hitPoin
   };
 }
 
+function publicMovementState(entity) {
+  const moveSpeed = Number.isFinite(Number(entity?.moveSpeed))
+    ? Number(entity.moveSpeed)
+    : 10;
+  return {
+    moveSpeed: round(moveSpeed),
+    worldUnitsPerSecond: round(
+      entity?.worldUnitsPerSecond !== undefined
+        ? entity.worldUnitsPerSecond
+        : moveSpeed,
+    ),
+    rawModSpeed: round(entity?.rawModSpeed ?? 100),
+    rawMoveSpeed: round(entity?.rawMoveSpeed ?? entity?.rawModSpeed ?? 100),
+    effectiveMoveSpeed: round(entity?.effectiveMoveSpeed ?? 100),
+    baseRunSpeed: round(entity?.baseRunSpeed ?? 100),
+    hpSpeedModifier: round(entity?.hpSpeedModifier ?? 0),
+    weightSpeedModifier: round(entity?.weightSpeedModifier ?? 0),
+    moveSpeedModifier: round(entity?.moveSpeedModifier ?? 0),
+    speedMod: round(entity?.speedMod ?? 0),
+    itemsWeight: round(entity?.itemsWeight ?? 0),
+    curSTR: entity?.curSTR ?? null,
+  };
+}
+
 function publicEntity(entity) {
+  const moveSpeed = Number.isFinite(Number(entity.moveSpeed))
+    ? Number(entity.moveSpeed)
+    : 10;
   return {
     id: entity.id,
     name: entity.name,
@@ -188,7 +217,22 @@ function publicEntity(entity) {
     xp: entity.xp ?? 0,
     gold: entity.gold ?? 0,
     skillPoints: entity.skillPoints ?? 0,
-    moveSpeed: round(entity.moveSpeed ?? 100),
+    moveSpeed: round(moveSpeed),
+    worldUnitsPerSecond: round(
+      entity.worldUnitsPerSecond !== undefined
+        ? entity.worldUnitsPerSecond
+        : moveSpeed,
+    ),
+    rawModSpeed: round(entity.rawModSpeed ?? 100),
+    rawMoveSpeed: round(entity.rawMoveSpeed ?? entity.rawModSpeed ?? 100),
+    effectiveMoveSpeed: round(entity.effectiveMoveSpeed ?? 100),
+    baseRunSpeed: round(entity.baseRunSpeed ?? 100),
+    hpSpeedModifier: round(entity.hpSpeedModifier ?? 0),
+    weightSpeedModifier: round(entity.weightSpeedModifier ?? 0),
+    moveSpeedModifier: round(entity.moveSpeedModifier ?? 0),
+    speedMod: round(entity.speedMod ?? 0),
+    itemsWeight: round(entity.itemsWeight ?? 0),
+    curSTR: entity.curSTR ?? null,
     dirX: round(entity.dirX),
     dirY: round(entity.dirY),
     moveBlockedX: Boolean(entity.moveBlockedX),
@@ -495,6 +539,21 @@ export class GameHub {
     entity.hp = Math.max(0, Math.min(entity.maxHp, character.hp ?? entity.hp));
     entity.mp = Math.max(0, Math.min(entity.maxMp, character.mp ?? entity.mp));
     entity.sp = Math.max(0, Math.min(entity.maxSp, character.sp ?? entity.sp));
+    entity.stats = combatStats.stats ?? entity.stats ?? null;
+    entity.curSTR = Math.max(
+      1,
+      Number(combatStats.stats?.STR ?? entity.curSTR ?? 100) || 1,
+    );
+    entity.itemsWeight = Math.max(
+      0,
+      Number(
+        combatStats.equipmentWeight
+        ?? combatStats.itemsWeight
+        ?? entity.itemsWeight
+        ?? 0
+      ) || 0,
+    );
+    this.moveSpeedForEntity(entity);
     return combatStats;
   }
 
@@ -565,12 +624,14 @@ export class GameHub {
       baseStats: character.initialState?.baseStats ?? null,
       statAllocation: character.initialState?.statAllocation ?? null,
       combatStats: connection.combatStats,
+      movement: publicMovementState(entity),
       rulesSource: getGameplayRules().source,
     };
   }
 
   sessionPayload(connection, runtime) {
     const entity = connection.entity;
+    const movementProfile = this.moveSpeedProfileForEntity(entity);
     const mobs = this.visibleMobs(runtime, entity);
     connection.mobSnapshotCache = new Map(
       mobs.map((mob) => [mob.id, mob]),
@@ -589,7 +650,19 @@ export class GameHub {
       gameplayRules: getGameplayRules(),
       movementRules: {
         source: PLAYER_MOVE_SPEED_SOURCE,
-        moveSpeed: this.moveSpeedForEntity(entity),
+        moveSpeed: round(movementProfile.worldUnitsPerSecond),
+        worldUnitsPerSecond: round(movementProfile.worldUnitsPerSecond),
+        rawModSpeed: round(movementProfile.rawModSpeed),
+        rawMoveSpeed: round(movementProfile.rawMoveSpeed),
+        effectiveMoveSpeed: round(movementProfile.effectiveMoveSpeed),
+        baseRunSpeed: round(movementProfile.baseRunSpeed),
+        hpSpeedModifier: round(movementProfile.hpSpeedModifier),
+        weightSpeedModifier: round(movementProfile.weightSpeedModifier),
+        moveSpeedModifier: round(movementProfile.moveSpeedModifier),
+        speedMod: round(movementProfile.speedMod),
+        itemsWeight: round(movementProfile.itemsWeight),
+        curSTR: round(movementProfile.curSTR),
+        unitsPerSpeedPointPerSecond: WORLD_UNITS_PER_SPEED_POINT_PER_SECOND,
         characterRadius: this.config.characterRadius,
         terrainCollision: terrainCollisionSnapshot(runtime.world.terrain),
       },
@@ -849,10 +922,24 @@ export class GameHub {
         maxSp,
         xp: character.xp,
         gold: character.gold,
-        moveSpeed: this.moveSpeedForEntity({
-          hp: Math.max(0, Math.min(maxHp, character.hp)),
-          maxHp,
-        }),
+        baseRunSpeed: this.config.moveSpeed,
+        speedMod: Number.isFinite(Number(character.speedMod))
+          ? Number(character.speedMod)
+          : 0,
+        itemsWeight: Math.max(
+          0,
+          Number(
+            combatStats.equipmentWeight
+            ?? combatStats.itemsWeight
+            ?? 0
+          ) || 0,
+        ),
+        curSTR: Math.max(
+          1,
+          Number(combatStats.stats?.STR ?? character.initialState?.stats?.STR ?? 100)
+            || 1,
+        ),
+        stats: combatStats.stats ?? character.initialState?.stats ?? null,
         skillPoints: character.skillPoints ?? 0,
         learnedSkills: character.learnedSkills ?? [],
         lastAttackAt: null,
@@ -866,6 +953,7 @@ export class GameHub {
           ? now + (this.config.playerSpawnProtectionMs ?? 0)
           : null,
       };
+      this.moveSpeedForEntity(entity);
       connection.entity = entity;
       connection.inventory = inventory;
       connection.combatStats = combatStats;
@@ -941,12 +1029,28 @@ export class GameHub {
     });
   }
 
-  moveSpeedForEntity(entity) {
-    return resolvePlayerMoveSpeed({
+  moveSpeedProfileForEntity(entity) {
+    const rawStrength = Number(entity?.curSTR ?? entity?.stats?.STR ?? 100);
+    const rawItemsWeight = Number(entity?.itemsWeight ?? 0);
+    const rawSpeedMod = Number(entity?.speedMod ?? 0);
+    const profile = resolveMoveSpeedProfile({
       hp: entity?.hp,
       maxHp: entity?.maxHp,
-      baseSpeed: this.config.moveSpeed,
+      baseRunSpeed: Number.isFinite(Number(entity?.baseRunSpeed))
+        ? Number(entity.baseRunSpeed)
+        : this.config.moveSpeed,
+      speedMod: Number.isFinite(rawSpeedMod) ? rawSpeedMod : 0,
+      itemsWeight: Number.isFinite(rawItemsWeight) ? rawItemsWeight : 0,
+      strength: Number.isFinite(rawStrength) && rawStrength > 0
+        ? rawStrength
+        : 100,
     });
+    assignMoveSpeedProfile(entity, profile);
+    return profile;
+  }
+
+  moveSpeedForEntity(entity) {
+    return this.moveSpeedProfileForEntity(entity).worldUnitsPerSecond;
   }
 
   handleChat(connection, payload) {
@@ -2253,6 +2357,7 @@ export class GameHub {
     }
 
     entity.hp = result.targetHpAfter;
+    this.moveSpeedForEntity(entity);
     entity.lastDamagedAt = now;
     entity.lastAttackerId = mob.id;
     connection.character = {
@@ -2292,6 +2397,7 @@ export class GameHub {
       Number(this.config.playerRespawnDelayMs ?? 3000),
     );
     entity.hp = 0;
+    this.moveSpeedForEntity(entity);
     entity.dead = true;
     entity.diedAt = now;
     entity.respawnAt = now + respawnDelayMs;

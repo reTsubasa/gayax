@@ -383,21 +383,21 @@ async function measureBrowserMovement(page, initialCoords) {
     metrics.accepted = Boolean(
       coordsChanged
       && !capture.timedOut
-      && metrics.pathDistance >= 60
+      && metrics.pathDistance >= 10
       && metrics.eligibleFrameCount >= 12
       && metrics.activeDurationMs >= 900
-      && metrics.averageSpeed >= 78
-      && metrics.averageSpeed <= 122
+      && metrics.averageSpeed >= 8.5
+      && metrics.averageSpeed <= 11.5
       && metrics.movingFrameRatio >= 0.8
-      && metrics.medianMovingFrameSpeed >= 70
-      && metrics.medianMovingFrameSpeed <= 135
+      && metrics.medianMovingFrameSpeed >= 9.2
+      && metrics.medianMovingFrameSpeed <= 10.8
       && metrics.waitedForMotionMs <= 180
       && metrics.rawFrameGapP95Ms <= 60
       && metrics.rawMaxFrameGapMs <= 120
       && metrics.loopTotalP95Ms <= 20
       && metrics.skippedFrameCount === 0
       && authoritativeSpeeds.length === 1
-      && authoritativeSpeeds[0] === 100
+      && authoritativeSpeeds[0] === 10
       && terrainCollisionUsable
     );
     attempts.push(metrics);
@@ -747,16 +747,16 @@ try {
   );
   assert.equal(movement.accepted, true);
   assert.ok(
-    movement.averageSpeed >= 78 && movement.averageSpeed <= 122,
-    `浏览器实测平均移速应接近原版 100 单位/秒，实际 ${movement.averageSpeed}`,
+    movement.averageSpeed >= 8.5 && movement.averageSpeed <= 11.5,
+    `浏览器实测平均移速应接近原版 100 原始速度对应的 10 世界单位/秒，实际 ${movement.averageSpeed}`,
   );
   assert.ok(
     movement.movingFrameRatio >= 0.8,
     `连续移动帧比例过低，疑似 10Hz 步进：${movement.movingFrameRatio}`,
   );
   assert.ok(
-    movement.medianMovingFrameSpeed >= 70
-      && movement.medianMovingFrameSpeed <= 135,
+    movement.medianMovingFrameSpeed >= 9.2
+      && movement.medianMovingFrameSpeed <= 10.8,
     `移动帧中位速度异常：${movement.medianMovingFrameSpeed}`,
   );
   assert.ok(
@@ -779,7 +779,7 @@ try {
     movement.loopTotalP95Ms <= 20,
     `游戏循环耗时过高：${movement.loopTotalP95Ms}ms`,
   );
-  assert.deepEqual(movement.authoritativeSpeeds, [100]);
+  assert.deepEqual(movement.authoritativeSpeeds, [10]);
   report.steps.moved = movement;
   report.artifacts.world = path.join(outputDir, 'client-entry-world.png');
   await page.screenshot({ path: report.artifacts.world });
