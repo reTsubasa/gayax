@@ -1,0 +1,331 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-18",
+  "sourceCsv": "Gayax逆向知识库/逆向交付单元记分卡.csv",
+  "scoring": {
+    "statusScores": {
+      "A-closed": 1,
+      "B-partial": 0.5,
+      "C-lead": 0.25,
+      "D-open": 0
+    },
+    "modulePriorityWeights": {
+      "P0": 3,
+      "P1": 2,
+      "P2": 1
+    },
+    "unitPriorityWeights": {
+      "core": 3,
+      "major": 2,
+      "supporting": 1
+    },
+    "formula": "sum(modulePriorityWeight * unitWeightedDelivery) / sum(modulePriorityWeight)"
+  },
+  "totals": {
+    "moduleCount": 16,
+    "unitCount": 118,
+    "totalModuleWeight": 37,
+    "statusCounts": {
+      "A-closed": 52,
+      "B-partial": 35,
+      "C-lead": 27,
+      "D-open": 4
+    },
+    "deliveryScore": 0.6748,
+    "deliveryPercent": 67.48,
+    "implementationReadiness": 0.4692,
+    "implementationReadinessPercent": 46.92,
+    "p0OpenUnitCount": 0,
+    "readyFor80": false
+  },
+  "modules": [
+    {
+      "moduleId": "RR-01",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 7,
+      "unitWeightTotal": 18,
+      "statusCounts": {
+        "A-closed": 4,
+        "B-partial": 2,
+        "C-lead": 1,
+        "D-open": 0
+      },
+      "deliveryScore": 0.7639,
+      "deliveryPercent": 76.39,
+      "implementationReadiness": 0.6111,
+      "implementationReadinessPercent": 61.11
+    },
+    {
+      "moduleId": "RR-02",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 7,
+      "unitWeightTotal": 19,
+      "statusCounts": {
+        "A-closed": 5,
+        "B-partial": 1,
+        "C-lead": 1,
+        "D-open": 0
+      },
+      "deliveryScore": 0.8421,
+      "deliveryPercent": 84.21,
+      "implementationReadiness": 0.7368,
+      "implementationReadinessPercent": 73.68
+    },
+    {
+      "moduleId": "RR-03",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 17,
+      "statusCounts": {
+        "A-closed": 1,
+        "B-partial": 1,
+        "C-lead": 4,
+        "D-open": 1
+      },
+      "deliveryScore": 0.3824,
+      "deliveryPercent": 38.24,
+      "implementationReadiness": 0.1765,
+      "implementationReadinessPercent": 17.65
+    },
+    {
+      "moduleId": "RR-04",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 18,
+      "statusCounts": {
+        "A-closed": 4,
+        "B-partial": 1,
+        "C-lead": 2,
+        "D-open": 0
+      },
+      "deliveryScore": 0.7778,
+      "deliveryPercent": 77.78,
+      "implementationReadiness": 0.6667,
+      "implementationReadinessPercent": 66.67
+    },
+    {
+      "moduleId": "RR-05",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 8,
+      "unitWeightTotal": 23,
+      "statusCounts": {
+        "A-closed": 6,
+        "B-partial": 1,
+        "C-lead": 1,
+        "D-open": 0
+      },
+      "deliveryScore": 0.8696,
+      "deliveryPercent": 86.96,
+      "implementationReadiness": 0.7826,
+      "implementationReadinessPercent": 78.26
+    },
+    {
+      "moduleId": "RR-06",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 9,
+      "unitWeightTotal": 25,
+      "statusCounts": {
+        "A-closed": 6,
+        "B-partial": 2,
+        "C-lead": 1,
+        "D-open": 0
+      },
+      "deliveryScore": 0.82,
+      "deliveryPercent": 82,
+      "implementationReadiness": 0.68,
+      "implementationReadinessPercent": 68
+    },
+    {
+      "moduleId": "RR-07",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 9,
+      "unitWeightTotal": 22,
+      "statusCounts": {
+        "A-closed": 4,
+        "B-partial": 3,
+        "C-lead": 2,
+        "D-open": 0
+      },
+      "deliveryScore": 0.6818,
+      "deliveryPercent": 68.18,
+      "implementationReadiness": 0.4545,
+      "implementationReadinessPercent": 45.45
+    },
+    {
+      "moduleId": "RR-08",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 8,
+      "unitWeightTotal": 20,
+      "statusCounts": {
+        "A-closed": 3,
+        "B-partial": 2,
+        "C-lead": 3,
+        "D-open": 0
+      },
+      "deliveryScore": 0.575,
+      "deliveryPercent": 57.5,
+      "implementationReadiness": 0.35,
+      "implementationReadinessPercent": 35
+    },
+    {
+      "moduleId": "RR-09",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 17,
+      "statusCounts": {
+        "A-closed": 2,
+        "B-partial": 5,
+        "C-lead": 0,
+        "D-open": 0
+      },
+      "deliveryScore": 0.6176,
+      "deliveryPercent": 61.76,
+      "implementationReadiness": 0.2353,
+      "implementationReadinessPercent": 23.53
+    },
+    {
+      "moduleId": "RR-10",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 18,
+      "statusCounts": {
+        "A-closed": 2,
+        "B-partial": 2,
+        "C-lead": 3,
+        "D-open": 0
+      },
+      "deliveryScore": 0.5139,
+      "deliveryPercent": 51.39,
+      "implementationReadiness": 0.2778,
+      "implementationReadinessPercent": 27.78
+    },
+    {
+      "moduleId": "RR-11",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 19,
+      "statusCounts": {
+        "A-closed": 3,
+        "B-partial": 2,
+        "C-lead": 2,
+        "D-open": 0
+      },
+      "deliveryScore": 0.6711,
+      "deliveryPercent": 67.11,
+      "implementationReadiness": 0.4737,
+      "implementationReadinessPercent": 47.37
+    },
+    {
+      "moduleId": "RR-12",
+      "priority": "P2",
+      "moduleWeight": 1,
+      "unitCount": 7,
+      "unitWeightTotal": 19,
+      "statusCounts": {
+        "A-closed": 3,
+        "B-partial": 1,
+        "C-lead": 3,
+        "D-open": 0
+      },
+      "deliveryScore": 0.6053,
+      "deliveryPercent": 60.53,
+      "implementationReadiness": 0.4211,
+      "implementationReadinessPercent": 42.11
+    },
+    {
+      "moduleId": "RR-13",
+      "priority": "P1",
+      "moduleWeight": 2,
+      "unitCount": 7,
+      "unitWeightTotal": 18,
+      "statusCounts": {
+        "A-closed": 1,
+        "B-partial": 6,
+        "C-lead": 0,
+        "D-open": 0
+      },
+      "deliveryScore": 0.5833,
+      "deliveryPercent": 58.33,
+      "implementationReadiness": 0.1667,
+      "implementationReadinessPercent": 16.67
+    },
+    {
+      "moduleId": "RR-14",
+      "priority": "P2",
+      "moduleWeight": 1,
+      "unitCount": 7,
+      "unitWeightTotal": 20,
+      "statusCounts": {
+        "A-closed": 3,
+        "B-partial": 0,
+        "C-lead": 1,
+        "D-open": 3
+      },
+      "deliveryScore": 0.4375,
+      "deliveryPercent": 43.75,
+      "implementationReadiness": 0.4,
+      "implementationReadinessPercent": 40
+    },
+    {
+      "moduleId": "RR-15",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 7,
+      "unitWeightTotal": 19,
+      "statusCounts": {
+        "A-closed": 3,
+        "B-partial": 3,
+        "C-lead": 1,
+        "D-open": 0
+      },
+      "deliveryScore": 0.6842,
+      "deliveryPercent": 68.42,
+      "implementationReadiness": 0.4211,
+      "implementationReadinessPercent": 42.11
+    },
+    {
+      "moduleId": "RR-16",
+      "priority": "P0",
+      "moduleWeight": 3,
+      "unitCount": 7,
+      "unitWeightTotal": 19,
+      "statusCounts": {
+        "A-closed": 2,
+        "B-partial": 3,
+        "C-lead": 2,
+        "D-open": 0
+      },
+      "deliveryScore": 0.5658,
+      "deliveryPercent": 56.58,
+      "implementationReadiness": 0.2632,
+      "implementationReadinessPercent": 26.32
+    }
+  ],
+  "p0Gate": {
+    "minimumDeliveryScore": 0.85,
+    "disallowDOpen": true,
+    "modulesBelowGate": [
+      "RR-01",
+      "RR-02",
+      "RR-06",
+      "RR-07",
+      "RR-15",
+      "RR-16"
+    ]
+  },
+  "blockers": [
+    "overall reverse delivery 67.48% is below 80%",
+    "P0 gate requires each module >=85% and no D-open: RR-01, RR-02, RR-06, RR-07, RR-15, RR-16"
+  ]
+}
