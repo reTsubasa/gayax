@@ -2,6 +2,10 @@ import {
   ENGAGED_STATUS_FLAG,
   scaleMobRange,
 } from './mob-ai-exact.js';
+import {
+  assignMoveSpeedProfile,
+  resolveMobMoveSpeed,
+} from './movement.js';
 
 export const MOB_AI_SOURCE = 'web-replica-temporary';
 
@@ -25,10 +29,8 @@ export const MOB_AI_RULES = Object.freeze({
   defaultTerritoryRadius: 300,
   minTerritoryRadius: 60,
   maxTerritoryRadius: 900,
-  minMoveSpeed: 60,
-  maxMoveSpeed: 180,
   defaultMoveSpeed: 100,
-  returnSpeedMultiplier: 1.15,
+  returnSpeedMultiplier: 1,
   patrolArrivalRadius: 6,
   wanderRadius: 64,
   wanderPauseMs: 2500,
@@ -182,10 +184,14 @@ export function resolveMobAiProfile(entity, rules = MOB_AI_RULES) {
     aggroRadius,
     Math.min(chaseRadius, territoryRadius),
   );
-  const rawSpeed = finitePositive(entity.runSpeed, null);
-  const moveSpeed = rawSpeed === null
-    ? rules.defaultMoveSpeed
-    : clamp(rawSpeed, rules.minMoveSpeed, rules.maxMoveSpeed);
+  const speedProfile = resolveMobMoveSpeed({
+    runSpeed: entity.runSpeed,
+    hp: entity.hp,
+    maxHp: entity.maxHp,
+    positionType: entity.positionType,
+    speedMod: entity.speedMod,
+    defaultRunSpeed: rules.defaultMoveSpeed,
+  });
   const rawAttackRange = Number(entity.attackRange);
   const attackRange = Number.isFinite(rawAttackRange) && rawAttackRange >= 0
     ? rawAttackRange
@@ -194,14 +200,16 @@ export function resolveMobAiProfile(entity, rules = MOB_AI_RULES) {
   const attackDelayMs = Number.isFinite(rawAttackDelay) && rawAttackDelay >= 0
     ? rawAttackDelay
     : 1500;
-  const canMove = entity.positionType !== 'fixed'
+  const canMove = speedProfile.effectiveMoveSpeed > 0
+    && entity.positionType !== 'fixed'
     && entity.positionType !== 'statue';
   return {
+    ...speedProfile,
     aggroRadius,
     chaseRadius,
     territoryRadius,
     leashRadius,
-    moveSpeed,
+    moveSpeed: speedProfile.worldUnitsPerSecond,
     attackRange,
     attackDelayMs,
     canMove,
@@ -294,6 +302,17 @@ function finishEvade(entity, profile) {
   if (Number.isFinite(entity.maxHp) && entity.maxHp > 0) {
     entity.hp = entity.maxHp;
   }
+  assignMoveSpeedProfile(
+    entity,
+    resolveMobMoveSpeed({
+      runSpeed: entity.runSpeed,
+      hp: entity.hp,
+      maxHp: entity.maxHp,
+      positionType: entity.positionType,
+      speedMod: entity.speedMod,
+      defaultRunSpeed: profile.baseRunSpeed,
+    }),
+  );
   if (!profile.canMove) {
     entity.x = entity.homeX;
     entity.y = entity.homeY;
@@ -500,6 +519,7 @@ export function stepMobAi(entity, input = {}) {
   initializeMobAiState(entity);
   const rules = input.rules ?? MOB_AI_RULES;
   const profile = resolveMobAiProfile(entity, rules);
+  assignMoveSpeedProfile(entity, profile);
   if (entity.hasNpcRoles) {
     entity.aiState = MOB_AI_STATES.idle;
     entity.aggroTargetId = null;
@@ -546,7 +566,7 @@ export function stepMobAi(entity, input = {}) {
     const movement = moveTowards(
       entity,
       home,
-      profile.moveSpeed * rules.returnSpeedMultiplier,
+      profile.moveSpeed,
       dt,
       context,
     );

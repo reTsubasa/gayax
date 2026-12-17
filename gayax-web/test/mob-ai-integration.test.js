@@ -336,7 +336,7 @@ test('Mob 进入追击后，目标进入新手村安全区会脱战回巢并恢�
   assert.equal(mob.aiState, 'evade');
   assert.equal(mob.aggroTargetId, null);
   let returned = false;
-  for (let index = 0; index < 20; index += 1) {
+  for (let index = 0; index < 300; index += 1) {
     tick(50);
     if (mob.aiState !== 'evade' && mob.hp === mob.maxHp) {
       returned = true;

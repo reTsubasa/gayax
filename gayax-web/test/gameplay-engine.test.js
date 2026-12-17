@@ -130,8 +130,56 @@ test('精灵法师真实默认装备产生武器伤害、射程与护甲', () =>
   assert.equal(equipped.maxHp, 156);
   assert.equal(equipped.maxMp, 149);
   assert.equal(equipped.maxSp, 38);
+  assert.ok(equipped.equipmentWeight > 0);
+  assert.equal(equipped.itemsWeight, equipped.equipmentWeight);
   assert.equal(equipped.source, GAMEPLAY_RULES_SOURCE);
   assert.ok(equipped.diagnostics.temporaryRules.includes('weapon-delay-scale'));
+});
+
+test('装备总重量只汇总已装备物品并存入 combat stats', () => {
+  const { character } = createOriginalCharacter();
+  const inventory = [
+    {
+      id: 1,
+      itemId: 990001,
+      equippedSlot: 'armor_chest',
+      item: {
+        id: 990001,
+        name: '测试重甲',
+        category: 'armor',
+        weight: 12.5,
+        stats: {},
+      },
+    },
+    {
+      id: 2,
+      itemId: 990002,
+      equippedSlot: 'armor_legs',
+      item: {
+        id: 990002,
+        name: '测试护腿',
+        category: 'armor',
+        weight: 7.5,
+        stats: {},
+      },
+    },
+    {
+      id: 3,
+      itemId: 990003,
+      equippedSlot: null,
+      item: {
+        id: 990003,
+        name: '背包重物',
+        category: 'etc',
+        weight: 99,
+        stats: {},
+      },
+    },
+  ];
+  const combat = getCharacterCombatStats({ character, inventory });
+  assert.equal(combat.equipmentWeight, 20);
+  assert.equal(combat.itemsWeight, 20);
+  assert.equal(combat.diagnostics.equipmentWeight, 20);
 });
 
 test('防御技能 15 按 spawn_adjust_curAC 计算当前 AC 并保留基础 AC', () => {
