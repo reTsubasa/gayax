@@ -1,0 +1,74 @@
+name: 路线图与治理任务
+description: 维护路线图、Obsidian、GitHub 协作配置、基线治理与跨轨决策
+title: "[ROADMAP][G0] "
+labels:
+  - track:docs
+  - kind:roadmap
+  - needs:triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本表单用于路线图、协作文档、项目治理与跨轨决策。单一业务实现请使用“逆向轮次”“正向轮次”或“保真差距”。
+  - type: input
+    id: scope
+    attributes:
+      label: 治理范围
+      description: 涉及 08/09/10/11、Actions、Projects、标签、里程碑或路线图门禁的哪一部分
+      placeholder: 例如 G0 基线与 Actions 门禁
+    validations:
+      required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 该治理/文档任务对应的版本，例如 v0.2.0
+      placeholder: vX.Y.Z
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 当前问题与证据
+      description: 说明不一致、缺口、影响范围和可复现证据
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 目标结果与验收
+      description: 明确完成定义、需要更新的文档/配置与可执行的验证命令
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 关联任务与依赖
+      description: RR/RF/GAP Issue、Project 字段、Milestone 或阻塞项
+      render: markdown
+    validations:
+      required: true
+  - type: dropdown
+    id: gate
+    attributes:
+      label: 目标门禁
+      options:
+        - G0 · 证据底座
+        - G1 · 协议与持久化内核
+        - G2 · 客户端旅程 1:1
+        - G3 · 世界与地图 1:1
+        - G4 · 战斗与成长 1:1
+        - G5 · 完整 MMO 与发布
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 收口前检查
+      options:
+        - label: 已说明对 08/09/10/11、Projects 和 Actions 的影响
+          required: true
+        - label: 未包含凭据、原版二进制、大型本地资源或未脱敏抓包
+          required: true

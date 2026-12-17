@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 双轨任务总控与当前对齐
+    url: https://github.com/reTsubasa/gayax/blob/master/Gayax%E9%80%86%E5%90%91%E7%9F%A5%E8%AF%86%E5%BA%93/10-%E5%8F%8C%E8%BD%A8%E4%BB%BB%E5%8A%A1%E6%B8%85%E5%8D%95%E4%B8%8E%E5%BD%93%E5%89%8D%E5%AF%B9%E9%BD%90.md
+    about: 先查看 RR/RF 节点、优先级、依赖和当前证据边界
+  - name: GitHub 协作与自动化规范
+    url: https://github.com/reTsubasa/gayax/blob/master/Gayax%E9%80%86%E5%90%91%E7%9F%A5%E8%AF%86%E5%BA%93/11-GitHub%E5%8D%8F%E4%BD%9C%E4%B8%8E%E8%87%AA%E5%8A%A8%E5%8C%96%E8%A7%84%E8%8C%83.md
+    about: 查看 Issue、PR、Projects、Actions 的完整使用规则

@@ -1,0 +1,65 @@
+name: 保真差距或缺陷（GAP）
+description: 报告原版期望与 Web 实际不一致的可复现问题，并关联 RR/RF
+title: "[GAP][RR-xx/RF-xx] "
+labels:
+  - kind:gap
+  - needs:triage
+body:
+  - type: input
+    id: node
+    attributes:
+      label: 关联节点
+      description: 例如 RR-06 / RF-06、RF-W001
+      placeholder: RR-xx / RF-xx / RR-W### / RF-W###
+    validations:
+      required: true
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标版本
+      description: 该缺陷计划在哪个版本收口，例如 v0.2.1；必须同步写入 CHANGELOG 与 release-map
+      placeholder: vX.Y.Z
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 原版期望与证据
+      description: 原版截图、录像、抓包、函数、表行、日志或哈希；标注 A/B/C/D
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Web 实际表现
+      description: 账号/角色/Zone/坐标、操作步骤、观察到的数据/画面/错误
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现环境与步骤
+      description: commit、分支、浏览器/设备、分辨率、DPR、MSAA、网络、数据库版本、截图/报告路径
+      render: markdown
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 建议优先级
+      options:
+        - P0
+        - P1
+        - P2
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响范围与已知临时实现
+      description: 受影响系统、是否来自 web-replica-temporary、可能的依赖/回归面
+      render: markdown
+    validations:
+      required: true
