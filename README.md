@@ -37,7 +37,7 @@ npm start
 
 - **Issue**：`逆向轮次`、`正向轮次`、`保真差距` 三类表单分别承载 RR 契约、RF 回执与可复现差异。
 - **PR**：一个可回滚切片对应一个 Issue；必须列出 RR/RF、证据等级、临时规则、精确验证计数、失败项和 Obsidian 回填。
-- **Projects**：`Gayax 1:1 Roadmap` 按 `Track / Node / Wave / Priority / Evidence / Maturity / State / Target Gate` 管理。
+- **Projects**：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1) 按 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate` 管理，已配置八个视图与自动加入/状态流转。
 - **Actions**：公开仓库检查文档链接、编号、PR 契约、语法、仓库卫生和核心纯函数；依赖外部资源的全量/浏览器/性能验收在受控环境执行并附报告。
 
 详细规则见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [GitHub 协作规范](Gayax逆向知识库/11-GitHub协作与自动化规范.md)。
