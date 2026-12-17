@@ -1,0 +1,79 @@
+name: 正向轮次（RF）
+description: 按 RR 证据实现一个可验证、可回滚的 Web 功能切片，并回填差距
+title: "[RF-W###][RF-xx] "
+labels:
+  - track:forward
+  - kind:round
+  - needs:triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        开工前必须有已关联的 `RR-*` 证据、明确技术路径和完成定义。未闭合前不要写“原版已恢复”或“全量完成”。
+  - type: input
+    id: nodes
+    attributes:
+      label: 波次、节点与关联 RR
+      description: 例如 RF-W001C / RF-13；关联 RR-W005B / RR-13
+      placeholder: RF-W### / RF-xx；RR-xx / Issue #N
+    validations:
+      required: true
+  - type: textarea
+    id: original_basis
+    attributes:
+      label: 原版依据与证据等级
+      description: 文件、符号、表、日志、协议或抓包；A/B/C/D；哪些仍为临时假设
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: 实现要求与差距
+      description: 实现前状态、目标行为、服务端权威边界、数据/迁移与兼容要求
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: technical_path
+    attributes:
+      label: 技术实现路径
+      description: 服务端/客户端/数据迁移/资源/协议/回放或像素对照的实现步骤
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: temporary_rules
+    attributes:
+      label: 临时规则与有意差异
+      description: 列出所有 web-replica-temporary、Web 可读性模式、近似边界及替换条件
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: 验证与证据
+      description: 定向/全量精确计数，浏览器/像素/性能/协议/重连证据，既有失败项必须保留
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: 文档、Issue 与回滚
+      description: 需更新的 Obsidian/报告、拆分任务、风险、回滚方案与 PR 链接
+      render: markdown
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 收口前检查
+      options:
+        - label: 不把样本通过写成全量 1:1，不隐藏外部 VMDK 或性能失败
+          required: true
+        - label: 已计划独立 PR、精确测试计数、报告哈希与 Obsidian 回填
+          required: true
+        - label: 未夹带其他未收口轮次或大型本地资源
+          required: true

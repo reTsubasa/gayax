@@ -1,0 +1,91 @@
+name: 逆向轮次（RR）
+description: 记录一轮原版客户端/服务端/DB/资源取证，并输出实现要求、技术路径与验收夹具
+title: "[RR-W###][RR-xx] "
+labels:
+  - track:reverse
+  - kind:round
+  - needs:triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先阅读 `Gayax逆向知识库/08-原版全量实现路线图.md` 与 `11-GitHub协作与自动化规范.md`。
+        一个 Issue 只描述一个可独立闭合的逆向范围；大范围拆成 A/B/C 子波次。
+  - type: input
+    id: wave
+    attributes:
+      label: 波次与节点
+      description: 例如 RR-W002C / RR-03
+      placeholder: RR-W### / RR-xx
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 输入与范围
+      description: 文件、二进制、DB、日志、抓包、工具版本、SHA-256、执行范围与未执行操作
+      placeholder: 输入路径与哈希、分析边界、只读/安全约束
+    validations:
+      required: true
+  - type: dropdown
+    id: evidence
+    attributes:
+      label: 最高证据等级
+      options:
+        - A-确认
+        - B-推断
+        - C-待验证
+        - D-缺口
+    validations:
+      required: true
+  - type: textarea
+    id: findings
+    attributes:
+      label: 本轮发现
+      description: 分开写 A 确认、B 推断、C 待验证、D 缺口；给出符号/函数/表/调用链
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: 对正向的实现要求
+      description: 必须实现的规则、协议、UI、渲染或持久化行为
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: technical_path
+    attributes:
+      label: 技术实现路径
+      description: 取证方法 → 数据模型/状态机 → 服务端 → 客户端 → 对照/重放测试
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 依赖与关联
+      description: 前置 RR、受影响 RF、跨模块数据流、需要替换的 web-replica-temporary
+      placeholder: RR-xx -> RF-xx；依赖 / 被依赖 / 冲突
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收夹具与产物
+      description: 脱敏抓包、黄金向量、固定 RNG、截图/像素、协议 replay、报告哈希与 Obsidian 链接
+      render: markdown
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 收口前检查
+      options:
+        - label: 已登记证据台账/链路总表并更新相关 Obsidian 记录
+          required: true
+        - label: 已说明未闭合项、反例和下一轮
+          required: true
+        - label: 未包含凭据、未脱敏抓包、原版二进制/VMDK 或大型本地资源
+          required: true

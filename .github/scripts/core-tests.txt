@@ -1,0 +1,9 @@
+# 可在干净公开仓库中运行的纯函数回归；不要加入依赖 imports/、原版资源、VMDK 或 Chromium 的测试。
+test/character-face-format.test.js
+test/combat-approach.test.js
+test/frame-pacing.test.js
+test/map-connectivity-ux.test.js
+test/mob-ai.test.js
+test/mob-ai-exact.test.js
+test/mob-presentation-spacing.test.js
+test/terrain-culling.test.js

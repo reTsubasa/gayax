@@ -1,0 +1,58 @@
+name: Roadmap & Core Checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roadmap-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roadmap-and-hygiene:
+    name: Roadmap, syntax and hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify roadmap links, IDs and baseline alignment
+        run: node .github/scripts/verify-roadmap.mjs
+
+      - name: Syntax-check tracked JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            node --check "$file"
+          done < <(git ls-files -z '*.js' '*.mjs')
+
+      - name: Verify repository hygiene
+        run: node .github/scripts/verify-repo-hygiene.mjs
+
+  core-tests:
+    name: Core pure tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run public-repository core tests
+        run: node .github/scripts/run-core-tests.mjs

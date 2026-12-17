@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Gayax Online：基于原客户端与服务端真实资源复刻的浏览器 3D MMORPG。"
+    />
+    <title>Gayax Online · 3D MMORPG</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/game.css" />
+  </head>
+  <body data-view="title">
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <main id="titleView" class="view title-view">
+      <div class="title-sky" aria-hidden="true">
+        <span class="sun-halo"></span>
+        <span class="ridge ridge-far"></span>
+        <span class="ridge ridge-near"></span>
+        <span class="mist mist-a"></span>
+        <span class="mist mist-b"></span>
+      </div>
+
+      <header class="title-bar">
+        <a class="title-wordmark" href="/" aria-label="Gayax Online 首页">
+          <span class="sigil" aria-hidden="true">G</span>
+          <span>
+            <strong>GAYAX</strong>
+            <small>ONLINE</small>
+          </span>
+        </a>
+        <a class="text-link" href="/workbench">原版数据工作台</a>
+      </header>
+
+      <section class="title-hero" aria-labelledby="titleHeading">
+        <p class="title-kicker">A BROWSER-BASED 3D MMORPG</p>
+        <h1 id="titleHeading">
+          <span>GAYAX</span>
+          <em>ONLINE</em>
+        </h1>
+        <p class="title-lead">
+          辉煌大陆重新打开。踏过真实高程与古老道路，在浏览器中继续未完的冒险。
+        </p>
+        <div class="title-metrics" aria-label="世界概况">
+          <span><strong>17</strong> 个原版区域</span>
+          <span><strong>13</strong> 区真实 3D 地形</span>
+          <span><strong>4,350</strong> 条怪物定义</span>
+        </div>
+      </section>
+
+      <section class="auth-panel" aria-label="账号入口">
+        <div class="auth-panel-glow" aria-hidden="true"></div>
+        <div class="auth-panel-head">
+          <div>
+            <p class="panel-kicker">ENTER THE WORLD</p>
+            <h2>账号登录与创建</h2>
+          </div>
+          <span class="server-status"><i></i> 本地世界在线</span>
+        </div>
+
+        <div class="game-tabs" role="tablist" aria-label="登录或注册">
+          <button
+            id="loginTab"
+            class="game-tab is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+          >
+            登录
+          </button>
+          <button
+            id="registerTab"
+            class="game-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+          >
+            创建账号
+          </button>
+        </div>
+
+        <form id="loginForm" class="game-form">
+          <label>
+            <span>账号</span>
+            <input
+              id="loginUsername"
+              name="username"
+              autocomplete="username"
+              minlength="3"
+              maxlength="24"
+              required
+              placeholder="输入冒险者账号"
+            />
+          </label>
+          <label>
+            <span>密码</span>
+            <input
+              id="loginPassword"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              minlength="8"
+              maxlength="128"
+              required
+              placeholder="至少 8 位"
+            />
+          </label>
+          <button class="gold-button" type="submit">连接世界</button>
+          <p class="form-footnote">登录后进入角色大厅；续玩回到上次位置，新角色可选择三国新手村中的一处出生。</p>
+        </form>
+
+        <form id="registerForm" class="game-form" hidden>
+          <label>
+            <span>账号</span>
+            <input
+              id="registerUsername"
+              name="username"
+              autocomplete="username"
+              minlength="3"
+              maxlength="24"
+              pattern="[A-Za-z0-9_]+"
+              required
+              placeholder="3-24 位字母、数字或下划线"
+            />
+          </label>
+          <label>
+            <span>显示名称</span>
+            <input
+              id="registerDisplayName"
+              name="displayName"
+              autocomplete="nickname"
+              maxlength="24"
+              placeholder="可留空，默认使用账号名"
+            />
+          </label>
+          <label>
+            <span>密码</span>
+            <input
+              id="registerPassword"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="128"
+              required
+              placeholder="8-128 位"
+            />
+          </label>
+          <button class="gold-button" type="submit">创建账号</button>
+          <p class="form-footnote">本地账号与本项目数据独立，不复用旧客户端凭据。</p>
+        </form>
+      </section>
+    </main>
+
+    <main id="lobbyView" class="view lobby-view" hidden>
+      <div class="lobby-backdrop" aria-hidden="true"></div>
+      <header class="lobby-bar">
+        <div class="brand-lockup">
+          <span class="sigil" aria-hidden="true">G</span>
+          <div>
+            <strong>GAYAX ONLINE</strong>
+            <small>角色选择</small>
+          </div>
+        </div>
+        <nav class="lobby-account" aria-label="账号操作">
+          <a class="quiet-button" href="/workbench">数据工作台</a>
+          <span id="accountName">冒险者</span>
+          <button id="logoutButton" class="quiet-button" type="button">退出</button>
+        </nav>
+      </header>
+
+      <div class="lobby-shell">
+        <section class="roster-hall" aria-labelledby="characterHeading">
+          <div class="roster-heading">
+            <div>
+              <p class="panel-kicker">CHARACTER SELECT</p>
+              <h1 id="characterHeading">选择角色</h1>
+            </div>
+            <div class="roster-header-actions">
+              <span id="rosterStatus" class="selected-world">正在读取角色…</span>
+              <button id="openCharacterCreate" class="gold-button roster-create-button" type="button">
+                创建新角色
+              </button>
+            </div>
+          </div>
+          <p class="hall-guide">
+            选择已有角色会展示真实 3D 模型、装备与上次下线位置；进入独立建角页面可预览外观，并在三国新手村中确定出生地。
+          </p>
+          <div class="lobby-workspace">
+            <section class="lobby-stage-frame" aria-label="角色 3D 展示舞台">
+              <canvas
+                id="lobbyStageCanvas"
+                aria-label="选中角色的真实 3D 模型与装备展示"
+              ></canvas>
+              <div class="stage-vignette" aria-hidden="true"></div>
+              <div class="stage-status-badge" aria-live="polite">
+                <i></i>
+                <span id="lobbyStageStatus">选择角色后加载原版 3D 模型</span>
+              </div>
+              <div class="lobby-stage-caption">
+                <div>
+                  <p class="panel-kicker">ADVENTURER STAGE</p>
+                  <h2 id="lobbyStageName">等待选择角色</h2>
+                  <span id="lobbyStageMeta">真实装备贴图 · 骨骼待机动作 · 地形背景</span>
+                </div>
+                <button id="lobbyStageEnter" class="gold-button stage-enter-button" type="button" disabled>
+                  继续冒险
+                </button>
+              </div>
+              <div class="stage-controls stage-controls-lobby" aria-label="角色镜头控制">
+                <button id="lobbyStageRotateLeft" type="button" aria-label="向左旋转角色">↶</button>
+                <button id="lobbyStageReset" type="button">复位镜头</button>
+                <button id="lobbyStageRotateRight" type="button" aria-label="向右旋转角色">↷</button>
+                <button id="lobbyStageZoomIn" type="button" aria-label="拉近角色">＋</button>
+                <button id="lobbyStageZoomOut" type="button" aria-label="拉远角色">－</button>
+              </div>
+            </section>
+
+            <section class="roster-column" aria-label="角色名册">
+              <div class="roster-column-heading">
+                <span>我的冒险者</span>
+                <small>点击角色卡切换舞台，或进入上次位置；角色可在此删除</small>
+              </div>
+              <div id="characterList" class="character-list" aria-live="polite"></div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main id="characterCreateView" class="view lobby-view character-create-view" hidden>
+      <div class="lobby-backdrop" aria-hidden="true"></div>
+      <header class="lobby-bar character-create-bar">
+        <div class="brand-lockup">
+          <span class="sigil" aria-hidden="true">G</span>
+          <div>
+            <strong>GAYAX ONLINE</strong>
+            <small>创建角色</small>
+          </div>
+        </div>
+        <nav class="lobby-account" aria-label="建角页面操作">
+          <span id="characterCreateAccountName">冒险者</span>
+          <button id="characterCreateBack" class="quiet-button" type="button">
+            ← 返回角色选择
+          </button>
+        </nav>
+      </header>
+
+      <div class="character-create-shell">
+        <div class="character-create-heading">
+          <div>
+            <p class="panel-kicker">CREATE ADVENTURER</p>
+            <h1>创建新角色</h1>
+            <p>
+              在独立建角页面选择种族、职业与三国新手村；右侧 3D 预览实时展示真实模型、装备与出生地形。
+            </p>
+          </div>
+          <button id="characterCreateBackTop" class="quiet-button" type="button">
+            ← 返回角色选择
+          </button>
+        </div>
+
+        <form id="characterForm" class="character-form">
+          <div class="form-title">
+            <h3>角色档案与出生地</h3>
+            <span id="characterFormMeta">原版八族八职 · 三国新手村可选</span>
+          </div>
+            <div class="character-builder-grid">
+              <section
+                id="characterPreviewStage"
+                class="character-preview-stage"
+                aria-label="新建角色 3D 实时预览"
+              >
+                <canvas
+                  id="characterPreviewCanvas"
+                  aria-label="新建角色的真实 3D 模型、装备与外观预览"
+                ></canvas>
+                <div class="stage-vignette" aria-hidden="true"></div>
+                <div class="stage-status-badge" aria-live="polite">
+                  <i></i>
+                  <span id="characterPreviewStageStatus">分配完属性后加载真实角色模型</span>
+                </div>
+                <div class="character-preview-caption">
+                  <p class="panel-kicker">LIVE CHARACTER PREVIEW</p>
+                  <strong id="characterPreviewName">新建冒险者</strong>
+                  <span id="characterPreviewMeta">拖动旋转 · 滚轮缩放 · 双击复位</span>
+                </div>
+                <div class="stage-controls character-preview-controls" aria-label="建角预览镜头控制">
+                  <button id="previewStageRotateLeft" type="button" aria-label="向左旋转预览角色">↶</button>
+                  <button id="previewStageReset" type="button">复位镜头</button>
+                  <button id="previewStageRotateRight" type="button" aria-label="向右旋转预览角色">↷</button>
+                  <button id="previewStageZoomIn" type="button" aria-label="拉近预览角色">＋</button>
+                  <button id="previewStageZoomOut" type="button" aria-label="拉远预览角色">－</button>
+                </div>
+              </section>
+
+              <div class="character-form-body">
+                <div class="character-fields">
+                  <label>
+                    <span>角色名</span>
+                    <input
+                      id="characterName"
+                      name="name"
+                      minlength="2"
+                      maxlength="12"
+                      required
+                      placeholder="2-12 个文字字符"
+                    />
+                  </label>
+                  <label>
+                    <span>性别</span>
+                    <select id="characterGender" name="gender"></select>
+                  </label>
+                  <label>
+                    <span>种族</span>
+                    <select id="characterRace" name="race"></select>
+                  </label>
+                  <label>
+                    <span>职业</span>
+                    <select id="characterClass" name="class"></select>
+                  </label>
+                  <label class="character-field-wide character-origin-field">
+                    <span class="field-label">新手出生地（三国新手村）</span>
+                    <select
+                      id="characterStarterVillage"
+                      name="starterVillageId"
+                      aria-describedby="characterStarterNote"
+                      required
+                    ></select>
+                    <small id="characterStarterNote" class="field-note">
+                      默认推荐种族所属国家的新手村；可显式选择图本萨、维奥瓦或兰蒂，不可选择其他世界地图。
+                    </small>
+                  </label>
+                  <div id="characterSpawnBanner" class="character-spawn-banner" aria-live="polite">
+                    <span class="spawn-banner-label">新手村出生点</span>
+                    <strong id="characterSpawnSummary">正在读取三国新手村…</strong>
+                  </div>
+                </div>
+                <p id="characterOriginLore" class="character-origin-lore">
+                  正在读取原版建角档案…
+                </p>
+                <fieldset class="character-allocation">
+                  <div class="allocation-heading">
+                    <legend>初始属性分配</legend>
+                    <span id="characterPointsLeft">剩余 0 点</span>
+                  </div>
+                  <div id="characterAllocation" class="allocation-grid"></div>
+                </fieldset>
+                <div class="character-preview" aria-live="polite">
+                  <div>
+                    <span>最终五维</span>
+                    <strong id="characterStatsPreview">—</strong>
+                  </div>
+                  <div>
+                    <span>初始资源</span>
+                    <strong id="characterResourcesPreview">—</strong>
+                  </div>
+                  <div class="is-wide">
+                    <span>默认行装</span>
+                    <strong id="characterLoadoutPreview">—</strong>
+                  </div>
+                  <div class="is-wide">
+                    <span>出生位置</span>
+                    <strong id="characterSpawnPreview">—</strong>
+                  </div>
+                </div>
+                <fieldset>
+                  <legend>角色徽记</legend>
+                  <div id="colorOptions" class="color-options">
+                    <label><input type="radio" name="color" value="#65d6c4" checked /><span class="swatch swatch-teal">青</span></label>
+                    <label><input type="radio" name="color" value="#7cb8ff" /><span class="swatch swatch-blue">蓝</span></label>
+                    <label><input type="radio" name="color" value="#ff8f70" /><span class="swatch swatch-orange">橙</span></label>
+                    <label><input type="radio" name="color" value="#f3c969" /><span class="swatch swatch-gold">金</span></label>
+                    <label><input type="radio" name="color" value="#c49bff" /><span class="swatch swatch-purple">紫</span></label>
+                    <label><input type="radio" name="color" value="#ff8fc7" /><span class="swatch swatch-pink">粉</span></label>
+                  </div>
+                </fieldset>
+                <button class="gold-button" type="submit" disabled>创建角色</button>
+              </div>
+            </div>
+          </form>
+      </div>
+    </main>
+
+    <main id="gameView" class="view game-view" hidden>
+      <canvas id="gameCanvas" aria-label="Gayax 3D 游戏世界"></canvas>
+      <div id="nameplateLayer" class="nameplate-layer" aria-hidden="true"></div>
+      <div id="portalLabelLayer" class="portal-label-layer" aria-hidden="true"></div>
+      <div id="combatFxLayer" class="combat-fx-layer" aria-hidden="true" data-source="web-replica-temporary" data-float-capacity="24" data-vfx-capacity="16">
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-float" data-combat-slot="float" data-active="false"><span class="combat-float-value"></span><span class="combat-float-badge"></span></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+        <span class="combat-vfx" data-combat-slot="vfx" data-active="false"></span>
+      </div>
+      <div id="playerDamageFlash" class="player-damage-flash" aria-hidden="true">
+        <span id="playerDamageNumber"></span>
+      </div>
+
+      <div id="gameLoading" class="game-loading">
+        <div class="loading-rune" aria-hidden="true"></div>
+        <strong id="loadingTitle">正在进入世界</strong>
+        <span id="loadingDetail">读取真实高程切片…</span>
+      </div>
+
+      <div id="gameError" class="game-error" hidden>
+        <p class="panel-kicker">WORLD INTERRUPTED</p>
+        <h2>无法启动 3D 世界</h2>
+        <p id="gameErrorText"></p>
+        <button id="gameErrorBack" class="gold-button" type="button">返回角色选择</button>
+      </div>
+
+      <header class="hud-top">
+        <section class="hud-character" aria-label="角色状态">
+          <div id="hudAvatar" class="hud-avatar" aria-hidden="true">G</div>
+          <div class="hud-character-main">
+            <div class="hud-name-row">
+              <strong id="hudCharacterName">冒险者</strong>
+              <span id="hudLevel">Lv.1</span>
+              <span id="hudSkillPoints" class="hud-skill-points">技能 0</span>
+            </div>
+            <div class="status-bar hp">
+              <i id="hudHpFill"></i>
+              <span id="hudHpText">HP -- / --</span>
+            </div>
+            <div class="status-meta">
+              <span id="hudMpText">MP -- / --</span>
+              <span id="hudSpText">SP -- / --</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="hud-zone" aria-label="当前区域">
+          <span class="zone-ornament" aria-hidden="true"></span>
+          <div>
+            <strong id="hudWorldName">区域</strong>
+            <small id="hudZoneMeta">真实地形</small>
+          </div>
+          <span class="zone-ornament" aria-hidden="true"></span>
+        </section>
+
+        <section class="hud-utility" aria-label="地图与系统">
+          <div class="minimap-wrap">
+            <canvas id="minimapCanvas" width="168" height="168"></canvas>
+            <span class="minimap-compass">N</span>
+          </div>
+          <div class="utility-meta">
+            <span id="hudCoords">0, 0</span>
+            <span id="hudOnline">1 人在线</span>
+            <span id="hudPing">-- ms</span>
+          </div>
+          <button id="menuButton" class="round-button" type="button" aria-label="打开菜单">≡</button>
+        </section>
+      </header>
+
+      <aside class="hud-objective" aria-label="当前目标">
+        <p>当前旅程</p>
+        <strong id="objectiveWorld">探索未知区域</strong>
+        <span id="objectiveText">右键拖动镜头 · 滚轮缩放 · WASD 移动</span>
+        <span id="objectiveQuest" class="hud-quest-line">任务：尚未接取试炼</span>
+      </aside>
+
+      <button id="travelRouteResume" class="travel-route-resume" type="button" hidden>
+        <span class="travel-route-resume-kicker">
+          逐站传送 · 剩余 <strong id="travelRouteResumeHops">0</strong> 跳
+        </span>
+        <strong id="travelRouteResumeNext" class="travel-route-resume-next">下一站</strong>
+        <span id="travelRouteResumeTarget" class="travel-route-resume-target">终点</span>
+        <span class="travel-route-resume-action">打开地图继续 →</span>
+      </button>
+
+      <section class="hud-chat" aria-label="附近聊天">
+        <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+        <form id="chatForm" class="chat-form">
+          <button id="chatToggle" type="button" aria-label="展开聊天">↵</button>
+          <input
+            id="chatInput"
+            maxlength="200"
+            autocomplete="off"
+            placeholder="按 Enter 发送消息"
+            aria-label="聊天内容"
+          />
+          <button type="submit">发送</button>
+        </form>
+      </section>
+
+      <section class="hud-dock" aria-label="快捷操作">
+        <div class="dock-actions">
+          <button type="button" data-drawer="character">角色</button>
+          <button type="button" data-drawer="inventory">背包</button>
+          <button type="button" data-drawer="quests">任务</button>
+          <button type="button" data-drawer="world">地图</button>
+        </div>
+        <div id="actionSlots" class="action-slots" aria-label="战斗与技能快捷栏">
+          <button class="action-slot is-basic" type="button" data-basic-attack>
+            <kbd>1</kbd>
+            <span class="slot-glyph">刃</span>
+            <span class="slot-label">普通攻击</span>
+            <i class="slot-cooldown"></i>
+          </button>
+        </div>
+      </section>
+
+      <div id="portalPrompt" class="portal-prompt" hidden>
+        <div class="portal-prompt-copy">
+          <span class="portal-prompt-kicker">
+            原版区域衔接 ·
+            <span id="portalPromptSource">ZoningPoint</span>
+          </span>
+          <strong id="portalPromptName">进入区域后自动换图</strong>
+          <small id="portalPromptMeta">触发区来自原服务端，不再使用出生点临时传送门</small>
+        </div>
+        <button id="portalTravelButton" type="button" hidden disabled>
+          <span id="portalTravelButtonText">走入触发区自动换图</span>
+        </button>
+      </div>
+
+      <aside id="targetPanel" class="target-panel" hidden>
+        <button id="targetClose" class="target-close" type="button" aria-label="取消目标">×</button>
+        <p id="targetKind">目标</p>
+        <strong id="targetName">—</strong>
+        <span id="targetMeta">—</span>
+        <div class="target-health" aria-label="目标生命值">
+          <i id="targetHealthFill"></i>
+          <span id="targetHealthText">HP -- / --</span>
+        </div>
+        <div class="target-actions">
+          <button id="targetInteract" type="button" hidden>交互</button>
+          <button id="targetAttack" type="button">普通攻击</button>
+          <span id="targetAttackHint">按 1 或点击攻击</span>
+        </div>
+      </aside>
+
+      <div id="touchJoystick" class="touch-joystick" aria-hidden="true">
+        <span id="touchStick"></span>
+      </div>
+
+      <div id="gameDrawer" class="side-drawer" hidden>
+        <header>
+          <div>
+            <p class="panel-kicker">ADVENTURER</p>
+            <h2 id="drawerTitle">角色</h2>
+          </div>
+          <button id="drawerClose" type="button" aria-label="关闭面板">×</button>
+        </header>
+        <div id="drawerBody" class="drawer-body"></div>
+      </div>
+
+      <div id="npcDialog" class="npc-dialog" hidden>
+        <div
+          class="npc-dialog-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="npcDialogName"
+        >
+          <header class="npc-dialog-header">
+            <div>
+              <p class="panel-kicker">ORIGINAL WORLD NPC</p>
+              <h2 id="npcDialogName">城镇 NPC</h2>
+              <span id="npcDialogMeta">—</span>
+            </div>
+            <button id="npcDialogClose" type="button" aria-label="关闭 NPC 对话">×</button>
+          </header>
+          <div id="npcDialogBody" class="npc-dialog-body"></div>
+        </div>
+      </div>
+
+      <div id="deathOverlay" class="death-overlay" hidden>
+        <section
+          id="deathOverlayCard"
+          class="death-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deathTitle"
+          aria-describedby="deathCause deathCountdownLabel"
+          tabindex="-1"
+        >
+          <div class="death-rune" aria-hidden="true"></div>
+          <p class="panel-kicker">FALLEN ADVENTURER</p>
+          <h2 id="deathTitle">你已倒下</h2>
+          <p id="deathCause" class="death-cause">灵魂正在返回当前地图的安全复活点。</p>
+          <div class="death-countdown" aria-live="polite">
+            <span id="deathCountdownLabel">灵魂归位中</span>
+            <strong id="deathCountdown">0.0s</strong>
+          </div>
+          <button id="deathRespawnButton" class="gold-button" type="button" disabled>
+            复活准备中
+          </button>
+          <small class="death-hint">
+            倒计时结束后可手动复活；服务器也可能自动将你送回当前地图的安全复活点。
+          </small>
+        </section>
+      </div>
+
+      <div id="gameMenu" class="game-menu" hidden>
+        <div class="game-menu-card">
+          <p class="panel-kicker">GAME MENU</p>
+          <h2>暂停菜单</h2>
+          <button id="menuResume" class="gold-button" type="button">继续游戏</button>
+          <a class="menu-button" href="/workbench">打开原版数据工作台</a>
+          <button id="menuLeave" class="menu-button" type="button">返回角色选择</button>
+          <button id="menuLogout" class="menu-button" type="button">退出账号</button>
+        </div>
+      </div>
+
+      <div class="hud-controls" aria-hidden="true">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+        <span>右键拖动旋转镜头 · 滚轮缩放</span>
+      </div>
+    </main>
+
+    <dialog
+      id="deleteCharacterDialog"
+      class="character-delete-dialog"
+      aria-labelledby="deleteCharacterTitle"
+      aria-describedby="deleteCharacterCopy"
+    >
+      <form id="deleteCharacterForm" class="character-delete-card">
+        <p class="panel-kicker">DELETE ADVENTURER</p>
+        <h2 id="deleteCharacterTitle">删除角色？</h2>
+        <p id="deleteCharacterCopy" class="character-delete-copy">
+          将永久删除 <strong id="deleteCharacterName">所选角色</strong>，无法恢复。
+        </p>
+        <p id="deleteCharacterMeta" class="character-delete-meta"></p>
+        <p class="character-delete-warning">
+          角色的装备、背包、任务、技能、聊天记录与入场票据将一并清除。
+        </p>
+        <p
+          id="deleteCharacterError"
+          class="character-delete-error"
+          role="alert"
+          hidden
+        ></p>
+        <div class="character-delete-actions">
+          <button id="cancelDeleteCharacter" class="quiet-button" type="button">
+            保留角色
+          </button>
+          <button id="confirmDeleteCharacter" class="danger-button" type="submit">
+            确认删除
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/game-app.js"></script>
+  </body>
+</html>
