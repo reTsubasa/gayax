@@ -93,9 +93,13 @@ test('规则诊断明确标记临时公式与原版证据', () => {
   assert.match(GAMEPLAY_RULES.originalEvidence.currentAc, /spawn_adjust_curAC/);
   assert.match(GAMEPLAY_RULES.originalEvidence.defenseDamage, /final_melee_damage/);
   assert.match(GAMEPLAY_RULES.originalEvidence.killExperience, /npc_give_experience/);
+  assert.match(
+    GAMEPLAY_RULES.originalEvidence.skillExperienceSplit,
+    /take_skillexp_from_exp/,
+  );
   assert.equal(GAMEPLAY_RULES.temporary.originalDropFormulaKnown, undefined);
   assert.match(GAMEPLAY_RULES.temporary.defenseFactorFormula, /0\.013/);
-  assert.match(GAMEPLAY_RULES.temporary.killExperience, /0\.05/);
+  assert.match(GAMEPLAY_RULES.temporary.killExperience, /E83 exact single-kill/);
   assert.equal(GAMEPLAY_RULES.temporary.mobAttackScale, 0.08);
   assert.equal(GAMEPLAY_RULES.temporary.mobArmorScale, 0.05);
   assert.equal(GAMEPLAY_RULES.temporary.playerLevelCap, 100);
@@ -1379,8 +1383,8 @@ test('击杀奖励按真实掉落表与 expMod 结算，随机源可注入', () 
   assert.equal(allDrops.ok, true);
   assert.equal(allDrops.xp, 5);
   assert.equal(allDrops.levelXp, 5);
-  assert.equal(allDrops.skillXp, 5);
-  assert.equal(allDrops.totalXp, 10);
+  assert.equal(allDrops.skillXp, 3);
+  assert.equal(allDrops.totalXp, 8);
   assert.equal(allDrops.rawXp, 5);
   assert.equal(allDrops.properXp, 5);
   assert.equal(allDrops.gold, 80);
@@ -1397,7 +1401,7 @@ test('击杀奖励按真实掉落表与 expMod 结算，随机源可注入', () 
   });
   assert.equal(noDrops.drops.length, 0);
   assert.equal(noDrops.xp, 5);
-  assert.equal(noDrops.totalXp, 10);
+  assert.equal(noDrops.totalXp, 8);
   assert.equal(noDrops.gold, 80);
 });
 
@@ -1419,7 +1423,7 @@ test('保证穿戴的人形怪装备在击杀时必掉，高随机值也不遗�
   assert.equal(droppedIds.has(40943), false);
 });
 
-test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% 技能经验', () => {
+test('击杀经验按 proper 修正低额、1.2 倍封顶边界，并拆分 40% 技能经验', () => {
   const baseMob = {
     id: 990002,
     name: '经验样本',
@@ -1438,34 +1442,34 @@ test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% �
   assert.equal(belowProper.rawXp, 2);
   assert.equal(belowProper.properXp, 5);
   assert.equal(belowProper.correctedXp, 2);
-  assert.equal(belowProper.baseXp, 4);
-  assert.equal(belowProper.totalXp, 4);
-  assert.equal(belowProper.skillXp, 2);
-  assert.equal(belowProper.levelXp, 2);
-  assert.equal(belowProper.xp, 2);
+  assert.equal(belowProper.baseXp, 2);
+  assert.equal(belowProper.totalXp, 2);
+  assert.equal(belowProper.skillXp, 1);
+  assert.equal(belowProper.levelXp, 1);
+  assert.equal(belowProper.xp, 1);
   assert.equal(
     belowProper.diagnostics.experienceCorrection,
     'raw-below-proper',
   );
 
-  const halfExcess = resolveKillRewards({
+  const cutoffBoundary = resolveKillRewards({
     mob: { ...baseMob, expMod: 120 },
     playerLevel: 1,
     mobLevel: 1,
     random: () => 0.5,
   });
-  assert.equal(halfExcess.rawXp, 6);
-  assert.equal(halfExcess.properXp, 5);
-  assert.equal(halfExcess.correctedXp, 6);
+  assert.equal(cutoffBoundary.rawXp, 6);
+  assert.equal(cutoffBoundary.properXp, 5);
+  assert.equal(cutoffBoundary.correctedXp, 6);
   assert.equal(
-    halfExcess.diagnostics.experienceCorrection,
-    'half-excess-over-proper',
+    cutoffBoundary.diagnostics.experienceCorrection,
+    'capped-1.2x-proper',
   );
-  assert.equal(halfExcess.baseXp, 12);
-  assert.equal(halfExcess.skillXp, 5);
-  assert.equal(halfExcess.levelXp, 7);
-  assert.equal(halfExcess.xp, 7);
-  assert.equal(halfExcess.totalXp, 12);
+  assert.equal(cutoffBoundary.baseXp, 10);
+  assert.equal(cutoffBoundary.skillXp, 4);
+  assert.equal(cutoffBoundary.levelXp, 6);
+  assert.equal(cutoffBoundary.xp, 6);
+  assert.equal(cutoffBoundary.totalXp, 10);
 
   const capped = resolveKillRewards({
     mob: { ...baseMob, expMod: 160 },
@@ -1480,9 +1484,9 @@ test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% �
     capped.diagnostics.experienceCorrection,
     'capped-1.2x-proper',
   );
-  assert.equal(capped.baseXp, 12);
-  assert.equal(capped.skillXp, 5);
-  assert.equal(capped.levelXp, 7);
+  assert.equal(capped.baseXp, 10);
+  assert.equal(capped.skillXp, 4);
+  assert.equal(capped.levelXp, 6);
 });
 
 test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成及比例覆盖', () => {
@@ -1501,11 +1505,11 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     playerLevel: 10,
     random: () => 0.5,
   });
-  assert.equal(level10.rawXp, 67);
-  assert.equal(level10.properXp, 67);
+  assert.equal(level10.rawXp, 66);
+  assert.equal(level10.properXp, 66);
   assert.equal(level10.diagnostics.lowLevelBonusApplied, true);
-  assert.equal(level10.baseXp, 134);
-  assert.equal(level10.totalXp, 134);
+  assert.equal(level10.baseXp, 130);
+  assert.equal(level10.totalXp, 130);
 
   const level11 = resolveKillRewards({
     mob: level11Mob,
@@ -1513,14 +1517,14 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
   });
   assert.equal(level11.diagnostics.mobLevel, 11);
-  assert.equal(level11.rawXp, 84);
-  assert.equal(level11.properXp, 84);
-  assert.equal(level11.correctedXp, 84);
+  assert.equal(level11.rawXp, 83);
+  assert.equal(level11.properXp, 83);
+  assert.equal(level11.correctedXp, 83);
   assert.equal(level11.diagnostics.lowLevelBonusApplied, false);
-  assert.equal(level11.baseXp, 84);
-  assert.equal(level11.totalXp, 84);
-  assert.equal(level11.skillXp, 34);
-  assert.equal(level11.levelXp, 50);
+  assert.equal(level11.baseXp, 82);
+  assert.equal(level11.totalXp, 82);
+  assert.equal(level11.skillXp, 33);
+  assert.equal(level11.levelXp, 49);
 
   const penalized = resolveKillRewards({
     mob: level11Mob,
@@ -1528,11 +1532,11 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     experiencePenaltyActive: true,
   });
-  assert.equal(penalized.correctedXp, 76);
-  assert.equal(penalized.baseXp, 76);
-  assert.equal(penalized.totalXp, 76);
-  assert.equal(penalized.skillXp, 31);
-  assert.equal(penalized.levelXp, 45);
+  assert.equal(penalized.correctedXp, 74);
+  assert.equal(penalized.baseXp, 73);
+  assert.equal(penalized.totalXp, 73);
+  assert.equal(penalized.skillXp, 29);
+  assert.equal(penalized.levelXp, 44);
 
   const multiplied = resolveKillRewards({
     mob: level11Mob,
@@ -1540,10 +1544,10 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     expMultiply: 50,
   });
-  assert.equal(multiplied.correctedXp, 84);
-  assert.equal(multiplied.baseXp, 42);
-  assert.equal(multiplied.totalXp, 42);
-  assert.equal(multiplied.skillXp, 17);
+  assert.equal(multiplied.correctedXp, 83);
+  assert.equal(multiplied.baseXp, 41);
+  assert.equal(multiplied.totalXp, 41);
+  assert.equal(multiplied.skillXp, 16);
   assert.equal(multiplied.levelXp, 25);
 
   const withBonuses = resolveKillRewards({
@@ -1552,12 +1556,12 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     zoneExpMod: 30,
   });
-  assert.equal(withBonuses.baseXp, 84);
-  assert.equal(withBonuses.campBonusXp, 17);
-  assert.equal(withBonuses.zoneBonusXp, 25);
-  assert.equal(withBonuses.totalXp, 126);
-  assert.equal(withBonuses.skillXp, 51);
-  assert.equal(withBonuses.levelXp, 75);
+  assert.equal(withBonuses.baseXp, 82);
+  assert.equal(withBonuses.campBonusXp, 16);
+  assert.equal(withBonuses.zoneBonusXp, 24);
+  assert.equal(withBonuses.totalXp, 122);
+  assert.equal(withBonuses.skillXp, 49);
+  assert.equal(withBonuses.levelXp, 73);
   assert.equal(withBonuses.diagnostics.campExpMod, 20);
   assert.equal(withBonuses.diagnostics.zoneExpMod, 30);
 
@@ -1567,7 +1571,7 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     skillExpPortion: 100,
   });
-  assert.equal(allToSkill.skillXp, 84);
+  assert.equal(allToSkill.skillXp, 82);
   assert.equal(allToSkill.levelXp, 0);
   assert.equal(allToSkill.xp, 0);
 
@@ -1577,9 +1581,9 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     skillExpPortion: 0,
   });
-  assert.equal(allToLevel.skillXp, 1);
-  assert.equal(allToLevel.levelXp, 83);
-  assert.equal(allToLevel.xp, 83);
+  assert.equal(allToLevel.skillXp, 0);
+  assert.equal(allToLevel.levelXp, 82);
+  assert.equal(allToLevel.xp, 82);
 });
 
 test('连续升级使用真实 expGuideline 并重算 HP/MP/SP', () => {

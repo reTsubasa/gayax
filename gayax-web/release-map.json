@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.2.5",
+  "current": "0.2.6",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.2.6",
+      "date": "2026-12-18",
+      "title": "单人击杀人物与技能经验精确对齐 E83",
+      "summary": "按 E83 原版证据替换单人击杀经验、技能经验分账、惩罚与加成的近似取整链，使用向零截断及显式 f32 常量，同时保持组队、军功和未闭合玩法边界。",
+      "changes": [
+        {
+          "id": "V026-01",
+          "kind": "bugfix",
+          "title": "按 E83 精确公式修复单人击杀人物经验与技能经验分账",
+          "scope": ["gameplay", "combat", "growth", "persistence", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-31-RR-W005B-E83-人物经验技能经验升级公式逆向.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-67-RF-W012-战斗技能双经验快捷栏物品Card与商店任务玩法差距基线.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/test/rf-w012-e83-growth-fidelity.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.2.5",
       "date": "2026-12-18",

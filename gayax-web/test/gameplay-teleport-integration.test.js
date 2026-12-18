@@ -436,19 +436,19 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     );
     assert.ok(lastCombatMessage.payload.targetHp <= 0);
     assert.equal(rewardMessage.payload.mobName, hostile.name);
-    assert.equal(rewardMessage.payload.xp, 7);
-    assert.equal(rewardMessage.payload.skillXp, 5);
-    assert.equal(rewardMessage.payload.totalXp, 12);
+    assert.equal(rewardMessage.payload.xp, 6);
+    assert.equal(rewardMessage.payload.skillXp, 4);
+    assert.equal(rewardMessage.payload.totalXp, 10);
     assert.equal(rewardMessage.payload.xpRequired, 12);
-    assert.equal(rewardMessage.payload.xpPercent, 58.33);
-    assert.equal(rewardMessage.payload.skillXpTotal, 5);
+    assert.equal(rewardMessage.payload.xpPercent, 50);
+    assert.equal(rewardMessage.payload.skillXpTotal, 4);
     assert.equal(rewardMessage.payload.skillLevel, 1);
-    assert.equal(rewardMessage.payload.skillXpInLevel, 5);
+    assert.equal(rewardMessage.payload.skillXpInLevel, 4);
     assert.equal(rewardMessage.payload.skillXpRequired, 21);
-    assert.equal(rewardMessage.payload.skillXpPercent, 23.81);
+    assert.equal(rewardMessage.payload.skillXpPercent, 19.05);
     assert.ok(rewardMessage.payload.gold > 0);
     assert.equal(rewardMessage.payload.level, 1);
-    assert.equal(rewardMessage.payload.xpTotal, 7);
+    assert.equal(rewardMessage.payload.xpTotal, 6);
     assert.equal(rewardMessage.payload.leveledUp, false);
     assert.equal(rewardMessage.payload.levelUps.length, 0);
     assert.equal(rewardMessage.payload.skillPointsAwarded, 0);
@@ -469,7 +469,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     const rewardUpdate = await socket.waitFor(
       'player.updated',
       (message) => message.payload.player.level === 1
-        && message.payload.player.xp === 7
+        && message.payload.player.xp === 6
         && message.payload.player.skillPoints === initialSkillPoints
         && message.payload.player.learnedSkills.length >= 2,
     );
@@ -504,7 +504,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     assert.equal(persistedAfterKill.xp, rewardMessage.payload.xpTotal);
     assert.equal(persistedAfterKill.gold, rewardMessage.payload.goldTotal);
     assert.equal(persistedAfterKill.skillPoints, rewardMessage.payload.skillPoints);
-    assert.equal(persistedAfterKill.skillXp, 5);
+    assert.equal(persistedAfterKill.skillXp, 4);
     assert.equal(persistedAfterKill.skillXpPortion, 40);
 
     await socket.close();
@@ -523,7 +523,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     assert.equal(readyAfterKill.payload.player.xp, rewardMessage.payload.xpTotal);
     assert.equal(readyAfterKill.payload.player.gold, rewardMessage.payload.goldTotal);
     assert.equal(readyAfterKill.payload.player.skillPoints, rewardMessage.payload.skillPoints);
-    assert.equal(readyAfterKill.payload.player.skillXp, 5);
+    assert.equal(readyAfterKill.payload.player.skillXp, 4);
     assert.equal(readyAfterKill.payload.player.skillLevel, 1);
     assert.equal(readyAfterKill.payload.world.id, persistedAfterKill.worldId);
     assert.ok(
@@ -591,15 +591,15 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
       (message) => message.payload.mobId === levelingTarget.mobId
         && message.payload.at === currentNow,
     );
-    assert.equal(levelUpReward.payload.xp, 7);
-    assert.equal(levelUpReward.payload.skillXp, 5);
-    assert.equal(levelUpReward.payload.totalXp, 12);
+    assert.equal(levelUpReward.payload.xp, 6);
+    assert.equal(levelUpReward.payload.skillXp, 4);
+    assert.equal(levelUpReward.payload.totalXp, 10);
     assert.equal(levelUpReward.payload.level, 2);
-    assert.equal(levelUpReward.payload.xpTotal, 2);
+    assert.equal(levelUpReward.payload.xpTotal, 0);
     assert.equal(levelUpReward.payload.xpRequired, 20);
-    assert.equal(levelUpReward.payload.xpPercent, 10);
-    assert.equal(levelUpReward.payload.skillXpTotal, 10);
-    assert.equal(levelUpReward.payload.skillXpInLevel, 10);
+    assert.equal(levelUpReward.payload.xpPercent, 0);
+    assert.equal(levelUpReward.payload.skillXpTotal, 8);
+    assert.equal(levelUpReward.payload.skillXpInLevel, 8);
     assert.equal(levelUpReward.payload.skillXpRequired, 21);
     assert.equal(levelUpReward.payload.leveledUp, true);
     assert.equal(levelUpReward.payload.levelUps.length, 1);
@@ -616,7 +616,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
         to: 2,
         xpRequired: 12,
         xpSpent: 12,
-        xpRemainder: 2,
+        xpRemainder: 0,
       },
     );
     assert.equal(levelUpReward.payload.skillPointsAwarded, 0);
@@ -626,14 +626,14 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     const levelUpUpdate = await reconnected.waitFor(
       'player.updated',
       (message) => message.payload.player.level === 2
-        && message.payload.player.xp === 2
+        && message.payload.player.xp === 0
         && message.payload.player.skillPoints === 0,
     );
     assert.equal(levelUpUpdate.payload.player.skillPoints, 0);
     const persistedAfterLevelUp = app.database.getCharacter(character.id);
     assert.equal(persistedAfterLevelUp.level, 2);
-    assert.equal(persistedAfterLevelUp.xp, 2);
-    assert.equal(persistedAfterLevelUp.skillXp, 10);
+    assert.equal(persistedAfterLevelUp.xp, 0);
+    assert.equal(persistedAfterLevelUp.skillXp, 8);
     assert.equal(persistedAfterLevelUp.skillPoints, 0);
 
     const nextTarget = nearestHostileTarget(app, character.id);
@@ -844,9 +844,9 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
       secondReward.payload.goldTotal,
       beforeSecondKill.gold + secondReward.payload.gold,
     );
-    assert.equal(secondReward.payload.xp, 9);
+    assert.equal(secondReward.payload.xp, 8);
     assert.equal(secondReward.payload.level, 2);
-    assert.equal(secondReward.payload.xpTotal, 11);
+    assert.equal(secondReward.payload.xpTotal, 8);
     assert.equal(secondReward.payload.leveledUp, false);
     assert.equal(secondReward.payload.levelUps.length, 0);
     assert.equal(secondReward.payload.skillPointsAwarded, 0);

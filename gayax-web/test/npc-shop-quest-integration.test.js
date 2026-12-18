@@ -473,23 +473,23 @@ test('临时任务接取、真实击杀推进、交付奖励与重连持久化',
         (message) => message.payload.mobId === hostile.mobId
           && message.payload.at === currentNow,
       );
-      assert.equal(reward.payload.xp, killIndex < 3 ? 7 : 9);
-      assert.equal(reward.payload.skillXp, killIndex < 3 ? 5 : 7);
-      assert.equal(reward.payload.totalXp, killIndex < 3 ? 12 : 16);
-      assert.equal(reward.payload.skillXpTotal, killIndex === 1 ? 5 : killIndex === 2 ? 10 : 17);
+      assert.equal(reward.payload.xp, killIndex < 3 ? 6 : 8);
+      assert.equal(reward.payload.skillXp, killIndex < 3 ? 4 : 6);
+      assert.equal(reward.payload.totalXp, killIndex < 3 ? 10 : 14);
+      assert.equal(reward.payload.skillXpTotal, killIndex === 1 ? 4 : killIndex === 2 ? 8 : 14);
       assert.equal(reward.payload.xpRequired, killIndex === 1 ? 12 : 20);
       assert.equal(
         reward.payload.xpPercent,
-        killIndex === 1 ? 58.33 : killIndex === 2 ? 10 : 55,
+        killIndex === 1 ? 50 : killIndex === 2 ? 0 : 40,
       );
       assert.equal(
         reward.payload.skillXpPercent,
-        killIndex === 1 ? 23.81 : killIndex === 2 ? 47.62 : 80.95,
+        killIndex === 1 ? 19.05 : killIndex === 2 ? 38.1 : 66.67,
       );
       assert.equal(reward.payload.level, killIndex < 2 ? 1 : 2);
       assert.equal(
         reward.payload.xpTotal,
-        killIndex === 1 ? 7 : killIndex === 2 ? 2 : 11,
+        killIndex === 1 ? 6 : killIndex === 2 ? 0 : 8,
       );
       assert.equal(reward.payload.leveledUp, killIndex === 2);
       assert.equal(reward.payload.levelUps.length, killIndex === 2 ? 1 : 0);
@@ -507,7 +507,7 @@ test('临时任务接取、真实击杀推进、交付奖励与重连持久化',
             to: 2,
             xpRequired: 12,
             xpSpent: 12,
-            xpRemainder: 2,
+            xpRemainder: 0,
           },
         );
       }
@@ -539,25 +539,25 @@ test('临时任务接取、真实击杀推进、交付奖励与重连持久化',
     assert.deepEqual(turnedIn.payload.reward, { gold: 120, xp: 80 });
     assert.deepEqual(turnedIn.payload.rewardXpSplit, {
       totalXp: 80,
-      xp: 47,
-      levelXp: 47,
-      skillXp: 33,
+      xp: 48,
+      levelXp: 48,
+      skillXp: 32,
       skillExpPortion: 40,
     });
     assert.equal(turnedIn.payload.goldTotal, beforeTurnIn.gold + 120);
     assert.equal(turnedIn.payload.player.gold, beforeTurnIn.gold + 120);
     assert.equal(beforeTurnIn.level, 2);
-    assert.equal(beforeTurnIn.xp, 11);
+    assert.equal(beforeTurnIn.xp, 8);
     assert.equal(turnedIn.payload.level, 4);
-    assert.equal(turnedIn.payload.xpTotal, 13);
+    assert.equal(turnedIn.payload.xpTotal, 11);
     assert.equal(turnedIn.payload.xpRequired, 44);
-    assert.equal(turnedIn.payload.xpPercent, 29.55);
-    assert.equal(turnedIn.payload.skillXpGained, 33);
-    assert.equal(turnedIn.payload.skillXpTotal, 50);
+    assert.equal(turnedIn.payload.xpPercent, 25);
+    assert.equal(turnedIn.payload.skillXpGained, 32);
+    assert.equal(turnedIn.payload.skillXpTotal, 46);
     assert.equal(turnedIn.payload.skillLevel, 2);
-    assert.equal(turnedIn.payload.skillXpInLevel, 29);
+    assert.equal(turnedIn.payload.skillXpInLevel, 25);
     assert.equal(turnedIn.payload.skillXpRequired, 31);
-    assert.equal(turnedIn.payload.skillXpPercent, 93.55);
+    assert.equal(turnedIn.payload.skillXpPercent, 80.65);
     assert.equal(turnedIn.payload.leveledUp, true);
     assert.deepEqual(
       turnedIn.payload.levelUps.map((levelUp) => ({
@@ -573,29 +573,29 @@ test('临时任务接取、真实击杀推进、交付奖励与重连持久化',
           to: 3,
           xpRequired: 20,
           xpSpent: 20,
-          xpRemainder: 38,
+          xpRemainder: 36,
         },
         {
           from: 3,
           to: 4,
           xpRequired: 25,
           xpSpent: 25,
-          xpRemainder: 13,
+          xpRemainder: 11,
         },
       ],
     );
     assert.equal(turnedIn.payload.skillPointsAwarded, 0);
     assert.equal(turnedIn.payload.skillPoints, initialSkillPoints);
     assert.equal(turnedIn.payload.player.skillPoints, initialSkillPoints);
-    assert.equal(turnedIn.payload.player.xp, 13);
-    assert.equal(turnedIn.payload.player.skillXp, 50);
+    assert.equal(turnedIn.payload.player.xp, 11);
+    assert.equal(turnedIn.payload.player.skillXp, 46);
 
     const afterTurnIn = app.database.getCharacter(character.id);
     assert.equal(afterTurnIn.gold, beforeTurnIn.gold + 120);
     assert.equal(afterTurnIn.skillPoints, initialSkillPoints);
     assert.equal(afterTurnIn.level, 4);
-    assert.equal(afterTurnIn.xp, 13);
-    assert.equal(afterTurnIn.skillXp, 50);
+    assert.equal(afterTurnIn.xp, 11);
+    assert.equal(afterTurnIn.skillXp, 46);
 
     socket.discard('error');
     socket.send('quest.turnIn', {
@@ -615,8 +615,8 @@ test('临时任务接取、真实击杀推进、交付奖励与重连持久化',
     assert.equal(restored.payload.quests[0].status, 'rewarded');
     assert.equal(restored.payload.player.gold, beforeTurnIn.gold + 120);
     assert.equal(restored.payload.player.level, 4);
-    assert.equal(restored.payload.player.xp, 13);
-    assert.equal(restored.payload.player.skillXp, 50);
+    assert.equal(restored.payload.player.xp, 11);
+    assert.equal(restored.payload.player.skillXp, 46);
     assert.equal(restored.payload.player.skillPoints, initialSkillPoints);
   } finally {
     await closeSockets(sockets);

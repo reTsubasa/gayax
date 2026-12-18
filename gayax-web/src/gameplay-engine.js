@@ -73,11 +73,17 @@ const LOW_LEVEL_EXP_BONUS_CAP = 10;
 const LOW_LEVEL_EXP_MULTIPLIER = 2;
 const DEFAULT_EXP_MULTIPLY = 100;
 const DEFAULT_SKILL_EXP_PORTION = 40;
-const KILL_EXP_RAW_FACTOR = 0.05;
 const PLAYER_PROPER_EXP_BASE = 5;
 const EXP_GROWTH_PER_LEVEL = 0.06;
 const EXP_GROWTH_EXPONENT = 6;
-const KILL_EXP_PENALTY_MULTIPLIER = 0.9;
+const E83_NPC_EXP_PERCENT_SCALE = 0.01;
+const E83_PERCENT_SCALE_F32 = Math.fround(0.01);
+const E83_SINGLE_HIGH_MULTIPLIER_F32 = Math.fround(1.2);
+const E83_SINGLE_LOW_MULTIPLIER_F32 = Math.fround(0.5);
+const E83_SINGLE_CUTOFF_MULTIPLIER_F32 = Math.fround(1.4);
+const E83_PENALTY_MULTIPLIER_F32 = Math.fround(0.9);
+const E83_SKILL_PORTION_PERCENT_F32 = Math.fround(100);
+const E83_SKILL_PORTION_HALF = 0.5;
 
 const SKILL_EFFECT_OVERRIDES = Object.freeze({
   18: { kind: 'damage', power: 1.45, mpCost: 6, cooldownMs: 1700, range: 115 },
@@ -325,9 +331,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     drops: 'Mob.drops[].itemId and drops[].probability',
     experienceTable: 'exp_guideline.txt levelup_exp',
     killExperience:
-      'npc_give_experience 0x080c5a3c / player_proper_experience 0x080c5b64 / calc_exp_in_condition_single 0x080c7af8',
+      'E83 single kill: npc_give_experience 0x080c5a3c / player_proper_experience 0x080c5b64 / calc_exp_in_condition_single 0x080c7af8; x87 RC=3 truncation with f32 constants and f64 base curve',
     skillExperienceSplit:
-      'spawn_get_level_skill_experience_single 0x080c7958: round(0.5 + 0.01*skillexp_portion*totalXp)',
+      'E83 take_skillexp_from_exp 0x080fef14: skillXp = trunc(f32(portion*totalXp)/100 + 0.5), clamped to [0,totalXp]',
     playerLevelCap: 'spawn_get_level_experience 0x080c6454 / player_level_up 0x08085f04: level 100',
     levelResources:
       'hp/mp/sp tables and CharBaseStatus + stat_bonus/skill_bonus resource formula',
@@ -375,9 +381,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     dropProbabilityInterpretation:
       'percentage in [0,100], each drop slot rolled independently',
     killExperience:
-      `round(${KILL_EXP_RAW_FACTOR} * expMod * (1 + ${EXP_GROWTH_PER_LEVEL}*(mobLevel-1))^${EXP_GROWTH_EXPONENT}) with proper-level correction, exp_multiply, level<11 x2, camp/zone bonuses`,
+      `E83 exact single-kill truncation for npc/proper curves, 1.2/0.5/1.4 proper correction, 0.9 penalty, continuous decayed*exp_rate*f32(0.01), level<=10 x2, and f32 percent bonuses; Web campExpMod source naming remains temporary`,
     skillExperienceSplit:
-      `skillXp = round(0.5 + 0.01 * skillexp_portion * totalXp); levelXp = totalXp - skillXp; default portion=${DEFAULT_SKILL_EXP_PORTION}`,
+      `skillXp = trunc(f32(skillexp_portion * totalXp) / 100 + 0.5), clamped; levelXp = totalXp - skillXp; default portion=${DEFAULT_SKILL_EXP_PORTION}`,
     playerLevelCap: PLAYER_MAX_LEVEL,
     compatibleLevelZero: 'treated as no level requirement',
     flatItemResources: 'item.stats.hp/mp/vp add directly to maxHp/maxMp/maxSp',
@@ -2373,15 +2379,16 @@ export function splitExperienceReward({
     0,
     100,
   );
-  const skillXp = normalizedTotalXp > 0
-    ? clamp(
-        Math.round(
-          0.5 + 0.01 * normalizedSkillExpPortion * normalizedTotalXp,
-        ),
-        0,
-        normalizedTotalXp,
-      )
-    : 0;
+  const portionProduct = Math.fround(
+    normalizedSkillExpPortion * normalizedTotalXp,
+  );
+  const skillXp = clamp(
+    Math.trunc(
+      portionProduct / E83_SKILL_PORTION_PERCENT_F32 + E83_SKILL_PORTION_HALF,
+    ),
+    0,
+    normalizedTotalXp,
+  );
   const xp = normalizedTotalXp - skillXp;
   return {
     totalXp: normalizedTotalXp,
@@ -2389,6 +2396,58 @@ export function splitExperienceReward({
     levelXp: xp,
     skillXp,
     skillExpPortion: normalizedSkillExpPortion,
+  };
+}
+
+function e83NpcGiveExperience(level, expMod) {
+  const growth = Math.pow(
+    EXP_GROWTH_PER_LEVEL * (level - 1) + 1,
+    EXP_GROWTH_EXPONENT,
+  );
+  return Math.max(
+    0,
+    Math.trunc(
+      growth
+      * PLAYER_PROPER_EXP_BASE
+      * expMod
+      * E83_NPC_EXP_PERCENT_SCALE,
+    ),
+  );
+}
+
+function e83PlayerProperExperience(level) {
+  const growth = Math.pow(
+    EXP_GROWTH_PER_LEVEL * (level - 1) + 1,
+    EXP_GROWTH_EXPONENT,
+  );
+  return Math.max(
+    0,
+    Math.trunc(growth * PLAYER_PROPER_EXP_BASE),
+  );
+}
+
+function e83CorrectSingleKillExperience(rawXp, properXp) {
+  if (rawXp <= properXp) {
+    return {
+      correctedXp: rawXp,
+      experienceCorrection:
+        rawXp < properXp ? 'raw-below-proper' : 'none',
+    };
+  }
+  const highXp = Math.trunc(E83_SINGLE_HIGH_MULTIPLIER_F32 * properXp);
+  const lowXp = properXp + Math.trunc(
+    E83_SINGLE_LOW_MULTIPLIER_F32 * (rawXp - properXp),
+  );
+  const cutoffXp = Math.trunc(E83_SINGLE_CUTOFF_MULTIPLIER_F32 * properXp);
+  if (rawXp >= cutoffXp) {
+    return {
+      correctedXp: highXp,
+      experienceCorrection: 'capped-1.2x-proper',
+    };
+  }
+  return {
+    correctedXp: lowXp,
+    experienceCorrection: 'half-excess-over-proper',
   };
 }
 
@@ -2572,36 +2631,13 @@ export function resolveKillRewards({
   );
   const expMod = Number(mob.expMod);
   const safeExpMod = Number.isFinite(expMod) ? Math.max(0, expMod) : 0;
-  const mobGrowth =
-    (1 + EXP_GROWTH_PER_LEVEL * (minLevel - 1)) ** EXP_GROWTH_EXPONENT;
-  const playerGrowth =
-    (1 + EXP_GROWTH_PER_LEVEL * (normalizedPlayerLevel - 1))
-      ** EXP_GROWTH_EXPONENT;
-  const rawXp = Math.max(
-    0,
-    Math.round(KILL_EXP_RAW_FACTOR * safeExpMod * mobGrowth),
-  );
-  const properXp = Math.max(
-    0,
-    Math.round(PLAYER_PROPER_EXP_BASE * playerGrowth),
-  );
-  const correctionThresholdXp = Math.round(1.4 * properXp);
-  const capXp = Math.round(1.2 * properXp);
-  let correctedXp = rawXp;
-  let experienceCorrection = 'none';
-  if (rawXp > properXp) {
-    if (rawXp >= correctionThresholdXp) {
-      correctedXp = capXp;
-      experienceCorrection = 'capped-1.2x-proper';
-    } else {
-      correctedXp = properXp + Math.round(0.5 * (rawXp - properXp));
-      experienceCorrection = 'half-excess-over-proper';
-    }
-  } else if (rawXp < properXp) {
-    experienceCorrection = 'raw-below-proper';
-  }
+  const rawXp = e83NpcGiveExperience(minLevel, safeExpMod);
+  const properXp = e83PlayerProperExperience(normalizedPlayerLevel);
+  const correction = e83CorrectSingleKillExperience(rawXp, properXp);
+  let correctedXp = correction.correctedXp;
+  const experienceCorrection = correction.experienceCorrection;
   if (experiencePenaltyActive) {
-    correctedXp = Math.round(KILL_EXP_PENALTY_MULTIPLIER * correctedXp);
+    correctedXp = Math.trunc(E83_PENALTY_MULTIPLIER_F32 * correctedXp);
   }
   const normalizedExpMultiply = Math.max(
     0,
@@ -2609,7 +2645,9 @@ export function resolveKillRewards({
   );
   const multipliedXp = Math.max(
     0,
-    Math.round(0.01 * correctedXp * normalizedExpMultiply),
+    Math.trunc(
+      correctedXp * normalizedExpMultiply * E83_PERCENT_SCALE_F32,
+    ),
   );
   const baseXp = normalizedPlayerLevel <= LOW_LEVEL_EXP_BONUS_CAP
     ? multipliedXp * LOW_LEVEL_EXP_MULTIPLIER
@@ -2626,10 +2664,14 @@ export function resolveKillRewards({
     finiteNumberOr(zoneExpMod, 0),
   );
   const campBonusXp = normalizedCampExpMod > 0
-    ? Math.round(0.01 * normalizedCampExpMod * baseXp)
+    ? Math.trunc(
+        normalizedCampExpMod * baseXp * E83_PERCENT_SCALE_F32,
+      )
     : 0;
   const zoneBonusXp = normalizedZoneExpMod > 0
-    ? Math.round(0.01 * normalizedZoneExpMod * baseXp)
+    ? Math.trunc(
+        normalizedZoneExpMod * baseXp * E83_PERCENT_SCALE_F32,
+      )
     : 0;
   const totalXp = Math.max(0, baseXp + campBonusXp + zoneBonusXp);
   const split = splitExperienceReward({
@@ -2711,10 +2753,15 @@ export function resolveKillRewards({
       skillExpPortion: normalizedSkillExpPortion,
       experienceFormula:
         'npc_give_experience -> player_proper_experience -> calc_exp_in_condition_single -> spawn_get_level_skill_experience_single',
+      growthFormulaPrecision:
+        'x87 RC=3 truncation with f64 npc/proper curve constants and explicit f32 stores',
+      campExpModSemantics: 'web-replica-temporary-field',
       dropProbabilityInterpretation:
         'percentage in [0,100]; each slot rolled independently',
       originalDropFormulaKnown: false,
       originalKillExperienceFormulaKnown: true,
+      originalSingleKillExperienceSliceImplemented: true,
+      originalPartyAndWarExperienceImplemented: false,
     },
   };
 }
