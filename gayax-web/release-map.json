@@ -1,8 +1,27 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.3",
+  "current": "0.4.4",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.4",
+      "date": "2026-12-19",
+      "title": "十七可玩 Zone 固定机位浏览器保真基线",
+      "summary": "建立 17 个可玩 Zone 的固定 rAF/相机/取景基线，产出 17 张 1440×900 exact-set 截图、资源/室内/水体边界诊断与只读回读门禁；不修改产品源码、地图高度、pivot 或水体规则，也不将桌面浏览器基线宣称为原版同机位像素证明。",
+      "changes": [
+        {
+          "id": "V044-01",
+          "kind": "governance",
+          "title": "完成 RF-W028 十七 Zone 固定机位 Chromium 基线与 exact-set 回读门禁",
+          "scope": ["world-map", "fixed-camera", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-97-RF-W028-十七可玩Zone固定机位浏览器保真基线.md",
+            "gayax-web/scripts/qa-rf-w028-17-zone-fixed-cameras.mjs",
+            "gayax-web/test/rf-w028-fixed-camera-baselines.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.3",
       "date": "2026-12-19",
