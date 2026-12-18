@@ -24,6 +24,33 @@ export const AUTHORITATIVE_TERRAIN_HEIGHT_EVIDENCE = Object.freeze({
   evidenceLevel: 'A',
 });
 
+export const ORIGINAL_TERRAIN_SLOPE_SOURCE =
+  'original-client-FUN_00581850-diagnostic-v1';
+export const ORIGINAL_TERRAIN_SLOPE_PROBE_STEP = 0.10000000149011612;
+export const ORIGINAL_TERRAIN_SLOPE_ATAN_SCALE = 0.06400000303983688;
+export const ORIGINAL_TERRAIN_SLOPE_ORTHOGONAL_OFFSET = 1.5707600116729736;
+export const ORIGINAL_TERRAIN_SLOPE_EVIDENCE = Object.freeze({
+  binary: 'gayax.bin',
+  binarySha256:
+    '5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a',
+  functionName: 'FUN_00581850',
+  functionAddress: '0x581850',
+  probeStep: ORIGINAL_TERRAIN_SLOPE_PROBE_STEP,
+  probeStepFloat32Hex: 'cdcccc3d',
+  slopeAtanScale: ORIGINAL_TERRAIN_SLOPE_ATAN_SCALE,
+  slopeAtanScaleFloat32Hex: '6f12833d',
+  orthogonalOffset: ORIGINAL_TERRAIN_SLOPE_ORTHOGONAL_OFFSET,
+  orthogonalOffsetFloat32Hex: 'aa0ec93f',
+  heightBase: TERRAIN_HEIGHT_BASE,
+  coordinateBias: 10000,
+  probeMode: 'same-base-cell-bilinear-extrapolation',
+  headingSemantics: 'B-inferred-not-authoritative',
+  callerFunction: 'FUN_0057cc70',
+  callerObservedHeadings: Object.freeze([0, 0]),
+  evidenceLevel: 'A-formula-and-constants; B-heading-business-semantics',
+  appliedToMovement: false,
+});
+
 const samplerCache = new WeakMap();
 
 function normalizedTerrainMetadata(terrain) {
@@ -176,23 +203,88 @@ export function createTerrainHeightSampler(
     };
   }
 
+  function sampleHeadingSlope(x, y, heading) {
+    const resolvedHeading = Number(heading);
+    if (!Number.isFinite(resolvedHeading)) return null;
+    const base = sample(x, y);
+    if (!base) return null;
+    const probeRawAt = (probe) => {
+      const at = (column, row) => (
+        resolvedHeights[row * metadata.rawWidth + column]
+      );
+      const topLeft = at(base.cellX, base.cellY);
+      const topRight = at(base.cellX + 1, base.cellY);
+      const bottomLeft = at(base.cellX, base.cellY + 1);
+      const bottomRight = at(base.cellX + 1, base.cellY + 1);
+      const upper = topLeft
+        + (topRight - topLeft) * probe.xFraction;
+      const lower = bottomLeft
+        + (bottomRight - bottomLeft) * probe.xFraction;
+      return upper + (lower - upper) * probe.yFraction;
+    };
+    const evaluateProbe = (probeHeading) => {
+      const sin = Math.sin(probeHeading);
+      const cos = Math.cos(probeHeading);
+      const xOffset = sin * ORIGINAL_TERRAIN_SLOPE_PROBE_STEP;
+      const yOffset = cos * ORIGINAL_TERRAIN_SLOPE_PROBE_STEP;
+      const probeX = base.x + xOffset * metadata.vertexSpacingX;
+      const probeY = base.y + yOffset * metadata.vertexSpacingY;
+      if (!inBounds(probeX, probeY)) return null;
+      const probe = {
+        heading: probeHeading,
+        x: probeX,
+        y: probeY,
+        xFraction: base.fractionX + xOffset,
+        yFraction: base.fractionY + yOffset,
+      };
+      probe.raw = probeRawAt(probe);
+      probe.z = (probe.raw - TERRAIN_HEIGHT_BASE) / TERRAIN_HEIGHT_SCALE;
+      probe.slope = Math.atan(
+        (base.raw - probe.raw) * ORIGINAL_TERRAIN_SLOPE_ATAN_SCALE,
+      );
+      return probe;
+    };
+    const forward = evaluateProbe(resolvedHeading);
+    const orthogonal = evaluateProbe(
+      resolvedHeading - ORIGINAL_TERRAIN_SLOPE_ORTHOGONAL_OFFSET,
+    );
+    if (!forward || !orthogonal) return null;
+    return {
+      x: base.x,
+      y: base.y,
+      heading: resolvedHeading,
+      base,
+      forward,
+      orthogonal,
+      probeMode: ORIGINAL_TERRAIN_SLOPE_EVIDENCE.probeMode,
+      source: ORIGINAL_TERRAIN_SLOPE_SOURCE,
+      evidence: ORIGINAL_TERRAIN_SLOPE_EVIDENCE,
+      evidenceLevel: ORIGINAL_TERRAIN_SLOPE_EVIDENCE.evidenceLevel,
+      headingSemantics: ORIGINAL_TERRAIN_SLOPE_EVIDENCE.headingSemantics,
+      appliedToMovement: false,
+    };
+  }
+
+  function inBounds(x, y) {
+    const worldX = Number(x);
+    const worldY = Number(y);
+    return Number.isFinite(worldX)
+      && Number.isFinite(worldY)
+      && worldX >= 0
+      && worldY >= 0
+      && worldX <= metadata.mapWidth
+      && worldY <= metadata.mapHeight;
+  }
+
   return {
     terrain,
     metadata,
     sample,
+    sampleHeadingSlope,
     elevation(x, y) {
       return sample(x, y)?.z ?? null;
     },
-    inBounds(x, y) {
-      const worldX = Number(x);
-      const worldY = Number(y);
-      return Number.isFinite(worldX)
-        && Number.isFinite(worldY)
-        && worldX >= 0
-        && worldY >= 0
-        && worldX <= metadata.mapWidth
-        && worldY <= metadata.mapHeight;
-    },
+    inBounds,
   };
 }
 

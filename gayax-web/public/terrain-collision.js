@@ -1,5 +1,51 @@
 export const TERRAIN_COLLISION_ENCODING = 'terrain-forbidden-rle-v1';
 export const TERRAIN_COLLISION_SOURCE = 'server-tinfo-0x80';
+export const TERRAIN_MOVEMENT_AUTHORITY_SCHEMA =
+  'gayax-terrain-movement-authority-v1';
+export const TERRAIN_MOVEMENT_AUTHORITY_SOURCE =
+  'server-tinfo-0x80-axis-separated-v1';
+export const TERRAIN_MOVEMENT_AUTHORITY_EVIDENCE = Object.freeze({
+  terrainCollision: Object.freeze({
+    source: TERRAIN_COLLISION_SOURCE,
+    encoding: TERRAIN_COLLISION_ENCODING,
+    mask: 0x80,
+    evidenceLevel: 'A',
+  }),
+  terrainHeight: Object.freeze({
+    source: 'server-zoned-height-bilinear-v1',
+    evidenceLevel: 'A',
+  }),
+  horizontalMovement: Object.freeze({
+    strategy: 'axis-separated-x-then-y',
+    evidenceLevel: 'A-current-web-contract',
+  }),
+  verticalLanding: Object.freeze({
+    predicate: 'ground > predictedZ',
+    evidenceLevel: 'A-original-client-RR-W006F',
+  }),
+  slopeDiagnostic: Object.freeze({
+    source: 'original-client-FUN_00581850-diagnostic-v1',
+    appliedToMovement: false,
+    headingSemantics: 'B-inferred-not-authoritative',
+  }),
+  applied: Object.freeze({
+    worldBoundsAndObstacles: true,
+    terrainForbiddenRle: true,
+    axisSeparatedXThenY: true,
+    clientPredictionParity: true,
+    bilinearTerrainHeight: true,
+    strictGroundGreaterThanPredictedZ: true,
+  }),
+  notApplied: Object.freeze({
+    slopeSpeedOrSupport: true,
+    auxiliarySurfacesFOrW: true,
+    supportReturnCodes: true,
+    threeProbeSweepAndSideSlip: true,
+    triangleMeshCollision: true,
+    staticNifProxy0x85: true,
+    originalDynamicBridgeStepWallGoldenTrajectories: true,
+  }),
+});
 
 export function roundHalfEven(value) {
   const lower = Math.floor(value);
@@ -188,5 +234,21 @@ export function terrainCollisionSnapshotSummary(snapshot) {
     forbiddenCount: snapshot.forbiddenCount ?? null,
     runCount: Array.isArray(snapshot.runs) ? snapshot.runs.length : null,
     usable: isTerrainCollisionSnapshotUsable(snapshot),
+  };
+}
+
+export function terrainMovementAuthorityCapability(snapshot) {
+  const summary = terrainCollisionSnapshotSummary(snapshot);
+  return {
+    schema: TERRAIN_MOVEMENT_AUTHORITY_SCHEMA,
+    source: TERRAIN_MOVEMENT_AUTHORITY_SOURCE,
+    ready: summary?.usable === true,
+    snapshot: summary,
+    applied: { ...TERRAIN_MOVEMENT_AUTHORITY_EVIDENCE.applied },
+    notApplied: { ...TERRAIN_MOVEMENT_AUTHORITY_EVIDENCE.notApplied },
+    evidence: TERRAIN_MOVEMENT_AUTHORITY_EVIDENCE,
+    evidenceLevel:
+      'A-current-web-contract; A-original-client-vertical-predicate; '
+      + 'B-original-client-heading-semantics',
   };
 }

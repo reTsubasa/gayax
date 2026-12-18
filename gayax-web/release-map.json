@@ -1,8 +1,30 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.6",
+  "current": "0.4.7",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.7",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 地形高度与移动碰撞权威首切片",
+      "summary": "冻结 17 Active Zone 地形权威覆盖（13 区真实、4 区显式缺失），补齐原版两方向诊断坡度、移动能力清单、分轴碰撞与严格落地验收；不宣称辅助面、三探针扫掠、静态代理或动态桥面黄金轨迹已完成。",
+      "changes": [
+        {
+          "id": "V047-01",
+          "kind": "feature",
+          "title": "落地 RF-W034 地形高度、诊断坡度与移动碰撞权威首切片",
+          "scope": ["world-map", "terrain", "collision", "movement", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-105-RF-W034-17ActiveZone地形高度与移动碰撞权威首切片.md",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/public/terrain-collision.js",
+            "gayax-web/scripts/qa-rf-w034-terrain-movement.mjs",
+            "gayax-web/test/rf-w034-terrain-movement-authority.test.js",
+            "gayax-web/test/rf-w034-terrain-movement-qa.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.6",
       "date": "2026-12-19",
