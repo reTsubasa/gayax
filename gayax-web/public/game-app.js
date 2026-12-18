@@ -228,6 +228,7 @@ const state = {
   worlds: [],
   characters: [],
   characterOptions: null,
+  travelOverview: null,
   characterOptionsPromise: null,
   characterAllocation: Object.fromEntries(
     characterStatDefinitions.map(({ key }) => [key, 0]),
@@ -1026,6 +1027,7 @@ async function logout() {
   state.worlds = [];
   state.characters = [];
   state.characterOptions = null;
+  state.travelOverview = null;
   state.characterOptionsPromise = null;
   state.characterPreview = null;
   state.characterPreviewSeq += 1;
@@ -1060,12 +1062,14 @@ async function enterLobby() {
   $('#characterCreateAccountName').textContent = displayName;
   $('#rosterStatus').textContent = '正在读取角色…';
   try {
-    const [worldsResult, charactersResult] = await Promise.all([
+    const [worldsResult, charactersResult, travelOverview] = await Promise.all([
       api('/api/worlds'),
       api('/api/characters'),
+      api('/api/travel-network'),
     ]);
     state.worlds = worldsResult.worlds;
     state.characters = charactersResult.characters;
+    state.travelOverview = travelOverview;
     const retainedCharacter = state.characters.find(
       (character) => character.id === state.selectedCharacterId,
     );
@@ -7449,15 +7453,19 @@ function ticketRequirementLabel(ticket) {
   return `需票券${itemName}`;
 }
 
+function currentTravelOverview() {
+  return state.travelOverview ?? state.characterOptions?.travel ?? null;
+}
+
 function currentTravelNode() {
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   return state.travel?.node
     ?? overview?.nodes?.find((node) => node.id === state.world?.id)
     ?? null;
 }
 
 function activeTravelRoute() {
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   const targetId = String(state.travelRouteTargetId ?? '');
   if (!overview || !targetId) return null;
   const currentNode = currentTravelNode();
@@ -7709,7 +7717,7 @@ function renderWorldDrawer() {
   $('#utilityDrawerKicker').textContent = 'WORLD MAP';
   const body = $('#utilityDrawerBody');
   body.replaceChildren();
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   const currentNode = currentTravelNode();
   const neighbors = state.travel?.neighbors ?? [];
   const starterVillages = state.travel?.starterVillages

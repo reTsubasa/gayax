@@ -835,7 +835,9 @@ export function getTravelZoneAuthority() {
 }
 
 function buildPortalAndCreateLocationAuthority() {
-  const portals = GAYAX_CONTENT.portals ?? [];
+  const portals = (GAYAX_CONTENT.portals ?? [])
+    .slice()
+    .sort((left, right) => Number(left.id) - Number(right.id));
   const createLocations = (
     characterInitArchive().characterDefaults?.createLocations ?? []
   ).slice().sort((left, right) => left.id - right.id);

@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.2",
+  "current": "0.4.3",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.3",
+      "date": "2026-12-19",
+      "title": "入口、三国新手村与所在 Zone 主地图接线",
+      "summary": "按 E52/E38/E134/E111/E137 修复 Portal 权威排序与重登后大陆传送网络加载，验收独立建角、大厅 3D、三国新手村、所在 Zone 主地图、离线原址恢复与逐站传送；不把未实测地图投影升级为 1:1。",
+      "changes": [
+        {
+          "id": "V043-01",
+          "kind": "bugfix",
+          "title": "对齐入口新手村、Zone 主地图、离线原位与传送网络权威接线",
+          "scope": ["world-map", "character-entry", "travel-network", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-96-RF-W030-入口三国新手村离线原址与Zone主地图验收.md",
+            "gayax-web/src/map-zone-authority.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/test/rf-w030-entry-map-authority.test.js",
+            "gayax-web/scripts/qa-rf-w030-entry-map-browser.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.2",
       "date": "2026-12-19",
