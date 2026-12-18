@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.5] - 2026-12-19
+
+### 功能
+
+- **V045-01**：按 E103/E116/E133/E136 与 RF-W026 接通 27 NIF 水体目录的白名单 fetch、NIF/纹理解码、WebGL2 上传与 draw，并在真实 Chromium 固定机位验证 Zone `199/399` 的可见水面与 water-on/off 像素差；专项 **7/7**、浏览器 **11/11**、独立 verifier **199/199**。保留光照/雾/反射折射/透明排序、未支持 NIF stage、实时水位、碰撞、游泳、氧气、服务器水体实体与 placement clipping 残余，不宣称原版同机位像素 1:1。
+
 ## [0.4.4] - 2026-12-19
 
 ### 治理

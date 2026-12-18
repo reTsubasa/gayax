@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.4",
+  "current": "0.4.5",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.5",
+      "date": "2026-12-19",
+      "title": "水体运行态渲染首切片",
+      "summary": "按 E103/E116/E133/E136 与 RF-W026 合同接通 27 NIF 水体目录的白名单 fetch、NIF/纹理解码、WebGL2 上传与 draw，并在真实 Chromium 验证 Zone 199/399 的可见水面与 A/B 像素差；不宣称光照雾/反射折射/透明排序/粒子、实时水位、碰撞或游泳已完成。",
+      "changes": [
+        {
+          "id": "V045-01",
+          "kind": "feature",
+          "title": "接通 RF-W031 水体运行态渲染与 Chromium 可见证据",
+          "scope": ["world-map", "water", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-100-RF-W031-水体运行态渲染首切片与Chromium可见证据.md",
+            "gayax-web/scripts/qa-rf-w031-water-runtime-browser.mjs",
+            "gayax-web/scripts/verify-rf-w031-water-runtime-renderer.mjs",
+            "gayax-web/test/rf-w031-water-runtime-renderer.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.4",
       "date": "2026-12-19",
