@@ -5,62 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readGrsIndex } from './grs.js';
-import {
-  ETC_ZONE_EXTRA_BLOCK_TYPES,
-  ETC_ZONE_PARSED_EXTRA_BLOCK_TYPES,
-} from './import-gayax-etc-zones.js';
-import {
-  ETC_ZONE_AUXILIARY_NIF_NAMES,
-  ETC_ZONE_RAW_NAMES,
-  getEtcZoneAssetManifest,
-} from '../src/etc-zone-assets.js';
-import {
-  getEnvironmentAssetArchive,
-  getEnvironmentSceneLayout,
-  getScatterSceneLayout,
-  getVegetationSceneLayout,
-} from '../src/environment-assets.js';
-import { MODERN_ZONE_COMPOSITIONS } from '../src/environment-layout.js';
-import {
-  CANONICAL_ZONE_MEMBERS_BY_WORLD,
-} from '../src/client-map-placement.js';
-import {
-  getCanonicalVisualComposition499,
-} from '../src/map-zone-authority.js';
-import {
-  collectSceneLods,
-  parseNif,
-} from '../src/nif-format.js';
-import {
-  auditEnvironmentGrounding,
-  auditNpcGrounding,
-  auditPatrolGrounding,
-  SCENE_GROUNDING_DEFAULT_BOUNDS_OVERLAP_TOLERANCE,
-  SCENE_GROUNDING_DEFAULT_GAP_THRESHOLD,
-  SCENE_GROUNDING_DEFAULT_SUPPORT_BAND_FRACTION,
-  SCENE_GROUNDING_BOUNDS_OVERLAP_RULE,
-  SCENE_GROUNDING_EVIDENCE,
-  SCENE_GROUNDING_RULE,
-} from '../src/scene-grounding-qa.js';
-import {
-  INTERIOR_SCENE_CLIENT_UNITS_PER_WORLD_UNIT,
-  INTERIOR_SCENE_PRESENTATION_SOURCE,
-  INTERIOR_SCENE_PRECISION,
-  INTERIOR_SCENE_WORLD_SCALE,
-  WORLDS,
-  buildInteriorSceneTransform,
-} from '../src/worlds.js';
-import {
-  ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
-  buildEnvironmentModelMatrix,
-  buildInteriorSceneModelMatrix,
-  resolveEnvironmentPlacement,
-} from '../public/world-renderer.js';
-
 const SCHEMA_VERSION = 1;
 const ROUND = Object.freeze({
-  date: '2026-12-18',
+  date: '2026-12-19',
   index: 86,
   evidenceId: 'E131',
   route: 'RR-06',
@@ -75,6 +22,9 @@ const repoRoot = path.resolve(projectRoot, '..');
 const scriptRelativePath = 'gayax-web/scripts/verify-e131-map-scene-grounding.mjs';
 const outputDirectoryRelative = 'gayax-web/output/reverse-e131-map-scene-grounding';
 const outputDirectory = path.join(projectRoot, 'output', 'reverse-e131-map-scene-grounding');
+const reportRelativePath =
+  'Gayax逆向知识库/06-分析轮次/2026-12-19-86-RR-06-RR-07-RR-02-E131-W019场景组装实例变换接地与室内接线静态闭环.md';
+const reportPath = path.join(repoRoot, reportRelativePath);
 const writeMode = process.argv.includes('--write');
 const unknownArgs = process.argv.slice(2).filter((argument) => argument !== '--write');
 
@@ -142,14 +92,14 @@ const READONLY_BOUNDARY = Object.freeze({
     `${outputDirectoryRelative}/interior-wiring-matrix.json`,
     `${outputDirectoryRelative}/manifest.json`,
     `${outputDirectoryRelative}/scene-transform-contract.json`,
-    'Gayax逆向知识库/06-分析轮次/2026-12-18-86-RR-06-RR-07-RR-02-E131-W019场景组装实例变换接地与室内接线静态闭环.md',
+    reportRelativePath,
   ],
   notModified: [
     'runtime source code',
     'client binary and Resource assets',
     'imported environment, content, and etc-zone archives',
     'E132 zone identity and geometry artifacts',
-    'Water runtime integration W019-R06 artifacts',
+    'W019-R06 open water-runtime residual artifacts (no assigned owner)',
     'Portal and CreateLocation W019-R08 artifacts',
     'shared evidence ledger, route table, scorecard, CSV, release versions, and Git history',
   ],
@@ -499,6 +449,322 @@ const WORKSPACE_SPECS = Object.freeze({
   },
 });
 
+const IGNORED_WORKSPACE_INPUT_KEYS = Object.freeze([
+  'patrolArchive',
+  'w019Audit',
+  'w011WorldQa',
+]);
+const DIRECT_IGNORED_INPUTS = Object.freeze([
+  ...Object.entries(FROZEN_INPUT_SPECS).map(([key, spec]) => Object.freeze({
+    key,
+    logicalPath: spec.logicalPath,
+    bytes: spec.bytes,
+    sha256: spec.sha256,
+    ignoredByGit: true,
+  })),
+  ...IGNORED_WORKSPACE_INPUT_KEYS.map((key) => {
+    const spec = WORKSPACE_SPECS[key];
+    return Object.freeze({
+      key,
+      logicalPath: spec.logicalPath,
+      ignoredByGit: true,
+    });
+  }),
+]);
+const ALL_REQUIRED_INPUT_SPECS = Object.freeze([
+  ...Object.entries(FROZEN_INPUT_SPECS).map(([key, spec]) => Object.freeze({
+    key,
+    logicalPath: spec.logicalPath,
+    filePath: spec.filePath,
+    ignoredByGit: true,
+  })),
+  ...Object.entries(WORKSPACE_SPECS).map(([key, spec]) => Object.freeze({
+    key,
+    logicalPath: spec.logicalPath,
+    filePath: spec.filePath,
+    ignoredByGit: IGNORED_WORKSPACE_INPUT_KEYS.includes(key),
+  })),
+]);
+const IGNORED_INPUT_RECOVERY = Object.freeze({
+  schema: 'gayax.e131.ignored-input-recovery.v1',
+  currentWorkspaceMode: 'local-static-evidence-snapshot',
+  cleanCheckout: Object.freeze({
+    independentlyRerunnable: false,
+    status: 'blocked-until-ignored-inputs-restored',
+    reason:
+      'The repository ignores the client tree, extracted server/client imports, and generated output trees; Git alone cannot satisfy the E131 input preconditions.',
+  }),
+  gitignoreRules: Object.freeze([
+    'Gayax辉煌客户端/',
+    'Gayax辉煌服务端/',
+    'gayax-web/imports/',
+    'gayax-web/output/',
+  ]),
+  requiredExternalRoots: Object.freeze([
+    Object.freeze({
+      path: 'Gayax辉煌客户端/Gayax辉煌客户端',
+      role: 'authoritative client PE32 and GRS resource root',
+      requiredAction: 'restore an authorized read-only snapshot before running importers',
+    }),
+    Object.freeze({
+      path: 'Gayax辉煌服务端',
+      role: 'authoritative server VMDK/source root used to prepare ignored imports/gayax-server snapshots',
+      requiredAction:
+        'restore an authorized snapshot; package.json has no importer that creates the full gayax-server tree',
+    }),
+    Object.freeze({
+      path: 'gayax-web/imports/gayax-server',
+      role: 'server text and MySQL archive inputs consumed by content, patrol, terrain, object, and E121 generators',
+      requiredAction: 'restore from the authorized ignored snapshot; no package.json importer generates this tree',
+    }),
+    Object.freeze({
+      path: 'gayax-web/output',
+      role: 'ignored upstream reports required by W011/W019 plus E131 exact-set outputs',
+      requiredAction: 'restore or regenerate prerequisite outputs before W011/W019/E131',
+    }),
+  ]),
+  directIgnoredInputs: DIRECT_IGNORED_INPUTS,
+  directGeneratedPrerequisites: Object.freeze([
+    Object.freeze({
+      path: 'gayax-web/output/reverse-e121-zone-content-matrix/matrix.json',
+      generator: 'node scripts/verify-e121-zone-content-matrix.mjs --write',
+      notes:
+        'Requires restored imports/gayax-server, client resources, and GAYAX_E121_RAW_ZONED_ROOT (or the matching external zoned snapshot).',
+    }),
+    Object.freeze({
+      path: 'gayax-web/output/forward-rf-w011-world-qa/world-qa.json',
+      generator: 'node scripts/zone-world-integrity-qa.mjs --write',
+      notes:
+        'Requires restored/regenerated imports and upstream output reports including seam, water, E94, E103, and E116 evidence.',
+    }),
+    Object.freeze({
+      path: 'gayax-web/output/forward-rf-w019-map-fidelity/map-fidelity-audit.json',
+      generator: 'node scripts/verify-rf-w019-map-fidelity.mjs --write',
+      notes:
+        'Run after W011; its manifest records the exact ignored inputs and upstream E121/E122/E123/E126/E94/E103/E116/water/seam/Playwright prerequisites.',
+    }),
+  ]),
+  verifiedUpstreamGeneratorChain: Object.freeze([
+    'node scripts/verify-dynamic-scene-doors.mjs --write -> output/reverse-e94-dynamic-scene-doors/patrol-water-census.json (GAYAX_E94_* overrides available)',
+    'node scripts/verify-zone599-water-contract.mjs --write -> output/reverse-e103-zone599-water/tinfo-water-contract.json (consumes E94; GAYAX_E103_* overrides available)',
+    'node scripts/verify-e116-world-runtime.mjs --write -> output/reverse-e116-world-runtime/dynamic-type4-water-contract.json (consumes E94/E103; GAYAX_E116_SERVER_ROOT override available)',
+    'node scripts/map-seam-qa.mjs -> output/playwright/map-seam-qa-report.json (requires gayax-client-map.json)',
+    'node output/all-zone-map-audit/seam-color-audit.mjs -> output/all-zone-map-audit/seam-color-audit.json (generator is itself ignored; restore it and prior map seam report on a clean checkout)',
+    'node scripts/water-world-qa.mjs -> output/playwright/water-world-qa-report.json',
+    'node scripts/verify-e121-zone-content-matrix.mjs --write (requires GAYAX_CLIENT_DIR/GAYAX_E121_RAW_ZONED_ROOT for non-default temp zoned data)',
+    'node scripts/verify-e122-zone-split-resolution.mjs --write (currently hardcodes os.tmpdir()/gayax-re/.../zoned with no env override)',
+    'node scripts/verify-e123-zone-map-ui-announcement.mjs --write (consumes canonical client/imports)',
+    'node scripts/verify-e126-map-consumers.mjs --write (consumes canonical client/imports and E123)',
+  ]),
+  documentedRebuildOrder: Object.freeze([
+    Object.freeze({
+      order: 1,
+      action:
+        'restore authorized snapshots of the client root, server/VMDK source, imports/gayax-server, ignored upstream output dependencies, and run npm install in gayax-web',
+    }),
+    Object.freeze({
+      order: 2,
+      cwd: 'gayax-web',
+      command: 'npm run import:client',
+      prerequisites: ['Gayax辉煌客户端/Gayax辉煌客户端'],
+      outputs: ['imports/gayax-client/lang/936/indoor.txt and related client tables'],
+    }),
+    Object.freeze({
+      order: 3,
+      cwd: 'gayax-web',
+      command: 'npm run import:content',
+      prerequisites: ['imports/gayax-server', 'import:client outputs'],
+      outputs: ['imports/gayax-content.json'],
+    }),
+    Object.freeze({
+      order: 4,
+      cwd: 'gayax-web',
+      command: 'npm run import:client-map',
+      prerequisites: ['imports/gayax-content.json', 'client binary and GRS resources'],
+      outputs: ['imports/gayax-client-map.json', 'imports/gayax-client/map/tob/*.tob'],
+    }),
+    Object.freeze({
+      order: 5,
+      cwd: 'gayax-web',
+      command: 'npm run import:environment',
+      prerequisites: ['gayax-content.json', 'gayax-client/map/tob', 'client TObjects GRS'],
+      outputs: ['imports/gayax-environment.json'],
+    }),
+    Object.freeze({
+      order: 6,
+      cwd: 'gayax-web',
+      command: 'npm run import:etc-zones',
+      prerequisites: ['client Zone GRS resources'],
+      outputs: ['imports/gayax-etc-zones.json', 'imports/gayax-etc-zones/models/*.json', 'imports/gayax-etc-zones/source/**'],
+    }),
+    Object.freeze({
+      order: 7,
+      cwd: 'gayax-web',
+      command: 'npm run import:patrol-nodes',
+      prerequisites: [
+        'imports/gayax-content.json',
+        'restored imports/gayax-server and server VMDK snapshot',
+      ],
+      outputs: ['imports/gayax-patrol-nodes.json'],
+    }),
+    Object.freeze({
+      order: 8,
+      action:
+        'Generate or restore the remaining W011/W019 imports (import:objects, import:terrain, import:client-terrain, import:water, import:zoning-points) and upstream evidence outputs; package scripts do not declare a complete topological DAG, so validate restored snapshots before relying on a from-scratch rebuild.',
+    }),
+    Object.freeze({
+      order: 9,
+      action:
+        'Run/restore the verified upstream chain E94 -> E103 -> E116, map seam -> seam-color, water-world QA, E121, and E122; E121 has explicit env overrides, while E122 currently depends on an external temp zoned snapshot.',
+    }),
+    Object.freeze({
+      order: 10,
+      cwd: 'gayax-web',
+      command: 'node scripts/zone-world-integrity-qa.mjs --write',
+      prerequisites: [
+        'restored/regenerated imports',
+        'seam-color, water-world QA, E94, E103, and E116 outputs',
+      ],
+      outputs: ['output/forward-rf-w011-world-qa/world-qa.json', 'output/forward-rf-w011-world-qa/world-qa.md'],
+    }),
+    Object.freeze({
+      order: 11,
+      cwd: 'gayax-web',
+      command: 'node scripts/verify-rf-w019-map-fidelity.mjs --write',
+      prerequisites: [
+        'W011 output',
+        'E121/E122/E123/E126 outputs',
+        'E94/E103/E116, seam-color, water-world QA, and W019 manifest inputs',
+      ],
+      outputs: [
+        'output/forward-rf-w019-map-fidelity/map-fidelity-audit.json',
+        'output/forward-rf-w019-map-fidelity/map-fidelity-audit.md',
+        'output/forward-rf-w019-map-fidelity/manifest.json',
+      ],
+    }),
+    Object.freeze({
+      order: 12,
+      cwd: 'gayax-web',
+      command: 'node scripts/verify-e131-map-scene-grounding.mjs --write',
+      prerequisites: ['all direct ignored inputs restored', 'W019 and W011 outputs regenerated'],
+      outputs: ['output/reverse-e131-map-scene-grounding/*.json'],
+    }),
+  ]),
+  cleanRebuildCaveat:
+    'No tracked script recreates the ignored server snapshot, ignored seam-color generator, browser/guest evidence reports, or every W019 upstream output; E122 also hardcodes a temp zoned path with no env override. Those must be restored from validated snapshots on a clean checkout; independent repository-only rerun is therefore not claimed.',
+});
+
+function inspectInputPreconditions() {
+  const issues = [];
+  for (const spec of ALL_REQUIRED_INPUT_SPECS) {
+    try {
+      const stat = fs.lstatSync(spec.filePath);
+      if (stat.isSymbolicLink()) {
+        issues.push({
+          key: spec.key,
+          logicalPath: spec.logicalPath,
+          ignoredByGit: spec.ignoredByGit,
+          problem: 'symlink-forbidden',
+        });
+      } else if (!stat.isFile()) {
+        issues.push({
+          key: spec.key,
+          logicalPath: spec.logicalPath,
+          ignoredByGit: spec.ignoredByGit,
+          problem: 'not-a-regular-file',
+        });
+      } else if (stat.size === 0) {
+        issues.push({
+          key: spec.key,
+          logicalPath: spec.logicalPath,
+          ignoredByGit: spec.ignoredByGit,
+          problem: 'empty-file',
+        });
+      }
+    } catch (error) {
+      issues.push({
+        key: spec.key,
+        logicalPath: spec.logicalPath,
+        ignoredByGit: spec.ignoredByGit,
+        problem: error?.code === 'ENOENT' ? 'missing' : `lstat-error:${error?.code ?? 'unknown'}`,
+      });
+    }
+  }
+  return {
+    checked: ALL_REQUIRED_INPUT_SPECS.length,
+    ignoredByGit: ALL_REQUIRED_INPUT_SPECS.filter((spec) => spec.ignoredByGit).length,
+    issues,
+  };
+}
+
+const inputPreflight = inspectInputPreconditions();
+if (inputPreflight.issues.length > 0) {
+  throw new Error(JSON.stringify({
+    code: 'E131_REQUIRED_INPUT_PRECONDITION_FAILED',
+    message:
+      'Required E131 inputs are missing or invalid. A clean checkout must restore ignored client/import/output snapshots before rerunning.',
+    preflight: inputPreflight,
+    ignoredInputRecovery: IGNORED_INPUT_RECOVERY,
+  }, null, 2));
+}
+assertEqual('input.preflight.requiredCount', inputPreflight.checked, 47);
+assertEqual('input.preflight.ignoredCount', inputPreflight.ignoredByGit, 27);
+
+const { readGrsIndex } = await import('./grs.js');
+const {
+  ETC_ZONE_EXTRA_BLOCK_TYPES,
+  ETC_ZONE_PARSED_EXTRA_BLOCK_TYPES,
+} = await import('./import-gayax-etc-zones.js');
+const {
+  ETC_ZONE_AUXILIARY_NIF_NAMES,
+  ETC_ZONE_RAW_NAMES,
+  getEtcZoneAssetManifest,
+} = await import('../src/etc-zone-assets.js');
+const {
+  getEnvironmentAssetArchive,
+  getEnvironmentSceneLayout,
+  getScatterSceneLayout,
+  getVegetationSceneLayout,
+} = await import('../src/environment-assets.js');
+const {
+  MODERN_ZONE_COMPOSITIONS,
+} = await import('../src/environment-layout.js');
+const {
+  CANONICAL_ZONE_MEMBERS_BY_WORLD,
+} = await import('../src/client-map-placement.js');
+const {
+  getCanonicalVisualComposition499,
+} = await import('../src/map-zone-authority.js');
+const {
+  collectSceneLods,
+  parseNif,
+} = await import('../src/nif-format.js');
+const {
+  auditEnvironmentGrounding,
+  auditNpcGrounding,
+  auditPatrolGrounding,
+  SCENE_GROUNDING_DEFAULT_BOUNDS_OVERLAP_TOLERANCE,
+  SCENE_GROUNDING_DEFAULT_GAP_THRESHOLD,
+  SCENE_GROUNDING_DEFAULT_SUPPORT_BAND_FRACTION,
+  SCENE_GROUNDING_BOUNDS_OVERLAP_RULE,
+  SCENE_GROUNDING_EVIDENCE,
+  SCENE_GROUNDING_RULE,
+} = await import('../src/scene-grounding-qa.js');
+const {
+  INTERIOR_SCENE_CLIENT_UNITS_PER_WORLD_UNIT,
+  INTERIOR_SCENE_PRESENTATION_SOURCE,
+  INTERIOR_SCENE_PRECISION,
+  INTERIOR_SCENE_WORLD_SCALE,
+  WORLDS,
+  buildInteriorSceneTransform,
+} = await import('../src/worlds.js');
+const {
+  ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+  buildEnvironmentModelMatrix,
+  buildInteriorSceneModelMatrix,
+  resolveEnvironmentPlacement,
+} = await import('../public/world-renderer.js');
+
 const frozenArtifacts = {};
 const frozenFiles = {};
 const parsedModelFiles = {};
@@ -588,16 +854,133 @@ for (const [id, key, pattern] of SOURCE_PATTERNS) {
 
 const w019Audit = JSON.parse(workspaceBuffers.w019Audit.toString('utf8'));
 const w011WorldQa = JSON.parse(workspaceBuffers.w011WorldQa.toString('utf8'));
-const w019ResidualById = new Map(
-  (w019Audit.residualLedger ?? []).map((entry) => [entry.id, entry]),
+check(
+  'crosscheck.w019.residualLedgerArray',
+  Array.isArray(w019Audit.residualLedger),
+  'W019 residualLedger must be an array',
 );
-for (const id of ['W019-R03', 'W019-R04', 'W019-R05', 'W019-R16', 'W019-R18']) {
+const w019ResidualLedgerIds = w019Audit.residualLedger.map((entry) => entry.id);
+check(
+  'crosscheck.w019.residualLedgerUniqueIds',
+  new Set(w019ResidualLedgerIds).size === w019ResidualLedgerIds.length,
+  `${w019ResidualLedgerIds.length} entries, ${new Set(w019ResidualLedgerIds).size} unique ids`,
+);
+for (const [index, entry] of w019Audit.residualLedger.entries()) {
   check(
-    `crosscheck.w019.${id}.present`,
-    w019ResidualById.has(id),
-    `residual ${id} in W019 ledger`,
+    `crosscheck.w019.residualLedger.${index}.shape`,
+    entry !== null
+      && typeof entry === 'object'
+      && typeof entry.id === 'string'
+      && entry.id.length > 0
+      && typeof entry.area === 'string'
+      && entry.area.length > 0
+      && typeof entry.status === 'string'
+      && entry.status.length > 0
+      && typeof entry.detail === 'string'
+      && entry.detail.length > 0,
+    `entry ${index} must have non-empty string id/area/status/detail`,
   );
 }
+const w019ResidualById = new Map(
+  w019Audit.residualLedger.map((entry) => [entry.id, entry]),
+);
+const EXPECTED_W019_RESIDUALS = Object.freeze({
+  'W019-R03': { area: 'zone-499-environment-composition', status: 'open' },
+  'W019-R04': { area: 'environment-out-of-bounds-and-unresolved', status: 'open' },
+  'W019-R05': { area: 'environment-elevation-rotation-transform', status: 'diagnostic-open' },
+  'W019-R06': { area: 'water-runtime-integration', status: 'open' },
+  'W019-R15': { area: 'zone-420-shadow-overlay', status: 'open' },
+  'W019-R16': { area: 'interior-scene-wiring', status: 'open' },
+  'W019-R18': { area: 'scene-grounding-diagnostics', status: 'diagnostic-open' },
+});
+for (const [id, expected] of Object.entries(EXPECTED_W019_RESIDUALS)) {
+  check(`crosscheck.w019.${id}.present`, w019ResidualById.has(id), `residual ${id} in W019 ledger`);
+  const residual = w019ResidualById.get(id);
+  assertEqual(`crosscheck.w019.${id}.area`, residual.area, expected.area);
+  assertEqual(`crosscheck.w019.${id}.status`, residual.status, expected.status);
+}
+const w019R06 = w019ResidualById.get('W019-R06');
+assertJsonEqual(
+  'crosscheck.w019.W019-R06.evidence',
+  w019R06.evidence,
+  {
+    archivedNifs: 27,
+    runtimeIntegration: {
+      rendererWired: false,
+      collisionWired: false,
+      swimmingWired: false,
+      serverWaterEntities: false,
+    },
+  },
+);
+check(
+  'crosscheck.w019.W019-R06.ownerUnassigned',
+  typeof w019R06.owner === 'undefined',
+  'W019-R06 ledger entry must not claim an owner',
+);
+const w019R15 = w019ResidualById.get('W019-R15');
+assertJsonEqual('crosscheck.w019.W019-R15.evidence', w019R15.evidence, ['420', '410']);
+check(
+  'crosscheck.w019.W019-R15.serverOnlyShadow',
+  /server-only shadow/i.test(w019R15.detail) && /absent from runtime map worlds/i.test(w019R15.detail),
+  w019R15.detail,
+);
+const w019R16 = w019ResidualById.get('W019-R16');
+assertJsonEqual(
+  'crosscheck.w019.W019-R16.wiredSceneIds',
+  w019R16.evidence.wiredSceneIds,
+  ['120', '220', '320', '520'],
+);
+assertJsonEqual(
+  'crosscheck.w019.W019-R16.unwiredSceneIds',
+  w019R16.evidence.unwiredSceneIds,
+  ['121', '131', '122', '221', '222', '321', '322'],
+);
+assertJsonEqual(
+  'crosscheck.w019.W019-R16.aliasedSceneIds',
+  w019R16.evidence.aliasedSceneIds,
+  [
+    { zoneId: '122', aliasZoneId: '222' },
+    { zoneId: '322', aliasZoneId: '222' },
+  ],
+);
+assertEqual(
+  'crosscheck.w019.W019-R16.market420WebSceneWired',
+  w019R16.evidence.market420WebSceneWired,
+  false,
+);
+assertEqual(
+  'crosscheck.w019.W019-R16.activeInteriorIdentityChecks',
+  w019R16.evidence.activeInteriorIdentityChecks.length,
+  11,
+);
+check(
+  'crosscheck.w019.W019-R16.zone420NotActive',
+  w019R16.evidence.activeInteriorIdentityChecks
+    .every((entry) => entry.zoneId !== '420'),
+  'Zone 420 must not appear among active interior identity checks',
+);
+const W019_R06_OWNER_BOUNDARY = Object.freeze({
+  residualId: 'W019-R06',
+  area: 'water-runtime-integration',
+  state: 'open',
+  owner: 'unassigned',
+  ownerStatus: 'pending-assignment',
+  requiredLane: 'independent-forward-water-lane',
+  e131Scope: 'static water deletion semantics and importer evidence only',
+  e131ClaimsImplementationOrHandoff: false,
+});
+const w019TrackedLedger = Object.keys(EXPECTED_W019_RESIDUALS).map((id) => {
+  const residual = w019ResidualById.get(id);
+  return {
+    id: residual.id,
+    area: residual.area,
+    status: residual.status,
+    detail: residual.detail,
+    evidence: residual.evidence,
+    ...(typeof residual.owner === 'undefined' ? {} : { owner: residual.owner }),
+  };
+});
 assertEqual(
   'crosscheck.w011.environmentChecked',
   w011WorldQa.summary.sceneEnvironmentChecked,
@@ -2743,43 +3126,6 @@ assertEqual('r16.indoorRows.has520', indoorRowByZone.has('520'), false);
 assertEqual('r16.indoorRows.has122', indoorRowByZone.has('122'), true);
 assertEqual('r16.indoorRows.has322', indoorRowByZone.has('322'), true);
 
-const mainSceneRows = mainSceneNifNames.map((entryName) => {
-  const match = /^\/z(\d+)\.NIF$/i.exec(entryName);
-  if (!match) throw new Error(`unexpected main scene entry: ${entryName}`);
-  const zoneId = match[1];
-  const world = WORLDS.get(zoneId) ?? null;
-  const interiorScene = world?.interiorScene ?? null;
-  const indoorRow = indoorRowByZone.get(zoneId) ?? null;
-  const aliasZoneIds = { 222: ['122', '322'] }[zoneId] ?? [];
-  let status = 'direct-main-scene-unwired';
-  if (interiorScene) status = 'runtime-wired';
-  else if (aliasZoneIds.length > 0) status = 'alias-target-unwired';
-  else if (!world) status = 'no-current-runtime-world';
-  return {
-    zoneId,
-    sourceEntryName: entryName,
-    mainSceneResourcePresent: true,
-    runtimeWorldPresent: Boolean(world),
-    webRuntimeWired: Boolean(interiorScene),
-    runtimeInteriorSceneSourceEntry: interiorScene?.sourceEntryName ?? null,
-    indoorTablePresent: Boolean(indoorRow),
-    indoorRow,
-    aliasedByZoneIds: aliasZoneIds,
-    status,
-  };
-});
-assertEqual('r16.mainSceneRows.count', mainSceneRows.length, 10);
-assertJsonEqual(
-  'r16.mainSceneRows.wiredIds',
-  mainSceneRows.filter((row) => row.webRuntimeWired).map((row) => row.zoneId),
-  ['120', '220', '320', '520'],
-);
-assertJsonEqual(
-  'r16.mainSceneRows.directUnwiredIds',
-  mainSceneRows.filter((row) => !row.webRuntimeWired).map((row) => row.zoneId),
-  ['121', '131', '221', '222', '321', '420'],
-);
-
 const ACTIVE_INTERIOR_IDS = Object.freeze([
   '120',
   '121',
@@ -2794,6 +3140,147 @@ const ACTIVE_INTERIOR_IDS = Object.freeze([
   '520',
 ]);
 const ALIAS_TARGET_BY_INTERIOR = Object.freeze({ 122: '222', 322: '222' });
+const SERVER_ONLY_SHADOW_ZONE_IDS = Object.freeze(['420']);
+const mainSceneRows = mainSceneNifNames.map((entryName) => {
+  const match = /^\/z(\d+)\.NIF$/i.exec(entryName);
+  if (!match) throw new Error(`unexpected main scene entry: ${entryName}`);
+  const zoneId = match[1];
+  const world = WORLDS.get(zoneId) ?? null;
+  const interiorScene = world?.interiorScene ?? null;
+  const indoorRow = indoorRowByZone.get(zoneId) ?? null;
+  const aliasZoneIds = { 222: ['122', '322'] }[zoneId] ?? [];
+  const activeInterior = ACTIVE_INTERIOR_IDS.includes(zoneId);
+  const serverOnlyShadow = SERVER_ONLY_SHADOW_ZONE_IDS.includes(zoneId);
+  let status = 'direct-main-scene-unwired';
+  if (interiorScene) status = 'runtime-wired';
+  else if (aliasZoneIds.length > 0) status = 'alias-target-unwired';
+  else if (!world) status = 'no-current-runtime-world';
+  return {
+    zoneId,
+    sourceEntryName: entryName,
+    mainSceneResourcePresent: true,
+    runtimeWorldPresent: Boolean(world),
+    webRuntimeWired: Boolean(interiorScene),
+    runtimeInteriorSceneSourceEntry: interiorScene?.sourceEntryName ?? null,
+    indoorTablePresent: Boolean(indoorRow),
+    indoorRow,
+    aliasedByZoneIds: aliasZoneIds,
+    activeInterior,
+    serverOnlyShadow,
+    excludedFromR16Counts: serverOnlyShadow,
+    status,
+  };
+});
+assertEqual('r16.mainSceneRows.count', mainSceneRows.length, 10);
+assertJsonEqual(
+  'r16.mainSceneRows.wiredIds',
+  mainSceneRows.filter((row) => row.webRuntimeWired).map((row) => row.zoneId),
+  ['120', '220', '320', '520'],
+);
+assertJsonEqual(
+  'r16.mainSceneRows.activePendingIds',
+  mainSceneRows
+    .filter((row) => row.activeInterior && !row.webRuntimeWired)
+    .map((row) => row.zoneId),
+  ['121', '131', '221', '222', '321'],
+);
+assertJsonEqual(
+  'r16.mainSceneRows.directUnwiredIds',
+  mainSceneRows
+    .filter((row) => row.status === 'direct-main-scene-unwired')
+    .map((row) => row.zoneId),
+  ['121', '131', '221', '321'],
+);
+assertJsonEqual(
+  'r16.mainSceneRows.aliasTargetIds',
+  mainSceneRows
+    .filter((row) => row.status === 'alias-target-unwired')
+    .map((row) => row.zoneId),
+  ['222'],
+);
+assertJsonEqual(
+  'r16.mainSceneRows.serverOnlyShadowIds',
+  mainSceneRows
+    .filter((row) => row.serverOnlyShadow)
+    .map((row) => row.zoneId),
+  ['420'],
+);
+const serverOnlyShadowRow = mainSceneRows.find(
+  (row) => row.zoneId === SERVER_ONLY_SHADOW_ZONE_IDS[0],
+);
+const serverOnlyShadow = Object.freeze({
+  zoneId: '420',
+  activeInterior: serverOnlyShadowRow.activeInterior,
+  runtimeWorldPresent: serverOnlyShadowRow.runtimeWorldPresent,
+  mainSceneResourcePresent: serverOnlyShadowRow.mainSceneResourcePresent,
+  sourceEntryName: serverOnlyShadowRow.sourceEntryName,
+  excludedFromR16Counts: serverOnlyShadowRow.excludedFromR16Counts,
+  excludedFromActiveUnwired: !serverOnlyShadowRow.activeInterior,
+  ownership: Object.freeze({
+    evidenceId: 'E132',
+    residualId: 'W019-R15',
+  }),
+  boundary:
+    'Server-only shadow overlay absent from runtime map worlds; excluded from R16 active interior wiring counts.',
+});
+assertJsonEqual(
+  'r16.serverOnlyShadow',
+  serverOnlyShadow,
+  {
+    zoneId: '420',
+    activeInterior: false,
+    runtimeWorldPresent: false,
+    mainSceneResourcePresent: true,
+    sourceEntryName: '/z420.NIF',
+    excludedFromR16Counts: true,
+    excludedFromActiveUnwired: true,
+    ownership: {
+      evidenceId: 'E132',
+      residualId: 'W019-R15',
+    },
+    boundary:
+      'Server-only shadow overlay absent from runtime map worlds; excluded from R16 active interior wiring counts.',
+  },
+);
+const R16_SCENE_WIRING_LAYERS = Object.freeze({
+  wiredSceneIds: Object.freeze(
+    mainSceneRows
+      .filter((row) => row.webRuntimeWired)
+      .map((row) => row.zoneId),
+  ),
+  activeMainScenePendingIds: Object.freeze(
+    mainSceneRows
+      .filter((row) => row.activeInterior && !row.webRuntimeWired)
+      .map((row) => row.zoneId),
+  ),
+  directMainSceneUnwiredIds: Object.freeze(
+    mainSceneRows
+      .filter((row) => row.status === 'direct-main-scene-unwired')
+      .map((row) => row.zoneId),
+  ),
+  aliasTargetMainSceneIds: Object.freeze(
+    mainSceneRows
+      .filter((row) => row.status === 'alias-target-unwired')
+      .map((row) => row.zoneId),
+  ),
+  aliasConsumerZoneIds: Object.freeze(['122', '322']),
+  aliasIdentityStatus: '122/322→222 static alias identity closed by E132; loader/cache runtime open',
+  serverOnlyShadowIds: Object.freeze(
+    mainSceneRows
+      .filter((row) => row.serverOnlyShadow)
+      .map((row) => row.zoneId),
+  ),
+  unwiredActiveInteriorIds: Object.freeze([
+    '121',
+    '122',
+    '131',
+    '221',
+    '222',
+    '321',
+    '322',
+  ]),
+});
+
 const activeInteriorRows = ACTIVE_INTERIOR_IDS.map((zoneId) => {
   const world = WORLDS.get(zoneId) ?? null;
   const interiorScene = world?.interiorScene ?? null;
@@ -2901,7 +3388,7 @@ const aliasRows = ['122', '322'].map((zoneId) => {
     webLoaderAliasImplemented: false,
     webRuntimeWired: false,
     evidenceBoundary:
-      'E131 records the scene-wiring gap and binary literal anchors; active-interior identity and TOB alias resources remain E132-owned.',
+      'E131 records the scene-wiring gap and binary literal anchors; 122/322→222 static alias identity is closed by E132, while loader/cache runtime remains open.',
   };
 });
 assertJsonEqual(
@@ -3514,16 +4001,9 @@ const environmentArchiveEvidence = {
 };
 
 const residualCrossCheck = {
-  w019Ledger: ['W019-R03', 'W019-R04', 'W019-R05', 'W019-R16', 'W019-R18']
-    .map((id) => {
-      const residual = w019ResidualById.get(id);
-      return {
-        id,
-        area: residual.area,
-        statusAtAudit: residual.status,
-        detailAtAudit: residual.detail,
-      };
-    }),
+  w019Ledger: w019TrackedLedger,
+  w019R06OwnerBoundary: W019_R06_OWNER_BOUNDARY,
+  serverOnlyShadow,
   w011WorldQa: {
     summary: {
       sceneEnvironmentChecked: w011WorldQa.summary.sceneEnvironmentChecked,
@@ -3533,7 +4013,7 @@ const residualCrossCheck = {
       patrolOver10: w011WorldQa.summary.patrolOver10,
     },
     findings:
-      'Stored W011 headline totals match the live zone-by-zone recomputation in this run.',
+      'Stored W011 headline totals match the current static source zone-by-zone recomputation in this run.',
   },
 };
 
@@ -3859,9 +4339,11 @@ const sceneTransformContractDocument = {
         status: row.status,
       })),
       activeInteriorIds: ACTIVE_INTERIOR_IDS,
-      wiredSceneIds: ['120', '220', '320', '520'],
-      unwiredDirectMainSceneIds: ['121', '131', '221', '222', '321', '420'],
-      unwiredActiveInteriorIds: ['121', '122', '131', '221', '222', '321', '322'],
+      ...R16_SCENE_WIRING_LAYERS,
+      unwiredDirectMainSceneIds: [
+        ...R16_SCENE_WIRING_LAYERS.directMainSceneUnwiredIds,
+      ],
+      serverOnlyShadow,
       aliases: aliasRows.map((row) => ({
         zoneId: row.zoneId,
         targetZoneId: row.targetZoneId,
@@ -3869,7 +4351,8 @@ const sceneTransformContractDocument = {
       })),
     },
     implementationRequirements: [
-      'Wire only explicit, missing-owned scene entries; preserve 122/322 as 222 aliases at the asset boundary while leaving identity decisions to E132.',
+      'Wire the five active pending main scenes (121/131/221/321 plus 222 alias target) and the 122/322 alias consumers through an explicit owned matrix; 122/322→222 static alias identity is closed by E132, while loader/cache runtime remains open.',
+      'Keep Zone 420 as an E132/W019-R15 server-only shadow with no active interior wiring or R16 count.',
       'Resolve the Zone 120 presentation overflow as an explicit presentation-fit policy or refit; do not attribute it to axis signs or float rounding.',
       'Do not fabricate /z122.NIF, /z322.NIF, or /v120.raw; preserve source-entry-missing and unverified raw coordinate-space status.',
       'Implement the original root-direct-child "water" deletion rule explicitly instead of relying on the no-base-texture skip heuristic.',
@@ -3878,7 +4361,8 @@ const sceneTransformContractDocument = {
     acceptanceAssertions: [
       'etc.grs exposes exactly 10 main-scene NIFs and 13 v*.raw entries; /v120.raw and /z122.NIF and /z322.NIF are absent while /z222.NIF exists',
       'indoor.txt has exactly 10 rows; 122/322 share the 222 alias and 120/520 have no indoor row',
-      'only 120/220/320/520 have live WORLDS interiorScene values; 6 direct main scenes remain unwired and 7 active interiors remain unwired',
+      'only 120/220/320/520 have current static source WORLDS interiorScene values; active pending main scenes are 121/131/221/222/321 (direct 121/131/221/321 plus 222 alias target), while 122/322 are alias consumers and 7 active interiors remain unwired',
+      'Zone 420 has /z420.NIF and an indoor row but no current runtime world; it is an E132/W019-R15 server-only shadow excluded from R16 active counts',
       'Zone 120 mapped bounds overflow playable bounds by minX 33.1875, maxX 13.940039, minZ 723.6395, maxZ 0; the other three wired scenes have zero overflow',
       'root-direct water subtrees contain 14 nodes / 61 shapes / 0 imported shapes, while 9 nested water-like shapes are imported',
       'the importer contains no water-name deletion rule and its visibility coincidence comes solely from no-base-texture filtering',
@@ -3898,7 +4382,8 @@ const sceneTransformContractDocument = {
       {
         id: 'E131-R16-01',
         state: 'open',
-        statement: 'Only 120/220/320/520 are wired; 121/131/221/222/321/420 remain unwired and 122/322 remain alias-target unwired.',
+        statement:
+          'Only 120/220/320/520 are wired; active direct-scene gaps are 121/131/221/321, 222 is the shared /z222.NIF alias target unwired, and 122/322→222 static alias identity is closed by E132 while loader/cache runtime remains open. Zone 420 is a server-only shadow excluded from R16 active counts.',
       },
       {
         id: 'E131-R16-02',
@@ -3913,7 +4398,8 @@ const sceneTransformContractDocument = {
       {
         id: 'E131-R16-04',
         state: 'open',
-        statement: 'Web has no explicit root-direct water deletion rule; no-base-texture filtering yields an accidental direct outcome match.',
+        statement:
+          'E131 closes only the static water deletion semantics and importer evidence; the open W019-R06 water-runtime residual has no assigned owner and requires an independent forward-water lane.',
       },
     ],
   },
@@ -4100,9 +4586,10 @@ const interiorWiringMatrixDocument = {
   summary: {
     mainSceneNifCount: mainSceneRows.length,
     activeInteriorCount: ACTIVE_INTERIOR_IDS.length,
-    wiredSceneIds: ['120', '220', '320', '520'],
-    unwiredDirectMainSceneIds: ['121', '131', '221', '222', '321', '420'],
-    unwiredActiveInteriorIds: ['121', '122', '131', '221', '222', '321', '322'],
+    ...R16_SCENE_WIRING_LAYERS,
+    unwiredDirectMainSceneIds: [
+      ...R16_SCENE_WIRING_LAYERS.directMainSceneUnwiredIds,
+    ],
     aliasRows: aliasRows.length,
     indoorTableRows: indoorRows.length,
     mainSceneNifsWithoutIndoorRow: ['120', '520'],
@@ -4132,6 +4619,7 @@ const interiorWiringMatrixDocument = {
     },
   },
   mainScenes: mainSceneRows,
+  serverOnlyShadow,
   activeInteriors: activeInteriorRows,
   aliases: aliasRows,
   indoorTable: {
@@ -4165,7 +4653,7 @@ const interiorWiringMatrixDocument = {
       id: 'E131-R16-01',
       state: 'open',
       statement:
-        'Only 120/220/320/520 are wired; 121/131/221/222/321/420 remain direct-unwired and 122/322 remain alias-target unwired.',
+        'Only 120/220/320/520 are wired; active direct-scene gaps are 121/131/221/321, 222 is the shared /z222.NIF alias target, and 122/322→222 static alias identity is closed by E132 while loader/cache runtime remains open; Zone 420 is a server-only shadow excluded from R16 active counts.',
     },
     {
       id: 'E131-R16-02',
@@ -4183,7 +4671,7 @@ const interiorWiringMatrixDocument = {
       id: 'E131-R16-04',
       state: 'open',
       statement:
-        'Web lacks the explicit root-direct water deletion rule and has no live interior render/collision verification.',
+        'E131 closes the static root-direct water deletion semantics and importer evidence only; the open W019-R06 water-runtime residual has no assigned owner and requires an independent forward-water lane.',
     },
   ],
   claims: {
@@ -4202,7 +4690,7 @@ const fixturesDocument = {
     'E131 deterministic fixtures for 499/410 merge, R04 archive exceptions, transform semantics, interior wiring, and water deletion',
   readonlyBoundary: READONLY_BOUNDARY,
   purpose:
-    'Each fixture is computed from frozen inputs or live pure functions in this verifier; none applies a runtime relocation, renderer mutation, or collision correction.',
+    'Each fixture is computed from frozen inputs or deterministic pure functions against the current static source in this verifier; none applies a runtime relocation, renderer mutation, or collision correction.',
   r03: {
     bounds410,
     bounds499,
@@ -4239,6 +4727,8 @@ const fixturesDocument = {
   r16: {
     wiredRuntimeRows,
     activeInteriorRows,
+    wiringLayers: R16_SCENE_WIRING_LAYERS,
+    serverOnlyShadow,
     zone120Overflow: {
       zoneId: '120',
       playableHorizontalBounds:
@@ -4283,13 +4773,25 @@ assertEqual(
   Object.keys(wiredRuntimeRows).length,
   4,
 );
+assertEqual(
+  'fixtures.r16.activeMainScenePendingCount',
+  R16_SCENE_WIRING_LAYERS.activeMainScenePendingIds.length,
+  5,
+);
+check(
+  'fixtures.r16.serverOnlyShadowExcluded',
+  serverOnlyShadow.excludedFromR16Counts === true
+    && serverOnlyShadow.activeInterior === false
+    && serverOnlyShadow.runtimeWorldPresent === false,
+  JSON.stringify(serverOnlyShadow),
+);
 
 const findings = [
   {
     id: 'E131-F01',
     scope: 'W019-R03',
     statement:
-      'Canonical 499 authority composes 400..410 and therefore counts 171/1821/512 records, while live WORLDS.get("499") still composes only 400..409 and contains 163/1812/499 with no Zone 410 source records.',
+      'Canonical 499 authority composes 400..410 and therefore counts 171/1821/512 records, while current static source WORLDS.get("499") still composes only 400..409 and contains 163/1812/499 with no Zone 410 source records.',
     evidence: [
       'r03.canonicalMembers',
       'r03.runtimeComposition',
@@ -4374,7 +4876,7 @@ const findings = [
     id: 'E131-F07',
     scope: 'W019-R16',
     statement:
-      'etc.grs contains 10 main-scene NIFs and 13 raw entries, but only 120/220/320/520 are wired; /v120.raw, /z122.NIF, and /z322.NIF are absent while 122/322 map to the shared /z222.NIF alias.',
+      'etc.grs contains 10 main-scene NIFs and 13 raw entries, but only 120/220/320/520 are wired; /v120.raw, /z122.NIF, and /z322.NIF are absent while 122/322 map to the shared /z222.NIF alias, and Zone 420 is an E132/W019-R15 server-only shadow excluded from R16 active counts.',
     evidence: [
       'grs.etc.mainScenes.exact',
       'grs.etc.rawEntries.exact',
@@ -4382,6 +4884,7 @@ const findings = [
       'grs.etc.z222AliasPresent',
       'r16.activeInteriors.wiredIds',
       'r16.activeInteriors.unwiredIds',
+      'r16.serverOnlyShadow',
     ],
   },
   {
@@ -4516,9 +5019,9 @@ const residualRisks = [
     severity: 'B/C',
     state: 'open',
     question:
-      'When will the six direct-unwired scenes and seven unwired active interiors be connected, including the E132-owned 122/322 alias identity decision?',
+      'When will the active direct-scene gaps 121/131/221/321 plus 222 alias target and 122/322 alias consumers be connected, given that 122/322→222 static alias identity is closed by E132 while loader/cache runtime remains open, and with Zone 420 excluded as a server-only shadow?',
     boundary:
-      'E131 stops at explicit scene-wiring gaps and does not edit E132 identity artifacts.',
+      'E131 stops at explicit scene-wiring gaps, keeps Zone 420 outside R16 active counts, and does not edit E132 identity artifacts.',
   },
   {
     id: 'E131-R16-02',
@@ -4543,9 +5046,9 @@ const residualRisks = [
     severity: 'B/C',
     state: 'open',
     question:
-      'When will the importer or renderer implement the original root-direct water rule explicitly instead of relying on base-texture loss?',
+      'When an independent forward-water lane is assigned, how will it implement the original root-direct water rule explicitly instead of relying on base-texture loss?',
     boundary:
-      'Water runtime integration belongs to W019-R06 and was not modified or evaluated live here.',
+      'W019-R06 is an open water-runtime residual with no assigned owner; E131 provides static deletion semantics and importer evidence only, without claiming handoff, ownership, or live evaluation.',
   },
   {
     id: 'E131-R18-01',
@@ -4586,7 +5089,7 @@ const implementationRequirements = [
   {
     id: 'E131-I04',
     requirement:
-      'Wire missing interior scenes through an explicit owned matrix without fabricating /z122.NIF, /z322.NIF, or /v120.raw; coordinate alias assumptions with E132.',
+      'Wire missing interior scenes through an explicit owned matrix without fabricating /z122.NIF, /z322.NIF, or /v120.raw; 122/322→222 static alias identity is closed by E132 while loader/cache runtime remains open.',
   },
   {
     id: 'E131-I05',
@@ -4596,7 +5099,7 @@ const implementationRequirements = [
   {
     id: 'E131-I06',
     requirement:
-      'Implement root-direct-child water deletion only if/where matching the client; retain all nested water-like shapes.',
+      'Preserve root-direct-child water deletion semantics and the nine retained nested water-like shapes as static guidance for the unassigned W019-R06 forward-water lane; E131 does not claim that implementation.',
   },
   {
     id: 'E131-I07',
@@ -4673,6 +5176,9 @@ const counts = {
     .reduce((sum, value) => sum + value, 0),
   r05TransformFixtures: environmentTransformFixtures.length,
   r16WiredTransforms: Object.keys(wiredRuntimeRows).length,
+  r16ActiveMainScenePending: R16_SCENE_WIRING_LAYERS.activeMainScenePendingIds.length,
+  r16DirectMainSceneUnwired: R16_SCENE_WIRING_LAYERS.directMainSceneUnwiredIds.length,
+  r16ServerOnlyShadowScenes: R16_SCENE_WIRING_LAYERS.serverOnlyShadowIds.length,
   r16WaterRootDirectNodes: 14,
   r16WaterRootDirectShapes: 61,
   r16WaterNestedShapes: 9,
@@ -4691,13 +5197,13 @@ const counts = {
 
 const evidenceLayers = {
   A:
-    'Frozen PE32/GRS/import/model/NIF/table hashes, direct binary anchors, GRS membership, indoor table, model manifests, deterministic pure-function fixtures, and live zone-by-zone grounding recomputation.',
+    'Frozen PE32/GRS/import/model/NIF/table hashes, direct binary anchors, GRS membership, indoor table, model manifests, deterministic pure-function fixtures, and current static source zone-by-zone grounding recomputation.',
   B:
     'Recovered transform and composition semantics, Zone 410 coordinate conversion, interior presentation-fit interpretation, and archive/grounding root-cause contracts.',
   C:
     'Runtime PI BSS initialization, live GPU matrices/pixels, actual water behavior, visible interpenetration, live NPC/patrol resolution, and original unresolved/OOB intent remain open.',
   D:
-    'E132 identity/geometry closure, W019-R06 water runtime integration, and W019-R08 Portal/CreateLocation remain outside this round.',
+    'E132 identity/geometry closure (122/322→222 static alias identity closed, loader/cache runtime open, and Zone 420 shadow), W019-R06 open water-runtime residual with no assigned owner, and W019-R08 Portal/CreateLocation remain outside this round.',
 };
 
 const evidenceDocument = {
@@ -4709,6 +5215,8 @@ const evidenceDocument = {
   evidenceLayers,
   frozenArtifacts,
   observedWorkspaceInputs,
+  inputPreflight,
+  reproducibility: IGNORED_INPUT_RECOVERY,
   readonlyBoundary: READONLY_BOUNDARY,
   sourceAnchors: evidencedSourceAnchors,
   binaryStructureEvidence,
@@ -4783,6 +5291,169 @@ const scriptIdentity = {
   sha256: sha256(scriptBuffer),
 };
 
+const reportArtifactIdentities = [
+  scriptIdentity,
+  ...OUTPUT_NAMES
+    .filter((fileName) => fileName !== 'manifest.json')
+    .map((fileName) => ({
+      path: `${outputDirectoryRelative}/${fileName}`,
+      ...identityForText(computedTexts.get(fileName)),
+    })),
+].map((identity) => ({
+  path: identity.path,
+  bytes: identity.bytes,
+  lines: identity.lines,
+  sha256: identity.sha256,
+}));
+
+function inspectReportGate() {
+  const structuralErrors = [];
+  const artifactErrors = [];
+  let stat;
+  try {
+    stat = fs.lstatSync(reportPath);
+  } catch (error) {
+    structuralErrors.push({
+      code: error?.code === 'ENOENT' ? 'report-missing' : 'report-lstat-error',
+      detail: error?.message ?? String(error),
+    });
+    return {
+      matched: false,
+      identity: null,
+      structuralErrors,
+      artifactErrors,
+      verifiedArtifacts: 0,
+      expectedArtifacts: reportArtifactIdentities.length,
+      text: null,
+    };
+  }
+  if (stat.isSymbolicLink()) {
+    structuralErrors.push({ code: 'report-is-symlink', detail: reportRelativePath });
+  } else if (!stat.isFile()) {
+    structuralErrors.push({ code: 'report-not-regular-file', detail: reportRelativePath });
+  }
+  if (structuralErrors.length > 0) {
+    return {
+      matched: false,
+      identity: null,
+      structuralErrors,
+      artifactErrors,
+      verifiedArtifacts: 0,
+      expectedArtifacts: reportArtifactIdentities.length,
+      text: null,
+    };
+  }
+
+  const reportBuffer = fs.readFileSync(reportPath);
+  const reportText = reportBuffer.toString('utf8');
+  const identity = {
+    path: reportRelativePath,
+    bytes: reportBuffer.length,
+    lines: reportText.endsWith('\n')
+      ? reportText.split('\n').length - 1
+      : reportText.split('\n').length,
+    sha256: sha256(reportBuffer),
+  };
+  if (!reportText.startsWith('# RR-06/RR-07/RR-02-E131')) {
+    structuralErrors.push({ code: 'report-heading-mismatch' });
+  }
+  if (!reportText.includes(`- 证据编号：\`${ROUND.evidenceId}\``)) {
+    structuralErrors.push({ code: 'report-evidence-id-mismatch' });
+  }
+  if (!reportText.includes(`- 日期：\`${ROUND.date}\``)) {
+    structuralErrors.push({ code: 'report-date-mismatch' });
+  }
+  if (!reportText.includes(`路线：\`${ROUND.route} + ${ROUND.relatedRoutes.join(' + ')}\``)) {
+    structuralErrors.push({ code: 'report-route-mismatch' });
+  }
+  const expectedByPath = new Map(
+    reportArtifactIdentities.map((entry) => [entry.path, entry]),
+  );
+  const rowsByPath = new Map();
+  const rowPattern =
+    /^\|\s*`([^`]+)`\s*\|\s*([\d,]+)\s*\|\s*([\d,]+)\s*\|\s*`([0-9a-f]{64})`\s*\|$/;
+  for (const line of reportText.split(/\r?\n/)) {
+    const match = rowPattern.exec(line.trim());
+    if (!match || !expectedByPath.has(match[1])) continue;
+    const rows = rowsByPath.get(match[1]) ?? [];
+    rows.push({
+      path: match[1],
+      bytes: Number(match[2].replaceAll(',', '')),
+      lines: Number(match[3].replaceAll(',', '')),
+      sha256: match[4],
+    });
+    rowsByPath.set(match[1], rows);
+  }
+
+  let verifiedArtifacts = 0;
+  for (const expected of reportArtifactIdentities) {
+    const rows = rowsByPath.get(expected.path) ?? [];
+    if (rows.length !== 1) {
+      artifactErrors.push({
+        path: expected.path,
+        code: rows.length === 0 ? 'artifact-row-missing' : 'artifact-row-duplicate',
+        rowCount: rows.length,
+      });
+      continue;
+    }
+    const row = rows[0];
+    const mismatchedFields = ['bytes', 'lines', 'sha256']
+      .filter((field) => row[field] !== expected[field]);
+    if (mismatchedFields.length > 0) {
+      artifactErrors.push({
+        path: expected.path,
+        code: 'artifact-row-mismatch',
+        fields: mismatchedFields,
+        expected: {
+          bytes: expected.bytes,
+          lines: expected.lines,
+          sha256: expected.sha256,
+        },
+        actual: row,
+      });
+      continue;
+    }
+    verifiedArtifacts += 1;
+  }
+
+  return {
+    matched: structuralErrors.length === 0 && artifactErrors.length === 0,
+    identity,
+    structuralErrors,
+    artifactErrors,
+    verifiedArtifacts,
+    expectedArtifacts: reportArtifactIdentities.length,
+    text: reportText,
+  };
+}
+
+const reportGateInspection = inspectReportGate();
+const reportGate = {
+  schema: 'gayax.e131.report-artifact-gate.v1',
+  status: reportGateInspection.matched ? 'matched' : 'mismatched',
+  path: reportRelativePath,
+  identity: reportGateInspection.identity,
+  verifiedArtifacts: reportGateInspection.verifiedArtifacts,
+  expectedArtifacts: reportGateInspection.expectedArtifacts,
+  artifactPaths: reportArtifactIdentities.map((entry) => entry.path),
+  structuralErrors: reportGateInspection.structuralErrors,
+  artifactErrors: reportGateInspection.artifactErrors,
+};
+if (reportGateInspection.structuralErrors.length > 0) {
+  throw new Error(JSON.stringify({
+    code: 'E131_REPORT_STRUCTURAL_GATE_FAILED',
+    reportGate,
+  }, null, 2));
+}
+if (!reportGateInspection.matched && !writeMode) {
+  throw new Error(JSON.stringify({
+    code: 'E131_REPORT_ARTIFACT_GATE_FAILED',
+    message:
+      'Report artifact table does not match the current script and five content JSON artifacts. Run --write after synchronizing the report.',
+    reportGate,
+  }, null, 2));
+}
+
 const manifestDocument = {
   schema: 'gayax.e131.map-scene-grounding-manifest.v1',
   schemaVersion: SCHEMA_VERSION,
@@ -4793,12 +5464,16 @@ const manifestDocument = {
   routeKey: ROUND.route,
   relatedRoutes: ROUND.relatedRoutes,
   status: ROUND.status,
+  staticOnly: true,
+  runtimeClaim: false,
   title:
     'E131 W019-R03/R04/R05/R16/R18 deterministic artifact manifest',
   generatedBy: scriptRelativePath,
   script: scriptIdentity,
   inputs: frozenArtifacts,
   workspaceInputs: observedWorkspaceInputs,
+  inputPreflight,
+  reproducibility: IGNORED_INPUT_RECOVERY,
   outputs: {
     evidence: manifestEntry(
       `${outputDirectoryRelative}/evidence.json`,
@@ -4823,6 +5498,16 @@ const manifestDocument = {
   },
   expectedFiles: OUTPUT_NAMES,
   selfExcluded: 'manifest.json',
+  reportContract: {
+    path: reportRelativePath,
+    evidenceId: ROUND.evidenceId,
+    date: ROUND.date,
+    requiredRegularFile: true,
+    artifactTableSchema: 'gayax.e131.report-artifact-gate.v1',
+    artifactTablePaths: reportArtifactIdentities.map((entry) => entry.path),
+    reportHashIncludedInManifest: false,
+    reportContainsSelfOrManifestHash: false,
+  },
   readbackContract: {
     deterministic: true,
     byteExact: true,
@@ -4832,6 +5517,9 @@ const manifestDocument = {
     nonRegularAndSymlinkEntriesForbidden: true,
     manifestIncludesSelf: false,
     evidenceExcludesManifestHash: true,
+    reportArtifactTableVerified: true,
+    reportRegularFileRequired: true,
+    manifestIncludesReportHash: false,
   },
   readonlyBoundary: READONLY_BOUNDARY,
 };
@@ -4839,6 +5527,9 @@ const manifestText = stableJson(manifestDocument);
 const manifestHash = sha256(Buffer.from(manifestText, 'utf8'));
 if (evidenceText.includes(manifestHash)) {
   throw new Error('evidence.json unexpectedly contains the manifest hash');
+}
+if (reportGateInspection.text?.includes(manifestHash)) {
+  throw new Error('report unexpectedly contains the manifest hash');
 }
 computedTexts.set('manifest.json', manifestText);
 
@@ -4935,6 +5626,21 @@ if (
 
 if (writeMode) {
   fs.mkdirSync(outputDirectory, { recursive: true });
+  if (!reportGateInspection.matched) {
+    for (const fileName of OUTPUT_NAMES.filter((name) => name !== 'manifest.json')) {
+      fs.writeFileSync(
+        path.join(outputDirectory, fileName),
+        computedTexts.get(fileName),
+        { encoding: 'utf8' },
+      );
+    }
+    throw new Error(JSON.stringify({
+      code: 'E131_REPORT_ARTIFACT_GATE_BOOTSTRAP',
+      message:
+        'Five content JSON artifacts were refreshed for report synchronization; update the report artifact table and rerun --write.',
+      reportGate,
+    }, null, 2));
+  }
   for (const fileName of OUTPUT_NAMES) {
     fs.writeFileSync(
       path.join(outputDirectory, fileName),
@@ -5045,8 +5751,12 @@ const result = {
     unexpectedEntries: afterWrite.unexpectedEntries,
     expectedNonRegularEntries: afterWrite.expectedNonRegularEntries,
     missingExpectedEntries: afterWrite.missingExpectedEntries,
+    reportChecked: 1,
+    reportMatched: reportGateInspection.matched ? 1 : 0,
   },
   script: scriptIdentity,
+  report: reportGateInspection.identity,
+  reportGate,
   files: outputIdentity,
   counts,
 };
