@@ -1,7 +1,7 @@
 ---
 title: Gayax GitHub 协作与自动化规范
 date: 2026-12-18
-version: 0.26
+version: 0.27
 status: active
 repository: https://github.com/reTsubasa/gayax
 tags:
@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **110** / 链路 **94**。`#58→E111` 已完成静态合同、独立复验与索引回填，评论说明 1,188/1,188、`E111-R01..R10` 与 `RR-01-U05/U07=B-partial`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#55→E108`、`#56→E109`、`#54→E107` 继续开放跟踪各自残余；`#57→E110` 产物已交回待独立复验；`#59→E112`、`#60→E113`、`#61→E114` 在研。下方旧映射条目为历史快照。
+> 记分卡现行 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **111** / 链路 **95**。`#57→E110` 已完成静态合同、独立复验与索引回填，评论说明 718/718、`E110-R01..R07` 与 `RR-06-U08/U09=B-partial`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#54→E107`、`#55→E108`、`#56→E109`、`#58→E111` 继续开放跟踪各自残余；`#59→E112`、`#60→E113`、`#61→E114` 在研。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
