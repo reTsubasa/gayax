@@ -672,8 +672,8 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
   assert.equal(hit.ok, true);
   assert.equal(hit.hit, true);
   assert.equal(hit.critical, false);
-  assert.equal(hit.damage, 16);
-  assert.equal(hit.targetHpAfter, 84);
+  assert.equal(hit.damage, 15);
+  assert.equal(hit.targetHpAfter, 85);
   assert.equal(hit.currentAC, 5);
   assert.equal(hit.meleeDamageAdjust, 100);
   assert.equal(hit.nextAttackAt, 1800);
@@ -702,7 +702,8 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
     attacker: { ...attacker, lastAttackAt: 0 },
     target,
     now: 2000,
-    random: sequenceRandom([0.5, 0.01, 0.5]),
+    random: sequenceRandom([0.5]),
+    random1_100: [1, 2, 6],
   });
   assert.equal(critical.hit, true);
   assert.equal(critical.critical, true);
@@ -713,12 +714,14 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
     attacker: { ...attacker, lastAttackAt: 0 },
     target,
     now: 2000,
-    random: sequenceRandom([0.01]),
+    random: sequenceRandom([0.5]),
+    random1_100: [39, 1],
   });
   assert.equal(miss.ok, true);
   assert.equal(miss.hit, false);
   assert.equal(miss.damage, 0);
   assert.equal(miss.targetHpAfter, 100);
+  assert.equal(miss.stage, 'miss');
 
   const defeated = resolveBasicAttack({
     attacker: { ...attacker, lastAttackAt: 0 },
@@ -778,17 +781,17 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
   });
 
   const easy = attack();
-  assert.equal(easy.damage, 100);
+  assert.equal(easy.damage, 99);
   assert.equal(easy.currentAC, 0);
   assert.equal(easy.defenseFactor, 1);
   assert.equal(easy.meleeDamageAdjust, 100);
-  assert.equal(attack({ attacker: { difficulty: 'middle' } }).damage, 70);
-  assert.equal(attack({ attacker: { difficulty: 'hard' } }).damage, 40);
+  assert.equal(attack({ attacker: { difficulty: 'middle' } }).damage, 69);
+  assert.equal(attack({ attacker: { difficulty: 'hard' } }).damage, 39);
   assert.equal(
     attack({
       attacker: { difficulty: 'hard', meleeDamageAdjust: 55 },
     }).damage,
-    55,
+    54,
   );
 
   const highAc = 1000;
@@ -823,7 +826,7 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
   });
   assert.equal(negativeResistance.resistValue, -500);
   assert.equal(negativeResistance.resistanceFactor, 100);
-  assert.equal(negativeResistance.damage, 10000);
+  assert.equal(negativeResistance.damage, 9999);
 
   const derivedAcTarget = attack({
     target: {
@@ -868,14 +871,16 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
 test('原版暴击概率修正、倍率调整与整数伤害区间端点生效', () => {
   const resolve = ({
     attacker = {},
-    rolls = [0.5, 0.99, 0],
+    rawRandom = 0,
+    criticalRoll = 50,
+    ones = [2, 6],
   } = {}) => resolveBasicAttack({
     attacker: {
       id: 10,
       x: 0,
       y: 0,
-      attackMin: 12,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       ...attacker,
@@ -884,12 +889,14 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:crit',
       x: 0,
       y: 0,
-      hp: 500,
-      maxHp: 500,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom(rolls),
+    random: sequenceRandom([rawRandom]),
+    criticalRoll,
+    ones,
   });
 
   const critical = resolve({
@@ -897,7 +904,7 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       criticalChanceMod: 20,
       criticalAdjust: 50,
     },
-    rolls: [0.5, 0.24, 0],
+    criticalRoll: 24,
   });
   assert.equal(critical.hit, true);
   assert.equal(critical.critical, true);
@@ -905,16 +912,22 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
   assert.equal(critical.criticalChancePercent, 25);
   assert.equal(critical.criticalAdjust, 50);
   assert.equal(critical.criticalMultiplier, 2.5);
-  assert.equal(critical.damageValue, 12);
-  assert.equal(critical.rawDamage, 30);
-  assert.equal(critical.damage, 30);
+  assert.equal(critical.damageValue, 500);
+  assert.equal(critical.rawDamage, 500);
+  assert.equal(critical.evaluatedDamage, 1249);
+  assert.equal(critical.damage, 1249);
 
+  const boundaryHit = resolve({
+    attacker: { criticalChanceMod: 20 },
+    criticalRoll: 25,
+  });
+  assert.equal(boundaryHit.critical, true);
   const boundaryMiss = resolve({
     attacker: { criticalChanceMod: 20 },
-    rolls: [0.5, 0.25, 0],
+    criticalRoll: 26,
   });
   assert.equal(boundaryMiss.critical, false);
-  assert.equal(boundaryMiss.damage, 12);
+  assert.equal(boundaryMiss.damage, 499);
 
   const minimumFreshCharacter = createOriginalCharacter();
   const minimum = resolveBasicAttack({
@@ -922,8 +935,8 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: minimumFreshCharacter.character.id,
       x: 0,
       y: 0,
-      attackMin: 10,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       criticalChanceMod: -100,
@@ -932,25 +945,27 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:range',
       x: 0,
       y: 0,
-      hp: 100,
-      maxHp: 100,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom([0.5, 0.99, 0]),
+    random: sequenceRandom([0]),
+    criticalRoll: 1,
+    ones: [2, 6],
   });
   assert.equal(minimum.criticalChancePercent, 0);
   assert.equal(minimum.critical, false);
-  assert.equal(minimum.damageValue, 10);
-  assert.equal(minimum.damage, 10);
+  assert.equal(minimum.damageValue, 500);
+  assert.equal(minimum.damage, 499);
 
   const maximum = resolveBasicAttack({
     attacker: {
       id: 10,
       x: 0,
       y: 0,
-      attackMin: 10,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       criticalChanceMod: 500,
@@ -959,18 +974,21 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:range',
       x: 0,
       y: 0,
-      hp: 100,
-      maxHp: 100,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom([0.5, 0.999999, 0.999999]),
+    random: sequenceRandom([0.999999]),
+    criticalRoll: 100,
+    ones: [2, 6],
   });
   assert.equal(maximum.criticalChancePercent, 100);
   assert.equal(maximum.critical, true);
-  assert.equal(maximum.damageValue, 12);
-  assert.equal(maximum.rawDamage, 24);
-  assert.equal(maximum.damage, 24);
+  assert.equal(maximum.damageValue, 502);
+  assert.equal(maximum.rawDamage, 502);
+  assert.equal(maximum.evaluatedDamage, 1003);
+  assert.equal(maximum.damage, 1003);
 });
 
 test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射', () => {

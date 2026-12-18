@@ -33,6 +33,19 @@
             "gayax-web/test/zone-world-integrity-qa.test.js",
             "gayax-web/test/portal-gates.test.js"
           ]
+        },
+        {
+          "id": "V026-03",
+          "kind": "bugfix",
+          "title": "按 E84 精确公式接入主手近战、防御判定与双随机流",
+          "scope": ["gameplay", "combat", "randomness", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-32-RR-W009W011-E84-战斗公式与怪物AI精确实现逆向.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-68-RF-W012B-E84-主手近战精确结算随机流与范围边界.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/e84-combat-table-data.js",
+            "gayax-web/test/rf-w012b-e84-mainhand-fidelity.test.js"
+          ]
         }
       ]
     },

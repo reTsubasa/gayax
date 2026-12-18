@@ -20,8 +20,17 @@ import {
   MODEL_RANGE_EVIDENCE,
   MODEL_RANGE_SOURCE,
 } from './model-ranges.js';
+import {
+  E84_MAINHAND_TABLES,
+  E84_RANDOM_1_TO_100_TABLE,
+} from './e84-combat-table-data.js';
 
 export const GAMEPLAY_RULES_SOURCE = 'web-replica-temporary';
+export const E84_MAINHAND_SOURCE = 'zoned-e84-mainhand-x86';
+export const E84_DEFECT_MODE_ORIGINAL = 'e84-original-defects';
+export const E84_DEFECT_MODE_FIXED = 'e84-fixed-defects';
+export const E84_NUMBER_MODULUS = 2_147_483_648;
+export const E84_RANDOM_1_TO_100_CYCLE = 1_000;
 
 const STANDARD_STATS = Object.freeze(['STR', 'DEX', 'VIT', 'MET', 'CHA']);
 const ITEM_STAT_TO_CHARACTER_STAT = Object.freeze({
@@ -52,7 +61,6 @@ const MOB_ATTACK_SCALE = 0.08;
 const MOB_ARMOR_SCALE = 0.05;
 const MOB_DELAY_MS_SCALE = 20;
 const WEAPON_DELAY_MS_SCALE = 50;
-const BASE_MISS_CHANCE = 0.05;
 const BASE_CRITICAL_CHANCE_PERCENT = 5;
 const BASE_CRITICAL_ADJUST = 200;
 const DEFENSE_SKILL_ID = 15;
@@ -84,6 +92,73 @@ const E83_SINGLE_CUTOFF_MULTIPLIER_F32 = Math.fround(1.4);
 const E83_PENALTY_MULTIPLIER_F32 = Math.fround(0.9);
 const E83_SKILL_PORTION_PERCENT_F32 = Math.fround(100);
 const E83_SKILL_PORTION_HALF = 0.5;
+const E84_F32_HALF = Math.fround(0.5);
+const E84_F32_ONE = Math.fround(1);
+const E84_F32_PERCENT = Math.fround(0.01);
+const E84_F32_DAMAGE_PERCENT = Math.fround(100);
+const E84_F32_ARMOR_DENOMINATOR = Math.fround(1000);
+const E84_F32_MINIMUM_DAMAGE_RATIO = Math.fround(0.9);
+const E84_F32_PARRY_BASE_BONUS = Math.fround(5);
+const E84_ATTACK_TABLE_NAMES = new Set([
+  'attack_vs_miss',
+  'attack_vs_evade',
+  'attack_vs_parry',
+  'attack_vs_block',
+]);
+const E84_PROBABILITY_TABLE_NAMES = new Set([
+  'miss_prob',
+  'evade_prob',
+  'parry_prob',
+  'block_prob',
+]);
+const E84_STAT_BONUS_COLUMNS = Object.freeze([
+  'vit_hp_max',
+  'vit_hp_regen',
+  'mnt_mp_max',
+  'mnt_mp_regen',
+  'vit_SP_max',
+  'vit_SP_regen',
+  'attack_vs_block',
+  'defend_block',
+  'attack_vs_parry',
+  'defend_parry',
+  'attack_vs_evade',
+  'defend_evade',
+  'attack_vs_miss',
+  'defend_miss',
+  'str_melee_max_dam',
+  'dex_melee_min_dam',
+  'time',
+  'nuking',
+  'dot_damage',
+  'art_general',
+  'cha_full_resist',
+  'cha_dispel',
+  'str_range_bonus',
+  'dex_range_speed_bonus',
+  'str_range_max_dam',
+  'dex_range_min_dam',
+  'dex_stelth_speed',
+  'dex_critical_adj',
+  'dex_battlecast',
+  'int_rez_exp',
+  'cha_full_resist_hard',
+  'str_2h_melee_bonus',
+]);
+const E84_SKILL_BONUS_COLUMNS = Object.freeze([
+  'limpid_mp_max',
+  'limpid_mp_regen',
+  'athlethic_sp_regen',
+  'block',
+  'parry',
+  'evade',
+  'melee',
+  'drain',
+  'npc_block',
+  'npc_parry',
+  'npc_evade',
+]);
+const E84_DEFAULT_NUMBER_1_TO_100_STREAMS = new WeakMap();
 
 const SKILL_EFFECT_OVERRIDES = Object.freeze({
   18: { kind: 'damage', power: 1.45, mpCost: 6, cooldownMs: 1700, range: 115 },
@@ -323,9 +398,15 @@ export const GAMEPLAY_RULES = Object.freeze({
     currentAc:
       'spawn_adjust_curAC 0x0808e804: max(0, defenseSkill*5 + (round(0.01*defenseSkill)+1)*baseAC)',
     defenseDamage:
-      'final_melee_damage 0x080b9cf0: round(0.01*meleeDamageAdjust*rawDamage / ((1+0.013*curAC)^0.225 * (curAC+1000)/1000) * resistFactor)',
+      'final_melee_damage 0x080b9cf0: trunc((rawDamage / f32((1+0.013*curAC)^0.225 * (curAC+1000)/1000) * mitigation * adjust_pvx_balance * f32(0.01)) * criticalMultiplier)',
     meleeCritical:
-      'primary_melee_attack 0x080b9e84 + final_melee_damage 0x080b9cf0: 5% + criticalChanceMod; (200+criticalAdjust)/100',
+      'primary_melee_attack 0x080b9e84: critRoll <= critRateE80+5; (200+critAdjust)/100; blur -> miss -> parry/evade/block with reasons 5/1/2/3/4',
+    e84RandomStreams:
+      'number1_100 0x08123630 cycles the 1000-entry table at 0x083cbc40; number 0x08064f94 scales external random by 2147483648 and truncates toward zero',
+    e84MainhandTables:
+      '12 zoned-x86 mainhand tables archived with byte-length and SHA-256 verification; stat_bonus and skill_bonus reuse GAYAX_CHARACTER_INIT',
+    e84OriginalDefects:
+      'default e84-original-defects preserves defender_protect_evade attack_vs_parry lookup and spawn_adjust_damage mode=2 double [3,0] read; e84-fixed-defects is explicit only',
     mobDamage:
       'get_npc_damage 0x080c3520: stat_bonus dex_range_min_dam[DEX] / str_range_max_dam[STR]',
     drops: 'Mob.drops[].itemId and drops[].probability',
@@ -364,18 +445,23 @@ export const GAMEPLAY_RULES = Object.freeze({
     currentAcFormula:
       `max(0, defenseSkill * ${CURRENT_AC_SKILL_FLAT_FACTOR} + (round(0.01 * defenseSkill) + 1) * baseAC)`,
     defenseFactorFormula:
-      `(1 + ${DEFENSE_FACTOR_PER_AC} * curAC)^${DEFENSE_FACTOR_EXPONENT} * (curAC + 1000) / 1000`,
+      `f32((1 + ${DEFENSE_FACTOR_PER_AC} * curAC)^${DEFENSE_FACTOR_EXPONENT} * (curAC + 1000) / 1000)`,
     finalMeleeDamageFormula:
-      'round(0.01 * meleeDamageAdjust * rawDamage / defenseFactor * resistFactor)',
+      'E84 trunc(((rawDamage / defenseFactor) * mitigation * balance) * f32(0.01) * criticalMultiplier)',
     meleeDamageDifficulty:
-      'explicit difficulty: none/easy=100, middle=70, hard=40; default=100',
+      'legacy explicit difficulty/meleeDamageAdjust is an adapter override: none/easy=100, middle=70, hard=40; otherwise E84 adjust_pvx_balance',
     resistanceFactorFormula:
-      `resistValue=0 -> 1; otherwise 100 / (clamp(resistValue, ${RESIST_VALUE_MIN}, ${RESIST_VALUE_MAX}) + 100)`,
-    basicAttackMissChance: BASE_MISS_CHANCE,
+      `extraMitigation=0 -> 1; otherwise f32(100 / (max(extraMitigation, -99) + 100)); legacy resistValue is clamped to ${RESIST_VALUE_MIN}..${RESIST_VALUE_MAX} as an adapter`,
+    basicAttackMissChance:
+      'E84 attacker_miss: threshold=clamp(trunc(100-pressure),1,99); roll<=threshold',
     basicAttackCriticalChance:
-      `${BASE_CRITICAL_CHANCE_PERCENT}% + criticalChanceMod`,
+      `E84 critRoll <= critRateE80 + 5; Web criticalChanceMod maps to critRateE80 (${BASE_CRITICAL_CHANCE_PERCENT}% base)`,
     basicAttackCriticalMultiplier:
       `(${BASE_CRITICAL_ADJUST} + criticalAdjust) / 100 (base 2.0x)`,
+    e84DefectCompatibility:
+      `default ${E84_DEFECT_MODE_ORIGINAL}; explicit ${E84_DEFECT_MODE_FIXED} switches evade back to attack_vs_evade and mode=2 max read to slot [3,1]`,
+    e84MainhandUnclosed:
+      'PC/NPC weapon damage producers, craft bonus, get_index_weapon_skill, dual-wield/offhand orchestration, E109 active-weapon-group mapping, x87 bit-exact rounding, mob skills/drops/death penalty remain outside this slice',
     npcDamageFormula:
       `round(0.02 * weaponDamage * mobLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
     dropProbabilityInterpretation:
@@ -1719,6 +1805,1097 @@ function randomBetween(min, max, random) {
   };
 }
 
+function e84FiniteNumber(value, label, fallback = 0) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    throw new RangeError(`${label}必须是有限数值`);
+  }
+  return numeric;
+}
+
+function e84ClampInteger(value, minimum, maximum, label = 'E84 数值') {
+  const numeric = e84FiniteNumber(value, label);
+  return clamp(numeric, minimum, maximum);
+}
+
+function e84ClampComputedThreshold(value, minimum, maximum, label) {
+  const numeric = Number(value);
+  if (Number.isNaN(numeric)) {
+    throw new RangeError(`${label}必须是有效数值`);
+  }
+  return clamp(Math.trunc(numeric), minimum, maximum);
+}
+
+function e84ActorKind(actor) {
+  return (Number(actor?.kind) || 0) & 0xfffe;
+}
+
+function e84ResolveDefectMode(value) {
+  if (value === undefined || value === null || value === '') {
+    return E84_DEFECT_MODE_ORIGINAL;
+  }
+  if (value === E84_DEFECT_MODE_ORIGINAL || value === E84_DEFECT_MODE_FIXED) {
+    return value;
+  }
+  throw new RangeError(`未知 E84 缺陷模式: ${value}`);
+}
+
+export function getE84AttackVsTableValue(
+  tableName,
+  column,
+  level,
+  tables = E84_MAINHAND_TABLES,
+) {
+  if (!E84_ATTACK_TABLE_NAMES.has(tableName)) {
+    throw new RangeError(`未知 E84 attack_vs 表: ${tableName}`);
+  }
+  if (!Number.isInteger(Number(column)) || Number(column) < 0 || Number(column) > 32) {
+    throw new RangeError(`E84 ${tableName} 技能列越界: ${column}`);
+  }
+  const clampedLevel = e84ClampInteger(level, 1, 200, 'E84 攻击者等级');
+  const row = tables[tableName]?.[Math.trunc(clampedLevel) - 1];
+  if (!row) {
+    throw new RangeError(`E84 ${tableName} 缺少等级行: ${level}`);
+  }
+  return row[Number(column)];
+}
+
+export function getE84ProbabilityTableValue(
+  tableName,
+  classIndex,
+  level,
+  tables = E84_MAINHAND_TABLES,
+) {
+  if (!E84_PROBABILITY_TABLE_NAMES.has(tableName)) {
+    throw new RangeError(`未知 E84 概率表: ${tableName}`);
+  }
+  if (!Number.isInteger(Number(classIndex)) || Number(classIndex) < 0 || Number(classIndex) > 7) {
+    throw new RangeError(`E84 ${tableName} 职业列越界: ${classIndex}`);
+  }
+  const clampedLevel = e84ClampInteger(level, 1, 200, 'E84 防御者等级');
+  const row = tables[tableName]?.[Math.trunc(clampedLevel) - 1];
+  if (!row) {
+    throw new RangeError(`E84 ${tableName} 缺少等级行: ${level}`);
+  }
+  return row[Number(classIndex)];
+}
+
+export function getE84StatBonusColumnValue(column, statValue) {
+  const columnIndex = Number(column);
+  if (
+    !Number.isInteger(columnIndex)
+    || columnIndex < 0
+    || columnIndex >= E84_STAT_BONUS_COLUMNS.length
+  ) {
+    throw new RangeError(`E84 stat_bonus 列越界: ${column}`);
+  }
+  const clampedStat = Math.trunc(
+    e84ClampInteger(statValue, 1, 255, 'E84 stat_bonus 属性值'),
+  );
+  const rows = GAYAX_CHARACTER_INIT.tables.statBonus;
+  const row = rows.find((entry) => Number(entry?.stat) === clampedStat)
+    ?? rows[clampedStat - 1]
+    ?? null;
+  const value = Number(
+    row?.[E84_STAT_BONUS_COLUMNS[columnIndex]],
+  );
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`E84 stat_bonus 缺少属性行: ${statValue}`);
+  }
+  return value;
+}
+
+export function getE84SkillBonusColumnValue(column, rowIndex) {
+  const columnIndex = Number(column);
+  if (
+    !Number.isInteger(columnIndex)
+    || columnIndex < 0
+    || columnIndex >= E84_SKILL_BONUS_COLUMNS.length
+  ) {
+    throw new RangeError(`E84 skill_bonus 列越界: ${column}`);
+  }
+  const clampedRow = Math.trunc(
+    e84ClampInteger(rowIndex, 0, 33, 'E84 skill_bonus 行'),
+  );
+  const rows = GAYAX_CHARACTER_INIT.tables.skillBonus;
+  if (clampedRow >= rows.length) {
+    throw new RangeError(
+      `E84 skill_bonus 行 ${clampedRow} 超出已装载表范围 0..${rows.length - 1}`,
+    );
+  }
+  const value = Number(
+    rows[clampedRow]?.[E84_SKILL_BONUS_COLUMNS[columnIndex]],
+  );
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`E84 skill_bonus 缺少行: ${rowIndex}`);
+  }
+  return value;
+}
+
+export function resolveE84StrengthRowIndex(
+  attackerLevel,
+  targetLevel,
+  tables = E84_MAINHAND_TABLES,
+) {
+  const clampedAttackerLevel = Math.trunc(
+    e84ClampInteger(attackerLevel, 1, 100, 'E84 攻击者等级'),
+  );
+  const clampedTargetLevel = Math.trunc(
+    e84ClampInteger(targetLevel, 1, 200, 'E84 目标等级'),
+  );
+  const row = tables.strength?.[clampedAttackerLevel - 1];
+  if (!row) {
+    throw new RangeError(`E84 strength 表缺少等级行: ${attackerLevel}`);
+  }
+  for (let index = 0; index < 4; index += 1) {
+    if (
+      clampedTargetLevel >= row[index * 2]
+      && clampedTargetLevel <= row[index * 2 + 1]
+    ) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+export function resolveE84PvxBalance(
+  attacker,
+  defender,
+  column = 2,
+  { tables = E84_MAINHAND_TABLES } = {},
+) {
+  if (!attacker || !defender) return 0;
+  const attackerKind = e84ActorKind(attacker);
+  const defenderKind = e84ActorKind(defender);
+  const columnIndex = Number(column);
+  if (!Number.isInteger(columnIndex) || columnIndex < 0 || columnIndex > 5) {
+    throw new RangeError(`E84 PVX 平衡列越界: ${column}`);
+  }
+  if (
+    attackerKind === 2
+    && (
+      defenderKind === 4
+      || defenderKind === 0x18
+      || defenderKind === 0x16
+    )
+  ) {
+    const rowIndex = resolveE84StrengthRowIndex(
+      attacker.level ?? 1,
+      defender.level ?? 1,
+      tables,
+    );
+    if (rowIndex === -1) return 0;
+    const row = tables.strength_mod?.[rowIndex];
+    if (!row) {
+      throw new RangeError(`E84 strength_mod 缺少区间行: ${rowIndex}`);
+    }
+    return row[columnIndex];
+  }
+  if (attackerKind === 2 && defenderKind === 2) {
+    const factionGroup = Number(attacker.factionGroup);
+    if (!factionGroup) return 0;
+    const row = tables.war_balance_mod?.[factionGroup - 1];
+    if (!row) {
+      throw new RangeError(`E84 阵营组越界: ${attacker.factionGroup}`);
+    }
+    return row[columnIndex];
+  }
+  return 100;
+}
+
+export function e84NumberRoll(minimum, maximum, randomValue) {
+  let minimumValue = e84FiniteNumber(minimum, 'E84 伤害下界');
+  let maximumValue = e84FiniteNumber(maximum, 'E84 伤害上界');
+  const external = e84FiniteNumber(randomValue, 'E84 外部随机值');
+  if (minimumValue > maximumValue) {
+    const previousMinimum = minimumValue;
+    minimumValue = maximumValue;
+    maximumValue = previousMinimum;
+  }
+  return Math.trunc(
+    (external * (maximumValue - minimumValue + 1)) / E84_NUMBER_MODULUS
+    + minimumValue,
+  );
+}
+
+export function createE84Number1To100Stream({
+  cursor = 0,
+  table = E84_RANDOM_1_TO_100_TABLE,
+} = {}) {
+  if (
+    !Array.isArray(table)
+    || table.length !== E84_RANDOM_1_TO_100_CYCLE
+    || table.some((value) => !Number.isInteger(value) || value < 1 || value > 100)
+  ) {
+    throw new RangeError('E84 number1_100 表必须是 1000 项 1..100 整数');
+  }
+  const normalizeCursor = (value) => {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      throw new RangeError('E84 number1_100 游标必须是有限数值');
+    }
+    return ((Math.trunc(numeric) % table.length) + table.length) % table.length;
+  };
+  const initial = normalizeCursor(cursor);
+  let position = initial;
+  let consumed = 0;
+  return {
+    get cursor() {
+      return position;
+    },
+    get consumed() {
+      return consumed;
+    },
+    peek() {
+      return table[position];
+    },
+    next() {
+      const value = table[position];
+      position = (position + 1) % table.length;
+      consumed += 1;
+      return value;
+    },
+    reset(nextCursor = initial) {
+      position = normalizeCursor(nextCursor);
+      consumed = 0;
+      return this;
+    },
+  };
+}
+
+function e84NormalizeNumber1To100Source(source, label = 'E84 number1_100') {
+  if (source === undefined || source === null) return null;
+  let read;
+  if (typeof source === 'function') {
+    read = () => source();
+  } else if (typeof source.next === 'function') {
+    read = () => source.next();
+  } else if (Array.isArray(source)) {
+    const values = [...source];
+    read = () => values.shift();
+  } else {
+    throw new RangeError(`${label}必须是函数、数组或带 next() 的流`);
+  }
+  return () => {
+    const raw = read();
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      throw new RangeError(`${label}必须返回 1..100 的整数`);
+    }
+    return value;
+  };
+}
+
+function e84SharedNumber1To100Stream(randomFunction) {
+  if (typeof randomFunction !== 'function') {
+    return createE84Number1To100Stream();
+  }
+  let stream = E84_DEFAULT_NUMBER_1_TO_100_STREAMS.get(randomFunction);
+  if (!stream) {
+    stream = createE84Number1To100Stream();
+    E84_DEFAULT_NUMBER_1_TO_100_STREAMS.set(randomFunction, stream);
+  }
+  return stream;
+}
+
+function e84NormalizeExternalNumberSource(source) {
+  if (typeof source === 'function') {
+    return () => {
+      const value = source();
+      if (!Number.isFinite(value) || value < 0 || value >= 1) {
+        throw new RangeError('随机源必须返回 [0, 1) 内的数');
+      }
+      return Math.trunc(value * E84_NUMBER_MODULUS);
+    };
+  }
+  if (source && typeof source.next === 'function') {
+    return () => {
+      const value = source.next();
+      if (!Number.isFinite(value) || value < 0 || value >= 1) {
+        throw new RangeError('随机流必须返回 [0, 1) 内的数');
+      }
+      return Math.trunc(value * E84_NUMBER_MODULUS);
+    };
+  }
+  const values = Array.isArray(source) ? [...source] : null;
+  return () => {
+    const value = values ? values.shift() : source;
+    if (!Number.isFinite(value) || value < 0 || value >= 1) {
+      throw new RangeError('随机源必须提供 [0, 1) 内的数');
+    }
+    return Math.trunc(value * E84_NUMBER_MODULUS);
+  };
+}
+
+function e84NormalizeDirectNumberRollSource(source) {
+  if (typeof source === 'function') return source;
+  if (source && typeof source.next === 'function') return () => source.next();
+  const values = Array.isArray(source) ? [...source] : null;
+  return () => (values ? values.shift() : source);
+}
+
+export function resolveE84FinalMeleeDamage(
+  attacker,
+  defender,
+  rawDamage,
+  critical = false,
+  { tables = E84_MAINHAND_TABLES, balanceOverride = null } = {},
+) {
+  const damage = e84FiniteNumber(rawDamage, 'E84 原始伤害');
+  const armor = e84FiniteNumber(defender?.armor, 'E84 护甲');
+  const armorTerm = Math.fround(
+    Math.pow(0.013 * armor + 1.0, 0.225)
+      * ((armor + 1000) / E84_F32_ARMOR_DENOMINATOR),
+  );
+  const extraMitigation = e84FiniteNumber(
+    defender?.extraMitigation,
+    'E84 额外减伤',
+  );
+  let mitigation = E84_F32_ONE;
+  if (extraMitigation !== 0) {
+    const clampedMitigation = Math.max(extraMitigation, -99);
+    mitigation = Math.fround(100 / (clampedMitigation + 100));
+  }
+  const balance = balanceOverride === null || balanceOverride === undefined
+    ? resolveE84PvxBalance(attacker, defender, 2, { tables })
+    : e84FiniteNumber(balanceOverride, 'E84 PVX 平衡覆盖');
+  let value = (
+    (damage / armorTerm)
+      * mitigation
+      * balance
+  ) * E84_F32_PERCENT;
+  if (critical) {
+    const criticalAdjust = e84FiniteNumber(
+      attacker?.critAdjust,
+      'E84 暴击调整',
+    );
+    value *= (criticalAdjust + 200) / E84_F32_DAMAGE_PERCENT;
+  }
+  return Math.trunc(value);
+}
+
+export function resolveE84SiegeAdjust(
+  attacker,
+  attackableObjectResult,
+  mode,
+) {
+  if (!attacker) return 1;
+  if (e84FiniteNumber(attacker.siegeFlagE8d, 'E84 攻城标记') === 0) {
+    if (attackableObjectResult === 1) {
+      if (mode === 1) return 0.05;
+      if (mode === 2) return 0.1;
+    }
+    return 1;
+  }
+  return attackableObjectResult === 2 ? 0.25 : 1;
+}
+
+export function resolveE84SpawnDirection(defender, attacker) {
+  const deltaX = Math.fround(
+    e84FiniteNumber(attacker?.x, 'E84 攻击者 x')
+      - e84FiniteNumber(defender?.x, 'E84 防御者 x'),
+  );
+  const deltaZ = Math.fround(
+    e84FiniteNumber(attacker?.z, 'E84 攻击者 z')
+      - e84FiniteNumber(defender?.z, 'E84 防御者 z'),
+  );
+  const angle = Math.atan2(deltaX, deltaZ);
+  const raw = Math.trunc(E84_F32_HALF + (128 * angle) / 3.14159265);
+  const shifted = raw + 256;
+  const divisor = shifted < 0 ? raw + 511 : shifted;
+  return shifted + (divisor >> 8) * -256;
+}
+
+export function resolveE84AttackerMiss(
+  attacker,
+  defender,
+  skillLevel = 0,
+  param4 = 0,
+  roll,
+  { tables = E84_MAINHAND_TABLES } = {},
+) {
+  let base = Math.fround(
+    e84ClampInteger(
+      e84FiniteNumber(attacker?.missAdjust, 'E84 miss 调整'),
+      -99,
+      200,
+      'E84 miss 调整',
+    ),
+  );
+  if (e84ActorKind(attacker) === 2) {
+    base = Math.fround(
+      base + Math.fround(e84FiniteNumber(attacker?.missExtra, 'E84 miss 额外项')),
+    );
+  }
+  const attackTable = getE84AttackVsTableValue(
+    'attack_vs_miss',
+    Number(skillLevel) + 2,
+    attacker?.level ?? 1,
+    tables,
+  );
+  const attackStat = getE84StatBonusColumnValue(
+    12,
+    attacker?.stat58 ?? 1,
+  );
+  const attackTerm = Math.fround(
+    E84_F32_PERCENT
+      * (attackTable * attackStat)
+      * (base + 100 + e84FiniteNumber(param4, 'E84 miss 参数'))
+      * E84_F32_PERCENT,
+  );
+  const defenseRaw = getE84ProbabilityTableValue(
+    'miss_prob',
+    Number(defender?.class ?? 1) - 1,
+    defender?.level ?? 1,
+    tables,
+  ) * getE84StatBonusColumnValue(13, defender?.stat58 ?? 1);
+  const defenseTerm = Math.fround(
+    defenseRaw / E84_F32_DAMAGE_PERCENT
+      + Math.fround(e84FiniteNumber(defender?.addMissTerm, 'E84 额外 miss 项')),
+  );
+  const balance = resolveE84PvxBalance(attacker, defender, 0, { tables });
+  const pressure = (attackTerm / defenseTerm)
+    * E84_F32_DAMAGE_PERCENT
+    * (balance * E84_F32_PERCENT);
+  const threshold = e84ClampComputedThreshold(
+    E84_F32_DAMAGE_PERCENT - pressure,
+    1,
+    99,
+    'E84 miss 阈值',
+  );
+  const numericRoll = Number(roll);
+  if (!Number.isInteger(numericRoll) || numericRoll < 1 || numericRoll > 100) {
+    throw new RangeError('E84 miss roll 必须是 1..100 的整数');
+  }
+  return {
+    base,
+    attackTable,
+    attackTerm,
+    defenseRaw,
+    defenseTerm,
+    balance,
+    threshold,
+    roll: numericRoll,
+    missed: numericRoll <= threshold,
+  };
+}
+
+export function resolveE84DefenderBlur(
+  attacker,
+  defender,
+  roll,
+  { tables = E84_MAINHAND_TABLES } = {},
+) {
+  if (e84FiniteNumber(defender?.blurPoints, 'E84 blur 点数') < 1) {
+    return { threshold: null, roll: null, code: 0, consumed: 0 };
+  }
+  const balance = resolveE84PvxBalance(attacker, defender, 1, { tables });
+  const threshold = e84ClampComputedThreshold(
+    E84_F32_PERCENT
+      * (e84FiniteNumber(defender.blurPoints, 'E84 blur 点数') * balance),
+    1,
+    99,
+    'E84 blur 阈值',
+  );
+  const numericRoll = Number(roll);
+  if (!Number.isInteger(numericRoll) || numericRoll < 1 || numericRoll > 100) {
+    throw new RangeError('E84 blur roll 必须是 1..100 的整数');
+  }
+  return {
+    balance,
+    threshold,
+    roll: numericRoll,
+    code: threshold < numericRoll ? 0 : 5,
+    consumed: 1,
+  };
+}
+
+function e84ResolveSequentialRollSource(source, label) {
+  let read;
+  if (typeof source === 'function') {
+    read = () => source();
+  } else if (source && typeof source.next === 'function') {
+    read = () => source.next();
+  } else if (Array.isArray(source)) {
+    const values = [...source];
+    read = () => values.shift();
+  } else if (source !== undefined && source !== null) {
+    let available = true;
+    read = () => {
+      if (!available) return undefined;
+      available = false;
+      return source;
+    };
+  } else {
+    read = () => undefined;
+  }
+  return () => {
+    const value = Number(read());
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      throw new RangeError(`${label}必须提供 1..100 的整数`);
+    }
+    return value;
+  };
+}
+
+function e84IsDualWielding(defender) {
+  const blockHitType = Number(defender?.blockHitType) || 0;
+  return blockHitType >= 2 && blockHitType <= 7;
+}
+
+function e84ProtectSkillBonus(defender, column, rawRowIndex) {
+  const defenderKind = e84ActorKind(defender);
+  const rowIndex = Math.trunc(rawRowIndex);
+  if (defenderKind === 2 || defenderKind === 0x16) {
+    return getE84SkillBonusColumnValue(column, rowIndex);
+  }
+  if (defenderKind === 4 || defenderKind === 0x18) {
+    return getE84SkillBonusColumnValue(column + 5, rowIndex);
+  }
+  return 1;
+}
+
+function e84ProtectAttackContext({
+  attacker,
+  defender,
+  skillLevel,
+  param4,
+  tables,
+  attackTableName,
+  attackStatColumn,
+  defenseTableName,
+  defenseStatColumn,
+  defenderSkill,
+  skillBonus,
+  addModeOneBonus,
+}) {
+  let base = Math.fround(
+    e84ClampInteger(
+      e84FiniteNumber(attacker?.missAdjust, 'E84 防御命中调整'),
+      -99,
+      200,
+      'E84 防御命中调整',
+    ),
+  );
+  if (addModeOneBonus && e84ActorKind(attacker) === 2
+    && attacker?.modeRaw === 1) {
+    base = Math.fround(base + E84_F32_PARRY_BASE_BONUS);
+  }
+  if (e84ActorKind(attacker) === 2) {
+    base = Math.fround(
+      base
+        + Math.fround(e84FiniteNumber(attacker?.missExtra, 'E84 防御额外项')),
+    );
+  }
+  const attackTable = getE84AttackVsTableValue(
+    attackTableName,
+    Number(skillLevel) + 2,
+    attacker?.level ?? 1,
+    tables,
+  );
+  const attackStat = getE84StatBonusColumnValue(
+    attackStatColumn,
+    attacker?.stat58 ?? 1,
+  );
+  const attackTerm = Math.fround(
+    E84_F32_PERCENT
+      * (attackTable * attackStat)
+      * (base + 100 + e84FiniteNumber(param4, 'E84 防御参数'))
+      * E84_F32_PERCENT,
+  );
+  const defenseRaw = getE84ProbabilityTableValue(
+    defenseTableName,
+    Number(defender?.class ?? 1) - 1,
+    defender?.level ?? 1,
+    tables,
+  ) * getE84StatBonusColumnValue(
+    defenseStatColumn,
+    defender?.stat58 ?? 1,
+  );
+  const denominator = Math.fround(
+    E84_F32_PERCENT
+      * (defenseRaw * skillBonus)
+      * E84_F32_PERCENT,
+  );
+  const threshold = e84ClampComputedThreshold(
+    E84_F32_DAMAGE_PERCENT
+      - (attackTerm / denominator) * E84_F32_DAMAGE_PERCENT,
+    1,
+    99,
+    'E84 防御阈值',
+  );
+  return {
+    base,
+    attackTable,
+    attackTerm,
+    defenseRaw,
+    defenderSkill,
+    skillBonus,
+    denominator,
+    threshold,
+  };
+}
+
+export function resolveE84DefenderProtectParry(
+  attacker,
+  defender,
+  skillLevel = 0,
+  param4 = 0,
+  rollOrNext,
+  { tables = E84_MAINHAND_TABLES } = {},
+) {
+  const defenderSkill = e84FiniteNumber(
+    defender?.parrySkillLevel,
+    'E84 parry 技能等级',
+  );
+  const skillBonus = e84ProtectSkillBonus(
+    defender,
+    4,
+    Math.trunc(2 + defenderSkill),
+  );
+  const context = e84ProtectAttackContext({
+    attacker,
+    defender,
+    skillLevel,
+    param4,
+    tables,
+    attackTableName: 'attack_vs_parry',
+    attackStatColumn: 8,
+    defenseTableName: 'parry_prob',
+    defenseStatColumn: 9,
+    defenderSkill,
+    skillBonus,
+    addModeOneBonus: true,
+  });
+  const drawOne = e84ResolveSequentialRollSource(
+    rollOrNext,
+    'E84 parry roll',
+  );
+  const rolls = [drawOne()];
+  let success = rolls[0] <= context.threshold;
+  if (e84IsDualWielding(defender)) {
+    const secondRoll = drawOne();
+    rolls.push(secondRoll);
+    success = success || secondRoll <= context.threshold;
+  }
+  return {
+    ...context,
+    rolls,
+    code: success ? 2 : 0,
+  };
+}
+
+export function resolveE84DefenderProtectEvade(
+  attacker,
+  defender,
+  skillLevel = 0,
+  param4 = 0,
+  rollOrNext,
+  {
+    tables = E84_MAINHAND_TABLES,
+    defectMode = E84_DEFECT_MODE_ORIGINAL,
+  } = {},
+) {
+  const mode = e84ResolveDefectMode(defectMode);
+  const defenderSkill = e84FiniteNumber(
+    defender?.evadeSkillLevel,
+    'E84 evade 技能等级',
+  );
+  const skillBonus = e84ProtectSkillBonus(defender, 5, defenderSkill + 2);
+  const context = e84ProtectAttackContext({
+    attacker,
+    defender,
+    skillLevel,
+    param4,
+    tables,
+    attackTableName: mode === E84_DEFECT_MODE_FIXED
+      ? 'attack_vs_evade'
+      : 'attack_vs_parry',
+    attackStatColumn: 10,
+    defenseTableName: 'evade_prob',
+    defenseStatColumn: 11,
+    defenderSkill,
+    skillBonus,
+    addModeOneBonus: false,
+  });
+  const drawOne = e84ResolveSequentialRollSource(
+    rollOrNext,
+    'E84 evade roll',
+  );
+  const roll = drawOne();
+  return {
+    ...context,
+    attackTableName: mode === E84_DEFECT_MODE_FIXED
+      ? 'attack_vs_evade'
+      : 'attack_vs_parry',
+    defectMode: mode,
+    roll,
+    code: roll <= context.threshold ? 3 : 0,
+    consumed: 1,
+  };
+}
+
+export function resolveE84DefenderProtectBlock(
+  attacker,
+  defender,
+  skillLevel = 0,
+  param4 = 0,
+  rollOrNext,
+  { tables = E84_MAINHAND_TABLES } = {},
+) {
+  const defenderSkill = e84FiniteNumber(
+    defender?.blockSkillLevel,
+    'E84 block 技能等级',
+  );
+  const skillBonus = e84ProtectSkillBonus(defender, 3, defenderSkill + 2);
+  const context = e84ProtectAttackContext({
+    attacker,
+    defender,
+    skillLevel,
+    param4,
+    tables,
+    attackTableName: 'attack_vs_block',
+    attackStatColumn: 6,
+    defenseTableName: 'block_prob',
+    defenseStatColumn: 7,
+    defenderSkill,
+    skillBonus,
+    addModeOneBonus: true,
+  });
+  const drawOne = e84ResolveSequentialRollSource(
+    rollOrNext,
+    'E84 block roll',
+  );
+  const roll = drawOne();
+  return {
+    ...context,
+    roll,
+    code: roll <= context.threshold ? 4 : 0,
+    consumed: 1,
+  };
+}
+
+export function resolveE84DefenderProtectVsAttacker(
+  attacker,
+  defender,
+  skillLevel = 0,
+  param4 = 0,
+  nextRoll,
+  { tables = E84_MAINHAND_TABLES, defectMode = E84_DEFECT_MODE_ORIGINAL } = {},
+) {
+  const mode = e84ResolveDefectMode(defectMode);
+  const drawOne = e84ResolveSequentialRollSource(
+    nextRoll,
+    'E84 protect number1_100 roll',
+  );
+  let direction = resolveE84SpawnDirection(defender, attacker);
+  const heading = e84FiniteNumber(defender?.heading, 'E84 防御朝向');
+  if (heading > 192 && direction < 64) direction += 256;
+  const difference = heading - direction;
+  const rolls = [];
+  const trackedRoll = () => {
+    const value = drawOne();
+    rolls.push(value);
+    return value;
+  };
+  const parryHitType = Number(defender?.parryHitType) || 0;
+  if (
+    parryHitType > 1
+    && parryHitType < 7
+    && difference > -32
+    && difference < 32
+  ) {
+    const parry = resolveE84DefenderProtectParry(
+      attacker,
+      defender,
+      skillLevel,
+      param4,
+      trackedRoll,
+      { tables },
+    );
+    if (parry.code !== 0) {
+      return {
+        direction,
+        difference,
+        code: 2,
+        rolls,
+        detail: parry,
+        defectMode: mode,
+      };
+    }
+  }
+  const evade = resolveE84DefenderProtectEvade(
+    attacker,
+    defender,
+    skillLevel,
+    param4,
+    trackedRoll,
+    { tables, defectMode: mode },
+  );
+  if (evade.code !== 0) {
+    return {
+      direction,
+      difference,
+      code: 3,
+      rolls,
+      detail: evade,
+        defectMode: mode,
+    };
+  }
+  if (
+    defender?.blockHitType === 10
+    && difference > -64
+    && difference < 64
+  ) {
+    const block = resolveE84DefenderProtectBlock(
+      attacker,
+      defender,
+      skillLevel,
+      param4,
+      trackedRoll,
+      { tables },
+    );
+    if (block.code !== 0) {
+      return {
+        direction,
+        difference,
+        code: 4,
+        rolls,
+        detail: block,
+        defectMode: mode,
+      };
+    }
+  }
+  return {
+    direction,
+    difference,
+    code: 0,
+    rolls,
+    defectMode: mode,
+  };
+}
+
+export function resolveE84SpawnAdjustDamage(
+  spawn,
+  getSpawnDamage,
+  { defectMode = E84_DEFECT_MODE_ORIGINAL } = {},
+) {
+  if (!spawn) return null;
+  if (typeof getSpawnDamage !== 'function') {
+    throw new RangeError('E84 spawn damage 回调必须是函数');
+  }
+  const mode = e84ResolveDefectMode(defectMode);
+  const calls = [];
+  const result = {
+    min194: 0,
+    max198: 0,
+    min1a4: 0,
+    max1a8: 0,
+  };
+  const readDamage = (slot, wantMax) => {
+    calls.push([slot, wantMax]);
+    const value = Number(getSpawnDamage(spawn, slot, wantMax));
+    if (!Number.isFinite(value)) {
+      throw new RangeError('E84 spawn damage 回调必须返回有限数值');
+    }
+    return value;
+  };
+  const applyMinimumFloor = (maximum, currentMinimum) => {
+    const floor = Math.trunc(E84_F32_MINIMUM_DAMAGE_RATIO * maximum);
+    return floor < currentMinimum ? floor : currentMinimum;
+  };
+  const modeRaw = spawn.modeRaw;
+  if (modeRaw === 0) {
+    result.max198 = readDamage(1, 1);
+    result.min194 = readDamage(1, 0);
+    result.min194 = applyMinimumFloor(result.max198, result.min194);
+    if (spawn.class === 3) {
+      result.min1a4 = readDamage(0, 0);
+      result.max1a8 = readDamage(0, 1);
+      result.min1a4 = applyMinimumFloor(result.max1a8, result.min1a4);
+    }
+  } else if (modeRaw === 1) {
+    result.min194 = readDamage(2, 0);
+    result.max198 = readDamage(2, 1);
+    result.min194 = applyMinimumFloor(result.max198, result.min194);
+  } else if (modeRaw === 2) {
+    result.min194 = readDamage(3, 0);
+    result.max198 = mode === E84_DEFECT_MODE_FIXED
+      ? readDamage(3, 1)
+      : readDamage(3, 0);
+    result.min194 = applyMinimumFloor(result.max198, result.min194);
+  }
+  return { defectMode: mode, calls, ...result };
+}
+
+export function resolveE84PrimaryMeleeAttack({
+  attacker,
+  defender,
+  weaponSkillId,
+  critRoll,
+  rawDamageRoll,
+  ones,
+  attackableObjectResult = 0,
+  tables = E84_MAINHAND_TABLES,
+  defectMode = E84_DEFECT_MODE_ORIGINAL,
+  balanceOverride = null,
+} = {}) {
+  requireObject(attacker, '攻击者');
+  requireObject(defender, '防御者');
+  const mode = e84ResolveDefectMode(defectMode);
+  const numericCritRoll = Number(critRoll);
+  if (!Number.isInteger(numericCritRoll) || numericCritRoll < 1 || numericCritRoll > 100) {
+    throw new RangeError('E84 critRoll 必须是 1..100 的整数');
+  }
+  const numericRawDamageRoll = e84FiniteNumber(
+    rawDamageRoll,
+    'E84 rawDamageRoll',
+  );
+  const nextOne = e84ResolveSequentialRollSource(
+    ones,
+    'E84 primary number1_100 roll',
+  );
+  let onesConsumed = 0;
+  const consumeOne = () => {
+    const value = nextOne();
+    onesConsumed += 1;
+    return value;
+  };
+  const critRate = e84FiniteNumber(
+    attacker.critRateE80,
+    'E84 暴击率',
+  );
+  const criticalThreshold = critRate + 5;
+  const critical = numericCritRoll <= criticalThreshold;
+  const rawDamage = e84NumberRoll(
+    attacker.rawMin,
+    attacker.rawMax,
+    numericRawDamageRoll,
+  );
+  const evaluated = resolveE84FinalMeleeDamage(
+    attacker,
+    defender,
+    rawDamage,
+    critical,
+    { tables, balanceOverride },
+  );
+  const siegeMultiplier = resolveE84SiegeAdjust(
+    attacker,
+    attackableObjectResult,
+    2,
+  );
+  const damage = Math.trunc(
+    Math.fround(evaluated) * Math.fround(siegeMultiplier),
+  );
+  const baseResult = {
+    critical,
+    critRoll: numericCritRoll,
+    criticalThreshold,
+    defectMode: mode,
+    rawDamageRoll: numericRawDamageRoll,
+    rawDamage,
+    evaluatedDamage: evaluated,
+    siegeMultiplier,
+    numberConsumed: 2,
+  };
+  if (damage < 1) {
+    return {
+      ...baseResult,
+      stage: 'damage',
+      damage: 0,
+      reason: 1,
+      onesConsumed,
+    };
+  }
+  if (weaponSkillId === 0) {
+    return {
+      ...baseResult,
+      stage: 'weapon_skill',
+      damage: 0,
+      reason: 1,
+      onesConsumed,
+    };
+  }
+  const flags = Number(defender.flags) || 0;
+  if (
+    (flags & 0x3000) === 0
+    && e84FiniteNumber(defender.blurPoints, 'E84 blur 点数') > 0
+  ) {
+    const blur = resolveE84DefenderBlur(
+      attacker,
+      defender,
+      consumeOne(),
+      { tables },
+    );
+    if (blur.code !== 0) {
+      return {
+        ...baseResult,
+        stage: 'blur',
+        damage: 0,
+        reason: blur.code,
+        blur,
+        onesConsumed,
+      };
+    }
+  }
+  const skillLevel = e84FiniteNumber(
+    attacker.currentWeaponSkillLevel,
+    'E84 当前武器技能等级',
+  );
+  const miss = resolveE84AttackerMiss(
+    attacker,
+    defender,
+    skillLevel,
+    0,
+    consumeOne(),
+    { tables },
+  );
+  if (miss.missed) {
+    return {
+      ...baseResult,
+      stage: 'miss',
+      damage: 0,
+      reason: 1,
+      miss,
+      onesConsumed,
+    };
+  }
+  let protect = null;
+  if ((flags & 0x3001) === 0) {
+    protect = resolveE84DefenderProtectVsAttacker(
+      attacker,
+      defender,
+      skillLevel,
+      0,
+      consumeOne,
+      { tables, defectMode: mode },
+    );
+    if (protect.code !== 0) {
+      return {
+        ...baseResult,
+        stage: 'protect',
+        damage: 0,
+        reason: protect.code,
+        miss,
+        protect,
+        onesConsumed,
+      };
+    }
+  }
+  return {
+    ...baseResult,
+    stage: 'hit',
+    damage,
+    reason: critical ? 0x0f : 0,
+    miss,
+    protect,
+    onesConsumed,
+  };
+}
+
 function resolveBasicAttackRange(attacker, target) {
   const formulaDetails = describeAttackableDistance(attacker, target);
   const rawExplicit = attacker.attackRange ?? attacker.range;
@@ -1752,11 +2929,312 @@ function resolveBasicAttackRange(attacker, target) {
   };
 }
 
+function e84LegacyActorKind(actor, fallback) {
+  if (actor?.kind !== undefined && actor?.kind !== null && actor?.kind !== '') {
+    const numericKind = Number(actor.kind);
+    if (Number.isFinite(numericKind)) return numericKind & 0xfffe;
+  }
+  if (
+    actor?.isMob === true
+    || actor?.mobId !== undefined
+    || actor?.entityType === 'mob'
+    || actor?.category === 'mob'
+    || /^mob[:/-]/i.test(String(actor?.id ?? ''))
+  ) {
+    return 4;
+  }
+  if (
+    actor?.isPlayer === true
+    || actor?.raceId !== undefined
+    || actor?.classId !== undefined
+    || actor?.characterId !== undefined
+    || actor?.playerId !== undefined
+    || actor?.connection !== undefined
+  ) {
+    return 2;
+  }
+  return fallback;
+}
+
+function e84LegacyActorLevel(actor) {
+  const selected = Number(actor?.selectedLevel);
+  if (Number.isFinite(selected) && selected >= 1) {
+    return Math.max(1, Math.round(selected));
+  }
+  const rawLevel = actor?.level;
+  if (rawLevel && typeof rawLevel === 'object') {
+    const minimum = Number(rawLevel.min);
+    if (Number.isFinite(minimum) && minimum >= 1) {
+      return Math.round(minimum);
+    }
+  }
+  const numeric = Number(rawLevel);
+  return Number.isFinite(numeric) && numeric >= 1 ? Math.round(numeric) : 1;
+}
+
+function e84LegacyActorRawStat(actor, explicitKeys, statKey, mobKey) {
+  for (const key of explicitKeys) {
+    const value = Number(actor?.[key]);
+    if (Number.isFinite(value)) return value;
+  }
+  const fromCharacter = Number(actor?.stats?.[statKey]);
+  if (Number.isFinite(fromCharacter)) return fromCharacter;
+  if (actor?.mobId !== undefined) {
+    const mob = getMob(actor.mobId);
+    const fromMob = Number(mob?.stats?.[mobKey]);
+    if (Number.isFinite(fromMob)) return fromMob;
+  }
+  return 1;
+}
+
+function e84LegacyActorHeading(actor) {
+  const explicit = Number(actor?.heading);
+  if (Number.isFinite(explicit)) return explicit;
+  const spawnHeading = Number(actor?.sourceHeading?.spawnGroup);
+  if (Number.isFinite(spawnHeading)) return spawnHeading;
+  const npcHeading = Number(actor?.sourceHeading?.npcSpawn);
+  return Number.isFinite(npcHeading) ? npcHeading : 0;
+}
+
+function e84LegacyActorPositionZ(actor) {
+  const y = Number(actor?.y);
+  if (Number.isFinite(y)) return y;
+  const z = Number(actor?.z);
+  return Number.isFinite(z) ? z : 0;
+}
+
+function e84BuildPrimaryAdapters({
+  attacker,
+  target,
+  attackableObjectResult = 0,
+  balanceOverride = null,
+}) {
+  const attackerKind = e84LegacyActorKind(attacker, 2);
+  const targetKind = e84LegacyActorKind(
+    target,
+    attackerKind === 4 ? 2 : 4,
+  );
+  const rawMin = finiteNumberOr(
+    attacker.rawMin ?? attacker.attackMin ?? attacker.minDamage,
+    1,
+  );
+  const rawMax = Math.max(
+    rawMin,
+    finiteNumberOr(
+      attacker.rawMax ?? attacker.attackMax ?? attacker.maxDamage,
+      rawMin,
+    ),
+  );
+  const critRateE80 = finiteNumberOr(
+    attacker.critRateE80 ?? attacker.criticalChanceMod ?? attacker.criticalProbMod,
+    0,
+  );
+  const critAdjust = finiteNumberOr(
+    attacker.critAdjust
+      ?? attacker.criticalAdjust
+      ?? attacker.criticalDamageAdjust,
+    0,
+  );
+  const currentWeaponSkillLevel = finiteNumberOr(
+    attacker.currentWeaponSkillLevel ?? attacker.weaponSkillLevel,
+    0,
+  );
+  const explicitWeaponSkillId =
+    attacker.weaponSkillId
+    ?? attacker.currentWeaponSkillId;
+  const weaponSkillId = explicitWeaponSkillId === undefined
+    || explicitWeaponSkillId === null
+      ? 1
+      : Number(explicitWeaponSkillId);
+  const legacyExplicitAdjust = attacker.meleeDamageAdjust
+    ?? target.meleeDamageAdjust
+    ?? attacker.difficulty
+    ?? attacker.pveDifficulty
+    ?? target.difficulty
+    ?? target.pveDifficulty;
+  const resolvedBalanceOverride = balanceOverride !== null
+    && balanceOverride !== undefined
+    ? finiteNumberOr(balanceOverride, null)
+    : legacyExplicitAdjust === undefined
+      || legacyExplicitAdjust === null
+      || legacyExplicitAdjust === ''
+      ? null
+      : resolveMeleeDamageAdjust(attacker, target);
+  const rawResistValue = finiteNumberOr(
+    target.extraMitigation !== undefined
+      ? null
+      : target.resistValue
+        ?? target.rawResistValue
+        ?? target.physicalResist
+        ?? target.resistMod,
+    0,
+  );
+  const legacyClampedResist = rawResistValue === 0
+    ? 0
+    : clamp(rawResistValue, RESIST_VALUE_MIN, RESIST_VALUE_MAX);
+  const extraMitigation = target.extraMitigation !== undefined
+    ? finiteNumberOr(target.extraMitigation, 0)
+    : legacyClampedResist;
+  return {
+    adapterAttacker: {
+      kind: attackerKind,
+      class: Number(attacker.class ?? attacker.classId) || 1,
+      level: e84LegacyActorLevel(attacker),
+      stat58: e84LegacyActorRawStat(
+        attacker,
+        ['stat58', 'dex'],
+        'DEX',
+        'dex',
+      ),
+      stat4c: e84LegacyActorRawStat(
+        attacker,
+        ['stat4c', 'str'],
+        'STR',
+        'str',
+      ),
+      missAdjust: finiteNumberOr(attacker.missAdjust, 0),
+      missExtra: finiteNumberOr(attacker.missExtra, 0),
+      modeRaw: finiteNumberOr(attacker.modeRaw, 0),
+      critAdjust,
+      critRateE80,
+      rawMin,
+      rawMax,
+      currentWeaponSkillLevel,
+      siegeFlagE8d: finiteNumberOr(attacker.siegeFlagE8d, 0),
+      factionGroup: Number(attacker.factionGroup) || 0,
+      x: finiteNumberOr(attacker.x, 0),
+      z: e84LegacyActorPositionZ(attacker),
+    },
+    adapterTarget: {
+      kind: targetKind,
+      class: Number(target.class ?? target.classId) || 1,
+      level: e84LegacyActorLevel(target),
+      stat58: e84LegacyActorRawStat(
+        target,
+        ['stat58', 'dex'],
+        'DEX',
+        'dex',
+      ),
+      addMissTerm: finiteNumberOr(target.addMissTerm, 0),
+      parrySkillLevel: finiteNumberOr(
+        target.parrySkillLevel ?? target.parrySkill,
+        0,
+      ),
+      evadeSkillLevel: finiteNumberOr(
+        target.evadeSkillLevel ?? target.evadeSkill,
+        0,
+      ),
+      blockSkillLevel: finiteNumberOr(
+        target.blockSkillLevel ?? target.blockSkill,
+        0,
+      ),
+      flags: finiteNumberOr(target.flags, 0),
+      blurPoints: finiteNumberOr(target.blurPoints, 0),
+      parryHitType: finiteNumberOr(target.parryHitType, 0),
+      blockHitType: finiteNumberOr(target.blockHitType, 0),
+      heading: e84LegacyActorHeading(target),
+      armor: targetEffectiveCurrentAc(target),
+      extraMitigation,
+      factionGroup: Number(target.factionGroup) || 0,
+      x: finiteNumberOr(target.x, 0),
+      z: e84LegacyActorPositionZ(target),
+    },
+    attackerKind,
+    targetKind,
+    critRateE80,
+    critAdjust,
+    currentWeaponSkillLevel,
+    weaponSkillId,
+    resolvedBalanceOverride,
+    rawResistValue,
+    legacyClampedResist,
+    extraMitigation,
+    legacyExplicitAdjust,
+    attackableObjectResult,
+  };
+}
+
+function e84ResolveBasicRandomSources({
+  attacker,
+  random,
+  combatRandom,
+  random1_100,
+  criticalRoll,
+  rawDamageRoll,
+  ones,
+}) {
+  let number1To100Read;
+  const explicitOnes = combatRandom?.number1_100 ?? random1_100;
+  if (explicitOnes !== undefined && explicitOnes !== null) {
+    number1To100Read = e84NormalizeNumber1To100Source(
+      explicitOnes,
+      'E84 combatRandom.number1_100',
+    );
+  } else {
+    const stream = e84SharedNumber1To100Stream(random);
+    number1To100Read = () => stream.next();
+  }
+  const explicitCritical = criticalRoll ?? attacker?.criticalRoll;
+  let resolvedCriticalRoll;
+  if (explicitCritical !== undefined && explicitCritical !== null) {
+    resolvedCriticalRoll = Number(explicitCritical);
+  } else {
+    resolvedCriticalRoll = number1To100Read();
+  }
+  if (
+    !Number.isInteger(resolvedCriticalRoll)
+    || resolvedCriticalRoll < 1
+    || resolvedCriticalRoll > 100
+  ) {
+    throw new RangeError('E84 暴击 roll 必须是 1..100 的整数');
+  }
+
+  let remainingOneRead;
+  if (ones !== undefined && ones !== null) {
+    remainingOneRead = e84NormalizeNumber1To100Source(ones, 'E84 ones');
+  } else {
+    remainingOneRead = number1To100Read;
+  }
+  const remainingOnes = () => remainingOneRead();
+
+  let resolvedRawDamageRoll;
+  if (rawDamageRoll !== undefined && rawDamageRoll !== null) {
+    resolvedRawDamageRoll = Number(rawDamageRoll);
+  } else if (combatRandom?.number !== undefined && combatRandom?.number !== null) {
+    const readNumber = e84NormalizeDirectNumberRollSource(combatRandom.number);
+    resolvedRawDamageRoll = readNumber();
+  } else if (typeof random !== 'function') {
+    const readNumber = e84NormalizeExternalNumberSource(random);
+    resolvedRawDamageRoll = readNumber();
+  } else {
+    const readNumber = e84NormalizeExternalNumberSource(random);
+    resolvedRawDamageRoll = readNumber();
+  }
+  if (!Number.isFinite(resolvedRawDamageRoll)) {
+    throw new RangeError('E84 rawDamageRoll 必须是有限数值');
+  }
+  return {
+    criticalRoll: resolvedCriticalRoll,
+    rawDamageRoll: resolvedRawDamageRoll,
+    ones: remainingOnes,
+  };
+}
+
 export function resolveBasicAttack({
   attacker,
   target,
   now = Date.now(),
   random = attacker?.random ?? Math.random,
+  combatRandom = null,
+  random1_100 = null,
+  criticalRoll = null,
+  critRoll = null,
+  rawDamageRoll = null,
+  ones = null,
+  defectMode = E84_DEFECT_MODE_ORIGINAL,
+  attackableObjectResult = 0,
+  balanceOverride = null,
+  tables = E84_MAINHAND_TABLES,
 } = {}) {
   requireObject(attacker, '攻击者');
   requireObject(target, '目标');
@@ -1867,31 +3345,37 @@ export function resolveBasicAttack({
     };
   }
 
-  const missRoll = unitRandom(random);
-  if (missRoll < BASE_MISS_CHANCE) {
-    return {
-      ok: true,
-      accepted: true,
-      hit: false,
-      critical: false,
-      damage: 0,
-      rawDamage: 0,
-      targetHpBefore: hpBefore,
-      targetHpAfter: hpBefore,
-      defeated: false,
-      distance: round(distance, 3),
-      range,
-      rangeSource: rangeResolution.source,
-      rangeDetails: rangeResolution.details,
-      cooldownMs,
-      nextAttackAt: Number(now) + cooldownMs,
-      missRoll,
-      source: GAMEPLAY_RULES_SOURCE,
-    };
-  }
-  const criticalRoll = unitRandom(random);
+  const adapter = e84BuildPrimaryAdapters({
+    attacker,
+    target,
+    attackableObjectResult,
+    balanceOverride,
+  });
+  const primaryRandom = e84ResolveBasicRandomSources({
+    attacker,
+    random,
+    combatRandom,
+    random1_100,
+    criticalRoll: criticalRoll ?? critRoll,
+    rawDamageRoll,
+    ones,
+  });
+  const primary = resolveE84PrimaryMeleeAttack({
+    attacker: adapter.adapterAttacker,
+    defender: adapter.adapterTarget,
+    weaponSkillId: adapter.weaponSkillId,
+    critRoll: primaryRandom.criticalRoll,
+    rawDamageRoll: primaryRandom.rawDamageRoll,
+    ones: primaryRandom.ones,
+    attackableObjectResult: adapter.attackableObjectResult,
+    tables,
+    defectMode,
+    balanceOverride: adapter.resolvedBalanceOverride,
+  });
   const criticalChanceMod = finiteNumberOr(
-    attacker.criticalChanceMod ?? attacker.criticalProbMod,
+    attacker.critRateE80
+      ?? attacker.criticalChanceMod
+      ?? attacker.criticalProbMod,
     0,
   );
   const criticalChancePercent = clamp(
@@ -1899,44 +3383,83 @@ export function resolveBasicAttack({
     0,
     100,
   );
-  const critical = criticalRoll < criticalChancePercent / 100;
-  const criticalAdjust = Math.max(
-    0,
-    finiteNumberOr(
-      attacker.criticalAdjust ?? attacker.criticalDamageAdjust,
-      0,
-    ),
-  );
   const criticalMultiplier =
-    (BASE_CRITICAL_ADJUST + criticalAdjust) / 100;
-  const damageRoll = randomBetween(
-    attacker.attackMin ?? attacker.minDamage ?? 1,
-    attacker.attackMax ?? attacker.maxDamage ?? 1,
-    random,
+    (BASE_CRITICAL_ADJUST + adapter.critAdjust) / 100;
+  const currentAc = adapter.adapterTarget.armor;
+  const defenseFactor = Math.fround(
+    Math.pow(0.013 * currentAc + 1.0, 0.225)
+      * ((currentAc + 1000) / E84_F32_ARMOR_DENOMINATOR),
   );
-  const rawDamage =
-    damageRoll.value * (critical ? criticalMultiplier : 1);
-  const meleeDamageAdjust = resolveMeleeDamageAdjust(attacker, target);
-  const defended = applyMeleeDefense(rawDamage, target, {
-    meleeDamageAdjust,
-  });
+  const resistanceFactor = adapter.extraMitigation === 0
+    ? 1
+    : Math.fround(100 / (Math.max(adapter.extraMitigation, -99) + 100));
+  const finalBalance = adapter.resolvedBalanceOverride
+    ?? resolveE84PvxBalance(
+      adapter.adapterAttacker,
+      adapter.adapterTarget,
+      2,
+      { tables },
+    );
+  const missRoll = primary.miss?.roll ?? null;
+  const resultCodes = {
+    damage: 'DAMAGE_REDUCED_TO_ZERO',
+    weapon_skill: 'E84_WEAPON_SKILL_ZERO',
+    blur: 'E84_BLUR',
+    miss: 'ATTACK_MISSED',
+    protect: primary.protect?.code === 2
+      ? 'E84_PARRY'
+      : primary.protect?.code === 3
+        ? 'E84_EVADE'
+        : 'E84_BLOCK',
+  };
   const commonResult = {
     ok: true,
     accepted: true,
-    critical,
+    critical: primary.critical,
     criticalChanceMod,
     criticalChancePercent,
-    criticalAdjust,
+    criticalAdjust: adapter.critAdjust,
     criticalMultiplier,
-    damageRoll: damageRoll.roll,
-    damageValue: damageRoll.value,
-    rawDamage: round(rawDamage, 3),
-    preDefenseDamage: round(rawDamage, 3),
-    currentAC: defended.currentAc,
-    defenseFactor: round(defended.defenseFactor, 6),
-    meleeDamageAdjust,
-    resistValue: defended.resistValue,
-    resistanceFactor: round(defended.resistanceFactor, 6),
+    damageRoll: primary.rawDamageRoll,
+    damageValue: primary.rawDamage,
+    rawDamage: primary.rawDamage,
+    preDefenseDamage: primary.rawDamage,
+    currentAC: currentAc,
+    defenseFactor: round(defenseFactor, 6),
+    meleeDamageAdjust: finalBalance,
+    resistValue: target.extraMitigation !== undefined
+      ? adapter.extraMitigation
+      : adapter.rawResistValue,
+    resistanceFactor: round(resistanceFactor, 6),
+    stage: primary.stage,
+    reason: primary.reason,
+    combatRuleSource: E84_MAINHAND_SOURCE,
+    defectMode: primary.defectMode,
+    numberConsumed: primary.numberConsumed,
+    onesConsumed: primary.onesConsumed,
+    rawDamageRoll: primary.rawDamageRoll,
+    evaluatedDamage: primary.evaluatedDamage,
+    siegeMultiplier: primary.siegeMultiplier,
+    e84: primary,
+    adapterDiagnostics: {
+      legacyActorKind: true,
+      rawDamageRangeSource: attacker.rawMin !== undefined
+        || attacker.rawMax !== undefined
+          ? 'explicit-e84-range'
+          : 'legacy-attack-range',
+      weaponSkillFallbackApplied:
+        (attacker.weaponSkillId === undefined || attacker.weaponSkillId === null)
+        && (
+          attacker.currentWeaponSkillId === undefined
+          || attacker.currentWeaponSkillId === null
+        ),
+      legacyBalanceOverride: adapter.legacyExplicitAdjust !== undefined
+        && adapter.legacyExplicitAdjust !== null
+        && adapter.legacyExplicitAdjust !== '',
+      legacyResistClamped: adapter.rawResistValue !== adapter.legacyClampedResist,
+      legacyYAsZ: Number.isFinite(Number(attacker.y))
+        || Number.isFinite(Number(target.y)),
+    },
     targetHpBefore: hpBefore,
     distance: round(distance, 3),
     range,
@@ -1945,34 +3468,35 @@ export function resolveBasicAttack({
     cooldownMs,
     nextAttackAt: Number(now) + cooldownMs,
     missRoll,
-    criticalRoll,
+    criticalRoll: primary.critRoll,
     source: GAMEPLAY_RULES_SOURCE,
   };
-  if (defended.damage < 1) {
+  if (primary.stage !== 'hit') {
     return {
       ...commonResult,
       hit: false,
+      critical: primary.critical,
       damage: 0,
       rolledDamage: 0,
       targetHpAfter: hpBefore,
       defeated: false,
-      code: 'DAMAGE_REDUCED_TO_ZERO',
-      armorReduction: round(defended.reduction, 4),
+      code: resultCodes[primary.stage] ?? 'E84_ATTACK_FAILED',
+      armorReduction: round(1 - 1 / defenseFactor, 4),
     };
   }
   const appliedDamage = Math.min(
     Math.round(hpBefore),
-    defended.damage,
+    primary.damage,
   );
   const targetHpAfter = Math.max(0, hpBefore - appliedDamage);
   return {
     ...commonResult,
     hit: true,
     damage: appliedDamage,
-    rolledDamage: defended.damage,
+    rolledDamage: primary.damage,
     targetHpAfter,
     defeated: targetHpAfter <= 0,
-    armorReduction: round(defended.reduction, 4),
+    armorReduction: round(1 - 1 / defenseFactor, 4),
   };
 }
 

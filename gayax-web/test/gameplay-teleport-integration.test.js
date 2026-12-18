@@ -415,9 +415,13 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
           && message.payload.at === currentNow,
       );
       lastCombatMessage = event;
-      assert.equal(event.payload.hit, true);
-      assert.ok(event.payload.damage > 0);
-      assert.ok(event.payload.targetHp < event.payload.targetMaxHp);
+      if (event.payload.hit) {
+        assert.ok(event.payload.damage > 0);
+        assert.ok(event.payload.targetHp < event.payload.targetMaxHp);
+      } else {
+        assert.equal(event.payload.damage, 0);
+        assert.equal(event.payload.defeated, false);
+      }
       targetDefeated = event.payload.defeated;
 
       if (attempt === 0) {
