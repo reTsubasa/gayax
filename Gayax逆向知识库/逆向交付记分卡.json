@@ -27,12 +27,12 @@
     "totalModuleWeight": 37,
     "statusCounts": {
       "A-closed": 52,
-      "B-partial": 40,
-      "C-lead": 22,
+      "B-partial": 44,
+      "C-lead": 18,
       "D-open": 4
     },
-    "deliveryScore": 0.6871,
-    "deliveryPercent": 68.71,
+    "deliveryScore": 0.6944,
+    "deliveryPercent": 69.44,
     "implementationReadiness": 0.4692,
     "implementationReadinessPercent": 46.92,
     "p0OpenUnitCount": 0,
@@ -132,12 +132,12 @@
       "unitWeightTotal": 25,
       "statusCounts": {
         "A-closed": 6,
-        "B-partial": 2,
-        "C-lead": 1,
+        "B-partial": 3,
+        "C-lead": 0,
         "D-open": 0
       },
-      "deliveryScore": 0.82,
-      "deliveryPercent": 82,
+      "deliveryScore": 0.84,
+      "deliveryPercent": 84,
       "implementationReadiness": 0.68,
       "implementationReadinessPercent": 68
     },
@@ -149,12 +149,12 @@
       "unitWeightTotal": 22,
       "statusCounts": {
         "A-closed": 4,
-        "B-partial": 3,
-        "C-lead": 2,
+        "B-partial": 4,
+        "C-lead": 1,
         "D-open": 0
       },
-      "deliveryScore": 0.6818,
-      "deliveryPercent": 68.18,
+      "deliveryScore": 0.7045,
+      "deliveryPercent": 70.45,
       "implementationReadiness": 0.4545,
       "implementationReadinessPercent": 45.45
     },
@@ -234,12 +234,12 @@
       "unitWeightTotal": 19,
       "statusCounts": {
         "A-closed": 3,
-        "B-partial": 1,
-        "C-lead": 3,
+        "B-partial": 2,
+        "C-lead": 2,
         "D-open": 0
       },
-      "deliveryScore": 0.6053,
-      "deliveryPercent": 60.53,
+      "deliveryScore": 0.6316,
+      "deliveryPercent": 63.16,
       "implementationReadiness": 0.4211,
       "implementationReadinessPercent": 42.11
     },
@@ -302,12 +302,12 @@
       "unitWeightTotal": 19,
       "statusCounts": {
         "A-closed": 2,
-        "B-partial": 3,
-        "C-lead": 2,
+        "B-partial": 4,
+        "C-lead": 1,
         "D-open": 0
       },
-      "deliveryScore": 0.5658,
-      "deliveryPercent": 56.58,
+      "deliveryScore": 0.6053,
+      "deliveryPercent": 60.53,
       "implementationReadiness": 0.2632,
       "implementationReadinessPercent": 26.32
     }
@@ -324,7 +324,7 @@
     ]
   },
   "blockers": [
-    "overall reverse delivery 68.71% is below 80%",
+    "overall reverse delivery 69.44% is below 80%",
     "P0 gate requires each module >=85% and no D-open: RR-01, RR-06, RR-07, RR-15, RR-16"
   ]
 }
