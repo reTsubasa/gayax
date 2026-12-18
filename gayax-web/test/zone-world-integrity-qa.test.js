@@ -11,6 +11,8 @@ import {
   renderWorldIntegrityMarkdown,
   serializeWorldIntegrityReport,
 } from '../scripts/zone-world-integrity-qa.mjs';
+import { TICKET_RUNTIME_POLICY } from '../src/travel-network.js';
+import { COMBINED_ZONE_EXIT_BAND } from '../src/worlds.js';
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -191,7 +193,7 @@ test('W011 地形黄金样本、水面 census 与场景诊断使用实时结果'
   }
 });
 
-test('W011 传送 120↔199 异常、票券与组合区政策保持显式', () => {
+test('W011 传送 120↔199 异常、票券强制执行与组合区 18 单位出口带保持显式', () => {
   const current = report();
   const outbound = current.portals.anomalies['120->199'];
   assert.equal(outbound.zpid, 36);
@@ -257,21 +259,49 @@ test('W011 传送 120↔199 异常、票券与组合区政策保持显式', () =
         direction.zpid,
         direction.needItemId,
         direction.needItemType,
+        direction.runtimePolicy,
       ],
     ),
     [
-      ['199->599', 112, 2031, 2],
-      ['599->199', 111, 2030, 2],
+      ['199->599', 112, 2031, 2, TICKET_RUNTIME_POLICY],
+      ['599->199', 111, 2030, 2, TICKET_RUNTIME_POLICY],
     ],
   );
   assert.equal(
+    current.portals.runtimePolicies.ticketRuntimePolicy,
+    TICKET_RUNTIME_POLICY,
+  );
+  assert.equal(
+    TICKET_RUNTIME_POLICY,
+    'server-zoning-point-enforce-and-consume-ticket-v1',
+  );
+  assert.equal(
     current.portals.runtimePolicies.cooldown.webObservedMilliseconds,
-    1500,
+    null,
   );
   assert.equal(
     current.portals.runtimePolicies.combinedZone499410.bandWorldUnits,
-    220,
+    COMBINED_ZONE_EXIT_BAND,
   );
+  assert.equal(COMBINED_ZONE_EXIT_BAND, 18);
+
+  const realtimeSource = fs.readFileSync(
+    path.join(projectRoot, 'src', 'realtime.js'),
+    'utf8',
+  );
+  assert.equal(realtimeSource.includes('lastTravelAt'), false);
+  assert.equal(realtimeSource.includes('TRAVEL_COOLDOWN'), false);
+  assert.equal(realtimeSource.includes('TRAVEL_IN_FLIGHT'), true);
+  assert.equal(
+    realtimeSource.includes('connection.translocate !== null'),
+    true,
+  );
+  assert.equal(
+    realtimeSource.includes('connection.translocate !== undefined'),
+    true,
+  );
+  assert.equal(realtimeSource.includes('evaluateTravelTicket('), true);
+  assert.equal(realtimeSource.includes('this.db.consumeInventoryItem('), true);
 });
 
 test('W011 SpawnGroup 落点、禁止中心与重复簇保持可复核', () => {

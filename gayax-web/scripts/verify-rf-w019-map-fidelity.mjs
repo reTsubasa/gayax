@@ -41,7 +41,9 @@ import {
 import { getTerrain, isTerrainForbidden } from '../src/terrain.js';
 import { getTerrainHeightSampler } from '../src/terrain-height.js';
 import {
+  COMBINED_ZONE_EXIT_BAND_SOURCE,
   TICKET_RUNTIME_POLICY,
+  TICKET_RUNTIME_SOURCE,
   getStarterVillages,
   getTravelNetwork,
 } from '../src/travel-network.js';
@@ -65,8 +67,8 @@ export const MAP_FIDELITY_STATUS = 'audit-complete-residuals-open';
 export const MAP_FIDELITY_BOUNDARY =
   'Node-only; no new browser/Chromium observation';
 export const MAP_FIDELITY_BASELINE = Object.freeze({
-  head: '9575f93',
-  version: '0.2.7',
+  head: 'd9c2e12',
+  version: '0.3.0',
 });
 export const MAP_FIDELITY_JSON_NAME = 'map-fidelity-audit.json';
 export const MAP_FIDELITY_MARKDOWN_NAME = 'map-fidelity-audit.md';
@@ -1362,6 +1364,14 @@ function buildPortalEvidence() {
 }
 
 function buildTicketPolicyEvidence(worldReport) {
+  assert.equal(
+    TICKET_RUNTIME_POLICY,
+    'server-zoning-point-enforce-and-consume-ticket-v1',
+  );
+  assert.equal(
+    TICKET_RUNTIME_SOURCE,
+    'server-do_spawn_enter_newzone+perform_localspawn+web-handoff-adaptation',
+  );
   const network = getTravelNetwork();
   const ticketDirections = [];
   for (const edge of network.edges) {
@@ -1398,46 +1408,113 @@ function buildTicketPolicyEvidence(worldReport) {
         zpid: 112,
         needItemId: 2031,
         needItemType: 2,
-        runtimePolicy:
-          'web-replica-temporary-allow-without-enforcing-or-consuming',
+        runtimePolicy: TICKET_RUNTIME_POLICY,
       },
       {
         directionId: '599->199',
         zpid: 111,
         needItemId: 2030,
         needItemType: 2,
-        runtimePolicy:
-          'web-replica-temporary-allow-without-enforcing-or-consuming',
+        runtimePolicy: TICKET_RUNTIME_POLICY,
       },
     ],
   );
   assert.equal(network.ticketRuntimePolicy, TICKET_RUNTIME_POLICY);
+  const ticketEdge = network.edges.find((edge) => edge.id === '199<->599');
+  assert.ok(ticketEdge, 'unable to read ticket edge');
+  assert.equal(
+    ticketEdge.runtimePolicy.ticketEnforcement,
+    TICKET_RUNTIME_POLICY,
+  );
+  assert.equal(ticketEdge.runtimePolicy.source, TICKET_RUNTIME_SOURCE);
+
+  const policy = worldReport.portals.runtimePolicies;
+  assert.equal(policy.ticketRuntimePolicy, TICKET_RUNTIME_POLICY);
+  assert.deepEqual(
+    policy.ticketDirections.map((entry) => [
+      entry.directionId,
+      entry.runtimePolicy,
+    ]),
+    ticketDirections.map((entry) => [
+      entry.directionId,
+      TICKET_RUNTIME_POLICY,
+    ]),
+  );
+  assert.equal(policy.cooldown.webObservedMilliseconds, null);
+
   const realtimeSource = readBufferFile(
     'gayax-web/src/realtime.js',
   ).toString('utf8');
-  const cooldownMatch = realtimeSource.match(
-    /connection\.lastTravelAt\s*!==\s*null\s*&&\s*now\s*-\s*connection\.lastTravelAt\s*<\s*(\d+)/,
+  assert.equal(realtimeSource.includes('connection.lastTravelAt'), false);
+  assert.equal(realtimeSource.includes('TRAVEL_COOLDOWN'), false);
+  const lockCheck =
+    'connection.translocate !== null && connection.translocate !== undefined';
+  const lockCheckIndex = realtimeSource.indexOf(lockCheck);
+  assert.ok(lockCheckIndex >= 0, 'unable to read translocate in-flight lock');
+  const lockLine = realtimeSource
+    .slice(0, lockCheckIndex)
+    .split(/\r?\n/u)
+    .length;
+  assert.ok(realtimeSource.includes('connection.translocate = {'));
+  assert.ok(realtimeSource.includes('connection.translocate = null;'));
+  assert.ok(realtimeSource.includes('TRAVEL_IN_FLIGHT'));
+  assert.ok(realtimeSource.includes('evaluateTravelTicket('));
+  assert.ok(realtimeSource.includes('if (ticketEvaluation.consumes)'));
+  assert.ok(realtimeSource.includes('this.db.consumeInventoryItem('));
+  const persistIndex = realtimeSource.indexOf(
+    'if (!this.persistConnection(connection))',
   );
-  assert.ok(cooldownMatch, 'unable to read runtime travel cooldown');
-  const cooldownMilliseconds = Number(cooldownMatch[1]);
-  assert.equal(cooldownMilliseconds, 1500);
-  const matchIndex = realtimeSource.indexOf(cooldownMatch[0]);
-  const cooldownLine = realtimeSource.slice(0, matchIndex).split('\n').length;
-  const policy = worldReport.portals.runtimePolicies;
+  const consumeIndex = realtimeSource.indexOf(
+    'this.db.consumeInventoryItem(',
+  );
+  const teleportIndex = realtimeSource.indexOf(
+    'this.db.teleportCharacter(',
+  );
+  assert.ok(
+    persistIndex >= 0
+      && consumeIndex > persistIndex
+      && teleportIndex > consumeIndex,
+    'travel order must persist current position, consume ticket and handoff',
+  );
   return {
     policy: TICKET_RUNTIME_POLICY,
+    source: TICKET_RUNTIME_SOURCE,
     ticketDirections,
+    enforcement: {
+      validationSource:
+        'gayax-web/src/travel-network.js:evaluateTravelTicket',
+      consumptionSource: 'gayax-web/src/realtime.js:handleTravel',
+      persistBeforeConsume: consumeIndex > persistIndex,
+      consumeBeforeHandoff: teleportIndex > consumeIndex,
+      contractEvidence: [
+        'gayax-web/test/rf-w020-portal-transaction-alignment.test.js',
+      ],
+    },
     cooldown: {
-      webObservedMilliseconds: cooldownMilliseconds,
+      webObservedMilliseconds: policy.cooldown.webObservedMilliseconds,
       source: 'gayax-web/src/realtime.js',
-      line: cooldownLine,
+      line: lockLine,
+      inFlightLock: 'connection.translocate',
+      inFlightErrorCode: 'TRAVEL_IN_FLIGHT',
+      timedCooldownPresent: false,
       originalEvidence: policy.cooldown.originalEvidence,
-      divergence: policy.cooldown.divergence,
+      divergence:
+        'none: timed cooldown removed; translocate in-flight lock enforced',
     },
   };
 }
 
 function buildCombinedGateEvidence() {
+  const realtimeSource = readBufferFile(
+    'gayax-web/src/realtime.js',
+  ).toString('utf8');
+  const hasPredictedBoundaryCrossing =
+    realtimeSource.includes('predictedBoundaryCrossing');
+  const hasCombinedZoneBoundaryExit =
+    realtimeSource.includes('combinedZoneBoundaryExit');
+  assert.ok(hasPredictedBoundaryCrossing);
+  assert.ok(hasCombinedZoneBoundaryExit);
+
   const from499 = WORLDS.get('499').portals.find(
     (portal) => portal.destinationZoneId === '410',
   );
@@ -1449,40 +1526,74 @@ function buildCombinedGateEvidence() {
     min: { x: 10000, y: 12000 },
     max: { x: 15000, y: 17000 },
   };
+  const band = COMBINED_ZONE_EXIT_BAND;
+  assert.equal(band, 18);
+  assert.equal(
+    COMBINED_ZONE_EXIT_BAND_SOURCE,
+    'web-adaptation-character-radius',
+  );
   const expected410Boxes = [
-    { min: { x: 0, y: 0 }, max: { x: 220, y: 5000 } },
-    { min: { x: 4780, y: 0 }, max: { x: 5000, y: 5000 } },
-    { min: { x: 0, y: 0 }, max: { x: 5000, y: 220 } },
-    { min: { x: 0, y: 4780 }, max: { x: 5000, y: 5000 } },
+    { min: { x: 0, y: 0 }, max: { x: band, y: 5000 } },
+    { min: { x: 5000 - band, y: 0 }, max: { x: 5000, y: 5000 } },
+    { min: { x: 0, y: 0 }, max: { x: 5000, y: band } },
+    { min: { x: 0, y: 5000 - band }, max: { x: 5000, y: 5000 } },
   ];
   const expectedMembership = {
     min: { x: 10000, y: 25000, z: -1500 },
     max: { x: 15000, y: 30000, z: 5000 },
   };
-  assert.equal(COMBINED_ZONE_EXIT_BAND, 220);
+  const expectedRuntimePolicy = {
+    ticketEnforcement: 'not-required',
+    transition: 'web-adaptation-combined-zone-membership-gate-v1',
+    exitBand: band,
+    exitBandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
+  };
   assert.equal(from499.routeCombinedZoneMapping, true);
   assert.equal(from410.routeCombinedZoneMapping, true);
+  assert.equal(from499.combinedZoneBoundaryExit, false);
+  assert.equal(from499.combinedZoneExitBand, null);
+  assert.equal(from499.combinedZoneExitBandSource, null);
+  assert.equal(from499.triggerBoxExitBandSource, null);
+  assert.equal(from410.combinedZoneBoundaryExit, true);
+  assert.equal(from410.combinedZoneExitBand, band);
+  assert.equal(
+    from410.combinedZoneExitBandSource,
+    COMBINED_ZONE_EXIT_BAND_SOURCE,
+  );
+  assert.equal(
+    from410.triggerBoxExitBandSource,
+    COMBINED_ZONE_EXIT_BAND_SOURCE,
+  );
+  assert.deepEqual(from499.routeRuntimePolicy, expectedRuntimePolicy);
+  assert.deepEqual(from410.routeRuntimePolicy, expectedRuntimePolicy);
   assert.deepEqual(from499.triggerBoxes, [expected499Box]);
   assert.deepEqual(from410.triggerBoxes, expected410Boxes);
   assert.deepEqual(from499.triggerBoxWorld, expectedMembership);
   assert.deepEqual(from410.triggerBoxWorld, expectedMembership);
   return {
-    bandWorldUnits: COMBINED_ZONE_EXIT_BAND,
-    evidenceLevel: 'B-web-replica',
+    bandWorldUnits: band,
+    bandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
+    evidenceLevel: 'B-web-adaptation',
+    continuousBoundaryCrossing:
+      hasPredictedBoundaryCrossing && hasCombinedZoneBoundaryExit,
     from499To410: {
       routeDirectionId: from499.routeDirectionId,
       transitionMode: from499.transitionMode,
+      runtimePolicy: structuredClone(from499.routeRuntimePolicy),
       triggerBoxes: structuredClone(from499.triggerBoxes),
       membershipBox: { ...from499.triggerBoxWorld },
     },
     from410To499: {
       routeDirectionId: from410.routeDirectionId,
       transitionMode: from410.transitionMode,
+      runtimePolicy: structuredClone(from410.routeRuntimePolicy),
       triggerBoxes: structuredClone(from410.triggerBoxes),
       membershipBox: { ...from410.triggerBoxWorld },
     },
     note:
-      '499 uses one projected membership box; 410 uses four 220-unit exit bands.',
+      `499 uses one projected membership box; 410 uses four ${band}-unit `
+      + `exit bands sourced from ${COMBINED_ZONE_EXIT_BAND_SOURCE}, `
+      + 'preserving continuous boundary-crossing intent.',
   };
 }
 
@@ -1826,9 +1937,9 @@ function buildAnomalyEvidence(e123Ui) {
   );
   const pngAuthorityHashMatches =
     pngIdentity.sha256 === ddsAuthority.png.sha256;
-  assert.equal(pngAuthorityHashMatches, false);
-  assert.equal(ddsAuthority.png.sha256.length, 63);
-  assert.match(ddsAuthority.png.sha256, /^[0-9a-f]{63}$/u);
+  assert.equal(pngAuthorityHashMatches, true);
+  assert.equal(ddsAuthority.png.sha256.length, 64);
+  assert.match(ddsAuthority.png.sha256, /^[0-9a-f]{64}$/u);
   assert.deepEqual(ddsHeader, {
     height: 1024,
     width: 1024,
@@ -2269,17 +2380,17 @@ function buildResidualLedger({
     {
       id: 'W019-R09',
       area: 'ticket-policy-and-cooldown',
-      status: 'divergent-runtime-policy',
+      status: 'runtime-contract-aligned-online-residual',
       detail:
-        'Ticket-gated directions 199↔599 allow travel without enforcement/consumption, and Web enforces a temporary 1500 ms cooldown.',
+        'Ticket-gated directions 199↔599 enforce and consume type-2 tickets with a translocate in-flight lock and no timed cooldown; cross-process online retry/SQL pulse remains open.',
       evidence: tickets,
     },
     {
       id: 'W019-R10',
       area: 'combined-499-410-gate',
-      status: 'web-approximation',
+      status: 'web-adaptation-character-radius',
       detail:
-        'The 499↔410 combined-zone transition is a Web membership approximation with one 499 box and four 220-unit 410 exit bands.',
+        'The 499↔410 transition uses one 499 membership box and four 18-unit (character-radius) 410 exit bands with continuous boundary-crossing intent.',
       evidence: gates,
     },
     {
@@ -2309,9 +2420,9 @@ function buildResidualLedger({
     {
       id: 'W019-R14',
       area: 'base410-dds-png-path',
-      status: 'read-only-alert',
+      status: 'read-only-dds-cutover-pending',
       detail:
-        'The original DDS and imported PNG remain non-identical, the renderer rejects DDS paths, and the stored runtime PNG SHA-256 is 63 characters instead of the live/documented 64-character digest.',
+        'The original DDS and imported PNG remain non-identical and the renderer rejects DDS paths; the stored and live PNG SHA-256 now reconcile at the full 64-character digest.',
       evidence: {
         status: anomalies.base410DdsPngPath.status,
         liveFileValidation:
@@ -2509,14 +2620,14 @@ function buildAssertions(sections) {
       id: 'W019-A18',
       passed: true,
       summary:
-        'Ticket directions and temporary Web policy are verified, including the 1500 ms travel cooldown divergence.',
+        'Ticket-gated 199↔599 directions enforce and consume type-2 tickets; timed cooldown is absent and connection.translocate is the in-flight lock.',
       evidenceRefs: ['tickets'],
     },
     {
       id: 'W019-A19',
       passed: true,
       summary:
-        'Combined 499↔410 gates match one 499 membership box and four 220-unit 410 exit bands.',
+        'Combined 499↔410 gates match one 499 membership box and four 18-unit (character-radius) 410 exit bands.',
       evidenceRefs: ['gates'],
     },
     {
@@ -2530,7 +2641,7 @@ function buildAssertions(sections) {
       id: 'W019-A21',
       passed: true,
       summary:
-        'Zone 599 Y+10, live 500.grs alias validation and live uidata decoding match stored authority evidence; base410 DDS/PNG also exposes the stored 63-character PNG digest bug.',
+        'Zone 599 Y+10, live 500.grs alias validation and live uidata decoding match stored authority evidence; base410 stored and live PNG digests reconcile at 64 characters while DDS cutover remains pending.',
       evidenceRefs: ['anomalies'],
     },
     {
@@ -3017,19 +3128,19 @@ export function renderMapFidelityMarkdown(audit) {
     `- Portal: ${sections.portals.portal.rawRowCount} rows，${sections.portals.portal.unconsumedRowCount} unconsumed；CreateLocation unconsumed = ${sections.portals.createLocations.unconsumedCreateLocationIds.join(', ')}。`,
   );
   lines.push(
-    `- Tickets: ${sections.tickets.ticketDirections.map((entry) => `${entry.directionId}(ZPID ${entry.zpid}, item ${entry.needItemId})`).join(', ')}；policy \`${sections.tickets.policy}\`；cooldown ${sections.tickets.cooldown.webObservedMilliseconds} ms。`,
+    `- Tickets: ${sections.tickets.ticketDirections.map((entry) => `${entry.directionId}(ZPID ${entry.zpid}, item ${entry.needItemId})`).join(', ')}；policy \`${sections.tickets.policy}\`；source \`${sections.tickets.source}\`；timed cooldown ${sections.tickets.cooldown.webObservedMilliseconds ?? 'none'}；in-flight lock \`${sections.tickets.cooldown.inFlightLock}\` (line ${sections.tickets.cooldown.line}, \`${sections.tickets.cooldown.inFlightErrorCode}\`)。`,
   );
   lines.push('');
   lines.push('## 门、异常与静态边界');
   lines.push('');
   lines.push(
-    `- 499→410 单 membership box；410→499 四向 ${sections.gates.bandWorldUnits} 单位 exit bands。`,
+    `- 499→410 单 membership box；410→499 四向 ${sections.gates.bandWorldUnits} 单位 (${sections.gates.bandSource}) exit bands，保留连续越界触发。`,
   );
   lines.push(
     `- 120→199 ZPID 36 raw local minY ${sections.zone120Anomalies['120->199'].rawTriggerBoxOriginalLocal.min.y}，clamp +${sections.zone120Anomalies['120->199'].triggerBoxClampDelta.min.y}；199→120 ZPID 35 arrival Y ${sections.zone120Anomalies['199->120'].rawProjectedArrivalLocal.y}。`,
   );
   lines.push(
-    `- Anomalies: 599 Y+${sections.anomalies.zone599YShift.yShiftChunks}，500.grs h/t ${sections.anomalies.zone500DuplicateAliases.liveGrsValidation.layers.h.identicalPairs}/100 对完全相同，base410 renderer accepts DDS = ${compactBoolean(sections.anomalies.base410DdsPngPath.rendererAcceptsDds)}，PNG authority hash matches live = ${compactBoolean(sections.anomalies.base410DdsPngPath.liveFileValidation.png.matchesAuthority)}（stored ${sections.anomalies.base410DdsPngPath.liveFileValidation.png.authoritySha256Length} 字符）。`,
+    `- Anomalies: 599 Y+${sections.anomalies.zone599YShift.yShiftChunks}，500.grs h/t ${sections.anomalies.zone500DuplicateAliases.liveGrsValidation.layers.h.identicalPairs}/100 对完全相同，base410 renderer accepts DDS = ${compactBoolean(sections.anomalies.base410DdsPngPath.rendererAcceptsDds)}，PNG authority hash matches live = ${compactBoolean(sections.anomalies.base410DdsPngPath.liveFileValidation.png.matchesAuthority)}（stored/live ${sections.anomalies.base410DdsPngPath.liveFileValidation.png.authoritySha256Length} 字符）。`,
   );
   lines.push(
     `- 599 request: ${sections.anomalies.zone599YShift.alert.message}`,

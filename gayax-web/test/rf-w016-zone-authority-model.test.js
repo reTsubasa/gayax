@@ -633,7 +633,7 @@ test('W016 599 Y+10、500 重复别名与 base410 DDS/PNG 路径保持只读告�
     },
     png: {
       bytes: 1_239_069,
-      sha256: '1ac501de9e075e024beaa0182cda75b1baecc7e4c80f23f0a808126effbf8ff',
+      sha256: '1ac501de9e075e024beaa01802cda75b1baecc7e4c80f23f0a808126effbf8ff',
     },
     comparison: {
       exactRgbPixels: 4672,
@@ -644,6 +644,8 @@ test('W016 599 Y+10、500 重复别名与 base410 DDS/PNG 路径保持只读告�
     aligned: false,
     status: 'read-only-evidence-renderer-cutover-pending',
   });
+  assert.equal(anomalies.base410DdsPngPath.png.sha256.length, 64);
+  assert.match(anomalies.base410DdsPngPath.png.sha256, /^[0-9a-f]{64}$/u);
 
   assert.deepEqual(anomalies.clientSelectorCache, {
     source: 'gayax-web/imports/gayax-client/lang/936/zones.txt',
