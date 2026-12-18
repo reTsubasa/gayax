@@ -4768,6 +4768,10 @@ function publishCharacterAssetDiagnostics(timestamp) {
       {
         status: model.status,
         zoneId: model.zoneId,
+        assetZoneId: model.assetZoneId,
+        logicalZoneId: model.logicalZoneId,
+        logicalZoneIds: model.logicalZoneIds,
+        aliasIdentity: model.aliasIdentity,
         requestUrl: model.requestUrl,
         primitives: model.primitiveCount,
         batches: model.batchCount,

@@ -68,7 +68,7 @@ export const MAP_FIDELITY_BOUNDARY =
   'Node-only; no new browser/Chromium observation';
 export const MAP_FIDELITY_BASELINE = Object.freeze({
   head: 'd9c2e12',
-  version: '0.3.0',
+  version: '0.4.0',
 });
 export const MAP_FIDELITY_JSON_NAME = 'map-fidelity-audit.json';
 export const MAP_FIDELITY_MARKDOWN_NAME = 'map-fidelity-audit.md';

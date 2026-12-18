@@ -76,6 +76,11 @@ import {
   createNifRuntimeAnimationIndex,
   evaluateNifPrimitiveRuntime,
 } from './nif-controller-runtime.js';
+import {
+  ETC_ZONE_TEXTURE_NAME_PATTERN,
+  getEtcZoneSceneIdentity,
+  resolveEtcZoneSceneAssetId,
+} from './etc-zone-identity.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -2203,10 +2208,6 @@ export function buildPortalGeometry() {
   };
 }
 
-const ETC_ZONE_SCENE_ID_PATTERN = /^(?:z)?(120|220|320|520)(?:\.json)?$/i;
-const ETC_ZONE_TEXTURE_FILE_PATTERN =
-  /^z(?:120|220|320|520)_\d{2}\.png$/;
-
 function emptyInteriorSceneRenderStats() {
   return {
     total: 0,
@@ -2360,13 +2361,11 @@ export function etcZoneSceneModelUrl(
   zoneId,
   basePath = ETC_ZONE_MODEL_BASE_PATH,
 ) {
-  const match = ETC_ZONE_SCENE_ID_PATTERN.exec(
-    String(zoneId ?? '').trim(),
-  );
-  if (!match) {
+  const assetZoneId = resolveEtcZoneSceneAssetId(zoneId);
+  if (!assetZoneId) {
     throw new TypeError(`无效的室内场景 Zone ID：${zoneId}`);
   }
-  return `${String(basePath).replace(/\/+$/, '')}/z${match[1]}.json`;
+  return `${String(basePath).replace(/\/+$/, '')}/z${assetZoneId}.json`;
 }
 
 export function etcZoneSceneTextureUrl(
@@ -2374,18 +2373,36 @@ export function etcZoneSceneTextureUrl(
   basePath = ETC_ZONE_TEXTURE_BASE_PATH,
 ) {
   const name = String(fileName ?? '').trim().toLowerCase();
-  if (!ETC_ZONE_TEXTURE_FILE_PATTERN.test(name)) {
+  if (!ETC_ZONE_TEXTURE_NAME_PATTERN.test(name)) {
     throw new TypeError(`无效的室内场景纹理文件名：${fileName}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${name}`;
 }
 
 export function resolveInteriorSceneModelId(interiorScene) {
-  const raw = String(
-    interiorScene?.zoneId ?? interiorScene?.id ?? '',
-  ).trim();
-  const match = ETC_ZONE_SCENE_ID_PATTERN.exec(raw);
-  return match?.[1] ?? null;
+  const raw = typeof interiorScene === 'string'
+    ? interiorScene
+    : (
+      interiorScene?.assetZoneId
+      ?? interiorScene?.modelId
+      ?? interiorScene?.zoneId
+      ?? interiorScene?.id
+      ?? ''
+    );
+  return resolveEtcZoneSceneAssetId(raw);
+}
+
+export function resolveInteriorSceneLogicalZoneId(interiorScene) {
+  const raw = typeof interiorScene === 'string'
+    ? interiorScene
+    : (
+      interiorScene?.logicalZoneId
+      ?? interiorScene?.zoneId
+      ?? interiorScene?.modelId
+      ?? interiorScene?.id
+      ?? ''
+    );
+  return getEtcZoneSceneIdentity(raw)?.logicalZoneId ?? null;
 }
 
 export function resolveInteriorSceneRenderState(interiorScene, record) {
@@ -2447,6 +2464,8 @@ export function resolveInteriorSceneRenderState(interiorScene, record) {
 
 export function resolveInteriorScenePlacement(interiorScene) {
   const zoneId = resolveInteriorSceneModelId(interiorScene);
+  const logicalZoneId =
+    resolveInteriorSceneLogicalZoneId(interiorScene) ?? zoneId;
   const transform = interiorScene?.transform;
   const scale = Number(transform?.scale);
   const axisSigns = Array.isArray(transform?.axisSigns)
@@ -2474,6 +2493,8 @@ export function resolveInteriorScenePlacement(interiorScene) {
   }
   return {
     zoneId,
+    logicalZoneId,
+    assetZoneId: zoneId,
     modelId: `z${zoneId}`,
     scale,
     axisSigns,
@@ -4500,95 +4521,123 @@ export function buildCharacterModelRenderData(
 
   const batches = [];
   for (const group of primitiveGroups.values()) {
-    const vertexCount = group.primitives.reduce(
-      (total, primitive) => total + primitive.geometry.positions.length / 3,
-      0,
-    );
-    if (vertexCount > 65535) {
-      throw new RangeError(`${decoded.id} 批次顶点数超过 Uint16 索引上限`);
-    }
-    const indexCount = group.primitives.reduce(
-      (total, primitive) => total + primitive.geometry.indices.length,
-      0,
-    );
-    const interleaved = new Float32Array(vertexCount * 8);
-    const indices = new Uint16Array(indexCount);
-    let vertexOffset = 0;
-    let indexOffset = 0;
-    const subPrimitives = [];
+    const chunks = [];
+    let chunk = [];
+    let chunkVertexCount = 0;
     for (const primitive of group.primitives) {
-      const { positions, normals, uvs, indices: sourceIndices } = primitive.geometry;
-      const primitiveVertexCount = positions.length / 3;
-      const isFaceMaterial = isCharacterFacePrimitive(primitive);
-      const runtime = normalizePrimitiveRuntime(primitive.runtime);
-      subPrimitives.push({
-        primitiveId: primitive.id ?? null,
-        shapeBlockIndex: primitive.shapeBlockIndex ?? null,
-        group: primitive.group ?? primitive.name ?? null,
-        name: primitive.name ?? primitive.group ?? null,
-        sourceMaterialName: primitive.sourceMaterialName
-          ?? primitive.material?.sourceMaterialName
-          ?? primitive.material?.name
-          ?? null,
-        isFaceMaterial,
-        materialColor: group.materialOnly
-          ? [...group.materialColor]
-          : [1, 1, 1],
-        vertexOffset,
-        vertexCount: primitiveVertexCount,
-        indexOffset,
-        indexCount: sourceIndices.length,
-        runtime,
+      const primitiveVertexCount =
+        primitive.geometry.positions.length / 3;
+      if (primitiveVertexCount > 65535) {
+        throw new RangeError(
+          `${decoded.id} primitive ${primitive.id ?? primitive.name ?? '?'} 顶点数超过 Uint16 索引上限`,
+        );
+      }
+      if (
+        chunk.length > 0
+        && chunkVertexCount + primitiveVertexCount > 65535
+      ) {
+        chunks.push(chunk);
+        chunk = [];
+        chunkVertexCount = 0;
+      }
+      chunk.push(primitive);
+      chunkVertexCount += primitiveVertexCount;
+    }
+    if (chunk.length > 0) chunks.push(chunk);
+
+    for (const chunkPrimitives of chunks) {
+      const vertexCount = chunkPrimitives.reduce(
+        (total, primitive) => total + primitive.geometry.positions.length / 3,
+        0,
+      );
+      const indexCount = chunkPrimitives.reduce(
+        (total, primitive) => total + primitive.geometry.indices.length,
+        0,
+      );
+      const interleaved = new Float32Array(vertexCount * 8);
+      const indices = new Uint16Array(indexCount);
+      let vertexOffset = 0;
+      let indexOffset = 0;
+      const subPrimitives = [];
+      for (const primitive of chunkPrimitives) {
+        const {
+          positions,
+          normals,
+          uvs,
+          indices: sourceIndices,
+        } = primitive.geometry;
+        const primitiveVertexCount = positions.length / 3;
+        const isFaceMaterial = isCharacterFacePrimitive(primitive);
+        const runtime = normalizePrimitiveRuntime(primitive.runtime);
+        subPrimitives.push({
+          primitiveId: primitive.id ?? null,
+          shapeBlockIndex: primitive.shapeBlockIndex ?? null,
+          group: primitive.group ?? primitive.name ?? null,
+          name: primitive.name ?? primitive.group ?? null,
+          sourceMaterialName: primitive.sourceMaterialName
+            ?? primitive.material?.sourceMaterialName
+            ?? primitive.material?.name
+            ?? null,
+          isFaceMaterial,
+          materialColor: group.materialOnly
+            ? [...group.materialColor]
+            : [1, 1, 1],
+          vertexOffset,
+          vertexCount: primitiveVertexCount,
+          indexOffset,
+          indexCount: sourceIndices.length,
+          runtime,
+          materialOpacity: group.materialOpacity,
+          blendSource: group.blendSource,
+          blendDestination: group.blendDestination,
+        });
+        for (
+          let vertex = 0;
+          vertex < primitiveVertexCount;
+          vertex += 1
+        ) {
+          const target = (vertexOffset + vertex) * 8;
+          interleaved[target] = positions[vertex * 3];
+          interleaved[target + 1] = positions[vertex * 3 + 1];
+          interleaved[target + 2] = positions[vertex * 3 + 2];
+          interleaved[target + 3] = normals[vertex * 3];
+          interleaved[target + 4] = normals[vertex * 3 + 1];
+          interleaved[target + 5] = normals[vertex * 3 + 2];
+          interleaved[target + 6] = uvs[vertex * 2];
+          interleaved[target + 7] = uvs[vertex * 2 + 1];
+        }
+        for (let index = 0; index < sourceIndices.length; index += 1) {
+          indices[indexOffset + index] = sourceIndices[index] + vertexOffset;
+        }
+        vertexOffset += primitiveVertexCount;
+        indexOffset += sourceIndices.length;
+      }
+      batches.push({
+        key: group.key,
+        texture: group.texture,
+        materialOnly: group.materialOnly,
+        materialColor: group.materialColor,
         materialOpacity: group.materialOpacity,
+        alphaMask: group.alphaMask,
+        alphaCutoff: group.alphaCutoff,
+        alphaBlend: group.alphaBlend,
         blendSource: group.blendSource,
         blendDestination: group.blendDestination,
+        clampMode: group.clampMode,
+        filterMode: group.filterMode,
+        wrapS: group.wrapS,
+        wrapT: group.wrapT,
+        filter: group.filter,
+        doubleSided: group.doubleSided,
+        primitiveCount: chunkPrimitives.length,
+        vertexCount,
+        indexCount,
+        triangleCount: indexCount / 3,
+        subPrimitives,
+        interleaved,
+        indices,
       });
-      for (
-        let vertex = 0;
-        vertex < primitiveVertexCount;
-        vertex += 1
-      ) {
-        const target = (vertexOffset + vertex) * 8;
-        interleaved[target] = positions[vertex * 3];
-        interleaved[target + 1] = positions[vertex * 3 + 1];
-        interleaved[target + 2] = positions[vertex * 3 + 2];
-        interleaved[target + 3] = normals[vertex * 3];
-        interleaved[target + 4] = normals[vertex * 3 + 1];
-        interleaved[target + 5] = normals[vertex * 3 + 2];
-        interleaved[target + 6] = uvs[vertex * 2];
-        interleaved[target + 7] = uvs[vertex * 2 + 1];
-      }
-      for (let index = 0; index < sourceIndices.length; index += 1) {
-        indices[indexOffset + index] = sourceIndices[index] + vertexOffset;
-      }
-      vertexOffset += primitiveVertexCount;
-      indexOffset += sourceIndices.length;
     }
-    batches.push({
-      key: group.key,
-      texture: group.texture,
-      materialOnly: group.materialOnly,
-      materialColor: group.materialColor,
-      materialOpacity: group.materialOpacity,
-      alphaMask: group.alphaMask,
-      alphaCutoff: group.alphaCutoff,
-      alphaBlend: group.alphaBlend,
-      blendSource: group.blendSource,
-      blendDestination: group.blendDestination,
-      clampMode: group.clampMode,
-      filterMode: group.filterMode,
-      wrapS: group.wrapS,
-      wrapT: group.wrapT,
-      filter: group.filter,
-      doubleSided: group.doubleSided,
-      primitiveCount: group.primitives.length,
-      vertexCount,
-      indexCount,
-      triangleCount: indexCount / 3,
-      subPrimitives,
-      interleaved,
-      indices,
-    });
   }
   batches.sort((left, right) => (
     Number(left.alphaBlend) - Number(right.alphaBlend)
@@ -8389,6 +8438,8 @@ export function createWorldRenderer({
 
   function requestInteriorSceneModel(interiorScene) {
     const zoneId = resolveInteriorSceneModelId(interiorScene);
+    const logicalZoneId =
+      resolveInteriorSceneLogicalZoneId(interiorScene) ?? zoneId;
     const key = zoneId ? `z${zoneId}` : '';
     if (!zoneId) {
       const error = new TypeError('无效的室内场景描述');
@@ -8405,8 +8456,20 @@ export function createWorldRenderer({
         failedAt: Date.now(),
       };
     }
+    const identity = getEtcZoneSceneIdentity(logicalZoneId)
+      ?? getEtcZoneSceneIdentity(zoneId);
+    const attachLogicalIdentity = (record) => {
+      record.logicalZoneId = logicalZoneId;
+      record.assetZoneId = zoneId;
+      record.aliasIdentity = { ...identity };
+      if (!record.logicalZoneIds.includes(logicalZoneId)) {
+        record.logicalZoneIds.push(logicalZoneId);
+      }
+      return record;
+    };
     const existing = interiorSceneModelCache.get(key);
     if (existing?.status === 'ready') {
+      attachLogicalIdentity(existing);
       queueCharacterModelGpuUpload(existing, {
         kind: 'interior',
         priority: 15,
@@ -8415,9 +8478,10 @@ export function createWorldRenderer({
       return existing;
     }
     if (existing?.status === 'loading') {
-      return existing;
+      return attachLogicalIdentity(existing);
     }
     if (existing?.status === 'partial') {
+      attachLogicalIdentity(existing);
       if (Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS) {
         queueCharacterModelGpuUpload(existing, {
           kind: 'interior',
@@ -8432,12 +8496,16 @@ export function createWorldRenderer({
       existing?.status === 'error'
       && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
     ) {
-      return existing;
+      return attachLogicalIdentity(existing);
     }
     const requestUrl = interiorSceneRequestUrl(interiorScene, zoneId);
     const record = {
       status: 'loading',
       zoneId,
+      assetZoneId: zoneId,
+      logicalZoneId,
+      logicalZoneIds: [logicalZoneId],
+      aliasIdentity: { ...identity },
       modelId: key,
       requestUrl,
       placementSource:
@@ -9555,6 +9623,12 @@ export function createWorldRenderer({
       (record) => ({
         id: record.modelId ?? (record.zoneId ? `z${record.zoneId}` : null),
         zoneId: record.zoneId,
+        assetZoneId: record.assetZoneId ?? record.zoneId,
+        logicalZoneId: record.logicalZoneId ?? record.zoneId,
+        logicalZoneIds: [...(record.logicalZoneIds ?? [])],
+        aliasIdentity: record.aliasIdentity
+          ? { ...record.aliasIdentity }
+          : null,
         status: record.status,
         requestUrl: record.requestUrl,
         error: record.error

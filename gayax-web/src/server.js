@@ -825,7 +825,7 @@ export function createApplication(overrides = {}) {
     }
 
     const etcZoneSceneMatch =
-      /^\/api\/etc-zone-assets\/zones\/(z(?:120|220|320|520))\.json$/i.exec(route);
+      /^\/api\/etc-zone-assets\/zones\/(z\d{3})\.json$/i.exec(route);
     if (etcZoneSceneMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getEtcZoneScene(etcZoneSceneMatch[1]);
       if (!asset) {
@@ -840,7 +840,7 @@ export function createApplication(overrides = {}) {
     }
 
     const etcZoneTextureMatch =
-      /^\/api\/etc-zone-assets\/textures\/(z(?:120|220|320|520)_\d{2}\.png)$/i.exec(route);
+      /^\/api\/etc-zone-assets\/textures\/(z\d{3}_\d{2}\.png)$/i.exec(route);
     if (etcZoneTextureMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getEtcZoneTexture(etcZoneTextureMatch[1]);
       if (!asset) {
@@ -855,7 +855,7 @@ export function createApplication(overrides = {}) {
     }
 
     const etcZoneNifMatch =
-      /^\/api\/etc-zone-assets\/nifs\/(z(?:120|220|320|520))\.nif$/i.exec(route);
+      /^\/api\/etc-zone-assets\/nifs\/(z\d{3})\.nif$/i.exec(route);
     if (etcZoneNifMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getEtcZoneNif(etcZoneNifMatch[1]);
       if (!asset) {
@@ -885,7 +885,7 @@ export function createApplication(overrides = {}) {
     }
 
     const etcZoneRawMatch =
-      /^\/api\/etc-zone-assets\/raw\/(v(?:220|320|520)\.raw)$/i.exec(route);
+      /^\/api\/etc-zone-assets\/raw\/(v\d+s?\.raw)$/i.exec(route);
     if (etcZoneRawMatch && (method === 'GET' || method === 'HEAD')) {
       const asset = getEtcZoneRaw(etcZoneRawMatch[1]);
       if (!asset) {

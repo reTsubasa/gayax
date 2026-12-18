@@ -1,8 +1,43 @@
 {
   "schemaVersion": 1,
-  "current": "0.3.1",
+  "current": "0.4.0",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.0",
+      "date": "2026-12-19",
+      "title": "九大室内主场景与十一活动区域接线",
+      "summary": "按 E131/E132/E133 与 RF-W023/RF-W025 接通九个 canonical 室内场景、十一个活动室内区和共享 z222 别名，排除 420 影子区，并新增只读水体目录与休眠路由适配器；水体运行态仍保持零可见。",
+      "changes": [
+        {
+          "id": "V040-01",
+          "kind": "feature",
+          "title": "接通九个室内主场景、十一个活动室内区与共享别名",
+          "scope": ["world-map", "interior-scenes", "assets", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-91-RF-W023-九主场景与十一活动室内区接线.md",
+            "gayax-web/public/etc-zone-identity.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/src/etc-zone-assets.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/scripts/qa-rf-w023-interior-zones.mjs",
+            "gayax-web/test/rf-w023-interior-wiring.test.js"
+          ]
+        },
+        {
+          "id": "V040-02",
+          "kind": "feature",
+          "title": "新增只读水体资产目录与休眠路由适配器",
+          "scope": ["world-map", "water-assets", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-90-RF-W025-只读水体资产目录与路由适配器首切片.md",
+            "gayax-web/src/water-runtime-assets.js",
+            "gayax-web/test/water-runtime-assets.test.js",
+            "gayax-web/scripts/verify-rf-w025-water-runtime-assets.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.3.1",
       "date": "2026-12-19",

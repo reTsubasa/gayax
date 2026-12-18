@@ -32,6 +32,9 @@ import {
   getEtcZoneScene,
 } from './etc-zone-assets.js';
 import {
+  getEtcZoneSceneIdentity,
+} from '../public/etc-zone-identity.js';
+import {
   getEnvironmentSceneLayout,
   getScatterSceneLayout,
   getVegetationSceneLayout,
@@ -119,6 +122,21 @@ const INTERIOR_SCENE_TOB_AUDIT = Object.freeze({
     nearestRenderedVertexMedianWorldUnits: 9.353009627956446,
     nearestRenderedVertexMaxWorldUnits: 22.739689080386725,
   }),
+  '121': Object.freeze({
+    layoutRecordCount: 137,
+    finiteInBoundsRecordCount: 136,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 5.07730547164511,
+    nearestRenderedVertexMaxWorldUnits: 28.064540582564746,
+  }),
+  '131': Object.freeze({
+    layoutRecordCount: 0,
+    finiteInBoundsRecordCount: 0,
+    invalidCoordinateRecordCount: 0,
+    nearestRenderedVertexMedianWorldUnits: null,
+    nearestRenderedVertexMaxWorldUnits: null,
+    status: 'no-known-layout-samples',
+  }),
   '220': Object.freeze({
     layoutRecordCount: 98,
     finiteInBoundsRecordCount: 98,
@@ -126,12 +144,34 @@ const INTERIOR_SCENE_TOB_AUDIT = Object.freeze({
     nearestRenderedVertexMedianWorldUnits: 8.4099743371705,
     nearestRenderedVertexMaxWorldUnits: 16.897125545934912,
   }),
+  '221': Object.freeze({
+    layoutRecordCount: 70,
+    finiteInBoundsRecordCount: 69,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 4.40041848706841,
+    nearestRenderedVertexMaxWorldUnits: 13.124375223457221,
+  }),
+  '222': Object.freeze({
+    layoutRecordCount: 0,
+    finiteInBoundsRecordCount: 0,
+    invalidCoordinateRecordCount: 0,
+    nearestRenderedVertexMedianWorldUnits: null,
+    nearestRenderedVertexMaxWorldUnits: null,
+    status: 'no-known-layout-samples',
+  }),
   '320': Object.freeze({
     layoutRecordCount: 27,
     finiteInBoundsRecordCount: 26,
     invalidCoordinateRecordCount: 1,
     nearestRenderedVertexMedianWorldUnits: 3.523586338369305,
     nearestRenderedVertexMaxWorldUnits: 10.547511554864494,
+  }),
+  '321': Object.freeze({
+    layoutRecordCount: 152,
+    finiteInBoundsRecordCount: 151,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 4.357712776742786,
+    nearestRenderedVertexMaxWorldUnits: 14.320162045713563,
   }),
   '520': Object.freeze({
     layoutRecordCount: 12,
@@ -245,13 +285,15 @@ export function buildInteriorSceneTransform({
 }
 
 function buildInteriorScene(zone, world) {
+  const identity = getEtcZoneSceneIdentity(zone.id);
+  if (!identity) return null;
   const metadata = getEtcZoneAssetManifest();
   if (metadata.status !== 'ready') return null;
   const zoneEntry = (metadata.zones ?? []).find(
-    (entry) => entry.zoneId === String(zone.id),
+    (entry) => entry.zoneId === identity.assetZoneId,
   );
   if (!zoneEntry || !validSceneBounds(zoneEntry.bounds)) return null;
-  const sceneAsset = getEtcZoneScene(zone.id);
+  const sceneAsset = getEtcZoneScene(identity.assetZoneId);
   if (!sceneAsset) return null;
   const transform = buildInteriorSceneTransform({
     bounds: zoneEntry.bounds,
@@ -259,10 +301,26 @@ function buildInteriorScene(zone, world) {
     worldWidth: world.width,
     worldHeight: world.height,
   });
+  const tobAlignment = INTERIOR_SCENE_TOB_AUDIT[identity.assetZoneId];
+  if (!tobAlignment) return null;
   return {
-    id: zoneEntry.id,
-    zoneId: zoneEntry.zoneId,
-    label: zoneEntry.label,
+    id: `z${identity.logicalZoneId}`,
+    zoneId: identity.logicalZoneId,
+    logicalZoneId: identity.logicalZoneId,
+    assetZoneId: identity.assetZoneId,
+    modelId: `z${identity.assetZoneId}`,
+    label: identity.isAlias
+      ? `${zone.name}（共享 z${identity.assetZoneId} 场景）`
+      : zoneEntry.label,
+    aliasIdentity: { ...identity },
+    aliasProvenance: identity.isAlias
+      ? {
+          logicalZoneId: identity.logicalZoneId,
+          assetZoneId: identity.assetZoneId,
+          sourceEntryName: zoneEntry.sourceEntryName,
+          aliasRule: identity.aliasRule,
+        }
+      : null,
     modelUrl: sceneAsset.url,
     textureBasePath: INTERIOR_SCENE_TEXTURE_BASE_PATH,
     sourceEntryName: zoneEntry.sourceEntryName,
@@ -300,7 +358,7 @@ function buildInteriorScene(zone, world) {
       tobAlignment: {
         method:
           'finite known-layout TOB records mapped by the transform to nearest rendered scene vertex, horizontal world-unit distance',
-        ...INTERIOR_SCENE_TOB_AUDIT[String(zone.id)],
+        ...tobAlignment,
       },
       collidesWithMovement: false,
     },
@@ -800,6 +858,10 @@ export function worldSummary(world) {
       ? {
           id: world.interiorScene.id,
           zoneId: world.interiorScene.zoneId,
+          logicalZoneId: world.interiorScene.logicalZoneId,
+          assetZoneId: world.interiorScene.assetZoneId,
+          modelId: world.interiorScene.modelId,
+          aliasIdentity: { ...world.interiorScene.aliasIdentity },
           modelUrl: world.interiorScene.modelUrl,
           placementSource: world.interiorScene.placementSource,
           authoritativeCollision:

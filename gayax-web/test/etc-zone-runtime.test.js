@@ -13,10 +13,16 @@ import {
   buildInteriorSceneModelMatrix,
   etcZoneSceneModelUrl,
   etcZoneSceneTextureUrl,
+  resolveInteriorSceneLogicalZoneId,
   resolveInteriorSceneModelId,
   resolveInteriorScenePlacement,
   resolveInteriorSceneRenderState,
 } from '../public/world-renderer.js';
+import {
+  ETC_ZONE_ACTIVE_INTERIOR_IDS,
+  ETC_ZONE_CANONICAL_SCENE_IDS,
+  getEtcZoneSceneIdentity,
+} from '../public/etc-zone-identity.js';
 import { parseClientTob } from '../src/client-map-format.js';
 import {
   getEtcZoneAuxiliaryNif,
@@ -42,7 +48,8 @@ const projectRoot = path.resolve(
   '..',
 );
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
-const INTERIOR_ZONE_IDS = ['120', '220', '320', '520'];
+const INTERIOR_ZONE_IDS = ETC_ZONE_ACTIVE_INTERIOR_IDS;
+const CANONICAL_SCENE_IDS = ETC_ZONE_CANONICAL_SCENE_IDS;
 
 function assertNear(actual, expected, epsilon = 1e-6, label = 'value') {
   assert.ok(
@@ -71,7 +78,7 @@ function median(values) {
     : sorted[middle];
 }
 
-function recomputeTobAudit(zoneId) {
+function recomputeTobAudit(zoneId, assetZoneId = zoneId) {
   const world = WORLDS.get(zoneId);
   const bounds = world.original.server.bounds;
   const modelPackage = JSON.parse(fs.readFileSync(
@@ -80,7 +87,7 @@ function recomputeTobAudit(zoneId) {
       'imports',
       'gayax-etc-zones',
       'models',
-      `z${zoneId}.json`,
+      `z${assetZoneId}.json`,
     ),
     'utf8',
   ));
@@ -103,7 +110,7 @@ function recomputeTobAudit(zoneId) {
       'gayax-client',
       'map',
       'tob',
-      `z${zoneId}.tob`,
+      `z${assetZoneId}.tob`,
     ),
   )).records;
   const knownTypes = new Set([0, 1, 2, 3, 4, 6, 7]);
@@ -130,6 +137,17 @@ function recomputeTobAudit(zoneId) {
     }
     return Math.sqrt(minimumSquared);
   });
+  if (distances.length === 0) {
+    return {
+      layoutRecordCount: layoutRecords.length,
+      finiteInBoundsRecordCount: finiteRecords.length,
+      invalidCoordinateRecordCount:
+        layoutRecords.length - finiteRecords.length,
+      nearestRenderedVertexMedianWorldUnits: null,
+      nearestRenderedVertexMaxWorldUnits: null,
+      status: 'no-known-layout-samples',
+    };
+  }
   return {
     layoutRecordCount: layoutRecords.length,
     finiteInBoundsRecordCount: finiteRecords.length,
@@ -140,7 +158,7 @@ function recomputeTobAudit(zoneId) {
   };
 }
 
-test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、辅助 NIF 与 RAW', async () => {
+test('九主场景的 API 严格按白名单提供模型、贴图、NIF、辅助 NIF 与 RAW', async () => {
   const app = createApplication({
     dbPath: ':memory:',
     logger: { error() {} },
@@ -159,14 +177,15 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
     const manifestBytes = await manifestResponse.text();
     const manifest = JSON.parse(manifestBytes);
     assert.equal(manifest.status, 'ready');
-    assert.equal(manifest.summary.zones, 4);
-    assert.equal(manifest.summary.primitives, 999);
-    assert.equal(manifest.summary.vertexCount, 190792);
-    assert.equal(manifest.summary.triangleCount, 269208);
-    assert.equal(manifest.summary.runtimeTextures, 85);
-    assert.equal(manifest.zones.length, 4);
-    assert.equal(manifest.textures.length, 85);
+    assert.equal(manifest.summary.zones, 9);
+    assert.equal(manifest.summary.primitives, 12000);
+    assert.equal(manifest.summary.vertexCount, 1048758);
+    assert.equal(manifest.summary.triangleCount, 727206);
+    assert.equal(manifest.summary.runtimeTextures, 180);
+    assert.equal(manifest.zones.length, 9);
+    assert.equal(manifest.textures.length, 180);
     assert.equal(manifest.missing.originalPngEntries.length, 7);
+    assert.deepEqual(manifest.identity.aliasSceneIds, { 122: '222', 322: '222' });
     const manifestHead = await fetch(
       `${baseUrl}/api/etc-zone-assets/manifest`,
       { method: 'HEAD' },
@@ -177,7 +196,7 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
       Buffer.byteLength(manifestBytes),
     );
 
-    for (const zoneId of INTERIOR_ZONE_IDS) {
+    for (const zoneId of CANONICAL_SCENE_IDS) {
       const sceneAsset = getEtcZoneScene(zoneId);
       const sceneHead = await fetch(
         `${baseUrl}/api/etc-zone-assets/zones/z${zoneId}.json`,
@@ -208,6 +227,10 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
 
     for (const [fileName, bytes] of [
       ['z120_00.png', 5738],
+      ['z121_00.png', getEtcZoneTexture('z121_00.png').bytes],
+      ['z131_00.png', getEtcZoneTexture('z131_00.png').bytes],
+      ['z222_00.png', getEtcZoneTexture('z222_00.png').bytes],
+      ['z321_01.png', getEtcZoneTexture('z321_01.png').bytes],
       ['z520_04.png', getEtcZoneTexture('z520_04.png').bytes],
     ]) {
       const textureResponse = await fetch(
@@ -226,18 +249,35 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
       assert.equal(Number(textureHead.headers.get('content-length')), bytes);
     }
 
+    for (const zoneId of CANONICAL_SCENE_IDS) {
+      for (const [route, asset] of [
+        [
+          `/api/etc-zone-assets/nifs/z${zoneId}.nif`,
+          getEtcZoneNif(zoneId),
+        ],
+        [
+          `/api/etc-zone-assets/raw/v${zoneId}.raw`,
+          getEtcZoneRaw(`v${zoneId}.raw`),
+        ],
+      ]) {
+        if (!asset) continue;
+        const response = await fetch(`${baseUrl}${route}`, { method: 'HEAD' });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('content-type'), asset.contentType);
+        assert.equal(
+          Number(response.headers.get('content-length')),
+          asset.bytes,
+        );
+      }
+    }
     for (const [route, asset] of [
-      [
-        '/api/etc-zone-assets/nifs/z220.nif',
-        getEtcZoneNif('220'),
-      ],
       [
         '/api/etc-zone-assets/auxiliary-nifs/v220.nif',
         getEtcZoneAuxiliaryNif('v220.nif'),
       ],
       [
-        '/api/etc-zone-assets/raw/v220.raw',
-        getEtcZoneRaw('v220.raw'),
+        '/api/etc-zone-assets/auxiliary-nifs/v520.nif',
+        getEtcZoneAuxiliaryNif('v520.nif'),
       ],
     ]) {
       const response = await fetch(`${baseUrl}${route}`, { method: 'HEAD' });
@@ -267,6 +307,22 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
       `${baseUrl}/api/etc-zone-assets/raw/v120.raw`,
     );
     assert.equal(missingRaw.status, 404);
+    for (const route of [
+      '/api/etc-zone-assets/zones/z122.json',
+      '/api/etc-zone-assets/zones/z322.json',
+      '/api/etc-zone-assets/zones/z420.json',
+      '/api/etc-zone-assets/nifs/z122.nif',
+      '/api/etc-zone-assets/nifs/z322.nif',
+      '/api/etc-zone-assets/nifs/z420.nif',
+      '/api/etc-zone-assets/textures/z122_00.png',
+      '/api/etc-zone-assets/textures/z322_00.png',
+      '/api/etc-zone-assets/textures/z420_00.png',
+      '/api/etc-zone-assets/raw/v420.raw',
+      '/api/etc-zone-assets/raw/v121s.raw',
+    ]) {
+      const response = await fetch(`${baseUrl}${route}`);
+      assert.equal(response.status, 404, route);
+    }
     const traversal = await fetch(
       `${baseUrl}/api/etc-zone-assets/zones/..%2F..%2Fmanifest.json`,
     );
@@ -276,37 +332,85 @@ test('四处室内场景的 API 严格按白名单提供模型、贴图、NIF、
   }
 });
 
-test('四区世界载荷固定 20:1 映射，origin 精确落点且 TOB 审计误差可复现', () => {
+test('十一区世界载荷固定 20:1 映射，origin 精确落点且 TOB 审计误差可复现', () => {
   const expectedBounds = {
     120: {
       min: [-33.1875, -250.3620361328125, -723.6394999999975],
       max: [1053.9400390625, 801.3185546875001, 2142.526125000004],
     },
+    121: {
+      min: [1658.53125, -204.71612548828125, 2280.9656250000044],
+      max: [3484.65234375, 74.0179931640625, 3894.078125],
+    },
+    131: {
+      min: [1518.3070312500004, -76.82268066406252, 1280.640625],
+      max: [3572.8656249999995, 127.33412475585938, 2921.4187500000044],
+    },
     220: {
       min: [0, -185.326513671875, 1999.9984375000004],
       max: [3000.0001953125, 555.85, 4999.9984375],
     },
+    221: {
+      min: [1473.8835937500007, -338.397412109375, 1653.650390625],
+      max: [2791.204296875, 135.18155822753906, 4565.317968750001],
+    },
+    222: {
+      min: [3130.5125000000007, -28.665917968750023, 4115.9984375],
+      max: [4015.870312500001, 374.95500488281255, 4651.3546875],
+    },
     320: {
       min: [599.2000000000007, -327.557080078125, 1496.3500000000022],
       max: [3799.2000000000007, 453.33466796875007, 4671.350000000002],
+    },
+    321: {
+      min: [1134.518750000003, -775.86226953125, 316.5265624999993],
+      max: [4637.25, 37.13900000000001, 1929.253125000003],
     },
     520: {
       min: [571.5, -119.626953125, 1407.0554687500003],
       max: [3006.778124999999, 388.11260986328125, 2365.8921875000005],
     },
   };
+  expectedBounds[122] = expectedBounds[222];
+  expectedBounds[322] = expectedBounds[222];
   for (const zoneId of INTERIOR_ZONE_IDS) {
     const world = WORLDS.get(zoneId);
     const payload = publicWorld(world);
     const summary = worldSummary(world);
     const interiorScene = payload.interiorScene;
+    const identity = getEtcZoneSceneIdentity(zoneId);
     assert.ok(interiorScene, `Zone ${zoneId} 应携带室内场景`);
     assert.equal(payload.interiorSceneCount, 1);
     assert.equal(summary.interiorScene.id, interiorScene.id);
+    assert.equal(interiorScene.id, `z${zoneId}`);
+    assert.equal(interiorScene.zoneId, zoneId);
+    assert.equal(interiorScene.logicalZoneId, zoneId);
+    assert.equal(interiorScene.assetZoneId, identity.assetZoneId);
+    assert.equal(interiorScene.modelId, `z${identity.assetZoneId}`);
+    assert.equal(summary.interiorScene.logicalZoneId, zoneId);
+    assert.equal(summary.interiorScene.assetZoneId, identity.assetZoneId);
+    assert.equal(summary.interiorScene.modelId, `z${identity.assetZoneId}`);
     assert.equal(
       interiorScene.modelUrl,
-      `/api/etc-zone-assets/zones/z${zoneId}.json`,
+      `/api/etc-zone-assets/zones/z${identity.assetZoneId}.json`,
     );
+    assert.equal(
+      interiorScene.sourceEntryName,
+      `/z${identity.assetZoneId}.NIF`,
+    );
+    assert.equal(interiorScene.aliasIdentity.isAlias, identity.isAlias);
+    if (identity.isAlias) {
+      assert.deepEqual(interiorScene.aliasProvenance, {
+        logicalZoneId: zoneId,
+        assetZoneId: identity.assetZoneId,
+        sourceEntryName: `/z${identity.assetZoneId}.NIF`,
+        aliasRule: identity.aliasRule,
+      });
+      assert.match(interiorScene.label, new RegExp(`共享 z${identity.assetZoneId}`));
+    } else {
+      assert.equal(interiorScene.aliasProvenance, null);
+      assert.equal(interiorScene.label, `${zoneId} 区室内场景`);
+    }
     assert.equal(
       interiorScene.textureBasePath,
       INTERIOR_SCENE_TEXTURE_BASE_PATH,
@@ -412,7 +516,7 @@ test('四区世界载荷固定 20:1 映射，origin 精确落点且 TOB 审计�
       assertNear(mappedPortal[2], portal.y, 0.01, `${zoneId} portal.y`);
     }
 
-    const tobAudit = recomputeTobAudit(zoneId);
+    const tobAudit = recomputeTobAudit(zoneId, identity.assetZoneId);
     const payloadAudit = interiorScene.evidence.tobAlignment;
     assert.equal(
       payloadAudit.layoutRecordCount,
@@ -426,26 +530,33 @@ test('四区世界载荷固定 20:1 映射，origin 精确落点且 TOB 审计�
       payloadAudit.invalidCoordinateRecordCount,
       tobAudit.invalidCoordinateRecordCount,
     );
-    assertNear(
-      payloadAudit.nearestRenderedVertexMedianWorldUnits,
-      tobAudit.nearestRenderedVertexMedianWorldUnits,
-      1e-6,
-      `${zoneId} TOB median`,
-    );
-    assertNear(
-      payloadAudit.nearestRenderedVertexMaxWorldUnits,
-      tobAudit.nearestRenderedVertexMaxWorldUnits,
-      1e-6,
-      `${zoneId} TOB max`,
-    );
-    assert.ok(payloadAudit.nearestRenderedVertexMedianWorldUnits < 12);
+    if (tobAudit.nearestRenderedVertexMedianWorldUnits === null) {
+      assert.equal(payloadAudit.nearestRenderedVertexMedianWorldUnits, null);
+      assert.equal(payloadAudit.nearestRenderedVertexMaxWorldUnits, null);
+      assert.equal(payloadAudit.status, 'no-known-layout-samples');
+    } else {
+      assertNear(
+        payloadAudit.nearestRenderedVertexMedianWorldUnits,
+        tobAudit.nearestRenderedVertexMedianWorldUnits,
+        1e-6,
+        `${zoneId} TOB median`,
+      );
+      assertNear(
+        payloadAudit.nearestRenderedVertexMaxWorldUnits,
+        tobAudit.nearestRenderedVertexMaxWorldUnits,
+        1e-6,
+        `${zoneId} TOB max`,
+      );
+      assert.ok(payloadAudit.nearestRenderedVertexMedianWorldUnits < 12);
+    }
   }
-  for (const zoneId of ['121', '199', '299', '399']) {
+  for (const zoneId of ['199', '299', '399', '410', '499', '599']) {
     const payload = publicWorld(WORLDS.get(zoneId));
     assert.equal(payload.interiorScene, null);
     assert.equal(payload.interiorSceneCount, 0);
     assert.equal(worldSummary(WORLDS.get(zoneId)).interiorScene, null);
   }
+  assert.equal(WORLDS.has('420'), false);
 });
 
 test('室内场景 URL、状态解析与反射矩阵纯函数保持可测试且无碰撞语义', () => {
@@ -457,14 +568,41 @@ test('室内场景 URL、状态解析与反射矩阵纯函数保持可测试且�
     etcZoneSceneModelUrl('Z520', '/custom/zones/'),
     '/custom/zones/z520.json',
   );
+  assert.equal(
+    etcZoneSceneModelUrl('122'),
+    `${ETC_ZONE_MODEL_BASE_PATH}/z222.json`,
+  );
+  assert.equal(
+    etcZoneSceneModelUrl('z322.NIF'),
+    `${ETC_ZONE_MODEL_BASE_PATH}/z222.json`,
+  );
   assert.throws(() => etcZoneSceneModelUrl('999'), /无效/);
+  assert.throws(() => etcZoneSceneModelUrl('420'), /无效/);
   assert.equal(
     etcZoneSceneTextureUrl('Z220_07.PNG'),
     `${ETC_ZONE_TEXTURE_BASE_PATH}/z220_07.png`,
   );
+  assert.equal(
+    etcZoneSceneTextureUrl('Z131_00.PNG'),
+    `${ETC_ZONE_TEXTURE_BASE_PATH}/z131_00.png`,
+  );
+  assert.throws(() => etcZoneSceneTextureUrl('z122_00.png'), /无效/);
+  assert.throws(() => etcZoneSceneTextureUrl('z420_00.png'), /无效/);
   assert.throws(() => etcZoneSceneTextureUrl('../z220_07.png'), /无效/);
   assert.equal(resolveInteriorSceneModelId({ zoneId: '320' }), '320');
   assert.equal(resolveInteriorSceneModelId({ id: 'z520' }), '520');
+  assert.equal(resolveInteriorSceneModelId({ zoneId: '122' }), '222');
+  assert.equal(resolveInteriorSceneModelId({ id: 'z322' }), '222');
+  assert.equal(resolveInteriorSceneModelId({ assetZoneId: '222' }), '222');
+  assert.equal(resolveInteriorSceneLogicalZoneId({ zoneId: '122' }), '122');
+  assert.equal(
+    resolveInteriorSceneLogicalZoneId({
+      assetZoneId: '222',
+      logicalZoneId: '322',
+    }),
+    '322',
+  );
+  assert.equal(resolveInteriorSceneModelId({ zoneId: '420' }), null);
   assert.equal(resolveInteriorSceneModelId({ zoneId: '999' }), null);
 
   const scene = publicWorld(WORLDS.get('220')).interiorScene;
@@ -507,6 +645,36 @@ test('室内场景 URL、状态解析与反射矩阵纯函数保持可测试且�
   );
   assert.equal(resolveInteriorScenePlacement(scene).authoritativeCollision, false);
   assert.equal(resolveInteriorScenePlacement(scene).reflectionAxis, 'z');
+  assert.deepEqual(
+    {
+      zoneId: resolveInteriorScenePlacement(scene).zoneId,
+      logicalZoneId: resolveInteriorScenePlacement(scene).logicalZoneId,
+      assetZoneId: resolveInteriorScenePlacement(scene).assetZoneId,
+      modelId: resolveInteriorScenePlacement(scene).modelId,
+    },
+    {
+      zoneId: '220',
+      logicalZoneId: '220',
+      assetZoneId: '220',
+      modelId: 'z220',
+    },
+  );
+  const aliasScene = publicWorld(WORLDS.get('122')).interiorScene;
+  assert.deepEqual(
+    resolveInteriorSceneRenderState(aliasScene, { status: 'ready' }),
+    {
+      mode: 'model',
+      zoneId: '222',
+      modelId: 'z222',
+      reason: null,
+      partial: false,
+    },
+  );
+  const aliasPlacement = resolveInteriorScenePlacement(aliasScene);
+  assert.equal(aliasPlacement.zoneId, '222');
+  assert.equal(aliasPlacement.logicalZoneId, '122');
+  assert.equal(aliasPlacement.assetZoneId, '222');
+  assert.equal(aliasPlacement.modelId, 'z222');
   assert.equal(
     resolveInteriorScenePlacement({
       ...scene,

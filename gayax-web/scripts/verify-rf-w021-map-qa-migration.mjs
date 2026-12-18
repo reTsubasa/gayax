@@ -656,7 +656,7 @@ export function buildMapQaMigrationContract({
       selectedMapAudit.baseline.version,
       packageJson.version,
     ],
-    expected: ['d9c2e12', '0.3.0', '0.3.0'],
+    expected: ['d9c2e12', '0.4.0', '0.4.0'],
   });
   recordCheck(assertions, {
     id: 'W021-A17',
