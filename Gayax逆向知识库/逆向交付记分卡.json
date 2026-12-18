@@ -27,12 +27,12 @@
     "totalModuleWeight": 37,
     "statusCounts": {
       "A-closed": 52,
-      "B-partial": 35,
-      "C-lead": 27,
+      "B-partial": 39,
+      "C-lead": 23,
       "D-open": 4
     },
-    "deliveryScore": 0.6748,
-    "deliveryPercent": 67.48,
+    "deliveryScore": 0.6837,
+    "deliveryPercent": 68.37,
     "implementationReadiness": 0.4692,
     "implementationReadinessPercent": 46.92,
     "p0OpenUnitCount": 0,
@@ -64,12 +64,12 @@
       "unitWeightTotal": 19,
       "statusCounts": {
         "A-closed": 5,
-        "B-partial": 1,
-        "C-lead": 1,
+        "B-partial": 2,
+        "C-lead": 0,
         "D-open": 0
       },
-      "deliveryScore": 0.8421,
-      "deliveryPercent": 84.21,
+      "deliveryScore": 0.8684,
+      "deliveryPercent": 86.84,
       "implementationReadiness": 0.7368,
       "implementationReadinessPercent": 73.68
     },
@@ -200,12 +200,12 @@
       "unitWeightTotal": 18,
       "statusCounts": {
         "A-closed": 2,
-        "B-partial": 2,
-        "C-lead": 3,
+        "B-partial": 5,
+        "C-lead": 0,
         "D-open": 0
       },
-      "deliveryScore": 0.5139,
-      "deliveryPercent": 51.39,
+      "deliveryScore": 0.6389,
+      "deliveryPercent": 63.89,
       "implementationReadiness": 0.2778,
       "implementationReadinessPercent": 27.78
     },
@@ -317,7 +317,6 @@
     "disallowDOpen": true,
     "modulesBelowGate": [
       "RR-01",
-      "RR-02",
       "RR-06",
       "RR-07",
       "RR-15",
@@ -325,7 +324,7 @@
     ]
   },
   "blockers": [
-    "overall reverse delivery 67.48% is below 80%",
-    "P0 gate requires each module >=85% and no D-open: RR-01, RR-02, RR-06, RR-07, RR-15, RR-16"
+    "overall reverse delivery 68.37% is below 80%",
+    "P0 gate requires each module >=85% and no D-open: RR-01, RR-06, RR-07, RR-15, RR-16"
   ]
 }
