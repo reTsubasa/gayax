@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **126** / 链路 **110**。`#64→E118` 与 `#65→E119` 已完成静态合同并保持开放跟踪残余；`#66→E120`、`#67→E121`、`#68→E122` 已归档；`#71→E123`、`#73→E125`、`#74→E126`、`#79→RF-W019` 均已独立验收并开放跟踪各自 residuals；当前 3 逆向为 `#78→E127`、`#80→E128`、`#81→E129`，正向为 `#69→RF-W013` 与 `#82→RF-W020`（排队）；`#72→E124` 保持 `blocked/D`；`#75→RF-W016` 已关闭；`#76→RF-W017`、`#77→RF-W018` 与 `#79→RF-W019` 已独立验收并保持开放跟踪残余。`#62/#63` 仍是尚未执行的社交/物品账本排队计划。下方旧映射条目为历史快照。
+> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **126** / 链路 **110**。`#64→E118` 与 `#65→E119` 已完成静态合同并保持开放跟踪残余；`#66→E120`、`#67→E121`、`#68→E122` 已归档；`#71→E123`、`#73→E125`、`#74→E126`、`#79→RF-W019` 均已独立验收并开放跟踪各自 residuals；当前 3 逆向为 `#78→E127`、`#80→E128`、`#81→E129`，正向为 `#69→RF-W013` 与 `#82→RF-W020`（进行中）；`#72→E124` 保持 `blocked/D`；`#75→RF-W016` 已关闭；`#76→RF-W017`、`#77→RF-W018` 与 `#79→RF-W019` 已独立验收并保持开放跟踪残余。`#62/#63` 仍是尚未执行的社交/物品账本排队计划。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
@@ -249,7 +249,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#77` | `track:forward` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:resources-render` / `area:world-map` | `RF-06`、`RF-07` | `Needs Verification`；RF-W018 已归档 `6b08fe2` + `d97f60d`（`v0.2.7 / V027-01`），独立验收 7/7、82/82、确定性 8/8、Chromium 2/2；499 切为 canonical 11 层、410 standalone、无 420；开放跟踪 `RF-W018-R01..R09` |
 | `#78` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:ui-input` / `area:resources-render` | `RR-06`、`RR-07`、`RF-06/07` | `Implementing`；E127 聚焦 `MinDirection` 生命周期、玩家朝向→方向箭头旋转/贴图/状态、地图当前位置/目标/传送门标记投影；与 E129 的切换生命周期/tier/UseMinimapExt 边界隔离，预期只读报告、校验脚本/JSON 与残余清单 |
 | `#79` | `track:forward` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:world-map` / `area:resources-render` / `area:movement` | `RF-06`、`RF-09` | `Needs Verification`（保持开放跟踪 `W019-R01..R22`）；RF-W019 审计-only 已独立验收：10/10、24/24、manifest 双写一致、22 residuals、整体未通过；确认 `base410.png` runtime SHA-256 63 字符漂移，水体/Portal/CreateLocation/票券冷却/120↔199 等仍开放 |
-| `#82` | `track:forward` / `priority:P0` / `kind:round` / `status:queued` / `area:world-map` / `area:movement` / `area:resources-render` / `dependencies` | `RF-06`、`RF-09` | `Queued`；RF-W020 修复 `base410.png` 64 字符权威 SHA，并按 E89/E116 落地 199↔599 type-2 票券校验/扣减、无 1500ms 虚构冷却、translocate 在途锁与 499↔410 safepoint；缺证项 blocked/residual |
+| `#82` | `track:forward` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` / `area:resources-render` / `dependencies` | `RF-06`、`RF-09` | `Implementing`；RF-W020 由 `forward_map_remediation` 在第 84 轮接手：修复 `base410.png` 64 字符权威 SHA，并按 E89/E116 落地 199↔599 type-2 票券校验/扣减、无 1500ms 虚构冷却、translocate 在途锁与 499↔410 safepoint；缺证项 blocked/residual |
 | `#80` | `track:reverse` / `priority:P1` / `kind:round` / `status:in-progress` / `area:combat-skills` / `area:items-growth` / `area:persistence-protocol` | `RR-11`、`RR-09`、`RR-16` | `Implementing`；E128 追踪伤害落地、HP 扣减/钳制、死亡/尸体/重生门控、HP dirty/同步与技能资源扣减，基于 E84/E109/E120/E125 本地冻结证据 |
 | `#81` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:resources-render` / `area:ui-input` | `RR-06`、`RR-07`、`RF-06/07` | `Implementing`；E129 聚焦 `MapWindow`/`Minimap` world-switch 生命周期、tier 写者/语义/OOB、`UseMinimapExt` 生产与视觉字段、`noImageBand` 未初始化宽高及经典/W018 双轨边界 |
 
@@ -396,6 +396,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
+| `0.36` | 2026-12-18 | `#82→RF-W020` 已由 `forward_map_remediation` 在第 84 轮接手并切为 `status:in-progress`；固定 `travel-network/realtime/worlds/map-zone-authority` 所有权，W013/E127–E129 文件隔离，验收后由 root 决定 `v0.2.8 / V028-01` 与共享索引回填。 |
 | `0.35` | 2026-12-18 | RF-W019 独立验收归档（审计-only）：10/10、24/24、双写一致、22 residuals、整体保真未通过；`#79` 切 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放跟踪 `W019-R01..R22`；新建 `#82→RF-W020` 排队修复 `base410.png` 权威漂移与 E89/E116 传送票券运行时合同。 |
 | `0.34` | 2026-12-18 | E126 独立验收归档并回填 `E126/C110`（784/784、6/6 回读、双写一致），证据 **126** / 链路 **110**；`#74` 切 `evidence:B / status:needs-verification / status:needs-browser` 并保留 `E126-R01..R08`；新建 `#81→E129`，地图逆向槽承接切换生命周期、tier 写者与 `UseMinimapExt` 视觉残余。 |
 | `0.33` | 2026-12-18 | E125 独立验收归档并回填 `E125/C109`（183/183、5/5 回读、双写一致），证据 **125** / 链路 **109**；`#73` 切 `evidence:B / status:needs-verification / status:needs-browser` 并保留 `E125-R01..R07`；新建 `#80→E128`，战斗逆向槽切入伤害落地/HP/死亡与资源扣减。 |
