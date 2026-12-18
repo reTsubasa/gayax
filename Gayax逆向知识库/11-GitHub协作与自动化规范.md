@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **114** / 链路 **98**。`#61→E114` 已完成静态合同、独立复验与索引回填；`#59→E112` 已完成 1,720/1,720 静态合同、双跑/回读复验、索引回填与 Issue 标签切换，维持 `RR-07-U09=C-lead`、`U06/U03=B-partial`，保留 `E112-R01..R18` 并保持 Issue 开放跟踪残余。`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111`、`#60→E113`、`#61→E114` 继续开放；当前无在研 Worker。下方旧映射条目为历史快照。
+> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **119** / 链路 **103**。`#64→E118`（637/637）与 `#65→E119`（404/404）已完成静态合同、独立复验、索引回填和本地归档，均保持开放跟踪残余；`#66→E120`、`#67→E121`、`#68→E122`、`#69→RF-W013`、`#70→RF-W015` 为当前 3 逆向 + 2 正向在研任务。`#62/#63` 仍是尚未执行的社交/物品账本排队计划，不得误映射为本地 E115/E116；E115–E117 与本地动态残余暂无独立已编号 Issue。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
@@ -202,7 +202,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 - 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
 - 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
-- 当前 Issues：追踪范围已扩至 `#61`；`#1/#31/#43` 已关闭。逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`、`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111`、`#59→E112`、`#60→E113`、`#61→E114`；均已完成静态/离线合同并保持开放跟踪各自残余，当前无在研 Worker。E112/C98（**1,720/1,720**、16 findings/17 corrections/18 residuals/13 acceptance/16 requirements，Issue `#59`）已连续双跑及只读回读，维持 `RR-07-U09=C-lead`、`U06/U03=B-partial`。记分卡现行 **71.31% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/53/12/1`、证据台账 **114 条** / 链路总表 **98 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）。E81、E83–E114 均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
+- 当前 Issues：追踪范围已扩至 `#70`；`#1/#31/#43` 已关闭。既有逆向映射 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`、`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111`、`#59→E112`、`#60→E113`、`#61→E114` 继续有效；新增 `#64→E118`、`#65→E119`、`#66→E120`、`#67→E121`、`#68→E122`、`#69→RF-W013`、`#70→RF-W015`。`#62/#63` 是尚未执行的 RR-14-U07 社交与 RR-12-U06 物品账本队列，不映射到本地 E115/E116；本地 E115–E117 暂无独立 Issue。记分卡现行 **71.31% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/53/12/1`、证据台账 **119 条** / 链路总表 **103 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）。E81、E83–E119 均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
 - 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
 - 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
 
@@ -241,7 +241,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#58` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:entry` / `area:ui-input` / `area:persistence-protocol` | `RR-01-U05/U07`、`RF-01` | `Implementing`；E111 聚焦客户端登录/选服/名册/建角/删角/入世失败状态机与 mux 重排静态链；未计入分数 |
 | `#59` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:world-map` / `area:resources-render` / `area:movement` | `RR-07-U09/U06/U03` | `Needs Verification`；E112/C98 **1,720/1,720** 静态合同已收口，闭合 202 个 `NiSortAdjustNode`、BPlay→scene→camera 桥、`NiDX8Renderer`/D3D8 队列资源边界、客户端唯一 `0x8002` producer、door `0x200`/`>9s`、LinkMob 调用闭包与 Event/type4/join/specials 重算；维持 `RR-07-U09=C-lead`、`U06/U03=B-partial`，保留 `E112-R01..R18`，Issue 开放跟踪运行态/pixel 残余 |
 
-- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46–#61` 对应已静态收口的 E86、E88–E114（其中 `#54→E107` 至 `#61→E114` 均已回填）；E112 保留 `E112-R01..R18`。现行记分卡 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **114** / 链路 **98**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为静态/夹具或离线/合成规格收口，Web 尚未消费，当前无在研 Worker；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
+- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82；`#32–#42/#44/#46–#61` 为既有静态收口映射；`#64–#68` 为 E118–E122，`#69–#70` 为 RF-W013/RF-W015，`#62/#63` 保留为未执行排队计划。现行记分卡 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **119** / 链路 **103**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为静态/夹具或离线/合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
 
 ## 5. 版本与变更追溯
 
