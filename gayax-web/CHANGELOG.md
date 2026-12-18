@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.8] - 2026-12-19
+
+### 功能
+
+- **V048-01**：按 E140 与 RF-W032 落地 499/base410 地图 DDS/DXT1 权威切换：按原版设备能力门控选择 DDS/PNG，DDS 读取、解析或 GPU 上传失败严格 fail-closed 且不回退 PNG，2D Zone 主地图保持 PNG；专项 **5/5**、相邻回归 **54/54**、真实 Chromium **6/6 场景 150/150 检查**、独立 verifier **402/402** 与 0 mismatch，保留 `RF-W033-R01..R04` 与 E140 全部残余。
+
 ## [0.4.7] - 2026-12-19
 
 ### 功能

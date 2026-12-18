@@ -67,6 +67,7 @@ import {
   buildClientDetailDataTextures,
   buildClientDetailRectData as buildClientDetailRuntimeRectData,
   buildCompressedTextureArrayPayload,
+  inspectClientDetailDds,
   mapClientDetailTextureLayers,
   resolveClientDetailRuntimeLayers,
 } from './client-detail-runtime.js';
@@ -2038,6 +2039,10 @@ export const SCATTER_ON_DEMAND_LIMIT = 4;
 export const CLIENT_BASE_MAP_ATLAS_MAX_LAYERS = 12;
 export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
+export const CLIENT_BASE_MAP_DDS_ASSET_PATTERN =
+  /^\/api\/client-map\/assets\/base\d{3}\.dds$/;
+export const CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED = true;
+export const CLIENT_BASE_MAP_TEXTURE_POLICY_SCHEMA = 1;
 const CLIENT_DETAIL_EMPTY_DECAL_LAYERS = new Int32Array(
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
 ).fill(-1);
@@ -3081,14 +3086,34 @@ export function resolveClientBaseMapLayers(world) {
     if (layers.length >= CLIENT_BASE_MAP_ATLAS_MAX_LAYERS) break;
     const rect = raw?.worldRect;
     const sourceZoneId = String(raw?.sourceZoneId ?? '').trim();
-    const fallbackUrl = /^\d{3}$/.test(sourceZoneId)
+    const fallbackPngUrl = /^\d{3}$/.test(sourceZoneId)
       ? `/api/client-map/assets/base${sourceZoneId}.png`
       : null;
-    const assetUrl = typeof raw?.assetUrl === 'string'
+    const fallbackDdsUrl = /^\d{3}$/.test(sourceZoneId)
+      ? `/api/client-map/assets/base${sourceZoneId}.dds`
+      : null;
+    const rawAssetUrl = typeof raw?.assetUrl === 'string'
       && CLIENT_BASE_MAP_ASSET_PATTERN.test(raw.assetUrl)
       ? raw.assetUrl
-      : fallbackUrl;
-    if (!assetUrl || !rect || !/^\d{3}$/.test(sourceZoneId)) continue;
+      : null;
+    const rawPngAssetUrl = typeof raw?.pngAssetUrl === 'string'
+      && CLIENT_BASE_MAP_ASSET_PATTERN.test(raw.pngAssetUrl)
+      ? raw.pngAssetUrl
+      : null;
+    const pngAssetUrl = rawAssetUrl ?? rawPngAssetUrl ?? fallbackPngUrl;
+    const rawDdsAssetUrl = typeof raw?.ddsAssetUrl === 'string'
+      && CLIENT_BASE_MAP_DDS_ASSET_PATTERN.test(raw.ddsAssetUrl)
+      ? raw.ddsAssetUrl
+      : null;
+    const ddsAssetUrl = rawDdsAssetUrl ?? fallbackDdsUrl;
+    if (
+      !pngAssetUrl
+      || !ddsAssetUrl
+      || !rect
+      || !/^\d{3}$/.test(sourceZoneId)
+    ) {
+      continue;
+    }
     const bounds = [
       Number(rect.minX),
       Number(rect.minY),
@@ -3105,7 +3130,9 @@ export function resolveClientBaseMapLayers(world) {
     layers.push({
       layerIndex: layers.length,
       sourceZoneId,
-      assetUrl,
+      assetUrl: pngAssetUrl,
+      pngAssetUrl,
+      ddsAssetUrl,
       rect: {
         minX: bounds[0],
         minY: bounds[1],
@@ -3118,6 +3145,45 @@ export function resolveClientBaseMapLayers(world) {
     });
   }
   return layers;
+}
+
+export function resolveClientBaseMapTexturePolicy({
+  textureCompressionEnabled = CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED,
+  s3tcSupported = false,
+  compressedTextureArraySupported = false,
+  useResource = true,
+} = {}) {
+  const compressionEnabled = Boolean(textureCompressionEnabled);
+  const s3tcReady = Boolean(s3tcSupported);
+  const compressedArrayReady = Boolean(compressedTextureArraySupported);
+  const reasons = [];
+  if (!compressionEnabled) reasons.push('texture-compression-disabled');
+  if (!s3tcReady) reasons.push('s3tc-extension-unavailable');
+  if (!compressedArrayReady) {
+    reasons.push('compressed-texture-array-unavailable');
+  }
+  const ddsGateEnabled =
+    compressionEnabled && s3tcReady && compressedArrayReady;
+  if (ddsGateEnabled) {
+    reasons.push('texture-compression-and-dxt1-capability-enabled');
+  }
+  const selectedEncoding = ddsGateEnabled ? 'dds' : 'png';
+  return {
+    schema: CLIENT_BASE_MAP_TEXTURE_POLICY_SCHEMA,
+    policy: 'original-device-gated-codec',
+    textureCompressionEnabled: compressionEnabled,
+    s3tcSupported: s3tcReady,
+    compressedTextureArraySupported: compressedArrayReady,
+    selectedEncoding,
+    selectedAssetExtension: selectedEncoding,
+    ddsGateEnabled,
+    ddsFailureFallback: 'none',
+    capabilityFallbackToPng: selectedEncoding === 'png',
+    useResource: Boolean(useResource),
+    useResourceControlsCodec: false,
+    reason: reasons[0] ?? null,
+    reasons,
+  };
 }
 
 export function buildClientBaseMapRectData(layers) {
@@ -3949,6 +4015,15 @@ function emptyClientBaseMapState() {
     texture: null,
     textureWidth: 0,
     textureHeight: 0,
+    textureEncoding: null,
+    textureFormat: null,
+    mipMapCount: 0,
+    texturePolicy: null,
+    textureCapability: null,
+    failureFallbackAttempted: false,
+    blockers: [],
+    requestLog: [],
+    lastUploadError: null,
     uploadedLayerCount: 0,
     failedLayerCount: 0,
     errors: {},
@@ -8066,6 +8141,7 @@ export function createWorldRenderer({
   const environmentModelCache = new Map();
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
+  const clientBaseMapDdsCache = new Map();
   let clientBaseMapState = emptyClientBaseMapState();
   const clientMapActiveLayersByEntry = new WeakMap();
   const clientDetailDdsCache = new Map();
@@ -9203,6 +9279,57 @@ export function createWorldRenderer({
     return record.promise;
   }
 
+  function recordClientBaseMapError(code) {
+    clientBaseMapState.errors[code] =
+      (clientBaseMapState.errors[code] ?? 0) + 1;
+  }
+
+  function recordClientBaseMapBlocker(code, message, { layer = null } = {}) {
+    const encoding = clientBaseMapState.textureEncoding === 'dds'
+      ? 'dds'
+      : 'png';
+    clientBaseMapState.blockers.push({
+      code,
+      message: String(message ?? code),
+      sourceZoneId: layer?.sourceZoneId ?? null,
+      encoding,
+      assetUrl: layer
+        ? (encoding === 'dds' ? layer.ddsAssetUrl : layer.pngAssetUrl)
+        : null,
+    });
+  }
+
+  function clientBaseMapTextureCapability() {
+    let s3tcSupported = false;
+    try {
+      s3tcSupported = Boolean(
+        gl.getExtension('WEBGL_compressed_texture_s3tc'),
+      );
+    } catch {
+      s3tcSupported = false;
+    }
+    const compressedTextureArraySupported =
+      typeof gl.compressedTexImage3D === 'function';
+    let maxArrayTextureLayers = null;
+    let maxTextureSize = null;
+    try {
+      const value = Number(gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
+      if (Number.isFinite(value)) maxArrayTextureLayers = value;
+    } catch {}
+    try {
+      const value = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      if (Number.isFinite(value)) maxTextureSize = value;
+    } catch {}
+    return {
+      webgl2: true,
+      extensionName: 'WEBGL_compressed_texture_s3tc',
+      s3tcSupported,
+      compressedTextureArraySupported,
+      maxArrayTextureLayers,
+      maxTextureSize,
+    };
+  }
+
   function releaseClientBaseMapTexture() {
     if (clientBaseMapState.texture) {
       gl.deleteTexture(clientBaseMapState.texture);
@@ -9210,11 +9337,14 @@ export function createWorldRenderer({
     clientBaseMapState.texture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.textureFormat = null;
+    clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
+    clientBaseMapState.lastUploadError = null;
   }
 
   function requestClientBaseMapImage(layer) {
-    const key = layer.assetUrl;
+    const key = layer.pngAssetUrl ?? layer.assetUrl;
     const existing = clientBaseMapImageCache.get(key);
     if (existing?.status === 'ready') {
       return Promise.resolve(existing);
@@ -9255,11 +9385,270 @@ export function createWorldRenderer({
     return record.promise;
   }
 
+  function requestClientBaseMapDds(layer) {
+    const key = layer.ddsAssetUrl;
+    const existing = clientBaseMapDdsCache.get(key);
+    if (existing?.status === 'ready') {
+      return Promise.resolve(existing);
+    }
+    if (existing?.status === 'loading') {
+      return existing.promise;
+    }
+    if (
+      existing?.status === 'error'
+      && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
+    ) {
+      return Promise.resolve(existing);
+    }
+    const record = {
+      status: 'loading',
+      fileName: `base${layer.sourceZoneId}.dds`,
+      url: key,
+      buffer: null,
+      inspection: null,
+      error: null,
+      failedAt: 0,
+      promise: null,
+    };
+    record.promise = (async () => {
+      try {
+        if (typeof globalThis.fetch !== 'function') {
+          const error = new Error('当前环境无法读取区域地图 DDS');
+          error.code = 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+          throw error;
+        }
+        const response = await globalThis.fetch(key);
+        if (!response.ok) {
+          const error = new Error(
+            `区域地图 ${record.fileName} 读取失败 (${response.status})`,
+          );
+          error.code = response.status === 404
+            ? 'CLIENT_BASE_MAP_DDS_TEXTURE_NOT_FOUND'
+            : 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+          error.status = response.status;
+          throw error;
+        }
+        record.buffer = await response.arrayBuffer();
+        let inspection;
+        try {
+          inspection = inspectClientDetailDds(record.buffer);
+        } catch (inspectionError) {
+          const error = inspectionError instanceof Error
+            ? inspectionError
+            : new Error(String(inspectionError));
+          error.code = /格式不受支持/.test(error.message)
+            ? 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED'
+            : 'CLIENT_BASE_MAP_DDS_INVALID';
+          throw error;
+        }
+        if (!['DXT1', 'DXT5'].includes(inspection.fourCC)) {
+          const error = new Error(
+            `区域地图 ${record.fileName} DDS 格式不受支持：${inspection.fourCC}`,
+          );
+          error.code = 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED';
+          throw error;
+        }
+        record.inspection = {
+          bytes: record.buffer.byteLength,
+          width: inspection.width,
+          height: inspection.height,
+          mipMapCount: inspection.mipMapCount,
+          fourCC: inspection.fourCC,
+        };
+        record.status = 'ready';
+      } catch (caught) {
+        const error = caught instanceof Error
+          ? caught
+          : new Error(String(caught));
+        if (!error.code) {
+          error.code = 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+        }
+        record.status = 'error';
+        record.error = error;
+        record.failedAt = Date.now();
+      }
+      return record;
+    })();
+    clientBaseMapDdsCache.set(key, record);
+    return record.promise;
+  }
+
+  function rebuildClientBaseMapDdsTexture(layers) {
+    const state = clientBaseMapState;
+    const s3tc = (() => {
+      try {
+        return gl.getExtension('WEBGL_compressed_texture_s3tc');
+      } catch {
+        return null;
+      }
+    })();
+    if (!s3tc || typeof gl.compressedTexImage3D !== 'function') {
+      state.textureCapability = {
+        ...(state.textureCapability ?? {}),
+        s3tcSupported: Boolean(s3tc),
+        compressedTextureArraySupported:
+          typeof gl.compressedTexImage3D === 'function',
+      };
+      recordClientBaseMapError('CLIENT_BASE_MAP_S3TC_UNSUPPORTED');
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_S3TC_UNSUPPORTED',
+        'WebGL2 缺少 S3TC 或 compressedTexImage3D，DDS 底图不上传且不降级 PNG',
+      );
+      return false;
+    }
+    const records = layers.map((layer) => (
+      clientBaseMapDdsCache.get(layer.ddsAssetUrl)
+    ));
+    state.failedLayerCount = records.filter((record) => (
+      record?.status === 'error'
+    )).length;
+    const ready = records.filter((record) => (
+      record?.status === 'ready'
+      && record.buffer
+      && record.inspection
+    ));
+    if (ready.length !== layers.length) {
+      if (ready.length > 0) {
+        recordClientBaseMapError('CLIENT_BASE_MAP_DDS_LAYER_SET_INCOMPLETE');
+        recordClientBaseMapBlocker(
+          'CLIENT_BASE_MAP_DDS_LAYER_SET_INCOMPLETE',
+          `DDS 图层集不完整：${ready.length}/${layers.length}，拒绝部分上传`,
+        );
+      }
+      return false;
+    }
+    let payload;
+    try {
+      payload = buildCompressedTextureArrayPayload(
+        ready.map((record) => record.buffer),
+      );
+    } catch (error) {
+      const code = /格式不受支持/.test(error?.message ?? '')
+        ? 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED'
+        : 'CLIENT_BASE_MAP_DDS_INVALID';
+      recordClientBaseMapError(code);
+      recordClientBaseMapBlocker(
+        code,
+        error?.message ?? String(error),
+      );
+      state.lastUploadError = error?.message ?? String(error);
+      return false;
+    }
+    const internalFormat = payload.fourCC === 'DXT1'
+      ? s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
+      : payload.fourCC === 'DXT5'
+        ? s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT
+        : null;
+    if (!internalFormat) {
+      const code = 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED';
+      recordClientBaseMapError(code);
+      recordClientBaseMapBlocker(
+        code,
+        `S3TC 不支持 DDS 格式：${payload.fourCC}`,
+      );
+      return false;
+    }
+    if (typeof gl.createTexture !== 'function') {
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED');
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED',
+        'WebGL2 无法创建纹理数组',
+      );
+      return false;
+    }
+    const texture = gl.createTexture();
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (typeof gl.getError === 'function') {
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          if (gl.getError() === gl.NO_ERROR) break;
+        }
+      }
+      for (const level of payload.levels) {
+        gl.compressedTexImage3D(
+          gl.TEXTURE_2D_ARRAY,
+          level.level,
+          internalFormat,
+          level.width,
+          level.height,
+          payload.layerCount,
+          0,
+          level.data,
+        );
+      }
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_WRAP_S,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_WRAP_T,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MAG_FILTER,
+        gl.LINEAR,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      if (gl.TEXTURE_MAX_LEVEL !== undefined) {
+        gl.texParameteri(
+          gl.TEXTURE_2D_ARRAY,
+          gl.TEXTURE_MAX_LEVEL,
+          payload.mipMapCount - 1,
+        );
+      }
+      const uploadGlError = typeof gl.getError === 'function'
+        ? gl.getError()
+        : gl.NO_ERROR;
+      if (uploadGlError !== gl.NO_ERROR) {
+        throw new Error(
+          `compressedTexImage3D 失败：0x${Number(uploadGlError).toString(16)}`,
+        );
+      }
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+      state.texture = texture;
+      state.textureWidth = payload.width;
+      state.textureHeight = payload.height;
+      state.textureEncoding = 'dds';
+      state.textureFormat = payload.fourCC;
+      state.mipMapCount = payload.mipMapCount;
+      state.uploadedLayerCount = payload.layerCount;
+      state.failedLayerCount = 0;
+      state.lastUploadError = null;
+      return true;
+    } catch (error) {
+      gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
+      gl.deleteTexture?.(texture);
+      recordClientBaseMapError(
+        'CLIENT_BASE_MAP_DDS_TEXTURE_UPLOAD_FAILED',
+      );
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_DDS_TEXTURE_UPLOAD_FAILED',
+        error?.message ?? String(error),
+      );
+      state.lastUploadError = error?.message ?? String(error);
+      return false;
+    }
+  }
+
   function rebuildClientBaseMapTexture() {
     releaseClientBaseMapTexture();
     const layers = clientBaseMapState.layers;
     if (layers.length === 0) return false;
-    const records = layers.map((layer) => clientBaseMapImageCache.get(layer.assetUrl));
+    if (clientBaseMapState.textureEncoding === 'dds') {
+      return rebuildClientBaseMapDdsTexture(layers);
+    }
+    const records = layers.map((layer) => (
+      clientBaseMapImageCache.get(layer.pngAssetUrl ?? layer.assetUrl)
+    ));
     const ready = records.filter((record) => (
       record?.status === 'ready' && record.image
     ));
@@ -9276,7 +9665,7 @@ export function createWorldRenderer({
       || width < 1
       || height < 1
     ) {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_INVALID_IMAGE_SIZE = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_INVALID_IMAGE_SIZE');
       return false;
     }
     if (
@@ -9285,11 +9674,11 @@ export function createWorldRenderer({
         || Number(record.image.height ?? record.image.naturalHeight ?? 0) !== height
       ))
     ) {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_SIZE_MISMATCH = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_SIZE_MISMATCH');
       return false;
     }
     if (typeof gl.createTexture !== 'function' || typeof gl.texImage3D !== 'function') {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED');
       return false;
     }
     const texture = gl.createTexture();
@@ -9358,12 +9747,17 @@ export function createWorldRenderer({
       clientBaseMapState.texture = texture;
       clientBaseMapState.textureWidth = width;
       clientBaseMapState.textureHeight = height;
+      clientBaseMapState.textureEncoding = 'png';
+      clientBaseMapState.textureFormat = 'RGBA8';
+      clientBaseMapState.mipMapCount =
+        Math.floor(Math.log2(Math.max(width, height))) + 1;
       clientBaseMapState.uploadedLayerCount = uploadedLayerCount;
+      clientBaseMapState.lastUploadError = null;
       return true;
     } catch (error) {
       gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
       gl.deleteTexture?.(texture);
-      clientBaseMapState.errors.CLIENT_BASE_MAP_TEXTURE_UPLOAD_FAILED = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_UPLOAD_FAILED');
       clientBaseMapState.lastUploadError = error?.message ?? String(error);
       return false;
     }
@@ -9378,6 +9772,22 @@ export function createWorldRenderer({
     clientBaseMapState.runtimeSelection =
       resolveClientBaseMapRuntimeSelection(worldInput);
     clientBaseMapState.layers = resolveClientBaseMapLayers(worldInput);
+    clientBaseMapState.textureCapability = clientBaseMapTextureCapability();
+    clientBaseMapState.texturePolicy = resolveClientBaseMapTexturePolicy({
+      textureCompressionEnabled: CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED,
+      s3tcSupported: clientBaseMapState.textureCapability.s3tcSupported,
+      compressedTextureArraySupported:
+        clientBaseMapState.textureCapability.compressedTextureArraySupported,
+      useResource: true,
+    });
+    clientBaseMapState.textureEncoding =
+      clientBaseMapState.texturePolicy.selectedEncoding;
+    for (const layer of clientBaseMapState.layers) {
+      layer.encoding = clientBaseMapState.textureEncoding;
+      layer.requestedAssetUrl = clientBaseMapState.textureEncoding === 'dds'
+        ? layer.ddsAssetUrl
+        : layer.pngAssetUrl;
+    }
     clientBaseMapState.rects = clientBaseMapState.layers.map(
       (layer) => layer.rect,
     );
@@ -9392,15 +9802,42 @@ export function createWorldRenderer({
       return awaitLoads ? Promise.resolve(false) : null;
     }
     const loadPromise = Promise.all(
-      state.layers.map(async (layer, layerIndex) => {
-        const record = await requestClientBaseMapImage(layer);
+      state.layers.map(async (layer) => {
+        const encoding = state.textureEncoding === 'dds' ? 'dds' : 'png';
+        const requestedAssetUrl = encoding === 'dds'
+          ? layer.ddsAssetUrl
+          : layer.pngAssetUrl;
+        const requestEntry = {
+          layerIndex: layer.layerIndex,
+          sourceZoneId: layer.sourceZoneId,
+          encoding,
+          assetUrl: requestedAssetUrl,
+          status: 'pending',
+          errorCode: null,
+        };
+        state.requestLog.push(requestEntry);
+        const record = encoding === 'dds'
+          ? await requestClientBaseMapDds(layer)
+          : await requestClientBaseMapImage(layer);
         if (state !== clientBaseMapState) return;
         if (record.status === 'error') {
-          const code = record.error?.code ?? 'CLIENT_BASE_MAP_IMAGE_ERROR';
-          state.errors[code] = (state.errors[code] ?? 0) + 1;
+          const code = record.error?.code ?? (
+            encoding === 'dds'
+              ? 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED'
+              : 'CLIENT_BASE_MAP_IMAGE_ERROR'
+          );
+          requestEntry.status = 'error';
+          requestEntry.errorCode = code;
+          recordClientBaseMapError(code);
           state.failedLayerCount += 1;
+          recordClientBaseMapBlocker(
+            code,
+            record.error?.message ?? `${requestedAssetUrl} 读取失败`,
+            { layer },
+          );
         } else if (record.status === 'ready') {
           layer.loaded = true;
+          requestEntry.status = 'ready';
         }
       }),
     ).then(() => {
@@ -9412,23 +9849,68 @@ export function createWorldRenderer({
   }
 
   function clientBaseMapAssetState() {
+    const encoding = clientBaseMapState.textureEncoding === 'dds'
+      ? 'dds'
+      : 'png';
+    const cache = encoding === 'dds'
+      ? clientBaseMapDdsCache
+      : clientBaseMapImageCache;
     const layers = clientBaseMapState.layers.map((layer) => {
-      const record = clientBaseMapImageCache.get(layer.assetUrl);
+      const requestedAssetUrl = encoding === 'dds'
+        ? layer.ddsAssetUrl
+        : layer.pngAssetUrl;
+      const record = cache.get(requestedAssetUrl);
+      const inspection = encoding === 'dds'
+        ? record?.inspection ?? null
+        : null;
+      const imageWidth = encoding === 'png'
+        ? Number(record?.image?.width ?? record?.image?.naturalWidth ?? 0)
+        : 0;
+      const imageHeight = encoding === 'png'
+        ? Number(record?.image?.height ?? record?.image?.naturalHeight ?? 0)
+        : 0;
       return {
         layerIndex: layer.layerIndex,
         sourceZoneId: layer.sourceZoneId,
         assetUrl: layer.assetUrl,
+        pngAssetUrl: layer.pngAssetUrl,
+        ddsAssetUrl: layer.ddsAssetUrl,
+        requestedAssetUrl,
+        encoding,
         status: record?.status ?? 'idle',
+        loaded: record?.status === 'ready',
         mappingBasis: layer.mappingBasis,
         rect: { ...layer.rect },
+        bytes: encoding === 'dds'
+          ? record?.buffer?.byteLength ?? null
+          : null,
+        width: encoding === 'dds'
+          ? inspection?.width ?? null
+          : imageWidth || null,
+        height: encoding === 'dds'
+          ? inspection?.height ?? null
+          : imageHeight || null,
+        mipMapCount: inspection?.mipMapCount ?? null,
+        fourCC: inspection?.fourCC ?? null,
         error: record?.error
           ? {
-            code: record.error.code ?? 'CLIENT_BASE_MAP_IMAGE_ERROR',
+            code: record.error.code ?? (
+              encoding === 'dds'
+                ? 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED'
+                : 'CLIENT_BASE_MAP_IMAGE_ERROR'
+            ),
             message: record.error.message,
           }
           : null,
       };
     });
+    const errors = { ...clientBaseMapState.errors };
+    const texturePolicy = clientBaseMapState.texturePolicy
+      ? {
+          ...clientBaseMapState.texturePolicy,
+          reasons: [...(clientBaseMapState.texturePolicy.reasons ?? [])],
+        }
+      : null;
     return {
       worldId: clientBaseMapState.worldId,
       layerCount: layers.length,
@@ -9438,12 +9920,32 @@ export function createWorldRenderer({
           ? { ...clientBaseMapState.runtimeSelection.identity }
           : null,
       },
+      texturePolicy,
+      textureCapability: clientBaseMapState.textureCapability
+        ? { ...clientBaseMapState.textureCapability }
+        : null,
+      textureEncoding: encoding,
+      textureFormat: clientBaseMapState.textureFormat,
+      mipMapCount: clientBaseMapState.mipMapCount,
+      selectedAssetUrls: layers.map((layer) => layer.requestedAssetUrl),
       uploadedLayerCount: clientBaseMapState.uploadedLayerCount,
       failedLayerCount: clientBaseMapState.failedLayerCount,
       textureReady: Boolean(clientBaseMapState.texture),
       textureWidth: clientBaseMapState.textureWidth,
       textureHeight: clientBaseMapState.textureHeight,
-      errors: { ...clientBaseMapState.errors },
+      failureFallbackAttempted: clientBaseMapState.failureFallbackAttempted,
+      errorCount: Object.values(errors).reduce(
+        (sum, count) => sum + Number(count || 0),
+        0,
+      ),
+      errors,
+      blockers: clientBaseMapState.blockers.map((blocker) => ({
+        ...blocker,
+      })),
+      requestLog: clientBaseMapState.requestLog.map((entry) => ({
+        ...entry,
+      })),
+      lastUploadError: clientBaseMapState.lastUploadError,
       layers,
     };
   }
@@ -16505,6 +17007,8 @@ export function createWorldRenderer({
     clientBaseMapState.texture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.textureFormat = null;
+    clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
     clientDetailState.detailTexture = null;
     clientDetailState.decalTexture = null;
@@ -16674,6 +17178,7 @@ export function createWorldRenderer({
     characterTextureImageCache.clear();
     characterTextureGpuCache.clear();
     clientBaseMapImageCache.clear();
+    clientBaseMapDdsCache.clear();
     clientBaseMapState = emptyClientBaseMapState();
     clientDetailDdsCache.clear();
     clientDetailState = emptyClientDetailState();

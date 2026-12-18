@@ -1,8 +1,30 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.7",
+  "current": "0.4.8",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.8",
+      "date": "2026-12-19",
+      "title": "499/base410 地图纹理 DDS/DXT1 权威切换",
+      "summary": "按原版配置与设备能力门控接通 3D terrain base-map 的 DDS/PNG 二选一、DXT1 compressed texture array 上传和 DDS 失败 fail-closed；2D Zone 主地图继续使用 PNG，499 combined-parent 仍为 Web 组合政策。",
+      "changes": [
+        {
+          "id": "V048-01",
+          "kind": "feature",
+          "title": "落地 RF-W033 地图纹理权威与 DDS 运行态切换",
+          "scope": ["world-map", "texture", "dds", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-106-RF-W033-499-base410地图纹理权威与DDS运行态切换对齐.md",
+            "gayax-web/src/client-map.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/scripts/qa-rf-w033-map-texture-browser.mjs",
+            "gayax-web/scripts/verify-rf-w033-map-texture-authority.mjs",
+            "gayax-web/test/rf-w033-map-texture-authority.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.7",
       "date": "2026-12-19",
