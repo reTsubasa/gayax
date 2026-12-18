@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.2.8",
+  "current": "0.3.0",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.3.0",
+      "date": "2026-12-19",
+      "title": "E99 技能运行时精确接线与未决效果门禁",
+      "summary": "按 E99/E83/E84 已闭合证据接入 Art 身份与 17 行物理直伤白名单、MP/SP 费用公式、施法时间、距离/朝向、活动武器组、防御/直伤随机链与 ArtID 冷却键；未登记效果在资源、冷却与随机消费前显式拒绝。",
+      "changes": [
+        {
+          "id": "V030-01",
+          "kind": "feature",
+          "title": "接入 E99 技能白名单运行时并对未决效果执行零副作用门禁",
+          "scope": ["gameplay", "combat-skills", "persistence", "ui", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-70-RF-W013-E99-技能运行时精确接线与未决效果门禁.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/e99-skill-art-data.js",
+            "gayax-web/test/rf-w013-e99-skill-fidelity.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.2.8",
       "date": "2026-12-19",

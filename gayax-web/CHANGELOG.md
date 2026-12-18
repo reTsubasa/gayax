@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.3.0] - 2026-12-19
+
+### 新增
+
+- **V030-01**：按 E99/E83/E84 证据接入技能运行时精确合同：冻结完整 `Art.MYD` 身份与 17 行物理直伤白名单，消费 Skill59/60 的费用、施法时间、距离/朝向、活动武器组、防御链、直伤与 ArtID 冷却键；旧主动映射、白名单外 Art 与未登记效果统一在资源、冷却和随机消费前显式拒绝。完整 `gameplay-teleport-integration` 已迁移 W020 票券策略并达到 4/4。
+
 ## [0.2.8] - 2026-12-19
 
 ### 修复

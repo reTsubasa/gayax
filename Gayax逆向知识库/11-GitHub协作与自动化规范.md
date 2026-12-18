@@ -1,7 +1,7 @@
 ---
 title: Gayax GitHub 协作与自动化规范
 date: 2026-12-18
-version: 0.39
+version: 0.40
 status: active
 repository: https://github.com/reTsubasa/gayax
 tags:
@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **129** / 链路 **113**。`#71→E123`、`#73→E125`、`#74→E126`、`#78→E127`、`#79→RF-W019`、`#80→E128`、`#81→E129` 均已独立验收并开放跟踪各自 residuals；`#82→RF-W020` 已独立验收并映射 `v0.2.8 / V028-01`，开放 `RF-W020-R01..R06`；`#69→RF-W013` 已独立验收，待下一功能版本集成。当前 3 逆向为 `#83→E130`、`#84→E131`、`#85→E132`，正向为 `#69→RF-W013` 与 `#86→RF-W021`（进行中）；`#72→E124` 保持 `blocked/D`；`#75→RF-W016` 已关闭。地图基础保持最高优先级，其后依次为技能运行时、操作输入、伤害结算、HP/资源计算。`#62/#63` 仍是尚未执行的社交/物品账本排队计划。下方旧映射条目为历史快照。
+> 记分卡现行 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **129** / 链路 **113**。`#71→E123`、`#73→E125`、`#74→E126`、`#78→E127`、`#79→RF-W019`、`#80→E128`、`#81→E129` 均已独立验收并开放跟踪各自 residuals；`#82→RF-W020` 映射 `v0.2.8 / V028-01`，`#69→RF-W013` 映射 `v0.3.0 / V030-01`，均保持开放跟踪残余。当前 3 逆向为 `#83→E130`、`#84→E131`、`#85→E132`，正向为 `#87→RF-W022` 与 `#86→RF-W021`（进行中）；`#72→E124` 保持 `blocked/D`；`#75→RF-W016` 已关闭。地图基础保持最高优先级，其后依次为技能运行时、操作输入、伤害结算、HP/资源计算。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
@@ -202,7 +202,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 - 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
 - 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
-- 当前 Issues：追踪范围已扩至 `#86`；`#1/#31/#43/#75` 已关闭。既有逆向映射 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`、`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111`、`#59→E112`、`#60→E113`、`#61→E114` 继续有效；`#64→E118`、`#65→E119`、`#66→E120`、`#67→E121`、`#68→E122`、`#69→RF-W013`、`#70→RF-W015`、`#71→E123`、`#72→E124`、`#73→E125`、`#74→E126`、`#75→RF-W016`、`#76→RF-W017`、`#77→RF-W018`、`#78→E127`、`#79→RF-W019`、`#80→E128`、`#81→E129`、`#82→RF-W020`、`#83→E130`、`#84→E131`、`#85→E132`、`#86→RF-W021`。记分卡现行 **71.31% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/53/12/1`、证据台账 **129 条** / 链路总表 **113 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）。E81、E83–E129 均为静态/夹具、离线样本或合成规格证据，E124 另保持 blocked/D；Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
+- 当前 Issues：追踪范围已扩至 `#87`；`#1/#31/#43/#75` 已关闭。既有逆向映射 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`、`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111`、`#59→E112`、`#60→E113`、`#61→E114` 继续有效；`#64→E118`、`#65→E119`、`#66→E120`、`#67→E121`、`#68→E122`、`#69→RF-W013`、`#70→RF-W015`、`#71→E123`、`#72→E124`、`#73→E125`、`#74→E126`、`#75→RF-W016`、`#76→RF-W017`、`#77→RF-W018`、`#78→E127`、`#79→RF-W019`、`#80→E128`、`#81→E129`、`#82→RF-W020`、`#83→E130`、`#84→E131`、`#85→E132`、`#86→RF-W021`、`#87→RF-W022`。记分卡现行 **71.31% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/53/12/1`、证据台账 **129 条** / 链路总表 **113 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）。E81、E83–E129 均为静态/夹具、离线样本或合成规格证据，E124 另保持 blocked/D；Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
 - 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
 - 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
 
@@ -240,6 +240,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#57` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` | `RR-06-U08/U09`、`RF-06` | `Implementing`；E110 聚焦 raw producer/ring、重连/fallback、64-slot 与 `has_tinfo` 跨区清零；未计入分数 |
 | `#58` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:entry` / `area:ui-input` / `area:persistence-protocol` | `RR-01-U05/U07`、`RF-01` | `Implementing`；E111 聚焦客户端登录/选服/名册/建角/删角/入世失败状态机与 mux 重排静态链；未计入分数 |
 | `#59` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:world-map` / `area:resources-render` / `area:movement` | `RR-07-U09/U06/U03` | `Needs Verification`；E112/C98 **1,720/1,720** 静态合同已收口，闭合 202 个 `NiSortAdjustNode`、BPlay→scene→camera 桥、`NiDX8Renderer`/D3D8 队列资源边界、客户端唯一 `0x8002` producer、door `0x200`/`>9s`、LinkMob 调用闭包与 Event/type4/join/specials 重算；维持 `RR-07-U09=C-lead`、`U06/U03=B-partial`，保留 `E112-R01..R18`，Issue 开放跟踪运行态/pixel 残余 |
+| `#69` | `track:forward` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:combat-skills` / `area:ui-input` / `area:persistence-protocol` | `RR-09`、`RR-10`、`RR-11` | `Needs Verification`；RF-W013 已归档并映射 `v0.3.0 / V030-01`：E99 9/9、E84 14/14、combat-art 11/11、四文件 56/56、完整集成 4/4、E84 227/227；接入 17 行直伤白名单、费用/时距/距离/朝向/武器、防御/直伤与未决效果零副作用门禁；后续 `#87→RF-W022` 接续运行时残余 |
 | `#71` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:world-map` / `area:resources-render` | `RR-06`、`RR-07`、`RF-06/07` | `Needs Verification`（保持开放跟踪 `E123-R01..R07`）；E123 提交 `dfd6e05`，独立验收 **1,167/1,167**、5/5 回读、双写哈希一致；闭合 7 项 uidata PNG、主/节流地图路由与 EP/ES 错配、NuCtrMap/MapFrame/Minimap/UseMinimapExt、location 47 条/严格半径/半开回退、bit0 公告与消息 `0x1a` |
 | `#72` | `track:reverse` / `priority:P0` / `evidence:D` / `status:blocked` / `area:world-map` / `area:persistence-protocol` | `RR-06`、`RR-07` | `Blocked`；E124 固化 E122 的 55 行 ZoneData/split 静态证据（3,323/3,323、6/6 回读），运行态 SSH 8,102 ms 超时，明确 `blocked/D` 且不声明运行态 1:1；环境恢复前不得重试写库或启停原服务 |
 | `#73` | `track:reverse` / `priority:P1` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:combat-skills` / `area:items-growth` / `area:persistence-protocol` | `RR-11`、`RR-09`、`RR-16` | `Needs Verification`；E125 静态闭环已独立验收（183/183、5/5、双写一致），闭合 `spawn_battle_cast`、BadArt/FullResist 与 DoBadCast queue；保留 `E125-R01..R07` 运行态残余 |
@@ -256,8 +257,9 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#84` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` / `area:resources-render` | `RR-06`、`RR-07`、`RF-06/07` | `Implementing`；E131 聚焦 `W019-R03/R04/R05/R16/R18` 的场景组装、实例变换、接地与室内接线残余；只读取证并输出合同/夹具/残余，不触碰 E132 文件 |
 | `#85` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:resources-render` | `RR-06`、`RR-07`、`RF-06/07` | `Implementing`；E132 聚焦 `W019-R01/R02/R11/R12/R13/R15/R17` 的 Zone 身份、几何与数据完整性残余；只读取证并输出合同/夹具/残余，与 E131 场景运行时边界隔离 |
 | `#86` | `track:forward` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` / `area:resources-render` | `RF-06`、`RF-09` | `Implementing`；RF-W021 迁移 W019/W016/W011 旧地图 QA 断言到 RF-W020 现行票券、出口带与 base410 SHA 合同，输出 old→new 差异矩阵；禁止弱化断言或修改并行产品文件 |
+| `#87` | `track:forward` / `priority:P0` / `kind:round` / `status:in-progress` / `area:combat-skills` / `area:ui-input` / `area:persistence-protocol` | `RF-09`、`RF-10`、`RF-11` | `Implementing`；RF-W022 接续 W013/E128：显式 Art 透传、pending→cast_body→cleanup、MP→SP 扣减与持久化、ArtID 冷却、失败不退款及零伤害/未命中保护；未闭合分支保留 residual |
 
-- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82；`#32–#42/#44/#46–#61` 为既有静态收口映射；`#64–#68` 为 E118–E122，`#69–#70` 为 RF-W013/RF-W015，`#71→E123`、`#72–#74` 为 E124/E125/E126，`#75` 为已关闭的 RF-W016，`#76–#77` 为 RF-W017/RF-W018，`#78→E127`，`#79→RF-W019`，`#80→E128`，`#81→E129`，`#82→RF-W020`，`#83→E130`，`#84→E131`，`#85→E132`，`#86→RF-W021`，`#62/#63` 保留为未执行排队计划。现行记分卡 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **129** / 链路 **113**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。
+- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82；`#32–#42/#44/#46–#61` 为既有静态收口映射；`#64–#68` 为 E118–E122，`#69–#70` 为 RF-W013/RF-W015，`#71→E123`、`#72–#74` 为 E124/E125/E126，`#75` 为已关闭的 RF-W016，`#76–#77` 为 RF-W017/RF-W018，`#78→E127`，`#79→RF-W019`，`#80→E128`，`#81→E129`，`#82→RF-W020`，`#83→E130`，`#84→E131`，`#85→E132`，`#86→RF-W021`，`#87→RF-W022`，`#62/#63` 保留为未执行排队计划。现行记分卡 **71.31% / 46.92% A-only**、`A/B/C/D=52/53/12/1`、证据 **129** / 链路 **113**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。
 
 ## 5. 版本与变更追溯
 
@@ -400,6 +402,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
+| `0.40` | 2026-12-19 | RF-W013 独立验收归档并映射 `v0.3.0 / V030-01`，`#69` 切待验证/待浏览器；新建 `#87→RF-W022` 接续 Art 透传、施法生命周期、SP 持久化与零伤害保护；地图 `#86 RF-W021` 与 E130/E131/E132 并行，地图保持最高优先级。 |
 | `0.39` | 2026-12-19 | RF-W020 独立验收归档并映射 `v0.2.8 / V028-01`（59/59、8/8、7/7、6/6、E89 342/342、E116 304/304），`#82` 切待验证/待浏览器并保留 `RF-W020-R01..R06`；新建 `#86→RF-W021` 承接地图 QA 基线迁移；记录 RF-W013 独立验收通过待下一功能版本集成，地图保持最高优先级。 |
 | `0.38` | 2026-12-18 | E127/E128/E129 独立验收归档并回填 `E127/C112`、`E128/C111`、`E129/C113`，证据 **129** / 链路 **113**；`#78/#80/#81` 切为 `evidence:B / status:needs-verification / status:needs-browser` 并保留各自 residuals；新建 `#84→E131`（场景组装/变换/接地/室内接线）与 `#85→E132`（Zone 身份/几何/数据完整性），当前五槽对齐为 3 逆向 E130/E131/E132 + 2 正向 RF-W013/RF-W020，地图最高优先级。 |
 | `0.37` | 2026-12-18 | E128 独立验收归档并回填 `E128/C111`（275/275、5/5 回读、双写一致），证据 **127** / 链路 **111**；`#80` 切 `evidence:B / status:needs-verification / status:needs-browser` 并保留 `E128-R01..R09`；新建 `#83→E130` 并切为 `status:in-progress`，补回第三逆向槽，聚焦输入映射、技能快捷键与协议派发；地图任务保持最高优先级。 |

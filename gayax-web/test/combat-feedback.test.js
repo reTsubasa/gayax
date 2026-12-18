@@ -982,31 +982,10 @@ test('Art 31 反馈按原版阶段生成 PNG VFX、WAV 音效与命中延迟跳�
   assert.equal(miss.vfx[0].art, undefined);
 });
 
-test('全部 23 个主动技能均有非降级 VFX 契约并可消费独立 Art 阶段', () => {
+test('全部 E99 白名单主动技能均有非降级 VFX 契约并可消费独立 Art 阶段', () => {
   const expectedSkillVfx = {
-    18: ['melee-slash', 'physical'],
-    19: ['melee-slash', 'physical'],
-    20: ['projectile-impact', 'fire'],
-    22: ['projectile-impact', 'water'],
-    23: ['projectile-impact', 'wind'],
-    24: ['projectile-impact', 'earth'],
-    26: ['heal-aura', 'heal'],
-    27: ['heal-aura', 'heal'],
-    32: ['melee-slash', 'physical'],
-    34: ['projectile-impact', 'nature'],
-    35: ['projectile-impact', 'arcane'],
-    39: ['melee-slash', 'physical'],
-    41: ['melee-slash', 'physical'],
-    42: ['projectile-impact', 'song'],
-    43: ['heal-aura', 'heal'],
-    45: ['projectile-impact', 'song'],
-    46: ['projectile-impact', 'song'],
-    54: ['projectile-impact', 'nature'],
-    55: ['melee-slash', 'physical'],
-    56: ['projectile-impact', 'holy'],
     59: ['projectile-impact', 'holy'],
     60: ['melee-slash', 'physical'],
-    63: ['heal-aura', 'heal'],
   };
   const activeSkillIds = Object.values(GAMEPLAY_RULES.skillRuntime)
     .filter((entry) => entry.category === 'active' && entry.castable)
@@ -1015,7 +994,7 @@ test('全部 23 个主动技能均有非降级 VFX 契约并可消费独立 Art 
   const effectSkillIds = Object.keys(GAMEPLAY_RULES.skillEffects)
     .map(Number)
     .sort((left, right) => left - right);
-  assert.equal(activeSkillIds.length, 23);
+  assert.equal(activeSkillIds.length, 2);
   assert.deepEqual(effectSkillIds, activeSkillIds);
   assert.deepEqual(
     Object.keys(expectedSkillVfx).map(Number).sort((left, right) => left - right),

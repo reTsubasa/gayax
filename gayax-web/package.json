@@ -1,6 +1,6 @@
 {
   "name": "gayax-web",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Browser-based Gayax recreation built from extracted client resources and server data.",

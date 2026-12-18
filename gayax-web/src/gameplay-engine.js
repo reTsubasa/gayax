@@ -24,13 +24,27 @@ import {
   E84_MAINHAND_TABLES,
   E84_RANDOM_1_TO_100_TABLE,
 } from './e84-combat-table-data.js';
+import {
+  E99_ART_RECORD_LENGTH,
+  E99_ART_STATE_ACTIVE,
+  E99_ART_WEAPON_TYPE_LABELS,
+  E99_SKILL_ART_IDENTITY,
+  getE99SkillArtRow,
+  getE99WhitelistedArtGroup,
+  isE99WhitelistedArt,
+} from './e99-skill-art-data.js';
 
 export const GAMEPLAY_RULES_SOURCE = 'web-replica-temporary';
 export const E84_MAINHAND_SOURCE = 'zoned-e84-mainhand-x86';
+export const E99_SKILL_RUNTIME_SOURCE = 'zoned-e99-skill-runtime-x86';
 export const E84_DEFECT_MODE_ORIGINAL = 'e84-original-defects';
 export const E84_DEFECT_MODE_FIXED = 'e84-fixed-defects';
 export const E84_NUMBER_MODULUS = 2_147_483_648;
 export const E84_RANDOM_1_TO_100_CYCLE = 1_000;
+export const E99_MAX_ART_ID = 60_000;
+export const E99_ART_TICK_MS = 100;
+export const E99_ART_TICK_DIVISOR = 100;
+export const E99_ART_RANGE_DIVISOR = 100;
 
 const STANDARD_STATS = Object.freeze(['STR', 'DEX', 'VIT', 'MET', 'CHA']);
 const ITEM_STAT_TO_CHARACTER_STAT = Object.freeze({
@@ -160,31 +174,398 @@ const E84_SKILL_BONUS_COLUMNS = Object.freeze([
 ]);
 const E84_DEFAULT_NUMBER_1_TO_100_STREAMS = new WeakMap();
 
-const SKILL_EFFECT_OVERRIDES = Object.freeze({
-  18: { kind: 'damage', power: 1.45, mpCost: 6, cooldownMs: 1700, range: 115 },
-  19: { kind: 'damage', power: 1.28, mpCost: 4, cooldownMs: 1400, range: 110 },
-  20: { kind: 'magic', power: 1.55, mpCost: 10, cooldownMs: 2200, range: 210 },
-  22: { kind: 'magic', power: 1.35, mpCost: 8, cooldownMs: 1800, range: 200 },
-  23: { kind: 'magic', power: 1.25, mpCost: 7, cooldownMs: 1200, range: 205 },
-  24: { kind: 'magic', power: 1.7, mpCost: 12, cooldownMs: 2500, range: 190 },
-  26: { kind: 'heal', power: 0.32, flat: 24, mpCost: 10, cooldownMs: 2200, range: 120 },
-  27: { kind: 'heal', power: 0.24, flat: 18, mpCost: 9, cooldownMs: 2200, range: 120 },
-  32: { kind: 'damage', power: 1.38, mpCost: 7, cooldownMs: 1800, range: 120 },
-  34: { kind: 'magic', power: 1.38, mpCost: 8, cooldownMs: 1900, range: 170 },
-  35: { kind: 'magic', power: 1.46, mpCost: 9, cooldownMs: 2000, range: 190 },
-  39: { kind: 'damage', power: 1.55, mpCost: 7, cooldownMs: 2100, range: 120 },
-  41: { kind: 'damage', power: 1.15, mpCost: 3, cooldownMs: 1200, range: 115 },
-  42: { kind: 'magic', power: 1.32, mpCost: 8, cooldownMs: 1800, range: 180 },
-  43: { kind: 'heal', power: 0.36, flat: 30, mpCost: 12, cooldownMs: 2400, range: 150 },
-  45: { kind: 'magic', power: 1.25, mpCost: 8, cooldownMs: 1800, range: 185 },
-  46: { kind: 'magic', power: 1.48, mpCost: 10, cooldownMs: 2100, range: 185 },
-  54: { kind: 'magic', power: 1.52, mpCost: 9, cooldownMs: 2000, range: 170 },
-  55: { kind: 'damage', power: 1.34, mpCost: 6, cooldownMs: 1700, range: 115 },
-  56: { kind: 'magic', power: 1.36, mpCost: 8, cooldownMs: 1800, range: 195 },
-  59: { kind: 'magic', power: 1.52, mpCost: 10, cooldownMs: 2200, range: 195 },
-  60: { kind: 'damage', power: 1.85, mpCost: 8, cooldownMs: 2300, range: 115 },
-  63: { kind: 'heal', power: 0.2, flat: 16, mpCost: 7, cooldownMs: 2000, range: 100 },
+const E99_ACTIVE_WEAPON_GROUP_SLOTS = Object.freeze([
+  Object.freeze(['weapon_L', 'weapon_R']),
+  Object.freeze(['weapon_2hand']),
+  Object.freeze(['weapon_range', 'weapon_ammo']),
+]);
+const E99_SPAWN_WEAPON_SKILL_BY_CATEGORY = Object.freeze([
+  6,
+  7,
+  8,
+  9,
+  10,
+  79,
+  11,
+  12,
+  13,
+  14,
+]);
+const E99_INDEX_WEAPON_SKILL_BY_CATEGORY = Object.freeze([
+  6,
+  6,
+  7,
+  7,
+  8,
+  8,
+  9,
+  9,
+  9,
+  9,
+  10,
+  10,
+  11,
+  11,
+  13,
+  14,
+  14,
+  48,
+  49,
+  52,
+]);
+const E99_WEAPON_TYPE_TO_CATEGORY = Object.freeze(
+  Object.fromEntries(
+    E99_ART_WEAPON_TYPE_LABELS.map((label, index) => [label, index + 1]),
+  ),
+);
+const E99_ART_EFFECT_31_SELECTION_RANGE = 4;
+const E99_ART_DEFAULT_DELAY_RATE = 100;
+const E99_DEFENSE_FLAG_BLUR_MASK = 0x3000;
+const E99_DEFENSE_FLAG_PROTECT_MASK = 0x3001;
+const E99_ART_REQUIRED_WEAPON_TYPE_MASK = 0b101;
+const E99_COST_SCALE_F32 = Math.fround(0.01);
+const E99_CASTING_BASE_F32 = Math.fround(100);
+const E99_COST_MODIFIER_MIN = -400;
+const E99_COST_MODIFIER_MAX = 75;
+const E99_CASTING_MODIFIER_MIN = -90;
+const E99_CASTING_MODIFIER_MAX = 100;
+const E99_WEAPON_TYPE_TO_CATEGORY_NORMALIZED = Object.freeze(
+  Object.fromEntries(
+    E99_ART_WEAPON_TYPE_LABELS.map((label, index) => [
+      label.toLowerCase().replace(/[^a-z0-9]/g, ''),
+      index + 1,
+    ]),
+  ),
+);
+const E99_ACTIVE_WEAPON_SLOT_PRIORITY = Object.freeze({
+  0: Object.freeze(['weapon_R', 'weapon_L']),
+  1: Object.freeze(['weapon_2hand']),
+  2: Object.freeze(['weapon_range', 'weapon_ammo']),
 });
+const E99_ART_RUNTIME_BOUNDARIES = Object.freeze([
+  'actor+0x19c adjusted-delay cache is supplied as actorDelayRate/actionDelayRate/delayRate; default 100 ticks-per-100 raw ticks',
+  'realtime.js does not yet forward payload.artId into prepareSkillCast and does not persist SP; engine projects spAfter with spDebited=false',
+  'original recast lookup keys ArtID; engine prefers artId keys and falls back to legacy skillId keys while realtime.js still stores skillId',
+  'active weapon group uses explicit activeWeaponGroup/activeWeapon when present, otherwise infers group 0/1/2 from equipped slots',
+  'spawn_attack_range/spawn_struck_range are represented from model-ranges describeAttackableDistance attackerPart/targetPart',
+]);
+
+function buildArtSkillEffect(skillId, config) {
+  return Object.freeze({
+    kind: 'damage',
+    effectId: 31,
+    physical: true,
+    element: 'physical',
+    artBacked: true,
+    artIds: config.artIds,
+    minSkillLevel: config.minSkillLevel,
+    maxSkillLevel: config.maxSkillLevel,
+    baseSkillId: 1,
+    mpCost: 0,
+    spCost: config.spCost,
+    castingTime: 0,
+    castingTimeMs: 0,
+    cooldownTicks: config.recastingTime,
+    cooldownMs: config.recastingTime * E99_ART_TICK_MS,
+    downtimeTicks: config.downtime,
+    downtimeMs: config.downtime * E99_ART_TICK_MS,
+    range: config.range,
+    selection: 4,
+    hostile: 1,
+    target: 1,
+    style: 2,
+    vsResist: config.vsResist,
+    successRate: config.successRate,
+    myDir: 32,
+    tarDir: 0,
+    reqItem1: 5,
+    reqItem1Slot: 1,
+    evidenceLevel: 'A/B',
+    evidenceSource: E99_SKILL_RUNTIME_SOURCE,
+    skillId,
+  });
+}
+
+const ART_SKILL_EFFECTS = Object.freeze(
+  Object.fromEntries(
+    [59, 60].map((skillId) => {
+      const group = getE99WhitelistedArtGroup(skillId);
+      return [
+        skillId,
+        buildArtSkillEffect(skillId, {
+          artIds: group.artIds,
+          minSkillLevel: group.minSkillValues[0],
+          maxSkillLevel: group.maxSkillValues.at(-1),
+          spCost: group.spCost,
+          recastingTime: group.recastingTime,
+          downtime: group.downtime,
+          range: 120,
+          vsResist: group.vsResist,
+          successRate: group.successRate,
+        }),
+      ];
+    }),
+  ),
+);
+
+const E99_ART_EVIDENCE_NOTE =
+  'E99 Art.MYD/FRM effect1=31 物理直伤白名单行；费用、施法时间、复唱/硬直、距离、朝向、weapon-skill 防御链与直伤结算消费 DoUpStartCast/cast_art/magic_full_resist/do_direct_effect_primarymelee/E84 已闭合公式。';
+const E99_ART_SKILL_EVIDENCE_NOTE =
+  '仅接入 E99 白名单 Art 组（Skill59:5841..5850；Skill60:6034..6040）的 effect1=31 物理直伤；其他 active/archived Art 与非白名单记录保持显式未决门禁。';
+
+function e99NormalizeWeaponTypeKey(value) {
+  return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function e99WeaponCategory(weaponType, explicitCategory = null) {
+  const explicit = Number(explicitCategory);
+  if (Number.isSafeInteger(explicit) && explicit > 0) return explicit;
+  const raw = String(weaponType ?? '').trim();
+  if (!raw) return null;
+  return E99_WEAPON_TYPE_TO_CATEGORY[raw.toLowerCase()]
+    ?? E99_WEAPON_TYPE_TO_CATEGORY_NORMALIZED[e99NormalizeWeaponTypeKey(raw)]
+    ?? null;
+}
+
+export function getE99IndexWeaponSkillId(category) {
+  const numeric = Number(category);
+  if (!Number.isSafeInteger(numeric) || numeric < 1 || numeric > 20) return 0;
+  return E99_INDEX_WEAPON_SKILL_BY_CATEGORY[numeric - 1];
+}
+
+export function getE99SpawnWeaponSkillId(category) {
+  const numeric = Number(category);
+  if (!Number.isSafeInteger(numeric) || numeric < 2 || numeric > 11) return 0;
+  return E99_SPAWN_WEAPON_SKILL_BY_CATEGORY[numeric - 2];
+}
+
+export function resolveE99CastCost(baseCost, modifier = 0) {
+  const safeBaseCost = finiteNumberOr(baseCost, 0);
+  const safeModifier = clamp(
+    finiteNumberOr(modifier, 0),
+    E99_COST_MODIFIER_MIN,
+    E99_COST_MODIFIER_MAX,
+  );
+  return Math.trunc(
+    E99_COST_SCALE_F32 * ((100 - safeModifier) * safeBaseCost),
+  );
+}
+
+export function resolveE99CastingAdjust(castingTime, modifier = 0) {
+  const rawCastingTime = finiteNumberOr(castingTime, 0);
+  if (rawCastingTime === 0) return 0;
+  const safeModifier = clamp(
+    finiteNumberOr(modifier, 0),
+    E99_CASTING_MODIFIER_MIN,
+    E99_CASTING_MODIFIER_MAX,
+  );
+  const numerator = E99_CASTING_BASE_F32 * rawCastingTime;
+  const denominator = E99_CASTING_BASE_F32 + safeModifier;
+  return Math.trunc(numerator / denominator);
+}
+
+export const resolveE99CastingTime = resolveE99CastingAdjust;
+
+function e99ActorDelayRate(actor = {}) {
+  return finiteNumberOr(
+    actor?.actorDelayRate
+      ?? actor?.actionDelayRate
+      ?? actor?.adjustedDelayRate
+      ?? actor?.delayRate,
+    E99_ART_DEFAULT_DELAY_RATE,
+  );
+}
+
+export function resolveE99ArtTiming(artOrConfig = {}, actorOrOptions = {}) {
+  const row = artOrConfig?.row ?? artOrConfig;
+  const actor = artOrConfig?.actor ?? actorOrOptions?.actor ?? actorOrOptions;
+  const style = Number(row?.style);
+  const rawRecastingTime = Math.max(
+    0,
+    finiteNumberOr(
+      row?.recastingTime
+        ?? row?.cooldownTicks
+        ?? artOrConfig?.cooldownTicks,
+      0,
+    ),
+  );
+  const rawDowntime = Math.max(
+    0,
+    finiteNumberOr(row?.downtime ?? artOrConfig?.downtime, 0),
+  );
+  const actorDelayRate = e99ActorDelayRate(actor);
+  const scaleTicks = (rawTicks) => {
+    if (style === 1 || style === 3) return Math.trunc(rawTicks);
+    if (style === 2 || style === 4) {
+      return Math.trunc(
+        (rawTicks / E99_ART_TICK_DIVISOR) * actorDelayRate,
+      );
+    }
+    return 0;
+  };
+  const cooldownTicks = scaleTicks(rawRecastingTime);
+  const downtimeTicks = scaleTicks(rawDowntime);
+  return {
+    style,
+    actorDelayRate,
+    rawRecastingTime,
+    rawDowntime,
+    cooldownTicks,
+    downtimeTicks,
+    cooldownMs: cooldownTicks * E99_ART_TICK_MS,
+    downtimeMs: downtimeTicks * E99_ART_TICK_MS,
+    tickMs: E99_ART_TICK_MS,
+  };
+}
+
+export function resolveE99ArtRange(rawRange, attackableDistanceOrDetails) {
+  const distance = typeof attackableDistanceOrDetails === 'object'
+    && attackableDistanceOrDetails !== null
+    ? Number(attackableDistanceOrDetails.value)
+    : Number(attackableDistanceOrDetails);
+  const normalizedRawRange = finiteNumberOr(rawRange, 0);
+  const multiplier = normalizedRawRange / E99_ART_RANGE_DIVISOR;
+  const value = Math.fround(
+    multiplier * (Number.isFinite(distance) ? distance : 0),
+  );
+  return {
+    rawRange: normalizedRawRange,
+    divisor: E99_ART_RANGE_DIVISOR,
+    multiplier,
+    attackableDistance: distance,
+    value,
+    range: round(value, 3),
+  };
+}
+
+function e99DescribeArtRange(attacker, target, rawRange) {
+  const details = describeAttackableDistance(attacker, target);
+  const resolved = resolveE99ArtRange(rawRange, details);
+  return {
+    ...resolved,
+    rangeRaw: resolved.value,
+    range: resolved.range,
+    details,
+    source: details.source,
+    formula:
+      'f32((rawRange / 100) * get_attackable_distance(attacker, target))',
+  };
+}
+
+function e99ActorPosition(actor) {
+  const x = finiteNumberOr(actor?.x, null);
+  const plane = finiteNumberOr(actor?.y, null);
+  const z = finiteNumberOr(actor?.z, null);
+  const vertical = plane ?? z;
+  if (x === null || vertical === null) return null;
+  return { x, z: vertical };
+}
+
+export function resolveE99DirectionCheck({
+  attacker = null,
+  target = null,
+  attackerPosition = null,
+  targetPosition = null,
+  heading = undefined,
+  myDir = 32,
+} = {}) {
+  const normalizedWindow = clamp(
+    Math.trunc(finiteNumberOr(myDir, 32)),
+    0,
+    255,
+  );
+  if (normalizedWindow === 0) {
+    return {
+      ok: true,
+      allowed: true,
+      skipped: true,
+      code: null,
+      myDir: 0,
+      wrapApplied: false,
+      source: E99_SKILL_RUNTIME_SOURCE,
+      formula:
+        'myDir==0 immediately succeeds; otherwise get_spawn_direction(attacker, target); if heading>192 && direction<64 direction+=256; abs(heading-direction)<=myDir',
+    };
+  }
+  const sourcePosition = attackerPosition ?? e99ActorPosition(attacker);
+  const destinationPosition = targetPosition ?? e99ActorPosition(target);
+  if (!sourcePosition || !destinationPosition) {
+    return {
+      ok: false,
+      code: 'POSITION_REQUIRED',
+      allowed: false,
+      skipped: false,
+      myDir: normalizedWindow,
+      source: E99_SKILL_RUNTIME_SOURCE,
+    };
+  }
+  const resolvedHeading = finiteNumberOr(
+    heading === undefined ? e84LegacyActorHeading(attacker) : heading,
+    0,
+  );
+  let direction = resolveE84SpawnDirection(
+    sourcePosition,
+    destinationPosition,
+  );
+  const wrapApplied = resolvedHeading > 192 && direction < 64;
+  if (wrapApplied) direction += 256;
+  const difference = resolvedHeading - direction;
+  const allowed = Math.abs(difference) <= normalizedWindow;
+  return {
+    ok: allowed,
+    allowed,
+    skipped: false,
+    code: allowed ? null : 'OUT_OF_DIRECTION',
+    heading: resolvedHeading,
+    direction,
+    rawDirection: wrapApplied ? direction - 256 : direction,
+    difference,
+    myDir: normalizedWindow,
+    wrapApplied,
+    source: E99_SKILL_RUNTIME_SOURCE,
+    formula:
+      'myDir==0 immediately succeeds; otherwise get_spawn_direction(attacker, target); if heading>192 && direction<64 direction+=256; abs(heading-direction)<=myDir',
+  };
+}
+
+export function resolveE99DirectDamage({
+  row,
+  skillLevel,
+  rawMin,
+  rawMax,
+  damageRoll,
+} = {}) {
+  requireObject(row, 'E99 Art 行');
+  const roll = Number(damageRoll);
+  if (!Number.isInteger(roll) || roll < 1 || roll > 100) {
+    throw new RangeError('E99 Art 直伤 roll 必须是 1..100 的整数');
+  }
+  const safeSkillLevel = Math.max(0, finiteNumberOr(skillLevel, 0));
+  const minimum = finiteNumberOr(rawMin, 0);
+  const maximum = Math.max(minimum, finiteNumberOr(rawMax, minimum));
+  const effectFixedValue = (
+    (row.effect1Max - row.effect1Min)
+      * (safeSkillLevel - row.minSkillValue)
+    + row.effect1Min
+  );
+  const rawRangeRoll = (
+    (roll / 100) * (maximum - minimum) + minimum
+  );
+  const rawDamage = Math.trunc(
+    0.01 * ((100 + effectFixedValue) * rawRangeRoll),
+  );
+  return {
+    damageRoll: roll,
+    skillLevel: safeSkillLevel,
+    effectFixedValue,
+    rawMin: minimum,
+    rawMax: maximum,
+    rawRangeRoll,
+    rawDamage,
+    formula:
+      'trunc(f64(0.01 * ((100+fixed) * ((roll/100.0)*(rawMax-rawMin)+rawMin))))',
+  };
+}
 
 const SYSTEM_ONLY_SKILL_IDS = new Set([79, 80]);
 
@@ -347,18 +728,24 @@ export function getSkillRuntimeState(skillOrId) {
   const id = typeof skillOrId === 'object' && skillOrId !== null
     ? Number(skillOrId.id)
     : Number(skillOrId);
-  const override = SKILL_EFFECT_OVERRIDES[id];
+  const override = ART_SKILL_EFFECTS[id];
   if (override) {
     return {
       skillId: id,
       category: 'active',
       castable: true,
-      effectStatus: 'MAPPED_TEMPORARY',
+      effectStatus: 'MAPPED_E99_ART_WHITELIST',
       effectKind: override.kind,
-      evidenceLevel: 'web-replica-temporary',
-      evidenceSource: 'GAMEPLAY_RULES.skillEffects',
-      evidenceNote: '原版 Skill 表没有冷却、消耗、射程或效果公式列；该技能仅按显式列出的 Web 临时主动效果映射开放施放。',
+      evidenceLevel: override.evidenceLevel,
+      evidenceSource: override.evidenceSource,
+      evidenceNote: E99_ART_EVIDENCE_NOTE,
       attributeEffectStatus: 'not-applicable',
+      artIds: override.artIds,
+      minSkillLevel: override.minSkillLevel,
+      maxSkillLevel: override.maxSkillLevel,
+      activeWeaponGroup: 0,
+      requiredWeaponSlot: 'weapon_R',
+      requiredWeaponTypes: Object.freeze(['1hsword', '1hblade']),
     };
   }
   const classification = SKILL_RUNTIME_CLASSIFICATIONS[id] ?? {
@@ -411,6 +798,18 @@ export const GAMEPLAY_RULES = Object.freeze({
       'get_npc_damage 0x080c3520: stat_bonus dex_range_min_dam[DEX] / str_range_max_dam[STR]',
     drops: 'Mob.drops[].itemId and drops[].probability',
     experienceTable: 'exp_guideline.txt levelup_exp',
+    e99SkillBaseCost:
+      'get_cast_cost 0x080a1a18: clamp(modifier,-400,75); x87 RC=3 trunc(f32(0.01) * f32((100-modifier)*baseCost)); MP actor+0xb9c, SP actor+0xba0',
+    e99CastingTime:
+      'get_casting_adj 0x080a164c: castingtime=0 -> 0; else clamp(actor+0xbac + actor+0xbb0,-90,100); x87 RC=3 trunc(f32(100*castingtime) / f32(100+modifier))',
+    e99ArtTiming:
+      'spawn_get_art_downtime 0x080a2dec / spawn_get_art_recastingtime 0x080a2ef8: style 1/3 raw ticks; style 2/4 x87 RC=3 trunc((raw/100)*actor+0x19c); tick=100ms',
+    e99ArtRangeAndDirection:
+      'DoUpStartCast 0x080a4854 selection 4/5: cast_body_check_distance 0x080a2bd4 style2 final f32 scale of get_attackable_distance; my_dir 0x080a1b20 immediately allows 0 and otherwise wraps heading>192/direction<64; tar_dir 0x080a1a98',
+    e99ArtDefenseAndDamage:
+      'cast_art 0x0809fc54 -> magic_full_resist 0x0809de1c style2/weapon branch E84 blur->miss->protect using Art success_rate; do_direct_effect_primarymelee 0x080eb170 external number(1,100) crit then number1_100 direct damage via double constants and x87 RC=3 truncation, final_melee_damage, f32 mode=1 siege with RC=3 truncation, critical reason 0x0f only on nonzero final damage',
+    e99WeaponSkillMapping:
+      'get_spawn_weapon_skill_id 0x080b8270 category 2..11 -> [6,7,8,9,10,79,11,12,13,14]; get_index_weapon_skill 0x080c2b4c category 1..20 -> [6,6,7,7,8,8,9,9,9,9,10,10,11,11,13,14,14,48,49,52]; active groups 0:[weapon_L,weapon_R], 1:[weapon_2hand], 2:[weapon_range,weapon_ammo]',
     killExperience:
       'E83 single kill: npc_give_experience 0x080c5a3c / player_proper_experience 0x080c5b64 / calc_exp_in_condition_single 0x080c7af8; x87 RC=3 truncation with f32 constants and f64 base curve',
     skillExperienceSplit:
@@ -461,7 +860,7 @@ export const GAMEPLAY_RULES = Object.freeze({
     e84DefectCompatibility:
       `default ${E84_DEFECT_MODE_ORIGINAL}; explicit ${E84_DEFECT_MODE_FIXED} switches evade back to attack_vs_evade and mode=2 max read to slot [3,1]`,
     e84MainhandUnclosed:
-      'PC/NPC weapon damage producers, craft bonus, get_index_weapon_skill, dual-wield/offhand orchestration, E109 active-weapon-group mapping, x87 bit-exact rounding, mob skills/drops/death penalty remain outside this slice',
+      'Generic PC/NPC item-damage producers, craft bonus, E109 full active-weapon-group mapping, dual-wield/offhand orchestration, x87 bit-exact rounding, mob skills/drops/death penalty remain outside this slice; E99 Art runtime consumes only the verified active-group and weapon-skill mappings',
     npcDamageFormula:
       `round(0.02 * weaponDamage * mobLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
     dropProbabilityInterpretation:
@@ -481,7 +880,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     weaponDpsTables:
       'not-integrated; melee_base_dps / dps_compatiblelevel / comp_lvl_weapon_dam_bonus remain outside imported content',
     skillEffects:
-      'id-based temporary damage/heal table; only explicit active mappings are castable; unclosed effects reject with SKILL_EFFECT_UNRESOLVED',
+      'only E99 Skill59/60 whitelisted Art groups are castable; E99 cost/timing/range/direction/defense/damage formulas are used and all unclosed effects reject with SKILL_EFFECT_UNRESOLVED',
+    e99ArtRuntimeBoundaries:
+      E99_ART_RUNTIME_BOUNDARIES.join('; '),
     unmappedSkillFallback:
       'disabled; passive, skill-family, unresolved-active and system-only records never become damage spells',
     fullRestoreOnLevelUp:
@@ -510,7 +911,7 @@ export const GAMEPLAY_RULES = Object.freeze({
   mobAi: MOB_AI_RULES,
   skillEffects: Object.freeze(
     Object.fromEntries(
-      Object.entries(SKILL_EFFECT_OVERRIDES).map(([id, effect]) => [
+      Object.entries(ART_SKILL_EFFECTS).map(([id, effect]) => [
         id,
         Object.freeze({ ...effect }),
       ]),
@@ -3500,25 +3901,750 @@ export function resolveBasicAttack({
   };
 }
 
+function e99SpellbookArtIds(spellbook) {
+  if (!spellbook) return [];
+  if (Array.isArray(spellbook)) {
+    const directIds = [];
+    for (const raw of spellbook) {
+      if (typeof raw === 'number' || typeof raw === 'string') {
+        directIds.push(raw);
+      } else if (raw && typeof raw === 'object') {
+        const candidates = Array.isArray(raw.spellIds)
+          ? raw.spellIds
+          : Array.isArray(raw.artIds)
+            ? raw.artIds
+            : Array.isArray(raw.spells)
+              ? raw.spells
+              : [raw.artId ?? raw.spellId];
+        directIds.push(...candidates);
+      }
+    }
+    return directIds
+      .map(Number)
+      .filter((artId) => Number.isSafeInteger(artId) && artId > 0);
+  }
+  if (typeof spellbook !== 'object' || !Array.isArray(spellbook.slots)) {
+    return [];
+  }
+  const artIds = [];
+  for (const slot of spellbook.slots) {
+    const candidates = Array.isArray(slot?.spellIds)
+      ? slot.spellIds
+      : Array.isArray(slot?.artIds)
+        ? slot.artIds
+        : Array.isArray(slot?.spells)
+          ? slot.spells
+          : [slot?.artId ?? slot?.spellId];
+    for (const candidate of candidates) {
+      const artId = Number(candidate);
+      if (Number.isSafeInteger(artId) && artId > 0) artIds.push(artId);
+    }
+  }
+  return artIds;
+}
+
+function e99SelectionFailure(code, reason, extra = {}) {
+  return {
+    ok: false,
+    resolved: false,
+    code,
+    reason,
+    ...extra,
+    source: E99_SKILL_RUNTIME_SOURCE,
+  };
+}
+
+export function resolveE99ArtSelection({
+  skillId,
+  skillLevel,
+  artId = null,
+  spellbook = null,
+  hasExplicitArt = artId !== undefined && artId !== null && artId !== '',
+} = {}) {
+  const normalizedSkillId = Number(skillId);
+  const normalizedSkillLevel = Number(skillLevel);
+  if (!Number.isSafeInteger(normalizedSkillId)
+    || !Number.isFinite(normalizedSkillLevel)) {
+    return e99SelectionFailure(
+      'ART_SELECTION_INVALID',
+      'invalid-skill-selection',
+      { skillId: normalizedSkillId, skillLevel: normalizedSkillLevel },
+    );
+  }
+  const scribedArtIds = e99SpellbookArtIds(spellbook);
+  const scribedSet = new Set(scribedArtIds);
+  if (hasExplicitArt) {
+    const normalizedArtId = Number(artId);
+    if (
+      !Number.isSafeInteger(normalizedArtId)
+      || normalizedArtId < 1
+      || normalizedArtId > E99_MAX_ART_ID
+    ) {
+      return e99SelectionFailure('ART_NOT_FOUND', 'invalid-art-id', {
+        requestedArtId: artId,
+        skillId: normalizedSkillId,
+        skillLevel: normalizedSkillLevel,
+      });
+    }
+    const row = getE99SkillArtRow(normalizedArtId);
+    if (!row) {
+      return e99SelectionFailure('ART_NOT_FOUND', 'art-not-found', {
+        requestedArtId: normalizedArtId,
+        skillId: normalizedSkillId,
+        skillLevel: normalizedSkillLevel,
+      });
+    }
+    if (row.skillId !== normalizedSkillId) {
+      return e99SelectionFailure('ART_SKILL_MISMATCH', 'skill-mismatch', {
+        requestedArtId: normalizedArtId,
+        row,
+        skillId: normalizedSkillId,
+        skillLevel: normalizedSkillLevel,
+      });
+    }
+    if (
+      !isE99WhitelistedArt(row)
+      || row.state !== E99_ART_STATE_ACTIVE
+      || row.effect1 !== 31
+      || row.selection !== E99_ART_EFFECT_31_SELECTION_RANGE
+      || row.tarDir !== 0
+    ) {
+      return e99SelectionFailure(
+        'SKILL_EFFECT_UNRESOLVED',
+        'art-record-outside-e99-whitelist',
+        {
+          requestedArtId: normalizedArtId,
+          row,
+          skillId: normalizedSkillId,
+          skillLevel: normalizedSkillLevel,
+          guessedDamageApplied: false,
+        },
+      );
+    }
+    if (!scribedSet.has(normalizedArtId)) {
+      return e99SelectionFailure('ART_NOT_SCRIBED', 'art-not-scribed', {
+        requestedArtId: normalizedArtId,
+        row,
+        skillId: normalizedSkillId,
+        skillLevel: normalizedSkillLevel,
+      });
+    }
+    if (row.minSkillValue > normalizedSkillLevel) {
+      return e99SelectionFailure(
+        'ART_LEVEL_INCOMPATIBLE',
+        'level-incompatible',
+        {
+          requestedArtId: normalizedArtId,
+          row,
+          skillId: normalizedSkillId,
+          skillLevel: normalizedSkillLevel,
+          requiredSkillLevel: row.minSkillValue,
+        },
+      );
+    }
+    return {
+      ok: true,
+      resolved: true,
+      code: null,
+      reason: null,
+      artId: normalizedArtId,
+      skillId: normalizedSkillId,
+      skillLevel: normalizedSkillLevel,
+      requestedArtId: normalizedArtId,
+      source: 'explicit',
+      row,
+      candidates: [normalizedArtId],
+      scribedArtIds,
+    };
+  }
+
+  const uniqueScribedIds = Array.from(scribedSet);
+  const rows = uniqueScribedIds
+    .map((candidateId) => getE99SkillArtRow(candidateId))
+    .filter((row) => row && row.skillId === normalizedSkillId);
+  const whitelistedRows = rows.filter((row) => isE99WhitelistedArt(row));
+  const eligibleRows = whitelistedRows.filter((row) => (
+    row.minSkillValue <= normalizedSkillLevel
+  ));
+  if (eligibleRows.length === 0) {
+    if (whitelistedRows.length > 0) {
+      return e99SelectionFailure(
+        'ART_LEVEL_INCOMPATIBLE',
+        'level-incompatible',
+        {
+          skillId: normalizedSkillId,
+          skillLevel: normalizedSkillLevel,
+          candidates: whitelistedRows.map((row) => row.artId),
+          minimumRequiredSkillLevel: Math.min(
+            ...whitelistedRows.map((row) => row.minSkillValue),
+          ),
+        },
+      );
+    }
+    if (rows.length > 0) {
+      return e99SelectionFailure(
+        'SKILL_EFFECT_UNRESOLVED',
+        'scribed-art-outside-e99-whitelist',
+        {
+          skillId: normalizedSkillId,
+          skillLevel: normalizedSkillLevel,
+          candidates: rows.map((row) => row.artId),
+          guessedDamageApplied: false,
+        },
+      );
+    }
+    return e99SelectionFailure('ART_NOT_SCRIBED', 'art-not-scribed', {
+      skillId: normalizedSkillId,
+      skillLevel: normalizedSkillLevel,
+      candidates: [],
+      scribedArtIds,
+    });
+  }
+  const selected = [...eligibleRows].sort((left, right) => (
+    right.minSkillValue - left.minSkillValue || right.artId - left.artId
+  ))[0];
+  return {
+    ok: true,
+    resolved: true,
+    code: null,
+    reason: null,
+    artId: selected.artId,
+    skillId: normalizedSkillId,
+    skillLevel: normalizedSkillLevel,
+    requestedArtId: null,
+    source: 'spellbook',
+    row: selected,
+    candidates: whitelistedRows.map((row) => row.artId).sort((a, b) => a - b),
+    scribedArtIds,
+  };
+}
+
+function e99NormalizeEquippedEntry(row, resolver) {
+  if (!row || typeof row !== 'object') return null;
+  const rawSlot = row.equippedSlot
+    ?? row.equipped_slot
+    ?? row.slot
+    ?? row.slotName
+    ?? (row.equipped === true ? row.slotName : null)
+    ?? null;
+  const slot = typeof rawSlot === 'string' && rawSlot.trim()
+    ? rawSlot.trim()
+    : null;
+  const embeddedItem = row.item && typeof row.item === 'object'
+    ? row.item
+    : null;
+  const rawItemId = row.itemId
+    ?? row.item_id
+    ?? row.itemKey
+    ?? row.item_key
+    ?? embeddedItem?.id;
+  const numericItemId = Number(rawItemId);
+  const itemId = Number.isSafeInteger(numericItemId) && numericItemId > 0
+    ? numericItemId
+    : null;
+  const item = embeddedItem
+    ?? (itemId === null ? null : (resolver(itemId) ?? getItem(itemId)))
+    ?? (row.weaponType ? row : null);
+  if (!slot && itemId === null && !item) return null;
+  return {
+    slot,
+    itemId,
+    item,
+    raw: row,
+  };
+}
+
+function e99CollectEquippedWeapons({
+  attacker,
+  inventory,
+  equipped,
+  derivedEquipped,
+  itemDefinitions,
+}) {
+  const resolver = normalizeItemResolver(itemDefinitions);
+  const bySlot = new Map();
+  const addRows = (rows) => {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const entry = e99NormalizeEquippedEntry(row, resolver);
+      if (!entry || !entry.slot || !WEAPON_SLOTS.has(entry.slot)) continue;
+      if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, entry);
+    }
+  };
+  addRows(inventory);
+  addRows(attacker?.equipped);
+  addRows(equipped);
+  addRows(derivedEquipped);
+  return bySlot;
+}
+
+function e99SlotGroup(slot) {
+  for (let group = 0; group < E99_ACTIVE_WEAPON_GROUP_SLOTS.length; group += 1) {
+    if (E99_ACTIVE_WEAPON_GROUP_SLOTS[group].includes(slot)) return group;
+  }
+  return null;
+}
+
+function e99ParseActiveWeaponOption(activeWeapon) {
+  const result = {
+    present: activeWeapon !== undefined && activeWeapon !== null
+      && activeWeapon !== '',
+    group: null,
+    groupInvalid: false,
+    slot: null,
+    itemId: null,
+    weapon: null,
+  };
+  if (!result.present) return result;
+  if (typeof activeWeapon === 'string') {
+    const trimmed = activeWeapon.trim();
+    if (WEAPON_SLOTS.has(trimmed)) {
+      result.slot = trimmed;
+      result.group = e99SlotGroup(trimmed);
+      return result;
+    }
+    const numeric = Number(trimmed);
+    if (!Number.isSafeInteger(numeric)) {
+      return result;
+    }
+    if (numeric >= 0 && numeric <= 2) {
+      result.group = numeric;
+    } else if (numeric > 0) {
+      result.itemId = numeric;
+    }
+    return result;
+  }
+  if (typeof activeWeapon === 'number') {
+    if (activeWeapon >= 0 && activeWeapon <= 2 && Number.isInteger(activeWeapon)) {
+      result.group = activeWeapon;
+    } else if (Number.isSafeInteger(activeWeapon) && activeWeapon > 0) {
+      result.itemId = activeWeapon;
+    } else {
+      result.groupInvalid = true;
+    }
+    return result;
+  }
+  if (typeof activeWeapon !== 'object') {
+    result.groupInvalid = true;
+    return result;
+  }
+  const rawGroup = activeWeapon.activeWeaponGroup
+    ?? activeWeapon.weaponGroup
+    ?? activeWeapon.group;
+  if (rawGroup !== undefined && rawGroup !== null && rawGroup !== '') {
+    const group = Number(rawGroup);
+    if (Number.isSafeInteger(group) && group >= 0 && group <= 2) {
+      result.group = group;
+    } else {
+      result.groupInvalid = true;
+    }
+  }
+  const rawSlot = activeWeapon.slot
+    ?? activeWeapon.equippedSlot
+    ?? activeWeapon.slotName;
+  if (typeof rawSlot === 'string' && WEAPON_SLOTS.has(rawSlot.trim())) {
+    result.slot = rawSlot.trim();
+    if (result.group === null) result.group = e99SlotGroup(result.slot);
+  }
+  const rawItemId = activeWeapon.itemId
+    ?? activeWeapon.item_id
+    ?? activeWeapon.item?.id;
+  const numericItemId = Number(rawItemId);
+  if (Number.isSafeInteger(numericItemId) && numericItemId > 0) {
+    result.itemId = numericItemId;
+  }
+  result.weapon = activeWeapon;
+  return result;
+}
+
+function e99RequiredWeaponTypeAllowed(requiredMask, category) {
+  const mask = Number(requiredMask);
+  if (!Number.isSafeInteger(mask) || mask < 0) return false;
+  if (mask === 0) return true;
+  if (!Number.isSafeInteger(category) || category < 1 || category > 30) {
+    return false;
+  }
+  return ((mask >>> (category - 1)) & 1) === 1;
+}
+
+function e99CurrentWeaponSkillLevel(attacker, learnedEntries, weaponSkillId) {
+  const explicitLevel = attacker?.currentWeaponSkillLevel
+    ?? attacker?.weaponSkillLevel;
+  if (explicitLevel !== undefined && explicitLevel !== null && explicitLevel !== '') {
+    return Math.max(0, finiteNumberOr(explicitLevel, 0));
+  }
+  const levels = attacker?.weaponSkillLevels;
+  if (levels && typeof levels === 'object') {
+    const direct = levels[weaponSkillId] ?? levels[String(weaponSkillId)];
+    if (direct !== undefined && direct !== null && direct !== '') {
+      return Math.max(0, finiteNumberOr(direct, 0));
+    }
+  }
+  const learned = learnedEntries.find((entry) => entry.id === weaponSkillId);
+  return learned ? Math.max(0, learned.level) : 0;
+}
+
+function resolveE99CastWeapon({
+  attacker,
+  inventory,
+  equipped,
+  derivedEquipped,
+  itemDefinitions,
+  activeWeaponGroup,
+  activeWeapon,
+  learnedEntries,
+  row,
+}) {
+  const bySlot = e99CollectEquippedWeapons({
+    attacker,
+    inventory,
+    equipped,
+    derivedEquipped,
+    itemDefinitions,
+  });
+  const active = e99ParseActiveWeaponOption(activeWeapon);
+  let explicitGroup = null;
+  let groupInvalid = active.groupInvalid;
+  if (
+    activeWeaponGroup !== undefined
+    && activeWeaponGroup !== null
+    && activeWeaponGroup !== ''
+  ) {
+    const numericGroup = Number(activeWeaponGroup);
+    if (Number.isSafeInteger(numericGroup) && numericGroup >= 0 && numericGroup <= 2) {
+      explicitGroup = numericGroup;
+    } else {
+      groupInvalid = true;
+    }
+  }
+  if (explicitGroup === null) explicitGroup = active.group;
+
+  let activeSlot = active.slot;
+  if (!activeSlot && active.itemId !== null) {
+    const found = Array.from(bySlot.values())
+      .find((entry) => entry.itemId === active.itemId);
+    activeSlot = found?.slot ?? null;
+  }
+  if (active.weapon && !activeSlot && active.weapon.itemId !== undefined) {
+    const found = Array.from(bySlot.values())
+      .find((entry) => entry.itemId === active.itemId);
+    activeSlot = found?.slot ?? null;
+  }
+
+  let group = explicitGroup;
+  if (group === null) {
+    if (bySlot.has('weapon_2hand')) {
+      group = 1;
+    } else if (bySlot.has('weapon_range') || bySlot.has('weapon_ammo')) {
+      group = 2;
+    } else if (bySlot.has('weapon_R') || bySlot.has('weapon_L')) {
+      group = 0;
+    }
+  }
+
+  if (!activeSlot && group !== null) {
+    const priorities = E99_ACTIVE_WEAPON_SLOT_PRIORITY[group] ?? [];
+    activeSlot = priorities.find((slot) => bySlot.has(slot)) ?? null;
+  }
+
+  const explicitWeapon = active.weapon
+    && typeof active.weapon === 'object'
+    && !Array.isArray(active.weapon)
+    ? active.weapon
+    : null;
+  let entry = activeSlot ? bySlot.get(activeSlot) : null;
+  if (!entry && explicitWeapon && activeSlot) {
+    const embeddedItem = explicitWeapon.item && typeof explicitWeapon.item === 'object'
+      ? explicitWeapon.item
+      : (explicitWeapon.weaponType ? explicitWeapon : null);
+    entry = {
+      slot: activeSlot,
+      itemId: active.itemId,
+      item: embeddedItem,
+      raw: explicitWeapon,
+    };
+  }
+  const activeItem = explicitWeapon?.item && typeof explicitWeapon.item === 'object'
+    ? explicitWeapon.item
+    : (entry?.item ?? null);
+  const weaponType = explicitWeapon?.weaponType
+    ?? explicitWeapon?.weapon_type
+    ?? activeItem?.weaponType
+    ?? entry?.raw?.weaponType
+    ?? null;
+  const category = e99WeaponCategory(
+    weaponType,
+    explicitWeapon?.weaponCategory
+      ?? explicitWeapon?.categoryIndex
+      ?? activeItem?.weaponCategory
+      ?? entry?.raw?.weaponCategory,
+  );
+  const itemAttackRangeRaw = finiteNumberOr(
+    explicitWeapon?.attackRange ?? activeItem?.attackRange,
+    null,
+  );
+  const itemAttackRange = itemAttackRangeRaw !== null
+    && itemAttackRangeRaw >= 0
+    ? itemAttackRangeRaw
+    : null;
+  const weaponSummary = {
+    requestedGroup: activeWeaponGroup ?? active.group ?? null,
+    group,
+    slot: activeSlot,
+    itemId: entry?.itemId ?? active.itemId,
+    weaponType,
+    category,
+    attackRange: itemAttackRange,
+    requiredMask: row.reqItem1,
+    requiredSlot: row.reqItem1Slot,
+    requiredWeaponTypes: Object.freeze(['1hsword', '1hblade']),
+    knownTypeMask: E99_ART_REQUIRED_WEAPON_TYPE_MASK,
+  };
+  const missing = (reason, message) => ({
+    ok: false,
+    code: 'REQUIRED_EQUIPMENT_MISSING',
+    reason,
+    message,
+    weapon: weaponSummary,
+  });
+  if (groupInvalid) {
+    return missing('INVALID_ACTIVE_WEAPON_GROUP', '当前主动武器组无效');
+  }
+  if (!entry || !activeSlot || !WEAPON_SLOTS.has(activeSlot)) {
+    return missing('NO_ACTIVE_WEAPON', '没有满足技能的主动武器');
+  }
+  if (row.reqItem1Slot === 1 && !(group === 0 && activeSlot === 'weapon_R')) {
+    return missing(
+      'REQUIRED_WEAPON_SLOT_MISSING',
+      '该技能要求主动武器组 0 的 weapon_R 槽位',
+    );
+  }
+  if (category === null) {
+    return missing('WEAPON_TYPE_UNKNOWN', '无法解析主动武器的 weaponType');
+  }
+  if (!e99RequiredWeaponTypeAllowed(row.reqItem1, category)) {
+    return missing(
+      'REQUIRED_WEAPON_TYPE_MISMATCH',
+      `该技能要求 1hsword 或 1hblade，当前 weaponType=${weaponType ?? 'unknown'}`,
+    );
+  }
+  const explicitSkillIdRaw = attacker?.weaponSkillId
+    ?? attacker?.currentWeaponSkillId;
+  const hasExplicitSkillId = explicitSkillIdRaw !== undefined
+    && explicitSkillIdRaw !== null
+    && explicitSkillIdRaw !== '';
+  weaponSummary.explicitWeaponSkillId = hasExplicitSkillId;
+  const weaponSkillId = hasExplicitSkillId
+    ? Number(explicitSkillIdRaw)
+    : getE99IndexWeaponSkillId(category);
+  if (!Number.isSafeInteger(weaponSkillId) || weaponSkillId < 0) {
+    return missing('WEAPON_SKILL_UNRESOLVED', '无法解析当前武器技能');
+  }
+  const currentWeaponSkillLevel = e99CurrentWeaponSkillLevel(
+    attacker,
+    learnedEntries,
+    weaponSkillId,
+  );
+  return {
+    ok: true,
+    code: null,
+    group,
+    slot: activeSlot,
+    itemId: weaponSummary.itemId,
+    weaponType,
+    category,
+    itemAttackRange,
+    item: activeItem,
+    raw: entry.raw,
+    weaponSkillId,
+    currentWeaponSkillLevel,
+    explicitWeaponSkillId: hasExplicitSkillId,
+    weapon: weaponSummary,
+  };
+}
+
+function e99BuildEffectiveAttacker({
+  character,
+  context,
+  attacker,
+  target,
+  inventory,
+  equipped,
+  itemDefinitions,
+}) {
+  const attackerEquipped = Array.isArray(attacker?.equipped)
+    ? attacker.equipped
+    : [];
+  const explicitInventory = Array.isArray(inventory) ? inventory : [];
+  const inventoryForStats = explicitInventory.length > 0
+    ? explicitInventory
+    : attackerEquipped.length > 0
+      ? attackerEquipped
+      : Array.isArray(equipped)
+        ? equipped
+        : [];
+  let derived = null;
+  try {
+    derived = resolveCombatStats(
+      character,
+      inventoryForStats,
+      itemDefinitions,
+    );
+  } catch {
+    derived = null;
+  }
+  const effective = { ...attacker };
+  if (
+    effective.classId === undefined
+    && effective.class === undefined
+  ) {
+    effective.classId = context.classId;
+  }
+  if (
+    effective.level === undefined
+    || effective.level === null
+    || effective.level === ''
+  ) {
+    effective.level = context.level;
+  }
+  if (
+    (!effective.stats || typeof effective.stats !== 'object')
+    && derived?.stats
+  ) {
+    effective.stats = derived.stats;
+  }
+  const hasAttackMin = effective.rawMin !== undefined
+    || effective.attackMin !== undefined
+    || effective.minDamage !== undefined;
+  const hasAttackMax = effective.rawMax !== undefined
+    || effective.attackMax !== undefined
+    || effective.maxDamage !== undefined;
+  if (!hasAttackMin && derived) {
+    effective.attackMin = derived.attackMin;
+    effective.minDamage = derived.minDamage;
+  }
+  if (!hasAttackMax && derived) {
+    effective.attackMax = derived.attackMax;
+    effective.maxDamage = derived.maxDamage;
+  }
+  if (effective.model === undefined && derived) {
+    effective.model = derived.model
+      ?? character?.model
+      ?? character?.initialState?.model
+      ?? null;
+  }
+  if (effective.height === undefined) {
+    effective.height = derived?.height
+      ?? character?.height
+      ?? character?.initialState?.height;
+  }
+  if (effective.weaponAttackRange === undefined) {
+    effective.weaponAttackRange = derived?.weaponAttackRange;
+  }
+  if (effective.mp === undefined && effective.currentMp === undefined) {
+    effective.mp = character?.mp
+      ?? character?.initialState?.resources?.mp
+      ?? 0;
+  }
+  if (effective.sp === undefined && effective.currentSp === undefined) {
+    effective.sp = character?.sp
+      ?? character?.initialState?.resources?.sp
+      ?? 0;
+  }
+  return {
+    attacker: effective,
+    derivedCombatStats: derived,
+    derivedEquipped: derived?.equipped ?? [],
+  };
+}
+
+function e99CastModifiers(attacker) {
+  const mpModifier = finiteNumberOr(
+    attacker?.mpCostModifier
+      ?? attacker?.mpCastCostModifier
+      ?? attacker?.modifiers?.mpCost
+      ?? attacker?.modifiers?.mp,
+    0,
+  );
+  const spModifier = finiteNumberOr(
+    attacker?.spCostModifier
+      ?? attacker?.spCastCostModifier
+      ?? attacker?.modifiers?.spCost
+      ?? attacker?.modifiers?.sp,
+    0,
+  );
+  const castingModifier = (
+    finiteNumberOr(
+      attacker?.castingModifier1
+        ?? attacker?.castingTimeModifierA
+        ?? attacker?.castingTimeModifier
+        ?? attacker?.castTimeModifier
+        ?? attacker?.castingModifier,
+      0,
+    )
+    + finiteNumberOr(
+      attacker?.castingModifier2
+        ?? attacker?.castingTimeModifierB
+        ?? attacker?.castingExtraModifier,
+      0,
+    )
+  );
+  return { mpModifier, spModifier, castingModifier };
+}
+
+function e99ResourceValue(attacker, key) {
+  if (key === 'mp') {
+    return Math.max(
+      0,
+      finiteNumberOr(
+        attacker?.mp ?? attacker?.currentMp,
+        0,
+      ),
+    );
+  }
+  return Math.max(
+    0,
+    finiteNumberOr(
+      attacker?.sp ?? attacker?.currentSp ?? attacker?.vp,
+      0,
+    ),
+  );
+}
+
 function resolveSkillEffect(skill) {
-  const override = SKILL_EFFECT_OVERRIDES[Number(skill.id)];
+  const override = ART_SKILL_EFFECTS[Number(skill?.id)];
   if (!override) return null;
   return {
     ...override,
-    temporary: true,
+    temporary: false,
     mappingFound: true,
   };
 }
 
-function cooldownUntil(attacker, skillId) {
+function cooldownUntil(attacker, artId, skillId) {
   const source =
     attacker?.skillCooldowns
     ?? attacker?.cooldowns
     ?? attacker?.cooldownUntil
     ?? null;
-  if (!source || typeof source !== 'object') return 0;
-  const value = Number(source[skillId] ?? source[String(skillId)] ?? 0);
-  return Number.isFinite(value) && value > 0 ? value : 0;
+  if (!source || typeof source !== 'object') {
+    return {
+      readyAt: 0,
+      lookupKey: null,
+      canonicalKey: artId,
+      source: 'none',
+    };
+  }
+  const artKey = String(artId);
+  const skillKey = String(skillId);
+  const hasArtKey = Object.hasOwn(source, artKey);
+  const lookupKey = hasArtKey ? artKey : skillKey;
+  const value = Number(source[lookupKey] ?? 0);
+  return {
+    readyAt: Number.isFinite(value) && value > 0 ? value : 0,
+    lookupKey: Object.hasOwn(source, lookupKey) ? lookupKey : null,
+    canonicalKey: artId,
+    source: hasArtKey ? 'art' : (Object.hasOwn(source, skillKey) ? 'skill-adapter' : 'none'),
+  };
 }
 
 export function prepareSkillCast({
@@ -3528,6 +4654,12 @@ export function prepareSkillCast({
   skill: skillOrId,
   learnedSkills = null,
   now = Date.now(),
+  artId = null,
+  inventory = [],
+  itemDefinitions = null,
+  equipped = null,
+  activeWeaponGroup = null,
+  activeWeapon = null,
 } = {}) {
   const context = normalizeCharacterContext(character);
   requireObject(attacker, '施法者');
@@ -3559,18 +4691,10 @@ export function prepareSkillCast({
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
-  if (learnedEntry.level > skillClassEntry(skill, context.classKey).maxSkillLevel) {
-    return {
-      ok: false,
-      accepted: false,
-      code: 'SKILL_LEVEL_INVALID',
-      message: '技能等级已达到职业上限',
-      skillId: Number(skill.id),
-      source: GAMEPLAY_RULES_SOURCE,
-    };
-  }
   const runtime = getSkillRuntimeState(skill);
-  if (!runtime.castable) {
+  const effect = resolveSkillEffect(skill);
+  const artGroup = getE99WhitelistedArtGroup(Number(skill.id));
+  if (!runtime.castable || !effect || !artGroup || !runtime.artIds) {
     return {
       ok: false,
       accepted: false,
@@ -3589,26 +4713,145 @@ export function prepareSkillCast({
       diagnostics: {
         runtime,
         guessedDamageApplied: false,
+        randomConsumed: 0,
       },
     };
   }
-  const effect = resolveSkillEffect(skill);
   const skillLevel = learnedEntry.level;
-  const levelMultiplier = 1 + Math.max(0, skillLevel - 1) * 0.1;
-  const mpBefore = Math.max(0, Number(attacker.mp ?? attacker.currentMp ?? 0) || 0);
-  if (mpBefore < effect.mpCost) {
+
+  const spellbook = character?.initialState?.spellbook
+    ?? character?.spellbook
+    ?? attacker?.spellbook
+    ?? null;
+  const artSelection = resolveE99ArtSelection({
+    skillId: Number(skill.id),
+    skillLevel,
+    artId,
+    spellbook,
+  });
+  if (!artSelection.ok) {
+    const message = artSelection.code === 'ART_NOT_FOUND'
+      ? 'Art 不存在或编号超出 1..60000'
+      : artSelection.code === 'ART_SKILL_MISMATCH'
+        ? 'Art 与当前技能不匹配'
+        : artSelection.code === 'ART_NOT_SCRIBED'
+          ? '该 Art 尚未抄写进角色法术书'
+          : artSelection.code === 'ART_LEVEL_INCOMPATIBLE'
+            ? `技能等级不足，最低需要 ${artSelection.minimumRequiredSkillLevel ?? artSelection.requiredSkillLevel ?? artGroup.minSkillValues[0]}`
+            : '该 Art 效果尚未闭合，禁止猜测伤害';
     return {
       ok: false,
       accepted: false,
-      code: 'INSUFFICIENT_MP',
-      message: `法力不足，需要 ${effect.mpCost} MP`,
+      code: artSelection.code,
+      message,
       skillId: Number(skill.id),
-      mpBefore,
-      mpCost: effect.mpCost,
+      skillName: skill.name,
+      skillLevel,
+      requestedArtId: artSelection.requestedArtId ?? null,
+      artSelection,
+      effectStatus: artSelection.code === 'SKILL_EFFECT_UNRESOLVED'
+        ? 'UNRESOLVED_ART_RECORD'
+        : 'UNRESOLVED_ART_SELECTION',
+      source: GAMEPLAY_RULES_SOURCE,
+      diagnostics: {
+        runtime,
+        artSelection,
+        guessedDamageApplied: false,
+        randomConsumed: 0,
+      },
+    };
+  }
+
+  const actorSetup = e99BuildEffectiveAttacker({
+    character,
+    context,
+    attacker,
+    target,
+    inventory,
+    equipped,
+    itemDefinitions,
+  });
+  const weaponResolution = resolveE99CastWeapon({
+    attacker: actorSetup.attacker,
+    inventory,
+    equipped,
+    derivedEquipped: actorSetup.derivedEquipped,
+    itemDefinitions,
+    activeWeaponGroup,
+    activeWeapon,
+    learnedEntries: learned,
+    row: artSelection.row,
+  });
+  if (!weaponResolution.ok) {
+    return {
+      ok: false,
+      accepted: false,
+      code: weaponResolution.code,
+      message: weaponResolution.message,
+      skillId: Number(skill.id),
+      skillName: skill.name,
+      skillLevel,
+      artId: artSelection.artId,
+      weapon: weaponResolution.weapon,
+      diagnostics: {
+        runtime,
+        artSelection,
+        weapon: weaponResolution,
+        guessedDamageApplied: false,
+        randomConsumed: 0,
+      },
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
-  const readyAt = cooldownUntil(attacker, skill.id);
+
+  const rangeAttacker = { ...actorSetup.attacker };
+  if (
+    !Object.hasOwn(attacker, 'weaponAttackRange')
+    && weaponResolution.itemAttackRange !== null
+  ) {
+    rangeAttacker.weaponAttackRange = weaponResolution.itemAttackRange;
+  }
+  const combatAttacker = {
+    ...rangeAttacker,
+    weaponSkillId: weaponResolution.weaponSkillId,
+    currentWeaponSkillLevel: weaponResolution.currentWeaponSkillLevel,
+  };
+  const modifiers = e99CastModifiers(combatAttacker);
+  const mpCost = resolveE99CastCost(
+    artSelection.row.mpCost,
+    modifiers.mpModifier,
+  );
+  const spCost = resolveE99CastCost(
+    artSelection.row.spCost,
+    modifiers.spModifier,
+  );
+  const mpBefore = e99ResourceValue(combatAttacker, 'mp');
+  const spBefore = e99ResourceValue(combatAttacker, 'sp');
+  const castingTimeTicks = resolveE99CastingAdjust(
+    artSelection.row.castingTime,
+    modifiers.castingModifier,
+  );
+  const timing = resolveE99ArtTiming(
+    artSelection.row,
+    combatAttacker,
+  );
+  if (!target || typeof target !== 'object' || Array.isArray(target)) {
+    return {
+      ok: false,
+      accepted: false,
+      code: 'TARGET_REQUIRED',
+      message: '攻击技能必须指定目标',
+      skillId: Number(skill.id),
+      artId: artSelection.artId,
+      mpBefore,
+      mpCost,
+      spBefore,
+      spCost,
+      source: GAMEPLAY_RULES_SOURCE,
+    };
+  }
+  const cooldown = cooldownUntil(attacker, artSelection.artId, skill.id);
+  const readyAt = cooldown.readyAt;
   if (readyAt > Number(now)) {
     return {
       ok: false,
@@ -3616,105 +4859,127 @@ export function prepareSkillCast({
       code: 'ON_COOLDOWN',
       message: '技能尚未冷却',
       skillId: Number(skill.id),
+      artId: artSelection.artId,
       remainingCooldownMs: readyAt - Number(now),
-      cooldownMs: effect.cooldownMs,
+      cooldownMs: timing.cooldownMs,
+      cooldownTicks: timing.cooldownTicks,
+      cooldownKey: artSelection.artId,
+      cooldownLookupKey: cooldown.lookupKey,
+      cooldownSource: cooldown.source,
       nextReadyAt: readyAt,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
-
-  const isHeal = effect.kind === 'heal';
-  const selfTarget =
-    !target
-    || (target.id !== undefined && attacker.id !== undefined && target.id === attacker.id);
-  if (!isHeal && (!target || typeof target !== 'object')) {
+  if (mpBefore < mpCost) {
     return {
       ok: false,
       accepted: false,
-      code: 'TARGET_REQUIRED',
-      message: '攻击技能必须指定目标',
+      code: 'INSUFFICIENT_MP',
+      message: `法力不足，需要 ${mpCost} MP`,
       skillId: Number(skill.id),
+      artId: artSelection.artId,
+      mpBefore,
+      mpCost,
+      spBefore,
+      spCost,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
-  let distance = 0;
-  if (!isHeal || !selfTarget) {
-    distance = resolveDistance(
-      attacker,
-      selfTarget ? attacker : target,
-    );
-    if (distance === null) {
-      return {
-        ok: false,
-        accepted: false,
-        code: 'POSITION_REQUIRED',
-        message: '必须提供施法者与目标的坐标或 distance',
-        skillId: Number(skill.id),
-        mpBefore,
-        mpCost: effect.mpCost,
-        source: GAMEPLAY_RULES_SOURCE,
-      };
-    }
-    if (distance > effect.range) {
-      return {
-        ok: false,
-        accepted: false,
-        code: 'OUT_OF_RANGE',
-        message: '目标超出技能施放距离',
-        skillId: Number(skill.id),
-        distance: round(distance, 3),
-        range: effect.range,
-        mpBefore,
-        mpCost: effect.mpCost,
-        source: GAMEPLAY_RULES_SOURCE,
-      };
-    }
-  }
-
-  const mpAfter = Math.max(0, mpBefore - effect.mpCost);
-  const nextReadyAt = Number(now) + effect.cooldownMs;
-  const baseForHeal = {
-    min: Number(attacker.magicMin ?? attacker.attackMin ?? 4),
-    max: Number(attacker.magicMax ?? attacker.attackMax ?? 8),
-  };
-
-  if (isHeal) {
-    const recipient = selfTarget ? attacker : target;
-    const hpBefore = Math.max(0, Number(recipient?.hp ?? recipient?.currentHp ?? 0) || 0);
-    const maxHp = Math.max(
-      hpBefore,
-      Number(recipient?.maxHp ?? attacker.maxHp ?? hpBefore) || hpBefore,
-    );
-    if (hpBefore <= 0) {
-      return {
-        ok: false,
-        accepted: false,
-        code: 'TARGET_DEFEATED',
-        message: '无法治疗已经倒下的目标',
-        skillId: Number(skill.id),
-        mpBefore,
-        mpCost: effect.mpCost,
-        source: GAMEPLAY_RULES_SOURCE,
-      };
-    }
+  if (spBefore < spCost) {
     return {
-      ok: true,
-      accepted: true,
-      kind: 'heal',
-      skill,
-      effect,
-      skillLevel,
-      levelMultiplier,
-      hpBefore,
-      maxHp,
-      baseRange: baseForHeal,
-      distance: round(distance, 3),
-      range: effect.range,
+      ok: false,
+      accepted: false,
+      code: 'INSUFFICIENT_SP',
+      message: `耐力不足，需要 ${spCost} SP`,
+      skillId: Number(skill.id),
+      artId: artSelection.artId,
       mpBefore,
-      mpCost: effect.mpCost,
-      mpAfter,
-      cooldownMs: effect.cooldownMs,
-      nextReadyAt,
+      mpCost,
+      spBefore,
+      spCost,
+      source: GAMEPLAY_RULES_SOURCE,
+    };
+  }
+  const mpAfter = Math.max(0, mpBefore - mpCost);
+  const spAfter = Math.max(0, spBefore - spCost);
+  const nextReadyAt = Number(now) + timing.cooldownMs;
+  const nextDowntimeAt = Number(now) + timing.downtimeMs;
+
+  const attackerPosition = e99ActorPosition(combatAttacker);
+  const targetPosition = e99ActorPosition(target);
+  if (!attackerPosition || !targetPosition) {
+    return {
+      ok: false,
+      accepted: false,
+      code: 'POSITION_REQUIRED',
+      message: '必须提供施法者与目标的坐标',
+      skillId: Number(skill.id),
+      artId: artSelection.artId,
+      mpBefore,
+      mpCost,
+      spBefore,
+      spCost,
+      source: GAMEPLAY_RULES_SOURCE,
+    };
+  }
+  const explicitDistance = finiteNumberOr(
+    combatAttacker.distance,
+    finiteNumberOr(target.distance, null),
+  );
+  const distance = explicitDistance !== null
+    ? Math.max(0, explicitDistance)
+    : Math.hypot(
+      targetPosition.x - attackerPosition.x,
+      targetPosition.z - attackerPosition.z,
+    );
+  const rangeResolution = e99DescribeArtRange(
+    rangeAttacker,
+    target,
+    artSelection.row.range,
+  );
+  if (distance > rangeResolution.rangeRaw) {
+    return {
+      ok: false,
+      accepted: false,
+      code: 'OUT_OF_RANGE',
+      message: '目标超出技能施放距离',
+      skillId: Number(skill.id),
+      artId: artSelection.artId,
+      distance: round(distance, 3),
+      distanceRaw: distance,
+      range: rangeResolution.range,
+      rangeRaw: rangeResolution.rangeRaw,
+      rangeSource: rangeResolution.source,
+      rangeDetails: rangeResolution.details,
+      mpBefore,
+      mpCost,
+      spBefore,
+      spCost,
+      source: GAMEPLAY_RULES_SOURCE,
+    };
+  }
+  const directionResolution = resolveE99DirectionCheck({
+    attackerPosition,
+    targetPosition,
+    heading: e84LegacyActorHeading(combatAttacker),
+    myDir: artSelection.row.myDir,
+  });
+  if (!directionResolution.ok) {
+    return {
+      ok: false,
+      accepted: false,
+      code: 'OUT_OF_DIRECTION',
+      message: '目标不在技能允许的朝向范围内',
+      skillId: Number(skill.id),
+      artId: artSelection.artId,
+      direction: directionResolution,
+      distance: round(distance, 3),
+      range: rangeResolution.range,
+      mpBefore,
+      mpCost,
+      spBefore,
+      spCost,
+      source: GAMEPLAY_RULES_SOURCE,
     };
   }
 
@@ -3725,8 +4990,11 @@ export function prepareSkillCast({
       code: 'TARGET_NOT_HOSTILE',
       message: '该目标不可攻击',
       skillId: Number(skill.id),
+      artId: artSelection.artId,
       mpBefore,
-      mpCost: effect.mpCost,
+      mpCost,
+      spBefore,
+      spCost,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
@@ -3738,155 +5006,580 @@ export function prepareSkillCast({
       code: 'TARGET_DEFEATED',
       message: '目标已经被击败',
       skillId: Number(skill.id),
+      artId: artSelection.artId,
       targetHpBefore: hpBefore,
       targetHpAfter: 0,
       mpBefore,
-      mpCost: effect.mpCost,
+      mpCost,
+      spBefore,
+      spCost,
       source: GAMEPLAY_RULES_SOURCE,
     };
   }
-  const damageBase = effect.kind === 'magic'
-    ? {
-        min: Number(attacker.magicMin ?? attacker.attackMin ?? 4),
-        max: Number(attacker.magicMax ?? attacker.attackMax ?? 8),
-      }
-    : {
-        min: Number(attacker.attackMin ?? attacker.minDamage ?? 1),
-        max: Number(attacker.attackMax ?? attacker.maxDamage ?? 1),
-      };
+  const damageBase = {
+    min: Number(combatAttacker.attackMin ?? combatAttacker.minDamage ?? 1),
+    max: Number(combatAttacker.attackMax ?? combatAttacker.maxDamage ?? 1),
+  };
+  const preparedEffect = {
+    ...effect,
+    effectiveCooldownMs: timing.cooldownMs,
+    effectiveDowntimeMs: timing.downtimeMs,
+    effectiveCastingTimeTicks: castingTimeTicks,
+    artifactRange: rangeResolution.range,
+    artifactRangeRaw: rangeResolution.rangeRaw,
+  };
   return {
     ok: true,
     accepted: true,
     kind: 'damage',
+    artBacked: true,
     skill,
-    effect,
+    effect: preparedEffect,
     target,
+    attacker: combatAttacker,
     skillLevel,
-    levelMultiplier,
+    artId: artSelection.artId,
+    artRow: artSelection.row,
+    artSelection,
     hpBefore,
     baseRange: damageBase,
     distance: round(distance, 3),
-    range: effect.range,
+    distanceRaw: distance,
+    range: rangeResolution.range,
+    rangeRaw: rangeResolution.rangeRaw,
+    rangeSource: rangeResolution.source,
+    rangeDetails: rangeResolution.details,
+    direction: directionResolution,
+    weapon: weaponResolution.weapon,
+    weaponSkillId: weaponResolution.weaponSkillId,
+    currentWeaponSkillLevel: weaponResolution.currentWeaponSkillLevel,
     mpBefore,
-    mpCost: effect.mpCost,
+    mpCost,
     mpAfter,
-    cooldownMs: effect.cooldownMs,
+    spBefore,
+    spCost,
+    spAfter,
+    spDebited: false,
+    castingTimeTicks,
+    castingTimeMs: castingTimeTicks * E99_ART_TICK_MS,
+    cooldownTicks: timing.cooldownTicks,
+    cooldownMs: timing.cooldownMs,
+    downtimeTicks: timing.downtimeTicks,
+    downtimeMs: timing.downtimeMs,
+    cooldownKey: artSelection.artId,
+    cooldownLookupKey: cooldown.lookupKey,
+    cooldownSource: cooldown.source,
     nextReadyAt,
+    nextDowntimeAt,
+    source: GAMEPLAY_RULES_SOURCE,
+    skillRuntimeSource: E99_SKILL_RUNTIME_SOURCE,
+    diagnostics: {
+      temporaryEffectMapping: false,
+      mappingFound: true,
+      evidenceLevel: 'A/B',
+      artSelection,
+      weapon: weaponResolution.weapon,
+      modifiers,
+      castingTimeBase: artSelection.row.castingTime,
+      timing,
+      cooldown,
+      range: rangeResolution,
+      direction: directionResolution,
+      recordLength: E99_ART_RECORD_LENGTH,
+      archiveRawSha256: E99_SKILL_ART_IDENTITY.raw.sha256,
+      spDebited: false,
+      randomConsumed: 0,
+    },
+  };
+}
+
+function e99NormalizeRollSourceOption(source, label) {
+  if (source === undefined || source === null) return null;
+  let read;
+  if (typeof source === 'number') {
+    let available = true;
+    read = () => {
+      if (!available) return undefined;
+      available = false;
+      return source;
+    };
+  } else if (typeof source === 'function') {
+    read = () => source();
+  } else if (typeof source.next === 'function') {
+    read = () => source.next();
+  } else if (Array.isArray(source)) {
+    const values = [...source];
+    read = () => values.shift();
+  } else {
+    throw new RangeError(`${label}必须是函数、数组或带 next() 的流`);
+  }
+  return () => {
+    const value = Number(read());
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      throw new RangeError(`${label}必须返回 1..100 的整数`);
+    }
+    return value;
+  };
+}
+
+function e99NormalizeExplicitArtRoll(value, label) {
+  const roll = Number(value);
+  if (!Number.isInteger(roll) || roll < 1 || roll > 100) {
+    throw new RangeError(`${label}必须是 1..100 的整数`);
+  }
+  return roll;
+}
+
+function e99BuildCastOutcome(prepared, adapter, outcome) {
+  const rolledDamage = Math.max(0, finiteNumberOr(outcome.rolledDamage, 0));
+  const damage = Math.max(0, finiteNumberOr(outcome.damage, 0));
+  const hit = outcome.hit === true;
+  const critical = outcome.critical === true;
+  const targetHpBefore = prepared.hpBefore;
+  const targetHpAfter = Math.max(0, targetHpBefore - damage);
+  const currentAc = adapter.adapterTarget.armor;
+  const defenseFactor = Math.fround(
+    Math.pow(0.013 * currentAc + 1.0, 0.225)
+      * ((currentAc + 1000) / E84_F32_ARMOR_DENOMINATOR),
+  );
+  const extraMitigation = adapter.extraMitigation;
+  const resistanceFactor = extraMitigation === 0
+    ? 1
+    : Math.fround(100 / (Math.max(extraMitigation, -99) + 100));
+  const counters = outcome.counters ?? {};
+  const number1To100Consumed = counters.number1To100Consumed ?? 0;
+  const externalNumberConsumed = counters.externalNumberConsumed ?? 0;
+  const totalNumberConsumed = number1To100Consumed + externalNumberConsumed;
+  const direct = outcome.direct ?? null;
+  const reason = hit
+    ? (critical ? 0x0f : 0)
+    : finiteNumberOr(outcome.reason, 1);
+  const criticalRoll = outcome.criticalRoll ?? null;
+  const criticalThreshold = outcome.criticalThreshold ?? null;
+  return {
+    ok: true,
+    accepted: true,
+    kind: 'damage',
+    artBacked: true,
+    hit,
+    stage: outcome.stage,
+    reason,
+    code: outcome.code ?? null,
+    skillId: Number(prepared.skill.id),
+    skillName: prepared.skill.name,
+    skillLevel: prepared.skillLevel,
+    artId: prepared.artId,
+    damage,
+    rolledDamage,
+    rawDamage: direct?.rawDamage ?? 0,
+    preDefenseDamage: direct?.rawDamage ?? 0,
+    evaluatedDamage: outcome.evaluatedDamage ?? 0,
+    damageRoll: direct?.damageRoll ?? null,
+    artDamageRoll: direct?.damageRoll ?? null,
+    randomRoll: direct?.damageRoll ?? null,
+    critical,
+    criticalRoll,
+    critRoll: criticalRoll,
+    criticalThreshold,
+    critRateE80: adapter.critRateE80,
+    critAdjust: adapter.critAdjust,
+    targetHpBefore,
+    targetHpAfter,
+    defeated: targetHpAfter <= 0,
+    currentAC: currentAc,
+    defenseFactor: round(defenseFactor, 6),
+    armorReduction: round(clamp(1 - 1 / defenseFactor, 0, 1), 4),
+    resistValue: prepared.target?.extraMitigation !== undefined
+      ? extraMitigation
+      : adapter.rawResistValue,
+    resistanceFactor: round(resistanceFactor, 6),
+    meleeDamageAdjust: outcome.balance ?? adapter.resolvedBalanceOverride,
+    siegeMultiplier: outcome.siegeMultiplier ?? 1,
+    distance: prepared.distance,
+    distanceRaw: prepared.distanceRaw,
+    range: prepared.range,
+    rangeRaw: prepared.rangeRaw,
+    rangeSource: prepared.rangeSource,
+    rangeDetails: prepared.rangeDetails,
+    direction: prepared.direction,
+    weapon: prepared.weapon,
+    weaponSkillId: prepared.weaponSkillId,
+    currentWeaponSkillLevel: prepared.currentWeaponSkillLevel,
+    mpBefore: prepared.mpBefore,
+    mpCost: prepared.mpCost,
+    mpAfter: prepared.mpAfter,
+    spBefore: prepared.spBefore,
+    spCost: prepared.spCost,
+    spAfter: prepared.spAfter,
+    spDebited: false,
+    castingTimeTicks: prepared.castingTimeTicks,
+    castingTimeMs: prepared.castingTimeMs,
+    cooldownTicks: prepared.cooldownTicks,
+    cooldownMs: prepared.cooldownMs,
+    downtimeTicks: prepared.downtimeTicks,
+    downtimeMs: prepared.downtimeMs,
+    nextReadyAt: prepared.nextReadyAt,
+    nextDowntimeAt: prepared.nextDowntimeAt,
+    blur: outcome.blur ?? null,
+    blurRoll: outcome.blur?.roll ?? null,
+    miss: outcome.miss ?? null,
+    missRoll: outcome.miss?.roll ?? null,
+    protect: outcome.protect ?? null,
+    protectRolls: outcome.protect?.rolls ?? [],
+    numberConsumed: totalNumberConsumed,
+    number1_100Consumed: number1To100Consumed,
+    onesConsumed: number1To100Consumed,
+    externalNumberConsumed,
+    defenseMetadata: {
+      stage: 'magic_full_resist',
+      branch: 'style-2-weapon',
+      style: prepared.artRow.style,
+      vsResist: prepared.artRow.vsResist,
+      successRate: prepared.artRow.successRate,
+    },
+    e84: {
+      stage: outcome.stage,
+      reason,
+      critical,
+      critRoll: criticalRoll,
+      criticalThreshold,
+      rawDamageRoll: direct?.damageRoll ?? null,
+      rawDamage: direct?.rawDamage ?? 0,
+      evaluatedDamage: outcome.evaluatedDamage ?? 0,
+      damage,
+      blur: outcome.blur ?? null,
+      miss: outcome.miss ?? null,
+      protect: outcome.protect ?? null,
+      numberConsumed: totalNumberConsumed,
+      onesConsumed: number1To100Consumed,
+      defectMode: outcome.defectMode,
+    },
+    source: GAMEPLAY_RULES_SOURCE,
+    skillRuntimeSource: E99_SKILL_RUNTIME_SOURCE,
+    combatRuleSource: E84_MAINHAND_SOURCE,
+    diagnostics: {
+      temporaryEffectMapping: false,
+      mappingFound: true,
+      effectKind: 'damage',
+      effectId: 31,
+      evidenceLevel: 'A/B',
+      artId: prepared.artId,
+      skillLevel: prepared.skillLevel,
+      effectFixedValue: direct?.effectFixedValue ?? null,
+      directDamage: direct,
+      weaponSkillExplicit: prepared.diagnostics?.weapon
+        ? prepared.diagnostics.weapon.explicitWeaponSkillId === true
+        : false,
+      defectMode: outcome.defectMode,
+      spDebited: false,
+      randomOrder: [
+        'blur(number1_100)',
+        'miss(number1_100)',
+        'protect(number1_100)',
+        'critical(number external)',
+        'direct_raw(number1_100)',
+      ],
+    },
   };
 }
 
 export function resolvePreparedSkillCast(
   prepared,
-  { random = Math.random } = {},
+  {
+    random = null,
+    combatRandom = null,
+    number1_100 = null,
+    ones = null,
+    criticalRoll = null,
+    critRoll = null,
+    artDamageRoll = null,
+    rawDamageRoll = null,
+    damageRoll = null,
+    attackableObjectResult = 0,
+    balanceOverride = null,
+    tables = E84_MAINHAND_TABLES,
+    defectMode = E84_DEFECT_MODE_ORIGINAL,
+  } = {},
 ) {
   if (!prepared || prepared.ok !== true) return prepared;
-  if (prepared.kind === 'heal') {
-    const roll = randomBetween(
-      prepared.baseRange.min,
-      prepared.baseRange.max,
-      random,
-    );
-    const healRolled = Math.max(
-      1,
-      Math.round(
-        (
-          roll.value * prepared.effect.power
-          + (prepared.effect.flat ?? 0)
-        ) * prepared.levelMultiplier,
-      ),
-    );
-    const heal = Math.min(
-      healRolled,
-      Math.max(0, prepared.maxHp - prepared.hpBefore),
-    );
-    const targetHpAfter = Math.min(prepared.maxHp, prepared.hpBefore + heal);
+  if (!prepared.artBacked || prepared.kind !== 'damage') {
     return {
-      ok: true,
-      accepted: true,
-      kind: 'heal',
-      skillId: Number(prepared.skill.id),
-      skillName: prepared.skill.name,
-      skillLevel: prepared.skillLevel,
-      heal,
-      healRolled,
-      hpBefore: prepared.hpBefore,
-      targetHpBefore: prepared.hpBefore,
-      targetHpAfter,
-      defeated: false,
-      distance: prepared.distance,
-      range: prepared.range,
-      mpBefore: prepared.mpBefore,
-      mpCost: prepared.mpCost,
-      mpAfter: prepared.mpAfter,
-      cooldownMs: prepared.cooldownMs,
-      nextReadyAt: prepared.nextReadyAt,
-      randomRoll: roll.roll,
+      ...prepared,
+      ok: false,
+      accepted: false,
+      hit: false,
+      damage: 0,
+      code: 'SKILL_EFFECT_UNRESOLVED',
+      message: '该技能运行时路径尚未闭合',
       source: GAMEPLAY_RULES_SOURCE,
       diagnostics: {
-        temporaryEffectMapping: true,
-        mappingFound: prepared.effect.mappingFound,
+        ...(prepared.diagnostics ?? {}),
+        guessedDamageApplied: false,
+        randomConsumed: 0,
       },
     };
   }
-  const roll = randomBetween(
-    prepared.baseRange.min,
-    prepared.baseRange.max,
-    random,
-  );
-  const rawDamage = Math.max(
-    1,
-    Math.round(
-      roll.value * prepared.effect.power * prepared.levelMultiplier,
-    ),
-  );
-  const defended = applyMeleeDefense(rawDamage, prepared.target);
-  const damage = Math.min(
-    Math.round(prepared.hpBefore),
-    defended.damage,
-  );
-  const targetHpAfter = Math.max(0, prepared.hpBefore - damage);
-  return {
-    ok: true,
-    accepted: true,
-    kind: 'damage',
-    skillId: Number(prepared.skill.id),
-    skillName: prepared.skill.name,
-    skillLevel: prepared.skillLevel,
-    damage,
-    rolledDamage: defended.damage,
-    rawDamage,
-    targetHpBefore: prepared.hpBefore,
-    targetHpAfter,
-    defeated: targetHpAfter <= 0,
-    distance: prepared.distance,
-    range: prepared.range,
-    mpBefore: prepared.mpBefore,
-    mpCost: prepared.mpCost,
-    mpAfter: prepared.mpAfter,
-    cooldownMs: prepared.cooldownMs,
-    nextReadyAt: prepared.nextReadyAt,
-    randomRoll: roll.roll,
-    currentAC: defended.currentAc,
-    defenseFactor: round(defended.defenseFactor, 6),
-    armorReduction: round(defended.reduction, 4),
-    source: GAMEPLAY_RULES_SOURCE,
-    diagnostics: {
-      temporaryEffectMapping: true,
-      mappingFound: prepared.effect.mappingFound,
-      effectKind: prepared.effect.kind,
-      power: prepared.effect.power,
-      levelMultiplier: round(prepared.levelMultiplier, 3),
-    },
+  const mode = e84ResolveDefectMode(defectMode);
+  const randomSource = random
+    ?? prepared.attacker?.random
+    ?? Math.random;
+  const adapterInput = {
+    ...prepared.attacker,
+    currentWeaponSkillLevel: prepared.currentWeaponSkillLevel,
+    weaponSkillId: prepared.weaponSkillId,
   };
+  const adapter = e84BuildPrimaryAdapters({
+    attacker: adapterInput,
+    target: prepared.target,
+    attackableObjectResult,
+    balanceOverride,
+  });
+  if (adapter.weaponSkillId === 0) {
+    return e99BuildCastOutcome(prepared, adapter, {
+      stage: 'weapon_skill',
+      reason: 1,
+      code: 'E84_WEAPON_SKILL_ZERO',
+      hit: false,
+      defectMode: mode,
+      counters: {
+        number1To100Consumed: 0,
+        externalNumberConsumed: 0,
+      },
+    });
+  }
+
+  const explicitOnes = number1_100
+    ?? ones
+    ?? combatRandom?.number1_100
+    ?? combatRandom?.ones;
+  let nextOne;
+  if (explicitOnes !== undefined && explicitOnes !== null) {
+    nextOne = e99NormalizeRollSourceOption(
+      explicitOnes,
+      'E99 number1_100',
+    );
+  } else {
+    const stream = e84SharedNumber1To100Stream(randomSource);
+    nextOne = () => stream.next();
+  }
+  const counters = {
+    number1To100Consumed: 0,
+    externalNumberConsumed: 0,
+  };
+  const consumeOne = () => {
+    const value = nextOne();
+    counters.number1To100Consumed += 1;
+    return value;
+  };
+  const targetFlags = adapter.adapterTarget.flags;
+  const skillLevelForDefense = adapter.currentWeaponSkillLevel;
+  const successRate = prepared.artRow.successRate;
+
+  let blur = null;
+  if (
+    (targetFlags & E99_DEFENSE_FLAG_BLUR_MASK) === 0
+    && adapter.adapterTarget.blurPoints > 0
+  ) {
+    blur = resolveE84DefenderBlur(
+      adapter.adapterAttacker,
+      adapter.adapterTarget,
+      consumeOne(),
+      { tables },
+    );
+    if (blur.code !== 0) {
+      return e99BuildCastOutcome(prepared, adapter, {
+        stage: 'blur',
+        reason: blur.code,
+        code: 'E84_BLUR',
+        hit: false,
+        blur,
+        defectMode: mode,
+        counters,
+      });
+    }
+  }
+
+  const miss = resolveE84AttackerMiss(
+    adapter.adapterAttacker,
+    adapter.adapterTarget,
+    skillLevelForDefense,
+    successRate,
+    consumeOne(),
+    { tables },
+  );
+  if (miss.missed) {
+    return e99BuildCastOutcome(prepared, adapter, {
+      stage: 'miss',
+      reason: 1,
+      code: 'ATTACK_MISSED',
+      hit: false,
+      blur,
+      miss,
+      defectMode: mode,
+      counters,
+    });
+  }
+
+  let protect = null;
+  if ((targetFlags & E99_DEFENSE_FLAG_PROTECT_MASK) === 0) {
+    protect = resolveE84DefenderProtectVsAttacker(
+      adapter.adapterAttacker,
+      adapter.adapterTarget,
+      skillLevelForDefense,
+      successRate,
+      consumeOne,
+      { tables, defectMode: mode },
+    );
+    if (protect.code !== 0) {
+      const protectCode = protect.code === 2
+        ? 'E84_PARRY'
+        : protect.code === 3
+          ? 'E84_EVADE'
+          : 'E84_BLOCK';
+      return e99BuildCastOutcome(prepared, adapter, {
+        stage: 'protect',
+        reason: protect.code,
+        code: protectCode,
+        hit: false,
+        blur,
+        miss,
+        protect,
+        defectMode: mode,
+        counters,
+      });
+    }
+  }
+
+  const explicitCritical = criticalRoll
+    ?? critRoll
+    ?? combatRandom?.criticalRoll
+    ?? combatRandom?.critRoll;
+  let resolvedCriticalRoll;
+  if (explicitCritical !== undefined && explicitCritical !== null) {
+    resolvedCriticalRoll = e99NormalizeExplicitArtRoll(
+      explicitCritical,
+      'E99 暴击 roll',
+    );
+  } else {
+    const readExternal = e84NormalizeExternalNumberSource(randomSource);
+    resolvedCriticalRoll = e84NumberRoll(1, 100, readExternal());
+    counters.externalNumberConsumed += 1;
+  }
+  const criticalThreshold = adapter.critRateE80 + 5;
+  const critical = resolvedCriticalRoll <= criticalThreshold;
+
+  const explicitDamageRoll = artDamageRoll
+    ?? damageRoll
+    ?? rawDamageRoll
+    ?? combatRandom?.artDamageRoll
+    ?? combatRandom?.damageRoll;
+  const resolvedDamageRoll = explicitDamageRoll !== undefined
+    && explicitDamageRoll !== null
+    ? e99NormalizeExplicitArtRoll(
+      explicitDamageRoll,
+      'E99 Art 直伤 roll',
+    )
+    : consumeOne();
+  const direct = resolveE99DirectDamage({
+    row: prepared.artRow,
+    skillLevel: prepared.skillLevel,
+    rawMin: adapter.adapterAttacker.rawMin,
+    rawMax: adapter.adapterAttacker.rawMax,
+    damageRoll: resolvedDamageRoll,
+  });
+  const evaluatedUnfloored = resolveE84FinalMeleeDamage(
+    adapter.adapterAttacker,
+    adapter.adapterTarget,
+    direct.rawDamage,
+    critical,
+    {
+      tables,
+      balanceOverride: adapter.resolvedBalanceOverride,
+    },
+  );
+  const evaluatedDamage = Math.max(0, evaluatedUnfloored);
+  const siegeMultiplier = resolveE84SiegeAdjust(
+    adapter.adapterAttacker,
+    attackableObjectResult,
+    1,
+  );
+  const rolledDamage = Math.trunc(
+    Math.fround(evaluatedDamage) * Math.fround(siegeMultiplier),
+  );
+  if (rolledDamage < 1) {
+    return e99BuildCastOutcome(prepared, adapter, {
+      stage: 'damage',
+      reason: 1,
+      code: 'E84_DAMAGE_REDUCED_TO_ZERO',
+      hit: false,
+      critical,
+      criticalRoll: resolvedCriticalRoll,
+      criticalThreshold,
+      direct,
+      evaluatedDamage,
+      siegeMultiplier,
+      blur,
+      miss,
+      protect,
+      defectMode: mode,
+      counters,
+    });
+  }
+  const appliedDamage = Math.min(
+    Math.trunc(prepared.hpBefore),
+    rolledDamage,
+  );
+  return e99BuildCastOutcome(prepared, adapter, {
+    stage: 'hit',
+    reason: critical ? 0x0f : 0,
+    hit: true,
+    critical,
+    criticalRoll: resolvedCriticalRoll,
+    criticalThreshold,
+    direct,
+    damage: appliedDamage,
+    rolledDamage,
+    evaluatedDamage,
+    siegeMultiplier,
+    blur,
+    miss,
+    protect,
+    defectMode: mode,
+    counters,
+  });
 }
 
 export function castSkill({
   random = null,
+  combatRandom = null,
+  number1_100 = null,
+  ones = null,
+  criticalRoll = null,
+  critRoll = null,
+  artDamageRoll = null,
+  rawDamageRoll = null,
+  damageRoll = null,
+  attackableObjectResult = 0,
+  balanceOverride = null,
+  tables = E84_MAINHAND_TABLES,
+  defectMode = E84_DEFECT_MODE_ORIGINAL,
   ...options
 } = {}) {
   const prepared = prepareSkillCast(options);
   return resolvePreparedSkillCast(prepared, {
     random: random ?? options.attacker?.random ?? Math.random,
+    combatRandom,
+    number1_100,
+    ones,
+    criticalRoll,
+    critRoll,
+    artDamageRoll,
+    rawDamageRoll,
+    damageRoll,
+    attackableObjectResult,
+    balanceOverride,
+    tables,
+    defectMode,
   });
 }
 
