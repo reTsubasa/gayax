@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.2.6",
+  "current": "0.2.7",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.2.7",
+      "date": "2026-12-18",
+      "title": "地图 Renderer 消费 499 canonical 权威与地区定位接线",
+      "summary": "让 WebGL 底图、Zone 主地图卡与 detail 布局统一消费显式 baseMapRuntime；499 切换为 canonical 11 层并保留 raw 10 层历史基线，410 保持 standalone，420 继续不进入视觉层。",
+      "changes": [
+        {
+          "id": "V027-01",
+          "kind": "bugfix",
+          "title": "统一 renderer 消费 499 canonical 11 层并补齐主地图、接缝与浏览器运行态验收",
+          "scope": ["world-map", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-79-RF-W018-地图Renderer消费499权威与地区定位接线.md",
+            "gayax-web/src/client-map.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/public/zone-map-ux.js",
+            "gayax-web/test/rf-w018-map-renderer.test.js",
+            "gayax-web/scripts/verify-rf-w018-map-renderer.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.2.6",
       "date": "2026-12-18",

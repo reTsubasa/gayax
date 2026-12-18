@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.2.7] - 2026-12-18
+
+### 修复
+
+- **V027-01**：让地图 renderer、Zone 主地图卡和 detail 布局统一消费显式 `baseMapRuntime`；499 切换为 canonical 11 层并保留 raw 10 层历史口径，410 保持 standalone，420 不进入视觉层。补齐三处 410 接缝、Y-down 方向箭头、地区播报和 Chromium 运行态验收；E123 五图主地图、`location.txt` 半径定位与 legacy travel 仍作为后续项保持开放。
+
 ## [0.2.6] - 2026-12-18
 
 ### 修复
