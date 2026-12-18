@@ -2,7 +2,6 @@
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +35,10 @@ import {
   decodeGrsResource,
   readGrsFile,
 } from './grs.js';
+import {
+  DEFAULT_VMDK_DIR,
+  extractVmdkFiles,
+} from './import-gayax-patrol-nodes.js';
 import { readLegacyTableBuffers } from './legacy-mysql.js';
 
 const SCHEMA_VERSION = 1;
@@ -55,6 +58,11 @@ const scriptPath = fileURLToPath(import.meta.url);
 const scriptDirectory = path.dirname(scriptPath);
 const projectRoot = path.resolve(scriptDirectory, '..');
 const repoRoot = path.resolve(projectRoot, '..');
+const vmdkServerDirectory = DEFAULT_VMDK_DIR;
+const vmdkRepoRelativeDirectory =
+  'Gayax辉煌服务端/Gayax辉煌服务端/Red Hat Linux/Red Hat Linux';
+const vmdkDescriptorName = 'Red Hat Linux.vmdk';
+const rawTerrainVmdkRoot = '/game/newworld/zoned';
 const scriptRelativePath =
   'gayax-web/scripts/verify-e132-zone-identity-geometry-residuals.mjs';
 const outputDirectoryRelative =
@@ -118,15 +126,6 @@ function assertJsonEqual(id, actual, expected, detail = null) {
 }
 
 const CLIENT_ROOT = path.join(repoRoot, 'Gayax辉煌客户端', 'Gayax辉煌客户端');
-const rawServerDirectory = path.join(
-  os.tmpdir(),
-  'gayax-re',
-  'server',
-  'home',
-  'game',
-  'newworld',
-  'zoned',
-);
 const frozenServerDirectory = path.join(
   projectRoot,
   'imports',
@@ -135,6 +134,13 @@ const frozenServerDirectory = path.join(
 );
 
 const INPUT_SPECS = Object.freeze({
+  vmdkDescriptor: {
+    role: 'canonical-server-sparse-vmdk-descriptor',
+    logicalPath: `${vmdkRepoRelativeDirectory}/${vmdkDescriptorName}`,
+    filePath: path.join(vmdkServerDirectory, vmdkDescriptorName),
+    bytes: 1_887,
+    sha256: '8bcf02d41d29f530d5a6a3c26ef9aa440dd4cd27b52fa9d60a5b9a7469e5a9e8',
+  },
   clientBinary: {
     role: 'canonical-windows-client-pe32',
     logicalPath: 'Gayax辉煌客户端/Gayax辉煌客户端/gayax.bin',
@@ -406,6 +412,7 @@ const SOURCE_SNAPSHOT_PATHS = Object.freeze([
   'gayax-web/public/world-renderer.js',
   'gayax-web/public/zone-map-ux.js',
   'gayax-web/scripts/grs.js',
+  'gayax-web/scripts/import-gayax-patrol-nodes.js',
   'gayax-web/scripts/legacy-mysql.js',
   'gayax-web/scripts/zone-world-integrity-qa.mjs',
   'gayax-web/scripts/verify-rf-w019-map-fidelity.mjs',
@@ -543,6 +550,11 @@ const sourceAnchors = {
     'gayax-web/scripts/legacy-mysql.js',
     'export function readLegacyTableBuffers(',
   ),
+  vmdkExtractFiles: sourceAnchor(
+    'anchor.vmdkExtractFiles',
+    'gayax-web/scripts/import-gayax-patrol-nodes.js',
+    'export function extractVmdkFiles(vmdkDir, fileSpecs) {',
+  ),
   projectionAudit: sourceAnchor(
     'anchor.projectionAudit',
     'gayax-web/scripts/zone-world-integrity-qa.mjs',
@@ -598,7 +610,7 @@ const READONLY_BOUNDARY = Object.freeze({
     'prior evidence artifacts',
     'W019-R14 artifacts or DDS/PNG cutover state',
     'E131 scene wiring, transforms, or grounding',
-    'W020 portal/travel runtime implementation',
+    'existing RF-W020 portal/travel runtime implementation (prior context only)',
     'git history, branches, or index',
   ],
   excludedActions: [
@@ -627,9 +639,25 @@ const ISOLATION_BOUNDARY = Object.freeze({
     'W019-R17',
   ],
   explicitlyExcluded: {
-    'W019-R14': 'handed off to RF-W020; no DDS/PNG cutover work in E132',
-    E131: 'scene wiring, transforms, and grounding are not modified or re-closed here',
-    RF_W020: 'portal/travel transaction runtime is consumed only as prior context and is not modified',
+    'W019-R14': {
+      owner: 'unassigned',
+      task: 'pending-positive-map-rendering-task',
+      status: 'excluded-owner-unassigned',
+      note:
+        'DDS/PNG cutover is excluded from E132 and remains unassigned pending a positive map-rendering task; no DDS/PNG assets, renderer switching, or adoption work were modified.',
+    },
+    E131: {
+      owner: 'E131',
+      status: 'owned-and-handled-by-e131',
+      note:
+        'Scene wiring, transforms, and grounding are owned and handled by E131; E132 neither modifies nor re-closes them and treats asset identity only.',
+    },
+    RF_W020: {
+      owner: 'RF-W020',
+      status: 'prior-context-not-modified',
+      note:
+        'Existing portal/travel transaction work is prior context only and was not modified; RF-W020 is not assigned W019-R11 runtime work or W019-R14 cutover.',
+    },
   },
   staticOnly: true,
   runtimeClaim: false,
@@ -1190,7 +1218,9 @@ const aliasResourceEvidence = {
     priorEvidence: 'gayax-web/output/reverse-e121-zone-content-matrix/coverage.json',
     evidenceId: 'E121',
     staticOnly: true,
-    e131SceneWiringExcluded: true,
+    sceneWiringOwner: 'E131',
+    sceneWiringHandledByE131: true,
+    e132SceneWiringClaimed: false,
   },
   mutationAllowed: false,
 };
@@ -1222,6 +1252,21 @@ assertEqual(
   'alias.etc.sharedScene.header',
   aliasResourceEvidence.etc.sharedScene.first16Hex.slice(0, 16),
   Buffer.from('NetImmer').toString('hex'),
+);
+assertEqual(
+  'alias.sceneWiring.owner',
+  aliasResourceEvidence.aliasRuleSource.sceneWiringOwner,
+  'E131',
+);
+assertEqual(
+  'alias.sceneWiring.handled',
+  aliasResourceEvidence.aliasRuleSource.sceneWiringHandledByE131,
+  true,
+);
+assertEqual(
+  'alias.sceneWiring.notClaimedByE132',
+  aliasResourceEvidence.aliasRuleSource.e132SceneWiringClaimed,
+  false,
 );
 
 const e121CoverageById = new Map(
@@ -1393,7 +1438,8 @@ for (const zoneId of activeInteriorIds) {
             && aliasResourceEvidence.etc.direct322.present === false,
           effectiveSceneEntry: aliasResourceEvidence.etc.sharedScene,
           aliasRule: aliasResourceEvidence.aliasRule,
-          sceneWiringHandledByE131: false,
+          sceneWiringHandledByE131: true,
+          e132SceneWiringClaimed: false,
         },
     tobFileDiskValidation,
     priorCoverageCrossCheck: {
@@ -1419,6 +1465,11 @@ assertJsonEqual(
   'matrix.nullMapIds',
   nullMapRows.map((row) => Number(row.zoneId)),
   [122, 322],
+);
+assertEqual(
+  'matrix.aliasRows.sceneWiringHandledByE131',
+  nullMapRows.every((row) => row.tobAlias?.sceneWiringHandledByE131 === true),
+  true,
 );
 
 // ---------------------------------------------------------------------------
@@ -1759,7 +1810,9 @@ for (const spec of r11Specs) {
       currentWebProjectionIsStaticEvidence: true,
       originalServerRuntimeClampProven: false,
       safeArrivalRequiredByCurrentWebRuntime: !arrivalInsideTarget,
-      runtimeWorkOwnedByW020: true,
+      runtimeWorkOwnedByW020: false,
+      runtimeOwner: 'unassigned',
+      runtimeOwnershipStatus: 'unassigned-open-runtime-policy',
       modifiedByE132: false,
     },
   };
@@ -1794,6 +1847,26 @@ assertEqual(
   'r11.199to120.belowBy',
   round(Math.abs(r11Directions['199->120'].rawProjectedArrivalLocal.y), 6),
   78.5,
+);
+assertEqual(
+  'r11.120to199.runtimeWorkOwnedByW020',
+  r11Directions['120->199'].runtimeBoundary.runtimeWorkOwnedByW020,
+  false,
+);
+assertEqual(
+  'r11.199to120.runtimeWorkOwnedByW020',
+  r11Directions['199->120'].runtimeBoundary.runtimeWorkOwnedByW020,
+  false,
+);
+assertEqual(
+  'r11.120to199.runtimeOwner',
+  r11Directions['120->199'].runtimeBoundary.runtimeOwner,
+  'unassigned',
+);
+assertEqual(
+  'r11.199to120.runtimeOwner',
+  r11Directions['199->120'].runtimeBoundary.runtimeOwner,
+  'unassigned',
 );
 assertEqual(
   'r11.e89.contextPresent',
@@ -2536,10 +2609,195 @@ function missingFromInventory(inventory, expectedIds, kind) {
   return expectedIds.filter((zoneId) => !present.has(zoneId));
 }
 
-const rawTerrainInventory = inventoryTerrainDirectory(
-  rawServerDirectory,
-  'server/home/game/newworld/zoned',
+function parseExt3DirectoryEntries(buffer) {
+  const entries = [];
+  let position = 0;
+  while (position + 8 <= buffer.length) {
+    const inode = buffer.readUInt32LE(position);
+    const recordLength = buffer.readUInt16LE(position + 4);
+    const nameLength = buffer[position + 6];
+    const fileType = buffer[position + 7];
+    if (
+      recordLength < 8
+      || position + recordLength > buffer.length
+      || nameLength > recordLength - 8
+    ) {
+      throw new Error(`invalid ext3 directory record at offset ${position}`);
+    }
+    if (inode !== 0) {
+      const name = buffer.toString(
+        'utf8',
+        position + 8,
+        position + 8 + nameLength,
+      );
+      if (name !== '.' && name !== '..') {
+        entries.push({ name, inode, fileType });
+      }
+    }
+    position += recordLength;
+  }
+  if (position !== buffer.length) {
+    throw new Error(
+      `ext3 directory length mismatch: parsed ${position}/${buffer.length}`,
+    );
+  }
+  entries.sort((left, right) => {
+    if (left.name < right.name) return -1;
+    if (left.name > right.name) return 1;
+    return 0;
+  });
+  return entries;
+}
+
+const rawTerrainDirectoryExtraction = extractVmdkFiles(
+  vmdkServerDirectory,
+  [
+    {
+      key: 'zonedDirectory',
+      path: rawTerrainVmdkRoot,
+    },
+  ],
 );
+const rawTerrainDirectoryFile =
+  rawTerrainDirectoryExtraction.files.zonedDirectory;
+const rawTerrainDirectoryEntries = parseExt3DirectoryEntries(
+  rawTerrainDirectoryFile.buffer,
+);
+const rawTerrainFileSpecs = rawTerrainDirectoryEntries
+  .filter((entry) => (
+    entry.fileType === 1
+    && /^(?:height|tinfo)\d{3}\.raw$/.test(entry.name)
+  ))
+  .map((entry) => {
+    const match = /^(height|tinfo)(\d{3})\.raw$/.exec(entry.name);
+    return {
+      key: `${match[1]}${match[2]}`,
+      kind: match[1],
+      zoneId: Number(match[2]),
+      fileName: entry.name,
+      path: `${rawTerrainVmdkRoot}/${entry.name}`,
+    };
+  });
+const rawTerrainExtraction = extractVmdkFiles(
+  vmdkServerDirectory,
+  rawTerrainFileSpecs,
+);
+assertJsonEqual(
+  'terrain.raw.vmdk.sourceConsistency',
+  rawTerrainDirectoryExtraction.source,
+  rawTerrainExtraction.source,
+  'directory and file extractions report identical VMDK source geometry',
+);
+
+const rawTerrainVmdkExtents = rawTerrainExtraction.source.extents;
+const rawTerrainVmdkGrainSectors = [
+  ...new Set(rawTerrainVmdkExtents.map((extent) => extent.grainSectors)),
+].sort(numericSort);
+const rawTerrainVmdkGtesPerGrainTable = [
+  ...new Set(rawTerrainVmdkExtents.map((extent) => extent.gtesPerGrainTable)),
+].sort(numericSort);
+const rawTerrainVmdkDescriptorSectors = [
+  ...new Set(rawTerrainVmdkExtents.map((extent) => extent.descriptorSectors)),
+].sort(numericSort);
+const rawTerrainVmdkCapacitySectors = [
+  ...new Set(rawTerrainVmdkExtents.map((extent) => extent.capacitySectors)),
+].sort(numericSort);
+const rawTerrainVmdkHeaderHashes = [
+  ...new Set(rawTerrainVmdkExtents.map((extent) => extent.headerSha256)),
+].sort();
+const rawTerrainVmdkPhysicalBytes = rawTerrainVmdkExtents.reduce(
+  (total, extent) => total + extent.physicalBytes,
+  0,
+);
+const rawTerrainVmdkLogicalBytes = rawTerrainVmdkExtents.reduce(
+  (total, extent) => total + extent.logicalBytes,
+  0,
+);
+const rawTerrainBuffers = {
+  height: new Map(),
+  tinfo: new Map(),
+};
+const rawTerrainKinds = {};
+let rawTerrainTotalBytes = 0;
+for (const kind of ['height', 'tinfo']) {
+  const specs = rawTerrainFileSpecs.filter((spec) => spec.kind === kind);
+  const aggregateHash = createHash('sha256');
+  let totalBytes = 0;
+  const files = [];
+  for (const spec of specs) {
+    const extracted = rawTerrainExtraction.files[spec.key];
+    const buffer = extracted.buffer;
+    const identity = {
+      fileName: spec.fileName,
+      zoneId: spec.zoneId,
+      vmdkPath: spec.path,
+      inode: extracted.inode,
+      inodeSize: extracted.inodeSize,
+      bytes: buffer.length,
+      blockPointers: [...extracted.blockPointers],
+      sha256: sha256(buffer),
+    };
+    totalBytes += buffer.length;
+    aggregateHash.update(spec.fileName);
+    aggregateHash.update(Buffer.from([0]));
+    aggregateHash.update(buffer);
+    files.push(identity);
+    rawTerrainBuffers[kind].set(spec.zoneId, buffer);
+  }
+  rawTerrainKinds[kind] = {
+    count: files.length,
+    totalBytes,
+    aggregateSha256: aggregateHash.digest('hex'),
+    aggregateRule: 'sorted fileName + NUL byte + file bytes, SHA-256',
+    ids: files.map((entry) => entry.zoneId),
+    files,
+  };
+  rawTerrainTotalBytes += totalBytes;
+}
+
+const rawTerrainInventory = {
+  logicalPath: `${vmdkDescriptorName}:${rawTerrainVmdkRoot}`,
+  sourceKind: 'raw-sparse-vmdk-ext3-memory-extraction',
+  sourceAvailable: true,
+  directory: {
+    path: rawTerrainVmdkRoot,
+    inode: rawTerrainDirectoryFile.inode,
+    inodeSize: rawTerrainDirectoryFile.inodeSize,
+    bytes: rawTerrainDirectoryFile.buffer.length,
+    entryCount: rawTerrainDirectoryEntries.length,
+    terrainEntryCount: rawTerrainFileSpecs.length,
+    nonTerrainEntryCount:
+      rawTerrainDirectoryEntries.length - rawTerrainFileSpecs.length,
+    allTerrainEntriesRegularFiles: rawTerrainDirectoryEntries
+      .filter((entry) => /^(?:height|tinfo)\d{3}\.raw$/.test(entry.name))
+      .every((entry) => entry.fileType === 1),
+  },
+  source: {
+    vmdkDirectory: vmdkRepoRelativeDirectory,
+    descriptor: rawTerrainExtraction.source.descriptor,
+    descriptorFile: rawTerrainExtraction.source.descriptorFile,
+    partitions: rawTerrainExtraction.source.partitions,
+    partition: rawTerrainExtraction.source.partition,
+    filesystem: rawTerrainExtraction.source.filesystem,
+    extentCount: rawTerrainVmdkExtents.length,
+    extentSummary: {
+      descriptorSectors: rawTerrainVmdkDescriptorSectors,
+      capacitySectors: rawTerrainVmdkCapacitySectors,
+      grainSectors: rawTerrainVmdkGrainSectors,
+      gtesPerGrainTable: rawTerrainVmdkGtesPerGrainTable,
+      headerSha256: rawTerrainVmdkHeaderHashes,
+      headerSha256Uniform: rawTerrainVmdkHeaderHashes.length === 1,
+      physicalBytes: rawTerrainVmdkPhysicalBytes,
+      logicalBytes: rawTerrainVmdkLogicalBytes,
+    },
+    extents: rawTerrainVmdkExtents,
+  },
+  terrainFileCount: rawTerrainFileSpecs.length,
+  totalBytes: rawTerrainTotalBytes,
+  nonTerrainFileCount:
+    rawTerrainDirectoryEntries.length - rawTerrainFileSpecs.length,
+  kinds: rawTerrainKinds,
+};
 const frozenTerrainInventory = inventoryTerrainDirectory(
   frozenServerDirectory,
   'gayax-web/imports/gayax-server/zoned',
@@ -2551,6 +2809,65 @@ const frozenTerrainExpectedIds = GAYAX_TERRAIN.zones
   .map((terrain) => Number(terrain.id))
   .sort(numericSort);
 
+assertEqual('terrain.raw.vmdk.descriptor.bytes', rawTerrainInventory.source.descriptorFile.bytes, 1_887);
+assertEqual(
+  'terrain.raw.vmdk.descriptor.sha',
+  rawTerrainInventory.source.descriptorFile.sha256,
+  '8bcf02d41d29f530d5a6a3c26ef9aa440dd4cd27b52fa9d60a5b9a7469e5a9e8',
+);
+assertEqual('terrain.raw.vmdk.partition.index', rawTerrainInventory.source.partition.index, 2);
+assertEqual('terrain.raw.vmdk.partition.start', rawTerrainInventory.source.partition.startLba, 96_390);
+assertEqual('terrain.raw.vmdk.partition.sectors', rawTerrainInventory.source.partition.sectors, 163_846_935);
+assertJsonEqual('terrain.raw.vmdk.partitions', rawTerrainInventory.source.partitions, [
+  { index: 1, type: 131, startLba: 63, sectors: 96_327 },
+  { index: 2, type: 131, startLba: 96_390, sectors: 163_846_935 },
+  { index: 3, type: 131, startLba: 163_943_325, sectors: 163_846_935 },
+  { index: 4, type: 15, startLba: 327_790_260, sectors: 511_059_780 },
+]);
+assertJsonEqual('terrain.raw.vmdk.filesystem', rawTerrainInventory.source.filesystem, {
+  type: 'ext2/ext3',
+  blockSize: 4_096,
+  inodeSize: 128,
+  inodesCount: 10_256_384,
+  blocksCount: 20_480_866,
+});
+assertEqual('terrain.raw.vmdk.directory.inode', rawTerrainInventory.directory.inode, 196_609);
+assertEqual('terrain.raw.vmdk.directory.bytes', rawTerrainInventory.directory.bytes, 106_496);
+assertEqual('terrain.raw.vmdk.directory.entries', rawTerrainInventory.directory.entryCount, 547);
+assertEqual('terrain.raw.vmdk.directory.terrainEntries', rawTerrainInventory.directory.terrainEntryCount, 104);
+assertEqual('terrain.raw.vmdk.directory.nonTerrainEntries', rawTerrainInventory.directory.nonTerrainEntryCount, 443);
+assertEqual(
+  'terrain.raw.vmdk.directory.regularTerrainEntriesOnly',
+  rawTerrainInventory.directory.allTerrainEntriesRegularFiles,
+  true,
+);
+assertEqual('terrain.raw.vmdk.extents', rawTerrainInventory.source.extentCount, 32);
+assertJsonEqual(
+  'terrain.raw.vmdk.descriptorSectors',
+  rawTerrainInventory.source.extentSummary.descriptorSectors,
+  [26_214_400],
+);
+assertJsonEqual(
+  'terrain.raw.vmdk.capacitySectors',
+  rawTerrainInventory.source.extentSummary.capacitySectors,
+  [26_214_400],
+);
+assertJsonEqual('terrain.raw.vmdk.grainSectors', rawTerrainInventory.source.extentSummary.grainSectors, [128]);
+assertJsonEqual(
+  'terrain.raw.vmdk.gtesPerGrainTable',
+  rawTerrainInventory.source.extentSummary.gtesPerGrainTable,
+  [512],
+);
+assertJsonEqual(
+  'terrain.raw.vmdk.headerSha256',
+  rawTerrainInventory.source.extentSummary.headerSha256,
+  ['34a0526b0dda81139f4a67342b7a1dde6f619cdab5319247b06936bec129efb4'],
+);
+assertEqual('terrain.raw.vmdk.headerUniform', rawTerrainInventory.source.extentSummary.headerSha256Uniform, true);
+assertEqual('terrain.raw.vmdk.physicalBytes', rawTerrainInventory.source.extentSummary.physicalBytes, 10_733_617_152);
+assertEqual('terrain.raw.vmdk.logicalBytes', rawTerrainInventory.source.extentSummary.logicalBytes, 429_496_729_600);
+assertEqual('terrain.raw.totalFiles', rawTerrainInventory.terrainFileCount, 104);
+assertEqual('terrain.raw.totalBytes', rawTerrainInventory.totalBytes, 136_978_794);
 assertEqual('terrain.raw.height.count', rawTerrainInventory.kinds.height.count, 53);
 assertEqual('terrain.raw.height.bytes', rawTerrainInventory.kinds.height.totalBytes, 91_922_794);
 assertEqual(
@@ -2585,6 +2902,30 @@ assertJsonEqual(
   missingFromInventory(rawTerrainInventory, zoneDataExpectedIds, 'tinfo'),
   [120, 220, 320, 520],
 );
+assertEqual(
+  'terrain.raw.vmdk.inodeSizesMatch',
+  ['height', 'tinfo'].every((kind) => (
+    rawTerrainInventory.kinds[kind].files.every((entry) => (
+      entry.inodeSize === entry.bytes
+      && entry.blockPointers.length === 15
+    ))
+  )),
+  true,
+);
+assertEqual(
+  'terrain.raw.vmdk.uniqueInodes',
+  new Set(
+    ['height', 'tinfo'].flatMap((kind) => (
+      rawTerrainInventory.kinds[kind].files.map((entry) => entry.inode)
+    )),
+  ).size,
+  104,
+);
+const rawHeight220 = rawTerrainFiles.height.get(220);
+assertEqual('terrain.raw.vmdk.height220.inode', rawHeight220.inode, 196_758);
+assertEqual('terrain.raw.vmdk.height220.bytes', rawHeight220.bytes, 821_762);
+assertEqual('terrain.raw.vmdk.height420.inode', rawTerrainFiles.height.get(420).inode, 197_339);
+assertEqual('terrain.raw.vmdk.height420.bytes', rawTerrainFiles.height.get(420).bytes, 821_762);
 
 assertEqual('terrain.frozen.height.count', frozenTerrainInventory.kinds.height.count, 13);
 assertEqual('terrain.frozen.height.bytes', frozenTerrainInventory.kinds.height.totalBytes, 48_885_530);
@@ -2648,6 +2989,65 @@ for (const terrain of GAYAX_TERRAIN.zones) {
     `imports/gayax-server/zoned/tinfo${String(id).padStart(3, '0')}.raw`,
   );
 }
+
+const rawFrozenSnapshotMismatches = [];
+let rawFrozenComparedFileCount = 0;
+let rawFrozenMatchedFileCount = 0;
+const frozenTerrainFileNames = new Set();
+for (const kind of ['height', 'tinfo']) {
+  for (const frozenEntry of frozenTerrainInventory.kinds[kind].files) {
+    frozenTerrainFileNames.add(frozenEntry.fileName);
+    rawFrozenComparedFileCount += 1;
+    const rawEntry = rawTerrainFiles[kind].get(frozenEntry.zoneId);
+    if (!rawEntry) {
+      rawFrozenSnapshotMismatches.push({
+        kind,
+        fileName: frozenEntry.fileName,
+        reason: 'missing-in-raw-vmdk',
+      });
+      continue;
+    }
+    const rawBuffer = rawTerrainBuffers[kind].get(frozenEntry.zoneId);
+    const frozenBuffer = fs.readFileSync(
+      path.join(frozenServerDirectory, frozenEntry.fileName),
+    );
+    const identical = (
+      rawEntry.bytes === frozenEntry.bytes
+      && rawEntry.sha256 === frozenEntry.sha256
+      && rawBuffer.equals(frozenBuffer)
+    );
+    if (identical) {
+      rawFrozenMatchedFileCount += 1;
+    } else {
+      rawFrozenSnapshotMismatches.push({
+        kind,
+        fileName: frozenEntry.fileName,
+        reason: 'byte-or-identity-mismatch',
+        rawBytes: rawEntry.bytes,
+        frozenBytes: frozenEntry.bytes,
+        rawSha256: rawEntry.sha256,
+        frozenSha256: frozenEntry.sha256,
+      });
+    }
+  }
+}
+const rawVmdkOnlyTerrainFileNames = ['height', 'tinfo']
+  .flatMap((kind) => rawTerrainInventory.kinds[kind].files.map((entry) => entry.fileName))
+  .filter((fileName) => !frozenTerrainFileNames.has(fileName))
+  .sort();
+const rawFrozenSnapshotComparison = {
+  priorSnapshotKind: 'ignored-frozen-derived-snapshot',
+  priorSnapshotPath: 'gayax-web/imports/gayax-server/zoned',
+  rawSourceKind: rawTerrainInventory.sourceKind,
+  comparedFileCount: rawFrozenComparedFileCount,
+  matchedFileCount: rawFrozenMatchedFileCount,
+  mismatches: rawFrozenSnapshotMismatches,
+  rawVmdkOnlyFileCount: rawVmdkOnlyTerrainFileNames.length,
+};
+assertEqual('terrain.frozenVsRaw.compared', rawFrozenSnapshotComparison.comparedFileCount, 26);
+assertEqual('terrain.frozenVsRaw.matched', rawFrozenSnapshotComparison.matchedFileCount, 26);
+assertJsonEqual('terrain.frozenVsRaw.mismatches', rawFrozenSnapshotComparison.mismatches, []);
+assertEqual('terrain.frozenVsRaw.rawOnlyCount', rawFrozenSnapshotComparison.rawVmdkOnlyFileCount, 78);
 
 // ---------------------------------------------------------------------------
 // W019-R15: Zone 420 shadow overlay and 410 isolation
@@ -3089,9 +3489,7 @@ function predictTinfoFromHeight(heightBuffer) {
 }
 
 function rawTerrainFileBuffer(kind, zoneId) {
-  const entry = rawTerrainFiles[kind].get(zoneId);
-  if (!entry) return null;
-  return fs.readFileSync(path.join(rawServerDirectory, entry.fileName));
+  return rawTerrainBuffers[kind].get(zoneId) ?? null;
 }
 
 const syntheticPredictions = [];
@@ -3341,6 +3739,90 @@ assertEqual(
   e116DynamicType4.terrainInventory.height.files.length,
   rawTerrainInventory.kinds.height.count,
 );
+assertJsonEqual(
+  'r17.e103.inventory.heightIds',
+  e103Contract.inventory.height.ids,
+  rawTerrainInventory.kinds.height.ids,
+);
+assertJsonEqual(
+  'r17.e103.inventory.tinfoIds',
+  e103Contract.inventory.tinfo.ids,
+  rawTerrainInventory.kinds.tinfo.ids,
+);
+
+const e116DynamicRawFiles = [
+  ...e116DynamicType4.terrainInventory.height.files.map((entry) => ({
+    kind: 'height',
+    ...entry,
+  })),
+  ...e116DynamicType4.terrainInventory.tinfo.files.map((entry) => ({
+    kind: 'tinfo',
+    ...entry,
+  })),
+];
+const e116DynamicRawFilesByName = new Map(
+  e116DynamicRawFiles.map((entry) => [entry.fileName, entry]),
+);
+const e116DynamicTerrainMismatches = [];
+let e116DynamicTerrainComparedCount = 0;
+let e116DynamicTerrainMatchedCount = 0;
+for (const kind of ['height', 'tinfo']) {
+  for (const rawEntry of rawTerrainInventory.kinds[kind].files) {
+    e116DynamicTerrainComparedCount += 1;
+    const priorEntry = e116DynamicRawFilesByName.get(rawEntry.fileName);
+    if (
+      priorEntry
+      && priorEntry.bytes === rawEntry.bytes
+      && priorEntry.sha256 === rawEntry.sha256
+    ) {
+      e116DynamicTerrainMatchedCount += 1;
+    } else {
+      e116DynamicTerrainMismatches.push({
+        kind,
+        fileName: rawEntry.fileName,
+        priorPresent: Boolean(priorEntry),
+        rawBytes: rawEntry.bytes,
+        priorBytes: priorEntry?.bytes ?? null,
+        rawSha256: rawEntry.sha256,
+        priorSha256: priorEntry?.sha256 ?? null,
+      });
+    }
+  }
+}
+assertEqual('r17.e116Dynamic.comparedRawFiles', e116DynamicTerrainComparedCount, 104);
+assertEqual('r17.e116Dynamic.matchedRawFiles', e116DynamicTerrainMatchedCount, 104);
+assertJsonEqual(
+  'r17.e116Dynamic.mismatches',
+  e116DynamicTerrainMismatches,
+  [],
+);
+
+const priorTerrainSnapshotCrossChecks = {
+  ignoredSnapshotsAreDerivedPriorsOnly: true,
+  currentlyRecomputedSource: 'raw sparse VMDK ext3 filesystem read in memory',
+  e103Inventory: {
+    heightCountMatches: e103Contract.inventory.height.count === rawTerrainInventory.kinds.height.count,
+    tinfoCountMatches: e103Contract.inventory.tinfo.count === rawTerrainInventory.kinds.tinfo.count,
+    heightAggregateMatches:
+      e103Contract.inventory.height.aggregateSha256
+      === rawTerrainInventory.kinds.height.aggregateSha256,
+    tinfoAggregateMatches:
+      e103Contract.inventory.tinfo.aggregateSha256
+      === rawTerrainInventory.kinds.tinfo.aggregateSha256,
+    heightIdsMatch:
+      JSON.stringify(e103Contract.inventory.height.ids)
+      === JSON.stringify(rawTerrainInventory.kinds.height.ids),
+    tinfoIdsMatch:
+      JSON.stringify(e103Contract.inventory.tinfo.ids)
+      === JSON.stringify(rawTerrainInventory.kinds.tinfo.ids),
+  },
+  e116DynamicType4: {
+    comparedFileCount: e116DynamicTerrainComparedCount,
+    matchedFileCount: e116DynamicTerrainMatchedCount,
+    mismatches: e116DynamicTerrainMismatches,
+  },
+  frozenDirectory: rawFrozenSnapshotComparison,
+};
 
 const serverMissingTinfoBehavior = {
   evidenceLayer: 'prior-static-server-protocol',
@@ -3370,6 +3852,7 @@ const serverMissingTinfoBehavior = {
 const r17Evidence = {
   rawInventory: rawTerrainInventory,
   frozenInventory: frozenTerrainInventory,
+  priorSnapshotCrossChecks: priorTerrainSnapshotCrossChecks,
   webTerrainMetadata: {
     schema: GAYAX_TERRAIN.schema,
     zoneIds: frozenTerrainExpectedIds,
@@ -3452,6 +3935,7 @@ const r15R17Document = {
     terrainFrozen: sourceAnchors.terrainFrozen,
     clientTerrain: sourceAnchors.clientTerrain,
     legacyReadBuffers: sourceAnchors.legacyReadBuffers,
+    vmdkExtractFiles: sourceAnchors.vmdkExtractFiles,
     grsDecodeResource: sourceAnchors.grsDecodeResource,
   },
   overlay420: r15Evidence,
@@ -3473,7 +3957,7 @@ const r15R17Document = {
       id: 'E132-R17-F01',
       grade: 'A-static',
       statement:
-        'Raw inventory has 53 height and 51 tinfo files; frozen Web inventory has 13 each and lacks both files for active interiors 120, 220, 320 and 520.',
+        'The canonical sparse VMDK yields 53 height and 51 tinfo files by in-memory ext3 extraction; frozen Web inventory has 13 each and lacks both files for active interiors 120, 220, 320 and 520.',
     },
     {
       id: 'E132-R17-F02',
@@ -3573,7 +4057,9 @@ const identityMatrixDocument = {
     fabricateDirect122Or322Resources: false,
     canonicalAliasTarget: 222,
     loaderCacheSuppressionClaimed: false,
-    sceneWiringOwnedByE131: false,
+    sceneWiringOwnedByE131: true,
+    sceneWiringHandledByE131: true,
+    sceneWiringClaimedByE132: false,
     runtimeWiringChanged: false,
   },
   findings: [
@@ -3593,7 +4079,7 @@ const identityMatrixDocument = {
       id: 'E132-R02-F02',
       grade: 'B-static-boundary',
       statement:
-        'The shared AABB is disjoint from each active interior logical parent bounds; raw resources and Web fallback are preserved without asserting original loader cache identity or E131 scene wiring.',
+        'The shared AABB is disjoint from each active interior logical parent bounds; raw resources and Web fallback are preserved as asset identity evidence, while E131 owns and handles scene wiring and is neither modified nor re-closed here.',
     },
   ],
 };
@@ -3701,7 +4187,10 @@ const zpidGeometryDocument = {
     safeArrivalFallbackRuntimeBehaviorProven: false,
     safeArrivalAnchor: sourceAnchors.safeArrival,
     projectedArrivalAnchor: sourceAnchors.projectedArrival,
-    runtimeImplementationOwner: 'RF-W020 portal/travel runtime',
+    runtimeImplementationOwner: 'unassigned',
+    runtimeOwner: 'unassigned',
+    runtimeOwnershipStatus: 'unassigned-open-runtime-policy',
+    runtimeWorkOwnedByW020: false,
     modifiedByE132: false,
   },
   policy: {
@@ -3790,7 +4279,7 @@ const contractEntries = [
       staticStatus: 'closed',
       runtimeStatus: 'not-observed',
       note:
-        'Raw identity and byte hashes are closed; loader/cache suppression and E131 scene wiring are not asserted.',
+        'Raw identity and byte hashes are closed; loader/cache suppression remains unobserved, while scene wiring is owned and handled by E131 and is not re-closed here.',
     },
   },
   {
@@ -3815,12 +4304,14 @@ const contractEntries = [
       zpid36RawArrival: { x: 6968.425049, y: 15837.601563 },
       zpid35RawArrival: { x: 470.624878, y: -78.5 },
       zpid35OutsideMinimumYBy: 78.5,
+      runtimeOwner: 'unassigned',
+      runtimeWorkOwnedByW020: false,
     },
     residual: {
       staticStatus: 'closed',
       runtimeStatus: 'policy-open',
       note:
-        'Current static geometry and projection metadata are closed; original server clamp semantics and live safe-arrival behavior require runtime proof and are owned outside E132 by RF-W020.',
+        'Current static geometry and projection metadata are closed; original server clamp semantics and live safe-arrival behavior require runtime proof and remain open with an unassigned owner.',
     },
   },
   {
@@ -3931,15 +4422,24 @@ const contractEntries = [
         sourceAnchors.terrainFrozen,
         sourceAnchors.clientTerrain,
         sourceAnchors.legacyReadBuffers,
+        sourceAnchors.vmdkExtractFiles,
       ],
     },
     implementationRequirement:
-      'Keep the frozen Web terrain gap explicit for active interiors 120,220,320,520. Report raw 53 height / 51 tinfo files and frozen 13/13 separately; treat tinfo220/tinfo320 ext_tinfo outputs as algorithm-only synthetic predictions, not existing assets. Report E116 historical logs separately from current inventory.',
+      'Recompute raw terrain directly from the canonical sparse VMDK in memory and cross-check ignored prior snapshots. Keep the frozen Web terrain gap explicit for active interiors 120,220,320,520; report raw 53 height / 51 tinfo files and frozen 13/13 separately. Treat tinfo220/tinfo320 ext_tinfo outputs as algorithm-only synthetic predictions, not existing assets, and report E116 historical logs separately from current inventory.',
     acceptance: {
+      rawSource: 'Red Hat Linux.vmdk:/game/newworld/zoned',
+      rawVmdkDescriptorSha256:
+        '8bcf02d41d29f530d5a6a3c26ef9aa440dd4cd27b52fa9d60a5b9a7469e5a9e8',
       rawHeightCount: 53,
       rawTinfoCount: 51,
+      rawHeightAggregateSha256:
+        'b83305213bf2a54527fea2fce420c0082a9cb2c43624f61bcf18842c9233ec9f',
+      rawTinfoAggregateSha256:
+        '7f22b4b63ab1ebd3a2bd190452ad000b426446e392c33f4edb3769d727f7edd9',
       frozenHeightCount: 13,
       frozenTinfoCount: 13,
+      frozenFilesByteExactAgainstRaw: 26,
       activeMissingIds: [120, 220, 320, 520],
       predictedTinfo220:
         'cb96638f3dfa47f443e6e922010237a9bd5b6ec3ab9ba6a8f42727fdec062546',
@@ -3956,6 +4456,126 @@ const contractEntries = [
   },
 ];
 
+const w019LedgerByResidualId = new Map(
+  (w019Audit.residualLedger ?? []).map((entry) => [entry.id, entry]),
+);
+const observedW019LedgerStatuses = Object.fromEntries(
+  ISOLATION_BOUNDARY.coveredResiduals.map((residualId) => [
+    residualId,
+    w019LedgerByResidualId.get(residualId)?.status ?? null,
+  ]),
+);
+assertEqual(
+  'contract.w019Ledger.allCoveredRowsPresent',
+  Object.values(observedW019LedgerStatuses).every((status) => status !== null),
+  true,
+);
+assertEqual(
+  'contract.w019Ledger.noneMarkedClosed',
+  Object.values(observedW019LedgerStatuses).every((status) => status !== 'closed'),
+  true,
+);
+
+const sourceProvenance = {
+  repositoryIgnoreContext: [
+    {
+      pattern: 'Gayax辉煌客户端/',
+      rule: '.gitignore:5',
+      role: 'canonical client package outside the Git index',
+    },
+    {
+      pattern: 'Gayax辉煌服务端/',
+      rule: '.gitignore:6',
+      role: 'canonical server package and sparse VMDK outside the Git index',
+    },
+    {
+      pattern: 'gayax-web/imports/',
+      rule: '.gitignore:10',
+      role: 'ignored frozen imports and derived prior snapshots',
+    },
+    {
+      pattern: 'gayax-web/output/',
+      rule: 'gayax-web/.gitignore:6',
+      role: 'ignored prior evidence and current E132 output artifacts',
+    },
+  ],
+  canonicalInputs: [
+    {
+      kind: 'canonical-server-sparse-vmdk',
+      path: `${vmdkRepoRelativeDirectory}/${vmdkDescriptorName}`,
+      descriptorSha256: rawTerrainInventory.source.descriptorFile.sha256,
+      extentCount: rawTerrainInventory.source.extentCount,
+      rawTerrainRoot: rawTerrainVmdkRoot,
+    },
+    {
+      kind: 'canonical-client-grs-and-pe32',
+      paths: [
+        'Gayax辉煌客户端/Gayax辉煌客户端/gayax.bin',
+        'Gayax辉煌客户端/Gayax辉煌客户端/Resource/Zone/info.grs',
+        'Gayax辉煌客户端/Gayax辉煌客户端/Resource/Zone/etc.grs',
+        'Gayax辉煌客户端/Gayax辉煌客户端/Resource/Zone/500.grs',
+      ],
+    },
+    {
+      kind: 'canonical-mysql-frm-myd-tables',
+      paths: [
+        'gayax-web/imports/gayax-server/mysql/NewWorld/ZoneData.frm',
+        'gayax-web/imports/gayax-server/mysql/NewWorld/ZoneData.MYD',
+        'gayax-web/imports/gayax-server/mysql/NewWorld/ZoningPoint.frm',
+        'gayax-web/imports/gayax-server/mysql/NewWorld/ZoningPoint.MYD',
+      ],
+      note:
+        'These ignored files are prior byte extracts of numbered MySQL source tables and are hashed as immutable inputs for this evidence run.',
+    },
+  ],
+  currentRecomputation: {
+    rawTerrain: {
+      extractor: sourceAnchors.vmdkExtractFiles,
+      method: 'in-memory sparse-VMDK and ext3 traversal; no temporary raw directory',
+      directoryInode: rawTerrainInventory.directory.inode,
+      extractedFileCount: rawTerrainInventory.terrainFileCount,
+      extractedBytes: rawTerrainInventory.totalBytes,
+    },
+    grs:
+      'Current verifier invokes readGrsFile, createKeyStream, and decodeGrsResource directly on canonical client GRS packages.',
+    mysql:
+      'Current verifier parses canonical FRM/MYD buffers directly and preserves per-record hashes.',
+  },
+  ignoredPriorSnapshots: [
+    {
+      path: 'gayax-web/imports/gayax-server/zoned',
+      role: 'ignored frozen derived terrain snapshot',
+      crossCheck: '26/26 frozen files are byte-exact members of the current VMDK extraction',
+    },
+    {
+      path: 'gayax-web/imports/gayax-terrain.json',
+      role: 'ignored derived Web terrain metadata snapshot',
+      crossCheck: 'consumed and compared against current frozen inventory',
+    },
+    {
+      path: 'gayax-web/output/reverse-e103-zone599-water/tinfo-water-contract.json',
+      role: 'ignored prior terrain-contract snapshot',
+      crossCheck: 'counts, IDs, missing sets, aggregate hashes, and predictions match current VMDK recomputation',
+    },
+    {
+      path: 'gayax-web/output/reverse-e116-world-runtime/dynamic-type4-water-contract.json',
+      role: 'ignored prior dynamic inventory snapshot',
+      crossCheck: '104/104 raw file names, byte lengths, and SHA-256 values match current VMDK recomputation',
+    },
+    {
+      path: 'gayax-web/output/forward-rf-w019-map-fidelity/map-fidelity-audit.json',
+      role: 'ignored prior current-snapshot audit',
+      crossCheck: 'residual context and rounded projections are cross-checked without replacing raw recomputation',
+    },
+  ],
+  generationOrder: [
+    '1. Read canonical raw sources: sparse VMDK, client GRS/PE32 packages, MySQL FRM/MYD tables, and current source snapshots.',
+    '2. Recompute in memory: traverse the VMDK ext3 root, extract all 104 raw terrain files, decode GRS archives, and parse table rows.',
+    '3. Cross-check ignored prior imports and derived snapshots, including frozen terrain, gayax-terrain.json, E103/E116, and W019 evidence.',
+    '4. Emit the E132 exact-set artifacts, then verify byte-exact readback against the manifest.',
+  ],
+};
+
 const implementationContractDocument = {
   schema: 'gayax.e132.implementation-contract.v1',
   schemaVersion: SCHEMA_VERSION,
@@ -3969,6 +4589,15 @@ const implementationContractDocument = {
   status: ROUND.status,
   staticOnly: true,
   runtimeClaim: false,
+  provenance: sourceProvenance,
+  ledgerStatusEffect: {
+    appliesTo: 'closureMatrix',
+    effect: 'none',
+    w019OpenStatusUnchanged: true,
+    observedW019LedgerStatuses,
+    note:
+      'Each closureMatrix row records only a static sub-gate; none closes, downgrades, or edits a W019 residual ledger row.',
+  },
   contractScope: {
     coveredResiduals: [...ISOLATION_BOUNDARY.coveredResiduals],
     explicitlyExcluded: ISOLATION_BOUNDARY.explicitlyExcluded,
@@ -3982,7 +4611,8 @@ const implementationContractDocument = {
       covers: [
         'canonical ZoneData / ZoningPoint MYD+FRM rows and SHA-256 per record',
         'real readGrsFile / decodeGrsResource parsing of info.grs, etc.grs and 500.grs',
-        'raw zones.txt GBK selector rows and raw/frozen terrain inventories',
+        'raw zones.txt GBK selector rows plus sparse-VMDK recomputation and frozen-terrain cross-check',
+        'canonical sparse VMDK descriptor, extent headers, ext3 directory traversal, and per-file inode metadata',
         'current Web source anchors and bounded read-only recomputation',
       ],
       runtimeClaim: false,
@@ -4011,9 +4641,9 @@ const implementationContractDocument = {
       grade: 'D',
       name: 'excluded-from-this-round',
       covers: [
-        'W019-R14 DDS/PNG cutover',
-        'E131 scene wiring, transforms and grounding',
-        'RF-W020 runtime portal/travel implementation',
+        'W019-R14 DDS/PNG cutover (unassigned; pending positive map-rendering task)',
+        'E131 scene wiring, transforms and grounding (owned and handled by E131)',
+        'RF-W020 runtime portal/travel implementation (prior context only; no W019 ownership transfer)',
       ],
       runtimeClaim: false,
     },
@@ -4025,6 +4655,8 @@ const implementationContractDocument = {
     staticEvidence: entry.residual.staticStatus,
     runtimeBoundary: entry.residual.runtimeStatus,
     note: entry.residual.note,
+    ledgerStatusEffect: 'none',
+    doesNotChangeW019OpenStatus: true,
   })),
   runtimeGapsPreserved: [
     {
@@ -4071,9 +4703,21 @@ const implementationContractDocument = {
     },
   ],
   excludedWork: {
-    W019_R14: 'DDS/PNG cutover is excluded from E132 and handed to RF-W020; no adoption or cutover work was performed.',
-    E131: 'Scene wiring, transforms and grounding remain owned by E131.',
-    RF_W020: 'Runtime portal/travel implementation is prior context only and was not modified.',
+    W019_R14: {
+      owner: 'unassigned',
+      task: 'pending-positive-map-rendering-task',
+      status: 'excluded-not-transferred',
+      note:
+        'DDS/PNG cutover is excluded from E132 and remains unassigned pending a positive map-rendering task; no DDS/PNG assets, renderer switching, or adoption work were modified.',
+    },
+    E131:
+      'Scene wiring, transforms and grounding are owned and handled by E131; E132 neither modifies nor re-closes them.',
+    RF_W020: {
+      status: 'prior-context-not-modified',
+      assignedW019Residuals: [],
+      note:
+        'Existing RF-W020 portal/travel work is prior context only and was not modified; RF-W020 has not been assigned W019-R11 runtime work or W019-R14 cutover.',
+    },
   },
   isolationBoundary: ISOLATION_BOUNDARY,
   readonlyBoundary: READONLY_BOUNDARY,
@@ -4087,6 +4731,86 @@ const implementationContractDocument = {
     deterministicStdout: true,
   },
 };
+
+assertEqual(
+  'matrix.policy.sceneWiringOwnedByE131',
+  identityMatrixDocument.policy.sceneWiringOwnedByE131,
+  true,
+);
+assertEqual(
+  'matrix.policy.sceneWiringHandledByE131',
+  identityMatrixDocument.policy.sceneWiringHandledByE131,
+  true,
+);
+assertEqual(
+  'matrix.policy.sceneWiringClaimedByE132',
+  identityMatrixDocument.policy.sceneWiringClaimedByE132,
+  false,
+);
+assertEqual(
+  'r11.document.runtimeImplementationOwner',
+  zpidGeometryDocument.runtimeBoundary.runtimeImplementationOwner,
+  'unassigned',
+);
+assertEqual(
+  'r11.document.runtimeOwner',
+  zpidGeometryDocument.runtimeBoundary.runtimeOwner,
+  'unassigned',
+);
+assertEqual(
+  'r11.document.runtimeWorkOwnedByW020',
+  zpidGeometryDocument.runtimeBoundary.runtimeWorkOwnedByW020,
+  false,
+);
+assertEqual(
+  'isolation.W019-R14.owner',
+  ISOLATION_BOUNDARY.explicitlyExcluded['W019-R14'].owner,
+  'unassigned',
+);
+assertEqual(
+  'contract.excludedWork.W019-R14.owner',
+  implementationContractDocument.excludedWork.W019_R14.owner,
+  'unassigned',
+);
+assertEqual(
+  'contract.excludedWork.W019-R14.task',
+  implementationContractDocument.excludedWork.W019_R14.task,
+  'pending-positive-map-rendering-task',
+);
+assertEqual(
+  'contract.excludedWork.RF-W020.assignedCount',
+  implementationContractDocument.excludedWork.RF_W020.assignedW019Residuals.length,
+  0,
+);
+assertEqual(
+  'contract.closureMatrix.ledgerStatusEffectAllNone',
+  implementationContractDocument.closureMatrix.every((entry) => (
+    entry.ledgerStatusEffect === 'none'
+  )),
+  true,
+);
+assertEqual(
+  'contract.closureMatrix.w019OpenStatusUnchangedAll',
+  implementationContractDocument.closureMatrix.every((entry) => (
+    entry.doesNotChangeW019OpenStatus === true
+  )),
+  true,
+);
+assertEqual(
+  'contract.ledgerStatusEffect.effect',
+  implementationContractDocument.ledgerStatusEffect.effect,
+  'none',
+);
+assertEqual(
+  'contract.ledgerStatusEffect.w019OpenStatusUnchanged',
+  implementationContractDocument.ledgerStatusEffect.w019OpenStatusUnchanged,
+  true,
+);
+assertEqual(
+  'provenance.generationOrder.count',
+  implementationContractDocument.provenance.generationOrder.length,
+  4,
+);
 
 const beforeEvidenceAssertions = {
   total: assertions.length,
@@ -4157,6 +4881,7 @@ const evidenceDocument = {
   evidenceLayers: implementationContractDocument.evidenceLayers,
   isolationBoundary: ISOLATION_BOUNDARY,
   readonlyBoundary: READONLY_BOUNDARY,
+  provenance: implementationContractDocument.provenance,
   inputs: inputArtifacts,
   workspaceInputs: sourceSnapshots,
   sourceAnchors,
@@ -4349,6 +5074,7 @@ const manifestDocument = {
   runtimeClaim: false,
   generatedBy: scriptRelativePath,
   script: scriptIdentity,
+  provenance: implementationContractDocument.provenance,
   inputs: inputArtifacts,
   workspaceInputs: sourceSnapshots,
   outputs: {
