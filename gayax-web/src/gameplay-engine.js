@@ -244,8 +244,10 @@ const E99_ACTIVE_WEAPON_SLOT_PRIORITY = Object.freeze({
 });
 const E99_ART_RUNTIME_BOUNDARIES = Object.freeze([
   'actor+0x19c adjusted-delay cache is supplied as actorDelayRate/actionDelayRate/delayRate; default 100 ticks-per-100 raw ticks',
-  'realtime.js does not yet forward payload.artId into prepareSkillCast and does not persist SP; engine projects spAfter with spDebited=false',
-  'original recast lookup keys ArtID; engine prefers artId keys and falls back to legacy skillId keys while realtime.js still stores skillId',
+  'realtime.js forwards payload.artId, keys recast data by ArtID, commits MP->SP at cast_body, and persists both resources and cooldowns',
+  'all 17 closed whitelist Arts have castingTime=0; the positive-time pending->cast_body->cleanup path is contract-tested with an internal fixture rather than an active table row',
+  'range, direction, hostility, and target identity are snapshotted at prepare; cast_body revalidates live target existence/HP but not the full range/direction/lock state',
+  'zone/national filtering, component consumption, and bullet/schedule/event stage delivery remain outside the current direct-damage path',
   'active weapon group uses explicit activeWeaponGroup/activeWeapon when present, otherwise infers group 0/1/2 from equipped slots',
   'spawn_attack_range/spawn_struck_range are represented from model-ranges describeAttackableDistance attackerPart/targetPart',
 ]);

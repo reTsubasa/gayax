@@ -1,8 +1,30 @@
 {
   "schemaVersion": 1,
-  "current": "0.3.0",
+  "current": "0.3.1",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.3.1",
+      "date": "2026-12-19",
+      "title": "E128 技能施法生命周期与 ArtID 冷却闭环",
+      "summary": "按 E99/E128-C08 接入显式 ArtID、pending→cast_body→cleanup 生命周期、MP→SP 全额提交、ArtID 冷却持久化与零伤害保护；派发失败不退款，死亡、重生与断线清理待施法状态。",
+      "changes": [
+        {
+          "id": "V031-01",
+          "kind": "bugfix",
+          "title": "接入 E128 施法生命周期、资源提交、ArtID 冷却与零伤害门禁",
+          "scope": ["combat-skills", "persistence", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-88-RF-W022-技能施法生命周期、ArtID冷却与零伤害门禁.md",
+            "gayax-web/src/db.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/test/rf-w022-skill-cast-runtime.test.js",
+            "gayax-web/scripts/verify-rf-w022-skill-cast-runtime.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.3.0",
       "date": "2026-12-19",

@@ -1612,8 +1612,15 @@ test('E99 职业门禁：class 7 抄写并施放 Art6034，class 8 未决拒绝�
           assert.equal(event.payload.hit, true);
           assert.ok(event.payload.damage > 0);
           assert.equal(event.payload.mpAfter, mpBefore);
+          assert.equal(event.payload.spBefore, spBefore);
+          assert.ok(event.payload.spCost > 0);
+          assert.equal(
+            event.payload.spAfter,
+            spBefore - event.payload.spCost,
+          );
           assert.equal(connection.entity.mp, mpBefore);
-          assert.equal(connection.entity.sp, spBefore);
+          assert.equal(connection.entity.sp, event.payload.spAfter);
+          assert.equal(event.payload.spDebited, true);
           assert.ok(
             mobRuntime.getEntity(target.id).hp < targetHpBefore,
             'Art6034 应命中并造成正伤害',
@@ -1624,7 +1631,21 @@ test('E99 职业门禁：class 7 抄写并施放 Art6034，class 8 未决拒绝�
           assert.equal(event.payload.artPlan.artId, 6034);
           assert.equal(event.payload.artPlan.skillId, 60);
           assert.equal(event.payload.artPlan.selectionSource, 'explicit');
-          assert.ok(connection.entity.skillCooldowns[60] > currentNow);
+          assert.equal(event.payload.cooldownKey, 6034);
+          assert.equal(event.payload.nextReadyAt, currentNow + 15_000);
+          assert.equal(
+            connection.entity.skillCooldowns[6034],
+            event.payload.nextReadyAt,
+          );
+          assert.equal(connection.entity.skillCooldowns[60], undefined);
+          const persisted = app.database.getCharacter(character.id);
+          assert.equal(persisted.mp, mpBefore);
+          assert.equal(persisted.sp, event.payload.spAfter);
+          assert.equal(
+            persisted.skillCooldowns[6034],
+            event.payload.nextReadyAt,
+          );
+          assert.equal(persisted.skillCooldowns[60], undefined);
         } else {
           assert.ok(
             ready.payload.player.learnableSkills.some(

@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.3.1] - 2026-12-19
+
+### 修复
+
+- **V031-01**：按 E99/E128-C08 接入技能施法生命周期与资源合同：显式 ArtID 透传，pending 阶段零副作用，`cast_body` 按 MP→SP 全额扣费并持久化 ArtID 冷却，派发失败不退款；未命中与零伤害不调用伤害结算，死亡、重生与断线清理待施法状态。
+
 ## [0.3.0] - 2026-12-19
 
 ### 新增
