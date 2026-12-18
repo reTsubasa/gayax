@@ -25,7 +25,9 @@ import {
   sampleAuthoritativeTerrainHeight,
 } from '../src/terrain-height.js';
 import {
+  COMBINED_ZONE_EXIT_BAND_SOURCE,
   TICKET_RUNTIME_POLICY,
+  TICKET_RUNTIME_SOURCE,
   getTravelNeighbors,
   getTravelNode,
   getTravelOverview,
@@ -888,6 +890,16 @@ function buildPortalAudit() {
   const cooldownMatch = realtimeSource.match(
     /lastTravelAt\s*<\s*(\d+)/,
   );
+  const hasTimedCooldown =
+    cooldownMatch !== null
+    || realtimeSource.includes('lastTravelAt')
+    || realtimeSource.includes('TRAVEL_COOLDOWN');
+  const hasTranslocateLock =
+    realtimeSource.includes('connection.translocate')
+    && realtimeSource.includes('TRAVEL_IN_FLIGHT');
+  const hasTicketEnforcement =
+    realtimeSource.includes('evaluateTravelTicket(')
+    && realtimeSource.includes('consumeInventoryItem(');
   const combinedPortalBoxCounts = Object.fromEntries(
     ['499', '410'].map((zoneId) => [
       zoneId,
@@ -921,8 +933,10 @@ function buildPortalAudit() {
       '199->120': anomaly199To120,
     },
     runtimePolicies: {
-      evidenceLevel: 'B-policy-gap',
+      evidenceLevel: 'B-runtime-source-audited',
       ticketRuntimePolicy: TICKET_RUNTIME_POLICY,
+      ticketRuntimeSource: TICKET_RUNTIME_SOURCE,
+      ticketRuntimeEnforcementObserved: hasTicketEnforcement,
       ticketDirections: ticketDirections.map((entry) => ({
         directionId: entry.directionId,
         zpid: entry.zpid,
@@ -936,18 +950,27 @@ function buildPortalAudit() {
         webObservedMilliseconds: cooldownMatch
           ? Number(cooldownMatch[1])
           : null,
+        timedCooldownPresent: hasTimedCooldown,
+        inFlightLock: hasTranslocateLock
+          ? 'connection.translocate'
+          : null,
+        inFlightErrorCode: hasTranslocateLock
+          ? 'TRAVEL_IN_FLIGHT'
+          : null,
         source: 'src/realtime.js:handleTravel',
         originalEvidence:
           'E89: restore path has no timed cooldown; translocate has in-flight lock',
-        divergence:
-          'web 1500ms TRAVEL_COOLDOWN is a temporary runtime policy',
+        divergence: hasTimedCooldown || !hasTranslocateLock
+          ? `runtime cooldown policy requires migration: timed=${hasTimedCooldown}; translocateLock=${hasTranslocateLock}`
+          : 'none: timed cooldown removed; translocate in-flight lock enforced',
       },
       combinedZone499410: {
         bandWorldUnits: COMBINED_ZONE_EXIT_BAND,
+        bandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
         portalTriggerBoxCountsByZone: combinedPortalBoxCounts,
-        evidenceLevel: 'B-web-replica',
+        evidenceLevel: 'B-web-adaptation',
         note:
-          '499 uses a single projected membership box; 410 uses four 220-unit exit bands',
+          `Web splits the original single combined-zone membership into separate 499/410 worlds; 499 uses a single projected membership box, 410 uses four ${COMBINED_ZONE_EXIT_BAND}-unit (${COMBINED_ZONE_EXIT_BAND_SOURCE}) exit bands`,
       },
       transitionArrivalProjection: {
         formula:
@@ -1494,14 +1517,27 @@ function buildIssues({
         needItemIds: portalAudit.runtimePolicies.ticketDirections.map(
           (entry) => entry.needItemId,
         ),
+        ticketRuntimePolicy:
+          portalAudit.runtimePolicies.ticketRuntimePolicy,
+        ticketRuntimeSource:
+          portalAudit.runtimePolicies.ticketRuntimeSource,
+        runtimeEnforcementObserved:
+          portalAudit.runtimePolicies.ticketRuntimeEnforcementObserved,
       },
-      evidence:
-        'Original need_itemtype=2 consumes item 2031/2030; Web marks direction ticket required but runtime allows travel without enforcement or consumption.',
+      evidence: portalAudit.runtimePolicies.ticketRuntimeEnforcementObserved
+        ? `Original need_itemtype=2 consumes item 2031/2030; Web enforces and consumes via ${TICKET_RUNTIME_POLICY} (${TICKET_RUNTIME_SOURCE}).`
+        : 'Original need_itemtype=2 consumes item 2031/2030; Web enforcement or consumption is not observed in src/realtime.js.',
       severity: 'high',
       reproduce:
         'node scripts/zone-world-integrity-qa.mjs --write',
-      status: 'open-runtime-policy-gap',
-      grade: 'A-metadata/D-runtime',
+      status:
+        portalAudit.runtimePolicies.ticketRuntimeEnforcementObserved
+          ? 'closed-runtime-policy-aligned'
+          : 'open-runtime-policy-gap',
+      grade:
+        portalAudit.runtimePolicies.ticketRuntimeEnforcementObserved
+          ? 'A-metadata/B-runtime-source'
+          : 'A-metadata/D-runtime',
     },
     {
       id: 'W011-I04',
@@ -1510,32 +1546,50 @@ function buildIssues({
       coordinates: {
         cooldownMilliseconds:
           portalAudit.runtimePolicies.cooldown.webObservedMilliseconds,
+        timedCooldownPresent:
+          portalAudit.runtimePolicies.cooldown.timedCooldownPresent,
+        inFlightLock:
+          portalAudit.runtimePolicies.cooldown.inFlightLock,
+        inFlightErrorCode:
+          portalAudit.runtimePolicies.cooldown.inFlightErrorCode,
       },
       evidence:
-        'Web rejects travel within 1500ms; E89 original restore path has no timed cooldown and only translocate in-flight locking.',
+        !portalAudit.runtimePolicies.cooldown.timedCooldownPresent
+        && portalAudit.runtimePolicies.cooldown.inFlightLock
+          ? 'E89 original restore path has no timed cooldown; Web uses connection.translocate with TRAVEL_IN_FLIGHT for in-flight locking.'
+          : 'E89 original restore path has no timed cooldown; src/realtime.js still exposes timed cooldown or lacks the connection.translocate/TRAVEL_IN_FLIGHT in-flight lock.',
       severity: 'medium',
       reproduce:
         'node scripts/zone-world-integrity-qa.mjs --write',
-      status: 'open-runtime-policy-gap',
-      grade: 'A-original/D-web',
+      status:
+        !portalAudit.runtimePolicies.cooldown.timedCooldownPresent
+        && portalAudit.runtimePolicies.cooldown.inFlightLock
+          ? 'closed-no-timed-cooldown'
+          : 'open-runtime-policy-gap',
+      grade:
+        !portalAudit.runtimePolicies.cooldown.timedCooldownPresent
+        && portalAudit.runtimePolicies.cooldown.inFlightLock
+          ? 'A-original/B-runtime-source'
+          : 'A-original/D-web',
     },
     {
       id: 'W011-I05',
       zone: '410,499',
-      object: 'combined-zone membership trigger approximation',
+      object: 'combined-zone membership split-world adaptation',
       coordinates: {
         bandWorldUnits: COMBINED_ZONE_EXIT_BAND,
+        bandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
         portalTriggerBoxCountsByZone:
           portalAudit.runtimePolicies.combinedZone499410
             .portalTriggerBoxCountsByZone,
       },
       evidence:
-        'Original get_player_split_zoneid maps combined-zone membership; Web uses one projected 499->410 box and four 220-unit exit bands from 410.',
+        `Original get_player_split_zoneid maps combined-zone membership; Web splits 499/410 into separate worlds and adapts with one projected 499->410 box plus four ${COMBINED_ZONE_EXIT_BAND}-unit (${COMBINED_ZONE_EXIT_BAND_SOURCE}) exit bands from 410.`,
       severity: 'medium',
       reproduce:
         'node scripts/zone-world-integrity-qa.mjs --write',
-      status: 'open-web-approximation',
-      grade: 'B',
+      status: 'open-web-adaptation',
+      grade: 'B-web-adaptation',
     },
     {
       id: 'W011-I06',
@@ -1829,7 +1883,7 @@ export function buildWorldIntegrityReport({
       ],
       B: [
         'base-map mosaic and 220-unit seam blend',
-        'combined 499/410 membership gate approximation',
+        '18-unit character-radius Web membership adaptation for split 499/410 worlds',
         'scene/NPC/grounding candidate analysis',
         'spawn alignment diagnostics',
       ],
@@ -1841,7 +1895,7 @@ export function buildWorldIntegrityReport({
       D: [
         'water rendering/collision/swimming/server entities',
         'browser fixed-camera and create/delete acceptance',
-        'ticket enforcement/consumption and timed cooldown policy',
+        'cross-process travel retry/timeout and browser end-to-end acceptance',
       ],
     },
     sourceArtifacts: EVIDENCE_PATHS.map(artifactIdentity),
@@ -2088,14 +2142,21 @@ export function renderWorldIntegrityMarkdown(report) {
       ]),
   ));
   lines.push('');
+  const ticketPolicy = report.portals.runtimePolicies;
+  const ticketRuntimeSource =
+    ticketPolicy.ticketRuntimeSource ?? 'unrecorded';
+  const cooldownValue = ticketPolicy.cooldown.timedCooldownPresent
+    ? `${ticketPolicy.cooldown.webObservedMilliseconds ?? 'unknown'}ms`
+    : 'none';
+  const combinedZonePolicy = ticketPolicy.combinedZone499410;
   lines.push(
-    `- 票券：${report.portals.runtimePolicies.ticketDirections.map((entry) => `${entry.directionId}(${entry.needItemId})`).join('、')}；Web 策略为 \`${report.portals.runtimePolicies.ticketRuntimePolicy}\`。`,
+    `- 票券：${ticketPolicy.ticketDirections.map((entry) => `${entry.directionId}(${entry.needItemId})`).join('、')}；Web 策略为 \`${ticketPolicy.ticketRuntimePolicy}\`，来源 \`${ticketRuntimeSource}\`，运行态强制/消耗观测为 \`${ticketPolicy.ticketRuntimeEnforcementObserved}\`。`,
   );
   lines.push(
-    `- 冷却：Web \`${report.portals.runtimePolicies.cooldown.webObservedMilliseconds}ms\`；原版恢复路径无计时冷却。`,
+    `- 冷却：Web 计时冷却 \`${cooldownValue}\`；在途锁 \`${ticketPolicy.cooldown.inFlightLock ?? 'missing'}\`（\`${ticketPolicy.cooldown.inFlightErrorCode ?? 'missing'}\`）；原版恢复路径无计时冷却。`,
   );
   lines.push(
-    `- 499↔410：显式组合区近似，499 单入口盒，410 四向 ${report.portals.runtimePolicies.combinedZone499410.bandWorldUnits} 单位出口带。`,
+    `- 499↔410：Web 世界拆分适配；499 单成员盒，410 四向 ${combinedZonePolicy.bandWorldUnits} 单位（${combinedZonePolicy.bandSource ?? 'unrecorded'}）出口带；原版为单世界组合区成员映射。`,
   );
   lines.push('');
   lines.push('## 接缝与源图硬边');

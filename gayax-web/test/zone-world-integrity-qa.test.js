@@ -11,7 +11,11 @@ import {
   renderWorldIntegrityMarkdown,
   serializeWorldIntegrityReport,
 } from '../scripts/zone-world-integrity-qa.mjs';
-import { TICKET_RUNTIME_POLICY } from '../src/travel-network.js';
+import {
+  COMBINED_ZONE_EXIT_BAND_SOURCE,
+  TICKET_RUNTIME_POLICY,
+  TICKET_RUNTIME_SOURCE,
+} from '../src/travel-network.js';
 import { COMBINED_ZONE_EXIT_BAND } from '../src/worlds.js';
 
 const projectRoot = path.resolve(
@@ -69,7 +73,7 @@ test('W011 全 Zone 资源、底图、地形、水面与落点摘要冻结', () 
     spawnRadiusZeroGroups: 4035,
     duplicateSpawnClusters: 7,
     issueCount: 17,
-    openIssueCount: 16,
+    openIssueCount: 14,
   });
   assert.equal(current.zones.length, 17);
   assert.equal(current.terrain.summary.totalForbiddenActual, 14_713_287);
@@ -272,18 +276,115 @@ test('W011 传送 120↔199 异常、票券强制执行与组合区 18 单位出
     TICKET_RUNTIME_POLICY,
   );
   assert.equal(
+    current.portals.runtimePolicies.ticketRuntimeSource,
+    TICKET_RUNTIME_SOURCE,
+  );
+  assert.equal(
+    current.portals.runtimePolicies.ticketRuntimeEnforcementObserved,
+    true,
+  );
+  assert.equal(
+    current.portals.runtimePolicies.evidenceLevel,
+    'B-runtime-source-audited',
+  );
+  assert.equal(
     TICKET_RUNTIME_POLICY,
     'server-zoning-point-enforce-and-consume-ticket-v1',
+  );
+  assert.equal(
+    TICKET_RUNTIME_SOURCE,
+    'server-do_spawn_enter_newzone+perform_localspawn+web-handoff-adaptation',
   );
   assert.equal(
     current.portals.runtimePolicies.cooldown.webObservedMilliseconds,
     null,
   );
   assert.equal(
+    current.portals.runtimePolicies.cooldown.timedCooldownPresent,
+    false,
+  );
+  assert.equal(
+    current.portals.runtimePolicies.cooldown.inFlightLock,
+    'connection.translocate',
+  );
+  assert.equal(
+    current.portals.runtimePolicies.cooldown.inFlightErrorCode,
+    'TRAVEL_IN_FLIGHT',
+  );
+  assert.equal(
+    current.portals.runtimePolicies.cooldown.divergence,
+    'none: timed cooldown removed; translocate in-flight lock enforced',
+  );
+  assert.equal(
     current.portals.runtimePolicies.combinedZone499410.bandWorldUnits,
     COMBINED_ZONE_EXIT_BAND,
   );
+  assert.equal(
+    current.portals.runtimePolicies.combinedZone499410.bandSource,
+    COMBINED_ZONE_EXIT_BAND_SOURCE,
+  );
+  assert.equal(
+    current.portals.runtimePolicies.combinedZone499410.evidenceLevel,
+    'B-web-adaptation',
+  );
   assert.equal(COMBINED_ZONE_EXIT_BAND, 18);
+  assert.equal(COMBINED_ZONE_EXIT_BAND_SOURCE, 'web-adaptation-character-radius');
+  assert.match(
+    current.portals.runtimePolicies.combinedZone499410.note,
+    /four 18-unit \(web-adaptation-character-radius\) exit bands/,
+  );
+
+  const issue03 = current.issues.find((issue) => issue.id === 'W011-I03');
+  const issue04 = current.issues.find((issue) => issue.id === 'W011-I04');
+  const issue05 = current.issues.find((issue) => issue.id === 'W011-I05');
+  assert.equal(issue03.status, 'closed-runtime-policy-aligned');
+  assert.equal(issue03.grade, 'A-metadata/B-runtime-source');
+  assert.match(issue03.evidence, /Web enforces and consumes via/);
+  assert.equal(issue04.status, 'closed-no-timed-cooldown');
+  assert.equal(issue04.grade, 'A-original/B-runtime-source');
+  assert.match(issue04.evidence, /connection\.translocate with TRAVEL_IN_FLIGHT/);
+  assert.equal(issue05.status, 'open-web-adaptation');
+  assert.equal(issue05.grade, 'B-web-adaptation');
+  assert.match(
+    issue05.evidence,
+    /four 18-unit \(web-adaptation-character-radius\) exit bands/,
+  );
+  for (const issue of [issue03, issue04, issue05]) {
+    assert.doesNotMatch(
+      issue.evidence,
+      /without enforcement or consumption|1500\s*ms|four 220-unit/u,
+    );
+  }
+  assert.equal(
+    current.evidenceGrades.B.includes(
+      'base-map mosaic and 220-unit seam blend',
+    ),
+    true,
+  );
+  assert.equal(
+    current.evidenceGrades.B.includes(
+      '18-unit character-radius Web membership adaptation for split 499/410 worlds',
+    ),
+    true,
+  );
+  assert.equal(
+    current.evidenceGrades.B.some((entry) => (
+      entry === 'combined 499/410 membership gate approximation'
+    )),
+    false,
+  );
+  assert.equal(
+    current.evidenceGrades.D.includes(
+      'cross-process travel retry/timeout and browser end-to-end acceptance',
+    ),
+    true,
+  );
+  assert.equal(
+    current.evidenceGrades.D.some((entry) => (
+      entry === 'ticket enforcement/consumption and timed cooldown policy'
+    )),
+    false,
+  );
 
   const realtimeSource = fs.readFileSync(
     path.join(projectRoot, 'src', 'realtime.js'),
@@ -437,5 +538,18 @@ test('W011 只读回读与 Markdown 产物逐字节一致', () => {
   assert.match(markdown, /历史 E94 raw-row direct：43 节点\/8 路径/);
   assert.match(markdown, /E103 判定分类失效：true/);
   assert.match(markdown, /metadata-preserved-runtime-behavior-unchanged/);
+  assert.match(markdown, /运行态强制\/消耗观测为 `true`/);
+  assert.match(
+    markdown,
+    /Web 计时冷却 `none`；在途锁 `connection\.translocate`（`TRAVEL_IN_FLIGHT`）/,
+  );
+  assert.match(
+    markdown,
+    /410 四向 18 单位（web-adaptation-character-radius）出口带/,
+  );
+  assert.doesNotMatch(
+    markdown,
+    /1500ms|temporary runtime policy|显式组合区近似|four 220-unit/u,
+  );
   assert.doesNotMatch(serialized, /new Date\(\)/);
 });

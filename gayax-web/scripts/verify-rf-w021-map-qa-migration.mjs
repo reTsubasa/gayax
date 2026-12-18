@@ -44,7 +44,7 @@ export const MAP_QA_MIGRATION_TASK = 'RF-W021';
 export const MAP_QA_MIGRATION_ISSUE = 86;
 export const MAP_QA_MIGRATION_TIMESTAMP = '2026-12-19T00:00:00.000Z';
 export const MAP_QA_MIGRATION_STATUS =
-  'owned-qa-migrated-w011-prose-residual-open';
+  'owned-qa-aligned-r01-r02-closed-map-residuals-open';
 export const MAP_QA_MIGRATION_BOUNDARY =
   'Node-only; no server, browser or Chromium observation';
 export const MAP_QA_MIGRATION_CONTRACT_NAME =
@@ -103,6 +103,8 @@ const INPUT_PATHS = Object.freeze([
   'gayax-web/package.json',
   'gayax-web/scripts/verify-rf-w019-map-fidelity.mjs',
   'gayax-web/scripts/verify-rf-w021-map-qa-migration.mjs',
+  'gayax-web/scripts/zone-world-integrity-qa.mjs',
+  'gayax-web/test/gameplay-teleport-integration.test.js',
   'gayax-web/test/rf-w016-zone-authority-model.test.js',
   'gayax-web/test/zone-world-integrity-qa.test.js',
   'gayax-web/src/config.js',
@@ -209,23 +211,57 @@ function expectedCombinedBoxes(band) {
   ];
 }
 
-function buildResiduals(worldReport) {
+function auditGameplayTeleportTest(source) {
+  const flags = {
+    importsTicketRuntimePolicy:
+      source.includes('TICKET_RUNTIME_POLICY'),
+    assertsTicketRuntimePolicy:
+      source.includes('direction.ticket.runtimePolicy')
+      && source.includes('TICKET_RUNTIME_POLICY'),
+    assertsMissingTicket:
+      source.includes("'TRAVEL_TICKET_MISSING'"),
+    assertsInFlightLock:
+      source.includes("'TRAVEL_IN_FLIGHT'"),
+    observesTranslocateLock:
+      source.includes('.translocate, null)'),
+    oldTimedCooldownRemoved:
+      !source.includes('lastTravelAt')
+      && !source.includes('TRAVEL_COOLDOWN'),
+    oldTemporaryPolicyRemoved:
+      !source.includes(
+        'web-replica-temporary-allow-without-enforcing-or-consuming',
+      ),
+    noTimedCooldownCaseTitle:
+      source.includes('多跳无计时冷却'),
+  };
+  return {
+    ...flags,
+    migrated: Object.values(flags).every(Boolean),
+  };
+}
+
+function buildResiduals(worldReport, gameplayAudit) {
   const staleNarrative = detectW011StaleNarrative(worldReport);
   return [
     {
       id: 'RF-W021-R01',
       area: 'w011-generator-narrative',
-      status: staleNarrative.length > 0 ? 'open-unowned-script-prose' : 'closed',
+      status: staleNarrative.length > 0
+        ? 'open-w011-generator-prose'
+        : 'closed',
       detail: staleNarrative.length > 0
-        ? `W011 生成脚本的数值字段已对齐，但 ${staleNarrative.join(', ')} 仍保留旧票券/冷却/220 出口带叙述；按所有权未修改 zone-world-integrity-qa.mjs。`
-        : 'W011 生成脚本的数值与叙述字段均已对齐。',
+        ? `W011 生成脚本仍有 ${staleNarrative.join(', ')} 保留旧票券/冷却/220 出口带叙述。`
+        : 'W011 生成脚本的 5 处旧叙述已清零，字段由权威常量与 src/realtime.js 实际状态派生；I03/I04 关闭，I05 保持 Web 拆分适配开放。',
     },
     {
       id: 'RF-W021-R02',
-      area: 'gameplay-teleport-integration-ownership',
-      status: 'external-owner',
-      detail:
-        'gameplay-teleport-integration.test.js 属于 W013/另一并行所有权，本轮未修改或纳入断言。',
+      area: 'gameplay-teleport-integration-migration',
+      status: gameplayAudit.migrated
+        ? 'closed-old-policy-and-inflight-migrated'
+        : 'open-gameplay-test-migration',
+      detail: gameplayAudit.migrated
+        ? 'gameplay-teleport-integration.test.js 已在 d9dd251 迁移旧票券/计时冷却/在途锁口径并实测 4/4 通过；safepoint 与 499↔410 边界触发由 W020 专项测试覆盖。'
+        : 'gameplay-teleport-integration.test.js 的旧票券/计时冷却/在途锁迁移证据不完整。',
     },
     {
       id: 'RF-W021-R03',
@@ -275,22 +311,37 @@ export function buildMapQaMigrationContract({
   const w019Source = readRepoText(
     'gayax-web/scripts/verify-rf-w019-map-fidelity.mjs',
   );
+  const w011Source = readRepoText(
+    'gayax-web/scripts/zone-world-integrity-qa.mjs',
+  );
   const w016TestSource = readRepoText(
     'gayax-web/test/rf-w016-zone-authority-model.test.js',
   );
   const w011TestSource = readRepoText(
     'gayax-web/test/zone-world-integrity-qa.test.js',
   );
+  const gameplayTestSource = readRepoText(
+    'gayax-web/test/gameplay-teleport-integration.test.js',
+  );
+  const gameplayAudit = auditGameplayTeleportTest(gameplayTestSource);
   const realtimeSource = readRepoText('gayax-web/src/realtime.js');
   const ticketEdge = network.edges.find((edge) => edge.id === '199<->599');
   assert.ok(ticketEdge);
   const w011Policy = selectedWorldReport.portals.runtimePolicies;
+  const w011Issues = Object.fromEntries(
+    selectedWorldReport.issues
+      .filter((issue) => (
+        ['W011-I03', 'W011-I04', 'W011-I05'].includes(issue.id)
+      ))
+      .map((issue) => [issue.id, issue]),
+  );
   const w019Tickets = selectedMapAudit.sections.tickets;
   const w019Gates = selectedMapAudit.sections.gates;
   const w019Png =
     selectedMapAudit.sections.anomalies.base410DdsPngPath
       .liveFileValidation.png;
   const staleNarrative = detectW011StaleNarrative(selectedWorldReport);
+  const residuals = buildResiduals(selectedWorldReport, gameplayAudit);
 
   const assertions = [];
   recordCheck(assertions, {
@@ -467,28 +518,42 @@ export function buildMapQaMigrationContract({
   recordCheck(assertions, {
     id: 'W021-A09',
     area: 'w011-numeric-ticket',
-    description: 'W011 数值字段已消费强制票券策略且冷却为 null',
+    description: 'W011 票券与冷却字段由权威策略和运行态源码观测驱动',
     actual: [
       w011Policy.ticketRuntimePolicy,
+      w011Policy.ticketRuntimeSource,
+      w011Policy.ticketRuntimeEnforcementObserved,
       w011Policy.ticketDirections.map((entry) => entry.runtimePolicy),
       w011Policy.cooldown.webObservedMilliseconds,
+      w011Policy.cooldown.timedCooldownPresent,
+      w011Policy.cooldown.inFlightLock,
+      w011Policy.cooldown.inFlightErrorCode,
     ],
     expected: [
       TICKET_RUNTIME_POLICY,
+      TICKET_RUNTIME_SOURCE,
+      true,
       [TICKET_RUNTIME_POLICY, TICKET_RUNTIME_POLICY],
       null,
+      false,
+      'connection.translocate',
+      'TRAVEL_IN_FLIGHT',
     ],
   });
   recordCheck(assertions, {
     id: 'W021-A10',
     area: 'w011-numeric-combined',
-    description: 'W011 数值字段已消费 18 单位出口带并保留 1/4 盒数量',
+    description: 'W011 组合区字段消费 18 单位权威来源并保留 1/4 盒数量',
     actual: [
       w011Policy.combinedZone499410.bandWorldUnits,
+      w011Policy.combinedZone499410.bandSource,
+      w011Policy.combinedZone499410.evidenceLevel,
       w011Policy.combinedZone499410.portalTriggerBoxCountsByZone,
     ],
     expected: [
       18,
+      COMBINED_ZONE_EXIT_BAND_SOURCE,
+      'B-web-adaptation',
       { 499: [1], 410: [4] },
     ],
   });
@@ -532,16 +597,26 @@ export function buildMapQaMigrationContract({
   recordCheck(assertions, {
     id: 'W021-A14',
     area: 'w011-test-guard',
-    description: 'W011 测试通过权威常量验证票券、在途锁与 18 单位出口带',
+    description: 'W011 测试覆盖权威常量、源码观测、状态迁移与无旧叙述守卫',
     actual: [
       w011TestSource.includes('TICKET_RUNTIME_POLICY'),
+      w011TestSource.includes('TICKET_RUNTIME_SOURCE'),
       w011TestSource.includes('COMBINED_ZONE_EXIT_BAND'),
+      w011TestSource.includes('COMBINED_ZONE_EXIT_BAND_SOURCE'),
       w011TestSource.includes('TRAVEL_IN_FLIGHT'),
       w011TestSource.includes('evaluateTravelTicket('),
+      w011TestSource.includes('B-runtime-source-audited'),
+      w011TestSource.includes('closed-runtime-policy-aligned'),
+      w011TestSource.includes('closed-no-timed-cooldown'),
+      w011TestSource.includes('open-web-adaptation'),
       /webObservedMilliseconds,\s*1500/u.test(w011TestSource),
       /bandWorldUnits,\s*220/u.test(w011TestSource),
+      /four 220-unit/u.test(w011TestSource),
     ],
-    expected: [true, true, true, true, false, false],
+    expected: [
+      true, true, true, true, true, true, true, true, true, true,
+      false, false, true,
+    ],
   });
   const lockIndex = realtimeSource.indexOf(
     'connection.translocate !== null',
@@ -612,10 +687,117 @@ export function buildMapQaMigrationContract({
       'web-adaptation-character-radius',
     ],
   });
+  recordCheck(assertions, {
+    id: 'W021-A19',
+    area: 'w011-prose-and-issue-state',
+    description: 'W011 旧叙述清零，I03/I04 关闭且 I05 保持 Web 拆分适配开放',
+    actual: [
+      staleNarrative,
+      w011Policy.evidenceLevel,
+      w011Policy.cooldown.divergence,
+      w011Policy.combinedZone499410.note.includes(
+        `four ${COMBINED_ZONE_EXIT_BAND}-unit (${COMBINED_ZONE_EXIT_BAND_SOURCE}) exit bands`,
+      ),
+      w011Issues['W011-I03'].status,
+      w011Issues['W011-I04'].status,
+      w011Issues['W011-I05'].status,
+      selectedWorldReport.summary.openIssueCount,
+      w011Issues['W011-I03'].evidence.includes(TICKET_RUNTIME_SOURCE),
+      w011Issues['W011-I04'].evidence.includes('connection.translocate'),
+      w011Issues['W011-I05'].evidence.includes(
+        `${COMBINED_ZONE_EXIT_BAND}-unit (${COMBINED_ZONE_EXIT_BAND_SOURCE})`,
+      ),
+    ],
+    expected: [
+      [],
+      'B-runtime-source-audited',
+      'none: timed cooldown removed; translocate in-flight lock enforced',
+      true,
+      'closed-runtime-policy-aligned',
+      'closed-no-timed-cooldown',
+      'open-web-adaptation',
+      14,
+      true,
+      true,
+      true,
+    ],
+  });
+  recordCheck(assertions, {
+    id: 'W021-A20',
+    area: 'w011-evidence-grades',
+    description: 'W011 B/D 证据分级移除旧政策缺口并保留 220 接缝语境',
+    actual: [
+      selectedWorldReport.evidenceGrades.B.includes(
+        'base-map mosaic and 220-unit seam blend',
+      ),
+      selectedWorldReport.evidenceGrades.B.includes(
+        '18-unit character-radius Web membership adaptation for split 499/410 worlds',
+      ),
+      selectedWorldReport.evidenceGrades.B.some((entry) => (
+        entry === 'combined 499/410 membership gate approximation'
+      )),
+      selectedWorldReport.evidenceGrades.D.some((entry) => (
+        entry === 'ticket enforcement/consumption and timed cooldown policy'
+      )),
+      selectedWorldReport.evidenceGrades.D.includes(
+        'cross-process travel retry/timeout and browser end-to-end acceptance',
+      ),
+    ],
+    expected: [true, true, false, false, true],
+  });
+  recordCheck(assertions, {
+    id: 'W021-A21',
+    area: 'gameplay-teleport-test-migration',
+    description: 'gameplay-teleport-integration 测试已迁移票券、在途锁与无计时冷却证据',
+    actual: [
+      gameplayAudit.importsTicketRuntimePolicy,
+      gameplayAudit.assertsTicketRuntimePolicy,
+      gameplayAudit.assertsMissingTicket,
+      gameplayAudit.assertsInFlightLock,
+      gameplayAudit.observesTranslocateLock,
+      gameplayAudit.oldTimedCooldownRemoved,
+      gameplayAudit.oldTemporaryPolicyRemoved,
+      gameplayAudit.noTimedCooldownCaseTitle,
+      gameplayAudit.migrated,
+    ],
+    expected: [
+      true, true, true, true, true, true, true, true, true,
+    ],
+  });
+  recordCheck(assertions, {
+    id: 'W021-A22',
+    area: 'w011-source-derivation',
+    description: 'W011 由运行态源码派生票券、冷却与在途锁状态而非只改文案',
+    actual: [
+      w011Source.includes('ticketRuntimeEnforcementObserved'),
+      w011Source.includes('hasTimedCooldown'),
+      w011Source.includes('hasTranslocateLock'),
+      w011Source.includes('hasTicketEnforcement'),
+      w011Source.includes('COMBINED_ZONE_EXIT_BAND_SOURCE'),
+      w011Source.includes('TICKET_RUNTIME_SOURCE'),
+    ],
+    expected: [true, true, true, true, true, true],
+  });
+  recordCheck(assertions, {
+    id: 'W021-A23',
+    area: 'residual-ledger',
+    description: 'R01/R02 收口，R03 地图残余与 R04 在线事务残余继续开放',
+    actual: [
+      residuals.find((entry) => entry.id === 'RF-W021-R01').status,
+      residuals.find((entry) => entry.id === 'RF-W021-R02').status,
+      residuals.find((entry) => entry.id === 'RF-W021-R03').status,
+      residuals.find((entry) => entry.id === 'RF-W021-R04').status,
+    ],
+    expected: [
+      'closed',
+      'closed-old-policy-and-inflight-migrated',
+      'open-map-residuals',
+      'open',
+    ],
+  });
 
   const passedAssertions = assertions.filter((entry) => entry.passed).length;
   const failedAssertions = assertions.length - passedAssertions;
-  const residuals = buildResiduals(selectedWorldReport);
   const migrationMatrix = [
     {
       area: 'base410-png-sha256',
@@ -636,6 +818,7 @@ export function buildMapQaMigrationContract({
         'src/travel-network.js',
         'src/realtime.js',
         'scripts/verify-rf-w019-map-fidelity.mjs',
+        'scripts/zone-world-integrity-qa.mjs',
         'test/zone-world-integrity-qa.test.js',
       ],
       status: 'migrated',
@@ -645,7 +828,11 @@ export function buildMapQaMigrationContract({
       oldPolicy: '1500ms lastTravelAt / TRAVEL_COOLDOWN',
       newPolicy:
         'no timed cooldown; connection.translocate in-flight lock + TRAVEL_IN_FLIGHT',
-      evidence: ['src/realtime.js'],
+      evidence: [
+        'src/realtime.js',
+        'scripts/zone-world-integrity-qa.mjs',
+        'test/gameplay-teleport-integration.test.js',
+      ],
       status: 'migrated',
     },
     {
@@ -657,6 +844,7 @@ export function buildMapQaMigrationContract({
         'src/travel-network.js',
         'src/worlds.js',
         'src/realtime.js',
+        'scripts/zone-world-integrity-qa.mjs',
       ],
       status: 'migrated',
     },
@@ -677,16 +865,21 @@ export function buildMapQaMigrationContract({
       assertions: assertions.length,
       passedAssertions,
       failedAssertions,
-      migratedOwnedQaFiles: 3,
+      migratedOwnedQaFiles: 4,
+      openResidualCount: residuals.filter(
+        (entry) => !entry.status.startsWith('closed'),
+      ).length,
       w019FidelityPassed: selectedMapAudit.overallFidelityPassed,
       w019ResidualCount: selectedMapAudit.residualLedger.length,
+      w011OpenIssueCount: selectedWorldReport.summary.openIssueCount,
       w011StaleNarrativeSurfaceCount: staleNarrative.length,
       w011StaleNarrativeIssueCount: staleNarrative.filter((entry) => (
         entry.startsWith('issues.')
       )).length,
       base410PngSha256: authority.base410DdsPngPath.png.sha256,
       ticketRuntimePolicy: TICKET_RUNTIME_POLICY,
-      timedCooldownMilliseconds: null,
+      timedCooldownMilliseconds:
+        w011Policy.cooldown.webObservedMilliseconds,
       combinedZoneExitBand: COMBINED_ZONE_EXIT_BAND,
     },
     migrationMatrix,
@@ -732,10 +925,25 @@ export function buildMapQaMigrationContract({
           storedWorldJson === serializedWorld
           && storedWorldMarkdown === markdownWorld,
         ticketRuntimePolicy: w011Policy.ticketRuntimePolicy,
+        ticketRuntimeSource: w011Policy.ticketRuntimeSource,
+        ticketRuntimeEnforcementObserved:
+          w011Policy.ticketRuntimeEnforcementObserved,
         cooldownMilliseconds:
           w011Policy.cooldown.webObservedMilliseconds,
+        timedCooldownPresent:
+          w011Policy.cooldown.timedCooldownPresent,
+        inFlightLock: w011Policy.cooldown.inFlightLock,
+        inFlightErrorCode: w011Policy.cooldown.inFlightErrorCode,
         combinedZoneExitBand:
           w011Policy.combinedZone499410.bandWorldUnits,
+        combinedZoneExitBandSource:
+          w011Policy.combinedZone499410.bandSource,
+        issueStatuses: {
+          'W011-I03': w011Issues['W011-I03'].status,
+          'W011-I04': w011Issues['W011-I04'].status,
+          'W011-I05': w011Issues['W011-I05'].status,
+        },
+        gameplayTeleportTestMigrated: gameplayAudit.migrated,
         staleNarrativeSurfaces: [...staleNarrative],
       },
     },
@@ -749,10 +957,7 @@ export function buildMapQaMigrationContract({
       .map((entry) => entry.id)
       .join(', ')}`,
   );
-  assert.ok(
-    staleResidual?.status === 'closed'
-      || staleResidual?.status === 'open-unowned-script-prose',
-  );
+  assert.equal(staleResidual?.status, 'closed');
   return document;
 }
 
@@ -772,15 +977,19 @@ function markdownTable(headers, rows) {
 
 export function renderMapQaMigrationMarkdown(contract) {
   const lines = [];
+  const cooldown = contract.contract.ticket.cooldown;
+  const cooldownLabel = cooldown.timedCooldownPresent
+    ? `${cooldown.webObservedMilliseconds ?? 'unknown'} ms`
+    : 'none';
   lines.push('# RF-W021 地图 QA 旧口径迁移合同');
   lines.push('');
   lines.push('> [!summary]');
   lines.push(
     `> 本文件由 \`scripts/verify-rf-w021-map-qa-migration.mjs\` 实时生成；`
       + `${contract.summary.passedAssertions}/${contract.summary.assertions}`
-      + ' 项断言通过。三份所有权内 QA 已迁移到 W020 运行态口径，'
-      + `W011 未归属生成脚本仍有 ${contract.summary.w011StaleNarrativeSurfaceCount}`
-      + ' 处旧叙述。',
+      + ` 项断言通过。${contract.summary.migratedOwnedQaFiles} 份所有权内 QA 已迁移到 W020 运行态口径，`
+      + `W011 旧叙述剩余 ${contract.summary.w011StaleNarrativeSurfaceCount} 处，`
+      + `开放残余 ${contract.summary.openResidualCount} 项。`,
   );
   lines.push('');
   lines.push('## 原版定位');
@@ -815,10 +1024,13 @@ export function renderMapQaMigrationMarkdown(contract) {
     `- 199→599：ZPID \`${contract.contract.ticket.directions[0].zpid}\`、物品 \`${contract.contract.ticket.directions[0].needItemId}\`、type \`${contract.contract.ticket.directions[0].needItemType}\`；599→199：ZPID \`${contract.contract.ticket.directions[1].zpid}\`、物品 \`${contract.contract.ticket.directions[1].needItemId}\`、type \`${contract.contract.ticket.directions[1].needItemType}\`。`,
   );
   lines.push(
-    `- 在途互斥：\`${contract.contract.ticket.cooldown.inFlightLock}\` / \`${contract.contract.ticket.cooldown.inFlightErrorCode}\`；计时冷却 \`${contract.contract.ticket.cooldown.webObservedMilliseconds}\` ms。`,
+    `- 在途互斥：\`${cooldown.inFlightLock}\` / \`${cooldown.inFlightErrorCode}\`；计时冷却 \`${cooldownLabel}\`。`,
   );
   lines.push(
-    `- 组合区：499→410 单成员盒；410→499 四向 \`${contract.contract.combinedZone.exitBand}\` 单位出口带，来源 \`${contract.contract.combinedZone.exitBandSource}\`。`,
+    `- 组合区：Web 世界拆分适配，499→410 单成员盒；410→499 四向 \`${contract.contract.combinedZone.exitBand}\` 单位出口带，来源 \`${contract.contract.combinedZone.exitBandSource}\`。`,
+  );
+  lines.push(
+    `- W011 问题状态：I03=\`${contract.contract.w011.issueStatuses['W011-I03']}\`；I04=\`${contract.contract.w011.issueStatuses['W011-I04']}\`；I05=\`${contract.contract.w011.issueStatuses['W011-I05']}\`。`,
   );
   lines.push(
     `- base410：PNG SHA-256 \`${contract.contract.base410.authoritySha256}\`（${contract.contract.base410.authoritySha256Length} 位），live 匹配 = \`${contract.contract.base410.liveMatchesAuthority}\`。`,
@@ -877,12 +1089,14 @@ function validateContract(contract) {
   assert.equal(contract?.status, MAP_QA_MIGRATION_STATUS);
   assert.equal(contract?.boundary, MAP_QA_MIGRATION_BOUNDARY);
   assert.ok(Array.isArray(contract?.assertions));
-  assert.ok(contract.assertions.length >= 18);
+  assert.ok(contract.assertions.length >= 23);
   assert.equal(
     contract.summary.assertions,
     contract.assertions.length,
   );
   assert.equal(contract.summary.failedAssertions, 0);
+  assert.equal(contract.summary.w011StaleNarrativeSurfaceCount, 0);
+  assert.equal(contract.summary.openResidualCount, 2);
   assert.equal(
     contract.assertions.every((entry) => entry.passed === true),
     true,
