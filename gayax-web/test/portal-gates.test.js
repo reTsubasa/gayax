@@ -173,7 +173,72 @@ function findOpenPointInTrigger(world, portal, radius = 18) {
   return null;
 }
 
+function findCombinedBoundaryApproach(world, portal, radius = 18) {
+  if (!portal.combinedZoneBoundaryExit) return null;
+  for (const box of triggerBoxesFor(portal)) {
+    const approaches = [];
+    if (box.min.x === 0 && box.max.x < world.width) {
+      approaches.push({
+        fixedX: box.max.x + 5,
+        min: box.min.y,
+        max: box.max.y,
+        dx: -1,
+        dy: 0,
+      });
+    }
+    if (box.max.x === world.width && box.min.x > 0) {
+      approaches.push({
+        fixedX: box.min.x - 5,
+        min: box.min.y,
+        max: box.max.y,
+        dx: 1,
+        dy: 0,
+      });
+    }
+    if (box.min.y === 0 && box.max.y < world.height) {
+      approaches.push({
+        fixedY: box.max.y + 5,
+        min: box.min.x,
+        max: box.max.x,
+        dx: 0,
+        dy: -1,
+      });
+    }
+    if (box.max.y === world.height && box.min.y > 0) {
+      approaches.push({
+        fixedY: box.min.y - 5,
+        min: box.min.x,
+        max: box.max.x,
+        dx: 0,
+        dy: 1,
+      });
+    }
+    for (const approach of approaches) {
+      for (let step = 1; step <= 95; step += 1) {
+        const parallel = approach.min
+          + ((approach.max - approach.min) * step) / 96;
+        const x = approach.fixedX ?? parallel;
+        const y = approach.fixedY ?? parallel;
+        if (!canOccupy(world, x, y, radius)) continue;
+        const crossed = findWorldTransitionCrossed(
+          world,
+          x,
+          y,
+          x + approach.dx * 5,
+          y + approach.dy * 5,
+        );
+        if (crossed?.portal.destinationZoneId === portal.destinationZoneId) {
+          return { x, y, dx: approach.dx, dy: approach.dy };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function findOpenMovementIntoTrigger(world, portal) {
+  const boundaryApproach = findCombinedBoundaryApproach(world, portal);
+  if (boundaryApproach) return boundaryApproach;
   const directions = [
     [1, 0],
     [-1, 0],
@@ -195,6 +260,21 @@ function findOpenMovementIntoTrigger(world, portal) {
     }
   }
   return null;
+}
+
+function grantTravelTickets(app, characterId) {
+  app.database.addInventoryItems(
+    characterId,
+    [
+      { itemKey: '2031', quantity: 1 },
+      { itemKey: '2030', quantity: 1 },
+    ],
+    {
+      2031: { stackable: true, maxStack: 999 },
+      2030: { stackable: true, maxStack: 999 },
+    },
+    app.hub.config.inventorySlots,
+  );
 }
 
 function collectDirectedGates() {
@@ -823,6 +903,7 @@ test('兼容门协议沿 36 个有向门遍历全部 17 图并返回起始地图
     socket = new SocketClient(websocketUrl, ticket.data.ticket);
     const ready = await socket.ready;
     assert.equal(ready.payload.world.id, '199');
+    grantTravelTickets(app, character.id);
 
     const connection = activeConnection(app, character.id);
     const route = buildDirectedGateCircuit('199');
@@ -897,7 +978,7 @@ test('兼容门协议沿 36 个有向门遍历全部 17 图并返回起始地图
   }
 });
 
-test('实体门协议只允许当前地图相邻门，服务端强制距离、冷却并忽略伪造目标', async () => {
+test('实体门协议只允许当前地图相邻门，服务端强制距离、忽略伪造目标且无计时冷却', async () => {
   let currentNow = 1_800_500_000_000;
   const app = createApplication({
     dbPath: ':memory:',
@@ -978,15 +1059,13 @@ test('实体门协议只允许当前地图相邻门，服务端强制距离、�
     socket.discard('error');
     currentNow += 100;
     socket.send('world.gateTravel', { gateId: 'gate-zone-199' });
-    const cooldown = await socket.waitFor('error');
-    assert.equal(cooldown.payload.code, 'TRAVEL_COOLDOWN');
-
-    currentNow += 1600;
-    socket.discard('travel.arrived');
-    socket.send('world.gateTravel', { gateId: 'gate-zone-199' });
     const returned = await socket.waitFor('travel.arrived');
     assert.equal(returned.payload.world.id, '199');
     assert.equal(returned.payload.travel.node.id, '199');
+    assert.equal(
+      socket.queue.some((message) => message.payload?.code === 'TRAVEL_COOLDOWN'),
+      false,
+    );
   } finally {
     await socket?.close();
     await delay(20);

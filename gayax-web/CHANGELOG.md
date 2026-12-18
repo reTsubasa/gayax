@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.2.8] - 2026-12-19
+
+### 修复
+
+- **V028-01**：按 E89/E116/W014 对齐 199↔599 传送票券与组合区运行策略。票券校验、槽位映射、type-2 扣减、失败不变与 handoff 后不退款均由确定性合同约束；移除 1500ms 计时冷却并改用 `translocate` 在途锁；补齐失败/原地 `safepoint`、active17 split、499↔410 精确成员盒与最小出口带；修正 `base410.png` 为完整 64 位 SHA-256。在线跨进程重试、DEF1/DEF2 数据库写回与 C4 顶部状态门控继续保留为残余。
+
 ## [0.2.7] - 2026-12-18
 
 ### 修复

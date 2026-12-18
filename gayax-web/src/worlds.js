@@ -3,6 +3,8 @@ import {
   getZone,
 } from './game-data.js';
 import {
+  COMBINED_ZONE_EXIT_BAND,
+  COMBINED_ZONE_EXIT_BAND_SOURCE,
   getStarterVillages,
   getTravelNeighbors,
   getTravelNode,
@@ -100,7 +102,7 @@ export const PORTAL_GATE_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_GATE_VISUAL_SOURCE = 'client-noconvert-static-model';
 export const PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
-export const COMBINED_ZONE_EXIT_BAND = 220;
+export { COMBINED_ZONE_EXIT_BAND };
 export const INTERIOR_SCENE_PRESENTATION_SOURCE =
   'web-replica-presentation-fit';
 export const INTERIOR_SCENE_PRECISION = 'B-inferred/presentation-only';
@@ -498,6 +500,11 @@ function buildPortalGates(world) {
       routeDirectionId: neighbor.direction.id,
       routeZpid: neighbor.direction.zpid ?? null,
       routeCombinedZoneMapping: Boolean(neighbor.edge.combinedZoneMapping),
+      combinedZoneBoundaryExit: Boolean(neighbor.direction.exitBand),
+      combinedZoneExitBand:
+        neighbor.direction.exitBand ?? null,
+      combinedZoneExitBandSource:
+        neighbor.direction.exitBandSource ?? null,
       routeTicket: neighbor.direction.ticket,
       routeTicketRequired: Boolean(neighbor.direction.ticket?.required),
       routeRuntimePolicy: neighbor.edge.runtimePolicy,
@@ -513,6 +520,9 @@ function buildPortalGates(world) {
       triggerBoxSource: combinedZoneMapping
         ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
         : ZONING_TRANSITION_POSITION_SOURCE,
+      triggerBoxExitBandSource: neighbor.direction.exitBand
+        ? COMBINED_ZONE_EXIT_BAND_SOURCE
+        : null,
       triggerBoxWorld: combinedZoneMapping
         ? structuredClone(neighbor.direction.membershipBox)
         : structuredClone(neighbor.direction.triggerBox),

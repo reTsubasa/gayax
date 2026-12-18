@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.2.7",
+  "current": "0.2.8",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.2.8",
+      "date": "2026-12-19",
+      "title": "地图传送票券、在途锁与 499↔410 组合区对齐",
+      "summary": "按 E89/E116/W014 闭合 199↔599 type-2 票券校验与扣减、失败不变与 handoff 后不退款，移除 1500ms 计时冷却并改为 translocate 在途锁，补齐 safepoint、active17 split、18 单位出口带及 base410 完整 SHA-256。",
+      "changes": [
+        {
+          "id": "V028-01",
+          "kind": "bugfix",
+          "title": "按 E89/E116 对齐传送票券事务、在途锁与 499↔410 组合区运行策略",
+          "scope": ["world-map", "portals", "travel", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-84-RF-W020-传送票券在途锁恢复与499-410组合区对齐.md",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/map-zone-authority.js",
+            "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+            "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.2.7",
       "date": "2026-12-18",

@@ -73,9 +73,11 @@ import {
 } from './jump-physics.js';
 import { terrainCollisionSnapshot } from './terrain.js';
 import {
+  evaluateTravelTicket,
   getStarterVillages,
   getTravelNeighbors,
   getTravelNode,
+  resolveTravelSafepoint,
   validateTravel,
 } from './travel-network.js';
 import {
@@ -766,7 +768,7 @@ export class GameHub {
       jumpInputWindowStartedAt: 0,
       jumpInputWindowCount: 0,
       lastChatAt: null,
-      lastTravelAt: null,
+      translocate: null,
       lastCombatActionAt: 0,
       combatActionWindowStartedAt: 0,
       combatActionWindowCount: 0,
@@ -2366,6 +2368,75 @@ export class GameHub {
     );
   }
 
+  applyTravelSafepointAfterFailure(connection, {
+    currentZoneId,
+    destinationZoneId,
+  }) {
+    const safepoint = resolveTravelSafepoint({
+      currentZoneId,
+      destinationZoneId,
+      z: connection.entity?.z,
+      validationFailed: true,
+      handoffSucceeded: false,
+    });
+    if (!safepoint.eligible || !connection.entity || !connection.runtime) {
+      return null;
+    }
+    const oldRuntime = connection.runtime;
+    const targetRuntime = this.runtimes.get(safepoint.targetZoneId) ?? oldRuntime;
+    const arrival = findSafeArrivalPoint(
+      targetRuntime.world,
+      targetRuntime.world.spawn.x,
+      targetRuntime.world.spawn.y,
+      this.config.characterRadius,
+      { avoidTransitions: true },
+    );
+    if (oldRuntime !== targetRuntime) {
+      oldRuntime.mobRuntime?.clearAggroForPlayer(
+        connection.entity.id,
+        this.now(),
+      );
+      oldRuntime.entities.delete(connection.entity.id);
+      connection.runtime = targetRuntime;
+      targetRuntime.entities.set(connection.entity.id, connection.entity);
+      this.ensureMobRuntime(targetRuntime);
+    }
+    connection.entity.x = arrival.x;
+    connection.entity.y = arrival.y;
+    resetJumpState(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
+    connection.entity.dirX = 0;
+    connection.entity.dirY = 0;
+    connection.dirX = 0;
+    connection.dirY = 0;
+    connection.lastMoveVector = '0,0';
+    if (connection.character) {
+      connection.character = {
+        ...connection.character,
+        worldId: targetRuntime.world.id,
+        x: arrival.x,
+        y: arrival.y,
+      };
+    }
+    this.persistConnection(connection);
+    this.send(
+      connection,
+      'travel.arrived',
+      {
+        ...this.sessionPayload(connection, targetRuntime),
+        safepoint,
+      },
+    );
+    this.broadcastSnapshot(oldRuntime);
+    if (targetRuntime !== oldRuntime) {
+      this.broadcastSnapshot(targetRuntime);
+    }
+    return safepoint;
+  }
+
   handleTravel(
     connection,
     payload,
@@ -2396,12 +2467,13 @@ export class GameHub {
         return;
       }
     }
-    if (
-      connection.lastTravelAt !== null
-      && now - connection.lastTravelAt < 1500
-    ) {
+    if (connection.translocate !== null && connection.translocate !== undefined) {
       if (!automatic) {
-        this.sendError(connection, 'TRAVEL_COOLDOWN', '传送尚未稳定，请稍后再试');
+        this.sendError(
+          connection,
+          'TRAVEL_IN_FLIGHT',
+          '传送请求正在处理中，请勿重复提交',
+        );
       }
       return;
     }
@@ -2409,89 +2481,150 @@ export class GameHub {
     const destinationZoneId = gate
       ? gate.destinationZoneId
       : String(payload.worldId ?? '');
-    const validation = validateTravel(currentZoneId, destinationZoneId);
-    if (!validation.ok) {
-      this.sendError(connection, validation.code, validation.message);
-      return;
-    }
-    const destinationRuntime = this.runtimes.get(validation.to.id);
-    if (!destinationRuntime) {
-      this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
-      return;
-    }
-    const projectedArrival = projectedTransitionArrival(
-      connection.runtime.world,
-      destinationRuntime.world,
-      validation.direction,
-      hitPoint,
-    );
-    const requestedArrival = projectedArrival
-      && Number.isFinite(projectedArrival.x)
-      && Number.isFinite(projectedArrival.y)
-      ? projectedArrival
-      : validation.to.arrival;
-    const arrival = findSafeArrivalPoint(
-      destinationRuntime.world,
-      requestedArrival.x,
-      requestedArrival.y,
-      this.config.characterRadius,
-      { avoidTransitions: true },
-    );
-    if (!this.persistConnection(connection)) {
-      this.sendError(connection, 'TRAVEL_FAILED', '当前位置保存失败，无法传送');
-      return;
-    }
-    let character;
     try {
-      character = typeof this.db.teleportCharacter === 'function'
-        ? this.db.teleportCharacter(connection.entity.id, {
-            worldId: validation.to.id,
-            x: arrival.x,
-            y: arrival.y,
-          })
-        : {
-            ...connection.character,
-            worldId: validation.to.id,
-            x: arrival.x,
-            y: arrival.y,
-          };
-    } catch (error) {
-      if (error instanceof AppError) {
-        this.sendError(connection, error.code, error.message);
+      connection.translocate = {
+        currentZoneId,
+        destinationZoneId,
+        portalId: gate?.id ?? null,
+        automatic,
+        startedAt: now,
+      };
+      const validation = validateTravel(currentZoneId, destinationZoneId);
+      if (!validation.ok) {
+        this.sendError(connection, validation.code, validation.message);
+        this.applyTravelSafepointAfterFailure(connection, {
+          currentZoneId,
+          destinationZoneId,
+        });
         return;
       }
-      this.logger.error?.('[realtime] travel persistence failed', error);
-      this.sendError(connection, 'TRAVEL_FAILED', '传送落点保存失败');
-      return;
+      const destinationRuntime = this.runtimes.get(validation.to.id);
+      if (!destinationRuntime) {
+        this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+        return;
+      }
+      let ticketEvaluation;
+      try {
+        const inventory = typeof this.db.getInventory === 'function'
+          ? this.db.getInventory(connection.entity.id)
+          : [];
+        ticketEvaluation = evaluateTravelTicket({
+          ticket: validation.ticket,
+          inventory,
+          inventorySlots: this.config.inventorySlots,
+        });
+      } catch (error) {
+        this.logger.error?.('[realtime] travel ticket validation failed', error);
+        this.sendError(connection, 'TRAVEL_FAILED', '传送票券校验失败');
+        return;
+      }
+      if (!ticketEvaluation.ok) {
+        this.sendError(
+          connection,
+          ticketEvaluation.code,
+          ticketEvaluation.message,
+        );
+        this.applyTravelSafepointAfterFailure(connection, {
+          currentZoneId,
+          destinationZoneId,
+        });
+        return;
+      }
+      const projectedArrival = projectedTransitionArrival(
+        connection.runtime.world,
+        destinationRuntime.world,
+        validation.direction,
+        hitPoint,
+      );
+      const requestedArrival = projectedArrival
+        && Number.isFinite(projectedArrival.x)
+        && Number.isFinite(projectedArrival.y)
+        ? projectedArrival
+        : validation.to.arrival;
+      const arrival = findSafeArrivalPoint(
+        destinationRuntime.world,
+        requestedArrival.x,
+        requestedArrival.y,
+        this.config.characterRadius,
+        { avoidTransitions: true },
+      );
+      if (!this.persistConnection(connection)) {
+        this.sendError(connection, 'TRAVEL_FAILED', '当前位置保存失败，无法传送');
+        return;
+      }
+      if (ticketEvaluation.consumes) {
+        try {
+          if (typeof this.db.consumeInventoryItem !== 'function') {
+            throw new Error('database consumeInventoryItem API unavailable');
+          }
+          this.db.consumeInventoryItem(
+            connection.entity.id,
+            ticketEvaluation.inventoryItemId,
+            1,
+          );
+        } catch (error) {
+          if (error instanceof AppError) {
+            this.sendError(connection, error.code, error.message);
+            return;
+          }
+          this.logger.error?.('[realtime] travel ticket consume failed', error);
+          this.sendError(connection, 'TRAVEL_FAILED', '传送票券扣除失败');
+          return;
+        }
+      }
+      let character;
+      try {
+        character = typeof this.db.teleportCharacter === 'function'
+          ? this.db.teleportCharacter(connection.entity.id, {
+              worldId: validation.to.id,
+              x: arrival.x,
+              y: arrival.y,
+            })
+          : {
+              ...connection.character,
+              worldId: validation.to.id,
+              x: arrival.x,
+              y: arrival.y,
+            };
+      } catch (error) {
+        if (error instanceof AppError) {
+          this.sendError(connection, error.code, error.message);
+          return;
+        }
+        this.logger.error?.('[realtime] travel persistence failed', error);
+        this.sendError(connection, 'TRAVEL_FAILED', '传送落点保存失败');
+        return;
+      }
+      const oldRuntime = connection.runtime;
+      oldRuntime.mobRuntime?.clearAggroForPlayer(connection.entity.id, now);
+      oldRuntime.entities.delete(connection.entity.id);
+      connection.runtime = destinationRuntime;
+      connection.character = character;
+      connection.entity.x = arrival.x;
+      connection.entity.y = arrival.y;
+      resetJumpState(
+        connection.entity,
+        destinationRuntime.world,
+        this.jumpPhysics,
+      );
+      connection.entity.dirX = 0;
+      connection.entity.dirY = 0;
+      connection.dirX = 0;
+      connection.dirY = 0;
+      connection.lastMoveVector = '0,0';
+      this.refreshConnectionCombat(connection, character);
+      destinationRuntime.entities.set(connection.entity.id, connection.entity);
+      this.ensureMobRuntime(destinationRuntime);
+      this.send(
+        connection,
+        'travel.arrived',
+        this.sessionPayload(connection, destinationRuntime),
+      );
+      this.broadcastSnapshot(oldRuntime);
+      this.broadcastSnapshot(destinationRuntime);
+    } finally {
+      connection.translocate = null;
     }
-    const oldRuntime = connection.runtime;
-    oldRuntime.mobRuntime?.clearAggroForPlayer(connection.entity.id, now);
-    oldRuntime.entities.delete(connection.entity.id);
-    connection.runtime = destinationRuntime;
-    connection.character = character;
-    connection.entity.x = arrival.x;
-    connection.entity.y = arrival.y;
-    resetJumpState(
-      connection.entity,
-      destinationRuntime.world,
-      this.jumpPhysics,
-    );
-    connection.entity.dirX = 0;
-    connection.entity.dirY = 0;
-    connection.dirX = 0;
-    connection.dirY = 0;
-    connection.lastMoveVector = '0,0';
-    connection.lastTravelAt = now;
-    this.refreshConnectionCombat(connection, character);
-    destinationRuntime.entities.set(connection.entity.id, connection.entity);
-    this.ensureMobRuntime(destinationRuntime);
-    this.send(
-      connection,
-      'travel.arrived',
-      this.sessionPayload(connection, destinationRuntime),
-    );
-    this.broadcastSnapshot(oldRuntime);
-    this.broadcastSnapshot(destinationRuntime);
   }
 
   handleMobAttack(mob, target, now) {
@@ -2843,6 +2976,15 @@ export class GameHub {
           const previousX = entity.x;
           const previousY = entity.y;
           const distance = entity.moveSpeed * dt;
+          const intendedX = previousX + entity.dirX * distance;
+          const intendedY = previousY + entity.dirY * distance;
+          const predictedBoundaryCrossing = findWorldTransitionCrossed(
+            runtime.world,
+            previousX,
+            previousY,
+            intendedX,
+            intendedY,
+          );
           const next = moveWithCollision(
             runtime.world,
             entity.x,
@@ -2855,14 +2997,18 @@ export class GameHub {
           entity.moveBlockedY = entity.dirY !== 0 && next.y === previousY;
           entity.x = next.x;
           entity.y = next.y;
-          if (next.x !== previousX || next.y !== previousY) {
-            const crossed = findWorldTransitionCrossed(
-              runtime.world,
-              previousX,
-              previousY,
-              next.x,
-              next.y,
-            );
+          const crossed = predictedBoundaryCrossing?.portal?.combinedZoneBoundaryExit
+            ? predictedBoundaryCrossing
+            : (next.x !== previousX || next.y !== previousY)
+              ? findWorldTransitionCrossed(
+                  runtime.world,
+                  previousX,
+                  previousY,
+                  next.x,
+                  next.y,
+                )
+              : null;
+          if (crossed) {
             const connection = activeConnectionsByEntityId.get(entity.id);
             if (
               crossed
@@ -3104,6 +3250,7 @@ export class GameHub {
 
   disconnect(connection) {
     clearTimeout(connection.pendingTimer);
+    connection.translocate = null;
     this.connections.delete(connection);
     if (!connection.runtime || !connection.entity) {
       return;

@@ -232,11 +232,28 @@ function boundsEqual(left, right) {
   );
 }
 
-function resolveServerSplitZoneId(currentZoneId, x, y) {
+export function isCombinedZone(zoneId) {
+  const numericZoneId = Number(zoneId);
+  return Number.isInteger(numericZoneId)
+    && numericZoneId > 0
+    && numericZoneId % 100 > 89;
+}
+
+export function resolveServerSplitZoneId(currentZoneId, x, y) {
+  const numericCurrentZoneId = Number(currentZoneId);
+  if (
+    !Number.isInteger(numericCurrentZoneId)
+    || numericCurrentZoneId <= 0
+    || !Number.isFinite(x)
+    || !Number.isFinite(y)
+  ) {
+    return numericCurrentZoneId;
+  }
   const rows = [...GAYAX_CONTENT.zoneData].sort((left, right) => left.zoneId - right.zoneId);
-  const floor = currentZoneId - (currentZoneId % 100);
+  const floor = numericCurrentZoneId - (numericCurrentZoneId % 100);
   for (const row of rows) {
-    if (row.zoneId >= currentZoneId || row.zoneId < floor) continue;
+    if (!ACTIVE_ZONE_ID_SET.has(String(row.zoneId))) continue;
+    if (row.zoneId >= numericCurrentZoneId || row.zoneId < floor) continue;
     if (
       x >= row.bounds.minX
       && x <= row.bounds.maxX
@@ -246,7 +263,17 @@ function resolveServerSplitZoneId(currentZoneId, x, y) {
       return row.zoneId;
     }
   }
-  return currentZoneId;
+  return numericCurrentZoneId;
+}
+
+export function getPlayerSplitZoneId(currentZoneId, x, y) {
+  const numericCurrentZoneId = Number(currentZoneId);
+  if (!Number.isInteger(numericCurrentZoneId) || numericCurrentZoneId <= 0) {
+    return null;
+  }
+  return isCombinedZone(numericCurrentZoneId)
+    ? resolveServerSplitZoneId(numericCurrentZoneId, x, y)
+    : numericCurrentZoneId;
 }
 
 function resolveClientSelectorZoneId(records, chunkX, chunkY) {
@@ -977,7 +1004,7 @@ function buildBase410PathAnomaly() {
     },
     png: {
       bytes: 1_239_069,
-      sha256: '1ac501de9e075e024beaa0182cda75b1baecc7e4c80f23f0a808126effbf8ff',
+      sha256: '1ac501de9e075e024beaa01802cda75b1baecc7e4c80f23f0a808126effbf8ff',
     },
     comparison: {
       exactRgbPixels: 4672,
