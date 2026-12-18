@@ -670,7 +670,10 @@ function buildWorld(zone) {
     ? { x: starterVillage.spawn.x, y: starterVillage.spawn.y }
     : { x: serverOrigin.localX, y: serverOrigin.localY };
   const clientMap = clientMapSummary(zone.id);
-  const clientDetail = clientDetailWorldLayout(clientMap?.baseMapLayers);
+  const clientDetailLayers = Array.isArray(clientMap?.baseMapRuntime?.layers)
+    ? clientMap.baseMapRuntime.layers
+    : clientMap?.baseMapLayers;
+  const clientDetail = clientDetailWorldLayout(clientDetailLayers);
   const world = {
     id: zone.id,
     name: zone.name,

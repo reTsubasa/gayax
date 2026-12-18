@@ -45,7 +45,11 @@ const frozenArtifacts = Object.freeze({
     sha256: '8489130007e1962411431516ebeb763044c8a0683f6156eb5a0d229cebf122a4',
   },
 });
-const w016OwnedMutableInputs = Object.freeze({
+const historicalOwnedMutableInputs = Object.freeze({
+  'gayax-web/public/world-renderer.js': {
+    bytes: 451_253,
+    sha256: '42f8e12833a4c333348a3841da36d70060b7d785c50487a39fd72c117d3cdd0c',
+  },
   'gayax-web/src/client-map-placement.js': {
     bytes: 6_674,
     sha256: 'e3510f26e087988546dad1f8f05c1658c2e8f432c57f588d1af27022d78c8472',
@@ -54,13 +58,17 @@ const w016OwnedMutableInputs = Object.freeze({
     bytes: 6_884,
     sha256: '9fd32782f7426c7c34e45153250a4fa26df1bfbd827d36d80f305f9d676e106b',
   },
+  'gayax-web/src/reference.js': {
+    bytes: 36_660,
+    sha256: '78e121d8b3d4b908f5f70a4abbf28962db1062e94a05eb90b3aecad61328c9fe',
+  },
   'gayax-web/src/travel-network.js': {
     bytes: 31_867,
     sha256: 'c45becd8a1ed9af33d918536b1d83f9d4018cabc0b08c1b5de684743d9f73a71',
   },
-  'gayax-web/src/reference.js': {
-    bytes: 36_660,
-    sha256: '78e121d8b3d4b908f5f70a4abbf28962db1062e94a05eb90b3aecad61328c9fe',
+  'gayax-web/src/worlds.js': {
+    bytes: 28_869,
+    sha256: '2ff88d9a326fbfe38025906e7e8754aac0f767a76a1c47b05d608dd1e8d9f4b7',
   },
 });
 
@@ -116,7 +124,7 @@ test('W015 JSON 与 Markdown 可从冻结报告确定性重渲染', () => {
   assert.ok(persistedMarkdown.includes('RF-W015-FX06'));
 });
 
-test('W015 输入清单保留 28 份历史指纹，W016 独占文件仅作为快照校验', () => {
+test('W015 输入清单保留 28 份历史指纹，后续轮次独占文件仅作为快照校验', () => {
   assert.equal(persistedReport.inputs.length, 28);
   assert.equal(
     new Set(persistedReport.inputs.map((input) => input.path)).size,
@@ -126,7 +134,7 @@ test('W015 输入清单保留 28 份历史指纹，W016 独占文件仅作为快
     assert.ok(input.role, `${input.path} 缺少 role`);
     assert.ok(input.bytes > 0);
     assert.match(input.sha256, /^[a-f0-9]{64}$/);
-    const historicalOverride = w016OwnedMutableInputs[input.path];
+    const historicalOverride = historicalOwnedMutableInputs[input.path];
     if (historicalOverride) {
       assert.equal(input.bytes, historicalOverride.bytes, input.path);
       assert.equal(input.sha256, historicalOverride.sha256, input.path);
@@ -137,12 +145,14 @@ test('W015 输入清单保留 28 份历史指纹，W016 独占文件仅作为快
     assert.equal(input.sha256, sha256(currentBytes), input.path);
   }
   assert.deepEqual(
-    Object.keys(w016OwnedMutableInputs).sort(),
+    Object.keys(historicalOwnedMutableInputs).sort(),
     [
+      'gayax-web/public/world-renderer.js',
       'gayax-web/src/client-map-placement.js',
       'gayax-web/src/client-map.js',
       'gayax-web/src/reference.js',
       'gayax-web/src/travel-network.js',
+      'gayax-web/src/worlds.js',
     ],
   );
 });

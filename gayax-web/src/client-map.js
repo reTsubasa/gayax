@@ -68,6 +68,17 @@ function publicBaseMapLayer(layer) {
   };
 }
 
+function clonePublicBaseMapLayer(layer) {
+  return {
+    ...layer,
+    bounds: layer?.bounds ? { ...layer.bounds } : layer?.bounds,
+    localRect: layer?.localRect ? { ...layer.localRect } : layer?.localRect,
+    worldRect: layer?.worldRect ? { ...layer.worldRect } : layer?.worldRect,
+    file: layer?.file ? { ...layer.file } : layer?.file,
+    tob: layer?.tob ? { ...layer.tob } : layer?.tob,
+  };
+}
+
 function publicWorldBaseMap(entry) {
   return {
     ...entry,
@@ -196,6 +207,68 @@ function canonicalCompositionForZone(zoneId, rawWorldZoneId) {
   return null;
 }
 
+function compactZoneIdentity(authority) {
+  if (!authority) return null;
+  return {
+    zoneId: authority.zoneId,
+    parentZoneId: authority.parentZoneId,
+    regionZoneId: authority.regionZoneId,
+    runtimeZoneId: authority.runtimeZoneId,
+    parentDisplayName: authority.parentDisplayName,
+    regionDisplayName: authority.regionDisplayName,
+    displayName: authority.displayName,
+  };
+}
+
+function buildBaseMapRuntime({
+  zoneId,
+  rawLayers,
+  rawCoverage,
+  rawMappingBasis,
+  canonical,
+  authority,
+}) {
+  const canonicalRuntime = zoneId === '499'
+    && Array.isArray(canonical?.canonicalBaseMapLayers);
+  const selectedLayers = canonicalRuntime
+    ? canonical.canonicalBaseMapLayers
+    : rawLayers;
+  const selectedCoverage = canonicalRuntime
+    ? canonical.canonicalBaseMapCoverage
+    : rawCoverage;
+  const layers = selectedLayers.map(clonePublicBaseMapLayer);
+  const composition = canonicalRuntime
+    ? 'canonical'
+    : zoneId === '410' && layers.length > 0
+      ? 'standalone'
+      : layers.length > 0
+        ? 'legacy'
+        : 'none';
+  const activationState = composition === 'canonical'
+    ? 'canonical-runtime-active'
+    : composition === 'standalone'
+      ? 'playable-standalone'
+      : composition === 'legacy'
+        ? 'legacy-compatible'
+        : 'no-base-map';
+  return {
+    schema: 1,
+    sourceField: canonicalRuntime
+      ? 'canonicalBaseMapLayers'
+      : 'baseMapLayers',
+    composition,
+    activationState,
+    rendererActivated: layers.length > 0,
+    mappingBasis:
+      layers.find((layer) => layer?.mappingBasis)?.mappingBasis
+      ?? rawMappingBasis
+      ?? null,
+    layers,
+    coverage: selectedCoverage ? { ...selectedCoverage } : null,
+    identity: compactZoneIdentity(authority),
+  };
+}
+
 export function clientMapSummary(zoneId) {
   const id = String(zoneId);
   const authority = buildZoneIdentity(id);
@@ -207,6 +280,8 @@ export function clientMapSummary(zoneId) {
     const layer = worldBaseMap?.layers.find(
       (candidate) => candidate.sourceZoneId === id,
     );
+    const layers = layer ? [publicBaseMapLayer(layer)] : [];
+    const coverage = worldBaseMap?.coverage ?? null;
     const canonical = canonicalCompositionForZone(
       id,
       worldBaseMap?.worldZoneId ?? id,
@@ -214,8 +289,8 @@ export function clientMapSummary(zoneId) {
     return {
       status: 'raw-base-map',
       worldZoneId: worldBaseMap?.worldZoneId ?? id,
-      baseMapLayers: layer ? [publicBaseMapLayer(layer)] : [],
-      baseMapCoverage: worldBaseMap?.coverage ?? null,
+      baseMapLayers: layers,
+      baseMapCoverage: coverage,
       baseMapPresentation: worldBaseMap
         ? {
             kind: worldBaseMap.kind,
@@ -251,6 +326,17 @@ export function clientMapSummary(zoneId) {
       ddsLayers: map.ddsLayers,
       presentation: map.presentation,
       ...(canonical ?? {}),
+      baseMapRuntime: buildBaseMapRuntime({
+        zoneId: id,
+        rawLayers: layers,
+        rawCoverage: coverage,
+        rawMappingBasis:
+          worldBaseMap?.mappingBasis
+          ?? map.presentation?.pixelMappingStatus
+          ?? null,
+        canonical,
+        authority,
+      }),
       authority,
     };
   }
@@ -293,6 +379,14 @@ export function clientMapSummary(zoneId) {
           + '未覆盖区域保留地形回退，不伪造底图。',
       },
       ...(canonical ?? {}),
+      baseMapRuntime: buildBaseMapRuntime({
+        zoneId: id,
+        rawLayers: layers,
+        rawCoverage: worldBaseMap.coverage,
+        rawMappingBasis: worldBaseMap.mappingBasis ?? null,
+        canonical,
+        authority,
+      }),
       authority,
     };
   }
@@ -340,6 +434,14 @@ export function clientMapSummary(zoneId) {
       sharedSourceZoneIds: [],
       standalone410WorldPreserved: true,
     },
+    baseMapRuntime: buildBaseMapRuntime({
+      zoneId: id,
+      rawLayers: [],
+      rawCoverage: null,
+      rawMappingBasis: null,
+      canonical: null,
+      authority,
+    }),
     authority,
   };
 }

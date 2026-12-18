@@ -1327,10 +1327,46 @@ export function terrainLayout(world) {
   };
 }
 
+function compactClientMapRuntimeIdentity(identity) {
+  if (!identity) return null;
+  return {
+    zoneId: identity.zoneId ?? null,
+    parentZoneId: identity.parentZoneId ?? null,
+    regionZoneId: identity.regionZoneId ?? null,
+    runtimeZoneId: identity.runtimeZoneId ?? null,
+    parentDisplayName: identity.parentDisplayName ?? null,
+    regionDisplayName: identity.regionDisplayName ?? null,
+    displayName: identity.displayName ?? null,
+  };
+}
+
+export function resolveClientBaseMapRuntimeSelection(world) {
+  const runtime = world?.clientMap?.baseMapRuntime;
+  const usesRuntime = Boolean(runtime && Array.isArray(runtime.layers));
+  return {
+    sourceField: usesRuntime
+      ? runtime.sourceField ?? 'baseMapRuntime.layers'
+      : 'baseMapLayers',
+    composition: usesRuntime
+      ? runtime.composition ?? 'canonical'
+      : 'legacy-fallback',
+    activationState: usesRuntime
+      ? runtime.activationState ?? 'runtime-active'
+      : 'legacy-fallback',
+    rendererActivated: usesRuntime && runtime.rendererActivated === true,
+    identity: compactClientMapRuntimeIdentity(
+      runtime?.identity ?? world?.clientMap?.authority,
+    ),
+  };
+}
+
 export function resolveClientBaseMapLayers(world) {
-  const rawLayers = Array.isArray(world?.clientMap?.baseMapLayers)
-    ? world.clientMap.baseMapLayers
-    : [];
+  const runtimeLayers = world?.clientMap?.baseMapRuntime?.layers;
+  const rawLayers = Array.isArray(runtimeLayers)
+    ? runtimeLayers
+    : Array.isArray(world?.clientMap?.baseMapLayers)
+      ? world.clientMap.baseMapLayers
+      : [];
   const layers = [];
   for (const raw of rawLayers) {
     if (layers.length >= CLIENT_BASE_MAP_ATLAS_MAX_LAYERS) break;
@@ -2195,6 +2231,13 @@ function emptyClientBaseMapState() {
   return {
     worldId: null,
     layers: [],
+    runtimeSelection: {
+      sourceField: 'baseMapLayers',
+      composition: 'legacy-fallback',
+      activationState: 'legacy-fallback',
+      rendererActivated: false,
+      identity: null,
+    },
     rects: [],
     activeLayerScratch: new Int32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS),
     rectData: new Float32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS * 4),
@@ -6883,6 +6926,8 @@ export function createWorldRenderer({
     clientBaseMapState.worldId = worldInput?.id === undefined
       ? null
       : String(worldInput.id);
+    clientBaseMapState.runtimeSelection =
+      resolveClientBaseMapRuntimeSelection(worldInput);
     clientBaseMapState.layers = resolveClientBaseMapLayers(worldInput);
     clientBaseMapState.rects = clientBaseMapState.layers.map(
       (layer) => layer.rect,
@@ -6938,6 +6983,12 @@ export function createWorldRenderer({
     return {
       worldId: clientBaseMapState.worldId,
       layerCount: layers.length,
+      runtimeSelection: {
+        ...clientBaseMapState.runtimeSelection,
+        identity: clientBaseMapState.runtimeSelection.identity
+          ? { ...clientBaseMapState.runtimeSelection.identity }
+          : null,
+      },
       uploadedLayerCount: clientBaseMapState.uploadedLayerCount,
       failedLayerCount: clientBaseMapState.failedLayerCount,
       textureReady: Boolean(clientBaseMapState.texture),
@@ -7390,6 +7441,11 @@ export function createWorldRenderer({
       renderReady: dataTextureReady && detailTextureReady,
       texturesReady: dataTextureReady && detailTextureReady && decalComplete,
       errors: { ...state.errors },
+      layers: state.layers.map((layer) => ({
+        layerIndex: layer.layerIndex,
+        sourceZoneId: layer.sourceZoneId,
+        rect: { ...layer.rect },
+      })),
       detailAssets,
       decalAssets,
       lightingAssets,
