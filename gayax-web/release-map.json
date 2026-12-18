@@ -1,8 +1,44 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.0",
+  "current": "0.4.1",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.1",
+      "date": "2026-12-19",
+      "title": "地图水体 HTTP 接线与场景接地归因 QA",
+      "summary": "按 E94/E103/E116/E133 接通水体五条白名单 HTTP 路由与 17 个 Zone 的显式世界载荷，同时保持 renderer/realtime/runtimeVisible=0/27；按 E70/E77/E80/E131/E132 完成 12,873 个环境实例、15,075 组 NPC 与 126 条巡逻路径的接地归因 QA，不修改任何高度或 pivot。",
+      "changes": [
+        {
+          "id": "V041-01",
+          "kind": "feature",
+          "title": "接通水体白名单 HTTP 路由与显式世界载荷，保持运行态可见零边界",
+          "scope": ["world-map", "water-assets", "http", "world-payload", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-93-RF-W026-水体白名单HTTP世界载荷与运行态0-27边界.md",
+            "gayax-web/src/server.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/water-runtime-assets.js",
+            "gayax-web/src/water-runtime-wiring.js",
+            "gayax-web/test/rf-w026-water-http-world-wiring.test.js",
+            "gayax-web/scripts/verify-rf-w026-water-http-world-wiring.mjs"
+          ]
+        },
+        {
+          "id": "V041-02",
+          "kind": "governance",
+          "title": "完成场景建筑、NPC 与巡逻路径高程漂移归因 QA",
+          "scope": ["world-map", "scene-grounding", "qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-94-RF-W027-场景接地建筑与NPC高程漂移QA归因.md",
+            "gayax-web/src/scene-grounding-qa.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/test/rf-w027-scene-grounding-attribution.test.js",
+            "gayax-web/scripts/qa-rf-w027-scene-grounding.mjs"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.0",
       "date": "2026-12-19",

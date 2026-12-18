@@ -39,6 +39,15 @@ import {
   getScatterSceneLayout,
   getVegetationSceneLayout,
 } from './environment-assets.js';
+import { getWaterAssetManifest } from './water-assets.js';
+import {
+  createWaterRuntimeWiring,
+  summarizeWaterRuntimeWorldPayload,
+} from './water-runtime-wiring.js';
+
+const WATER_RUNTIME_WIRING = createWaterRuntimeWiring({
+  metadata: getWaterAssetManifest(),
+});
 
 const THEME_BY_KIND = {
   2: {
@@ -783,6 +792,12 @@ function buildWorld(zone) {
   world.environmentScene = getEnvironmentSceneLayout(zone.id);
   world.vegetationScene = getVegetationSceneLayout(zone.id);
   world.scatterScene = getScatterSceneLayout(zone.id);
+  const waterPayload = WATER_RUNTIME_WIRING.buildWorldPayload(world);
+  world.waterPlacement = waterPayload.waterPlacement;
+  world.waterScene = waterPayload.waterScene;
+  world.waterRuntime = waterPayload.waterRuntime;
+  world.waterRuntimeSummary =
+    summarizeWaterRuntimeWorldPayload(waterPayload);
   return world;
 }
 
@@ -793,7 +808,28 @@ export const WORLDS = new Map(
   }),
 );
 
+function waterPayloadForWorld(world) {
+  if (world.waterPlacement && world.waterScene && world.waterRuntime) {
+    return {
+      waterPlacement: world.waterPlacement,
+      waterScene: world.waterScene,
+      waterRuntime: world.waterRuntime,
+    };
+  }
+  return WATER_RUNTIME_WIRING.buildWorldPayload(world);
+}
+
+function waterSummaryForWorld(world, payload = null) {
+  if (world.waterRuntimeSummary) {
+    return world.waterRuntimeSummary;
+  }
+  return summarizeWaterRuntimeWorldPayload(
+    payload ?? waterPayloadForWorld(world),
+  );
+}
+
 export function publicWorld(world) {
+  const waterPayload = waterPayloadForWorld(world);
   return {
     id: world.id,
     name: world.name,
@@ -825,6 +861,12 @@ export function publicWorld(world) {
     vegetationSceneCount: world.vegetationScene ? 1 : 0,
     scatterScene: world.scatterScene,
     scatterSceneCount: world.scatterScene ? 1 : 0,
+    waterPlacement: waterPayload.waterPlacement,
+    waterPlacementCount:
+      waterPayload.waterPlacement.status === 'not-applicable' ? 0 : 1,
+    waterScene: waterPayload.waterScene,
+    waterSceneCount: waterPayload.waterScene.sceneCount,
+    waterRuntime: waterPayload.waterRuntime,
     original: world.original,
     terrain: publicTerrain(world.terrain),
     clientTerrain: clientTerrainAlignmentSummary(world.clientTerrain),
@@ -834,6 +876,8 @@ export function publicWorld(world) {
 }
 
 export function worldSummary(world) {
+  const waterPayload = waterPayloadForWorld(world);
+  const waterSummary = waterSummaryForWorld(world, waterPayload);
   return {
     id: world.id,
     name: world.name,
@@ -902,6 +946,9 @@ export function worldSummary(world) {
           placementStatus: world.scatterScene.placementStatus,
         }
       : null,
+    waterPlacement: waterSummary.waterPlacement,
+    waterScene: waterSummary.waterScene,
+    waterRuntime: waterSummary.waterRuntime,
     terrainDimensions: world.terrain
       ? {
           mapWidth: world.terrain.mapWidth,

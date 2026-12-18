@@ -110,6 +110,8 @@ import {
   publicWorld,
   worldSummary,
 } from './worlds.js';
+import { getWaterAssetManifest } from './water-assets.js';
+import { createWaterRuntimeWiring } from './water-runtime-wiring.js';
 import { publicTerrain } from './terrain.js';
 import {
   buildTerrainPatch,
@@ -125,6 +127,8 @@ const MIME_TYPES = new Map([
   ['.png', 'image/png'],
   ['.ico', 'image/x-icon'],
 ]);
+const WATER_ASSET_ROUTE_PREFIX = '/api/water-assets';
+let defaultWaterRuntimeWiring = null;
 
 const CHARACTER_COLORS = new Set([
   '#65d6c4',
@@ -185,6 +189,24 @@ function sendCachedAsset(res, method, asset, cacheControl = 'public, max-age=360
   } else {
     createReadStream(asset.filePath).pipe(res);
   }
+}
+
+function sendWaterRuntimeResponse(res, method, response) {
+  res.writeHead(response.status, response.headers);
+  if (method === 'HEAD' || !response.body) {
+    res.end();
+  } else {
+    res.end(response.body);
+  }
+}
+
+function getDefaultWaterRuntimeWiring() {
+  if (!defaultWaterRuntimeWiring) {
+    defaultWaterRuntimeWiring = createWaterRuntimeWiring({
+      metadata: getWaterAssetManifest(),
+    });
+  }
+  return defaultWaterRuntimeWiring;
 }
 
 function readJson(req, maxBytes = 64 * 1024) {
@@ -600,6 +622,8 @@ export function createApplication(overrides = {}) {
   const logger = settings.logger || console;
   const database = new GameDatabase(settings.dbPath);
   const worlds = settings.worlds || WORLDS;
+  const waterRuntime =
+    settings.waterRuntime || getDefaultWaterRuntimeWiring();
   const hub = new GameHub(database, {
     logger,
     worlds,
@@ -664,6 +688,22 @@ export function createApplication(overrides = {}) {
   async function handleApi(req, res, url) {
     const route = url.pathname;
     const method = req.method || 'GET';
+    const rawRequestUrl = req.url || url.pathname;
+    const rawWaterPath = rawRequestUrl.split(/[?#]/u, 1)[0];
+    const isWaterRuntimeRequest =
+      rawWaterPath === WATER_ASSET_ROUTE_PREFIX
+      || rawWaterPath.startsWith(`${WATER_ASSET_ROUTE_PREFIX}/`)
+      || /^https?:\/\/[^/?#]*\/api\/water-assets(?:[/?#]|$)/iu.test(
+        rawRequestUrl,
+      );
+    if (isWaterRuntimeRequest) {
+      const response = waterRuntime.handleRequest({
+        method,
+        url: rawRequestUrl,
+      });
+      sendWaterRuntimeResponse(res, method, response);
+      return;
+    }
 
     const atlasAssetMatch = /^\/api\/client-terrain\/assets\/([a-z0-9_]+)\.png$/.exec(route);
     if (atlasAssetMatch && (method === 'GET' || method === 'HEAD')) {
@@ -1989,6 +2029,7 @@ export function createApplication(overrides = {}) {
     server,
     database,
     hub,
+    waterRuntime,
     settings,
     async listen(port = settings.port, host = settings.host) {
       await new Promise((resolve, reject) => {

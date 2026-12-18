@@ -1159,6 +1159,7 @@ export function buildWaterRuntimeManifest(catalog) {
     textures: catalog.assets.textures,
     census: catalog.census,
     runtime: catalog.runtime,
+    ...(catalog.wiring ? { wiring: catalog.wiring } : {}),
     residuals: catalog.residuals,
   };
 }
@@ -1295,6 +1296,8 @@ function resolveFileRoute({
   pathname,
   loaders,
   readFile,
+  blockers = WATER_RUNTIME_RUNTIME_BLOCKERS,
+  runtimeVisible = false,
 }) {
   const descriptor = loadAssetDescriptor(loaders, route.id, identifier);
   if (!descriptor) {
@@ -1388,8 +1391,8 @@ function resolveFileRoute({
       bytes: asset.bytes,
       sha256: asset.sha256,
       contentType: route.contentType,
-      runtimeVisible: false,
-      blockers: WATER_RUNTIME_RUNTIME_BLOCKERS,
+      runtimeVisible: runtimeVisible === true,
+      blockers,
     },
     error: null,
     code: null,
@@ -1527,12 +1530,16 @@ export function createWaterRuntimeAssetsAdapter({
             fileName: `${asset.id}.json`,
             bytes: asset.sceneBytes,
             sha256: asset.sceneSha256,
+            runtimeVisible: asset.runtimeVisible,
+            blockers: asset.blockers,
           }
           : asset,
         method,
         pathname,
         loaders: resolvedLoaders,
         readFile,
+        blockers: asset.blockers ?? resolvedCatalog.runtime.blockers,
+        runtimeVisible: asset.runtimeVisible === true,
       });
     }
     if (route.id === 'texture') {
@@ -1556,6 +1563,8 @@ export function createWaterRuntimeAssetsAdapter({
         pathname,
         loaders: resolvedLoaders,
         readFile,
+        blockers: asset.blockers ?? resolvedCatalog.runtime.blockers,
+        runtimeVisible: asset.runtimeVisible === true,
       });
     }
     return errorResponse({
