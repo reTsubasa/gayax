@@ -1,8 +1,27 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.1",
+  "current": "0.4.2",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.2",
+      "date": "2026-12-19",
+      "title": "地图高风险接地候选 Chromium 固定取证",
+      "summary": "按 E70/E77/E80/E131 与 RF-W027 归因运行 7 个 Zone 199/299/599 高风险接地探针，产出固定机位 Chromium 证据、exact-set 截图与残余清单；不修改任何高度、pivot、碰撞或产品地图规则。",
+      "changes": [
+        {
+          "id": "V042-01",
+          "kind": "governance",
+          "title": "完成 RF-W029 高风险场景接地候选真实浏览器固定取证",
+          "scope": ["world-map", "scene-grounding", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-95-RF-W029-RF-W027高风险场景接地候选Chromium固定取证.md",
+            "gayax-web/scripts/qa-rf-w029-grounding-browser-probe.mjs",
+            "gayax-web/test/rf-w029-grounding-browser-probe.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.1",
       "date": "2026-12-19",

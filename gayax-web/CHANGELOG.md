@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.2] - 2026-12-19
+
+### 治理
+
+- **V042-01**：按 E70/E77/E80/E131 与 RF-W027 归因接入 RF-W029 真实 headless Chromium 固定取证：覆盖 Zone `199/299/599` 的 7 个高风险接地探针，输出 7 张 `1440×900` 截图、exact-set manifest、诊断与报告；浏览器/网络/服务端错误为 0，`confirmedVisibleDefects=0`，高度/pivot 授权修改保持 0，原版同机位几何与碰撞残余明确开放。
+
 ## [0.4.1] - 2026-12-19
 
 ### 功能
