@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **111** / 链路 **95**。`#57→E110` 已完成静态合同、独立复验与索引回填，评论说明 718/718、`E110-R01..R07` 与 `RR-06-U08/U09=B-partial`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#54→E107`、`#55→E108`、`#56→E109`、`#58→E111` 继续开放跟踪各自残余；`#59→E112`、`#60→E113`、`#61→E114` 在研。下方旧映射条目为历史快照。
+> 记分卡现行 **71.11% / 46.92% A-only**、`A/B/C/D=52/52/12/2`、证据 **112** / 链路 **96**。`#60→E113` 已完成静态合同、独立复验与索引回填，评论说明 793/793、`E113-R01..R10` 与 `RR-14-U04=B-partial`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#54→E107`、`#55→E108`、`#56→E109`、`#57→E110`、`#58→E111` 继续开放跟踪各自残余；`#59→E112`、`#61→E114` 在研。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
@@ -384,6 +384,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
+| `0.26` | 2026-12-18 | 同步 E113/C96（**793/793**，Issue `#60`）：记分卡 **71.11% / 46.92%**、`A/B/C/D=52/52/12/2`、证据 **112** / 链路 **96**；`RR-14-U04` 由 `D-open` 升 `B-partial`，RR-14 **51.25%**，保留 `E113-R01..R10`；`#60` 评论与标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放；E112=`#59`、E114=`#61` 在研。 |
 | `0.2` | 2026-12-17 | 建立 GitHub Issues、PR、Projects、Actions 与初始化基线 |
 | `0.3` | 2026-12-17 | 同步 E66 与 `#14–#18` 当前候选边界、Projects scope 阻塞、评论与 G3/G4 标签回填状态 |
 | `0.4` | 2026-12-17 | 增加 SemVer/`V###-##`/`release-map`/`CHANGELOG`/API/UI 追溯规则与 `verify-release-version.mjs`、`verify-pr-metadata.mjs` 门禁；回填 `#15` 的 E70 建筑/NPC 落点进展与剩余碰撞/水面边界 |
