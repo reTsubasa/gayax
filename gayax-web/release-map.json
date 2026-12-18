@@ -1,8 +1,27 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.5",
+  "current": "0.4.6",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.6",
+      "date": "2026-12-19",
+      "title": "地图接缝可复算 QA 与十七区边界带诊断",
+      "summary": "从 canonical PNG、客户端地图 JSON 与运行态世界数据独立重算 legacy 29 / canonical499 32 条接缝，并在真实 Chromium 对 17 个可玩 Zone 执行边界带、GL 活动层、固定帧和 exact-set 回读；只建立 QA 基线，不修改产品源码、接缝策略或原版资产。",
+      "changes": [
+        {
+          "id": "V046-01",
+          "kind": "governance",
+          "title": "建立 RF-W032 十七 Zone 地图接缝可复算 QA 基线",
+          "scope": ["world-map", "seam-qa", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-103-RF-W032-地图接缝可复算QA与十七区边界带诊断.md",
+            "gayax-web/scripts/qa-rf-w032-map-seam-diagnostics.mjs",
+            "gayax-web/test/rf-w032-map-seam-diagnostics.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.5",
       "date": "2026-12-19",
