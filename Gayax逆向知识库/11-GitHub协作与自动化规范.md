@@ -1,7 +1,7 @@
 ---
 title: Gayax GitHub 协作与自动化规范
 date: 2026-12-18
-version: 0.21
+version: 0.23
 status: active
 repository: https://github.com/reTsubasa/gayax
 tags:
@@ -15,7 +15,7 @@ tags:
 # Gayax GitHub 协作与自动化规范（第一版）
 
 > [!important] 2026-12-18 当前 Issue 口径
-> 记分卡现行 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **106** / 链路 **90**。`#53→E106` 已完成静态合同、独立复验与台账回填，评论将说明 623/623、`E106-R01..R10` 与三条路线维持 `B-partial`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#42/#44/#46/#47/#48/#49/#50/#51/#52` 继续开放跟踪各自残余；`#54→E107`、`#55→E108` 与 E109 在研。下方 `0.20` 及以前的映射条目为历史快照。
+> 记分卡现行 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **107** / 链路 **91**。`#55→E108` 已完成静态合同、独立复验与台账回填，评论将说明 1,036/1,036、`E108-R01..R08` 与 `RR-15-U03/U04/U06` 维持 `B-partial`、`RR-15-U07` 维持 `C-lead`，标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放。`#42/#44/#46/#47/#48/#49/#50/#51/#52/#53` 继续开放跟踪各自残余；`#54→E107`、`#56→E109`、`#57→E110` 在研，`#58→E111` 已排队。下方旧映射条目为历史快照。
 
 > [!info] 定位
 > GitHub 是双轨路线图的可执行镜像：**Issue 承载任务契约，PR 承载实现与验收，Projects 展示进度，Actions 阻止不合规交付，Obsidian 与仓库文档保存可追溯证据。**
@@ -202,14 +202,14 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 - 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
 - 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
-- 当前 Issues：追踪范围已扩至 `#56`（E107/E108/E109）；`#1/#31/#43` 已关闭。逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`；在研为 `#54→E107`、`#55→E108`、`#56→E109`。E106/R1E106（**623/623**、12 findings/10 residuals，Issue `#53`）已连续双跑及只读回读，Issue 保持开放跟踪 `E106-R01..R10`。记分卡现行 **70.90% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/51/12/3`、证据台账 **106 条** / 链路总表 **90 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）；`RR-01=80.56%`、`RR-02=86.84%`、`RR-05=86.96%`、`RR-06=84.00%`、`RR-07=70.45%`、`RR-11=73.68%`、`RR-12=63.16%`、`RR-15=68.42%`、`RR-16=60.53%`。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81、E83–E106 均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
+- 当前 Issues：追踪范围已扩至 `#58`（E107/E108/E109/E110/E111）；`#1/#31/#43` 已关闭。逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#49→E102`、`#50→E103`、`#51→E104`、`#52→E105`、`#53→E106`；`#55→E108` 已收口静态合同并保持开放跟踪残余；在研为 `#54→E107`、`#56→E109`、`#57→E110`，排队为 `#58→E111`。E108/C92（**1,036/1,036**、13 findings/5 corrections/8 residuals，Issue `#55`）已连续双跑及只读回读。记分卡现行 **70.90% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/51/12/3`、证据台账 **107 条** / 链路总表 **91 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）；`RR-01=80.56%`、`RR-02=86.84%`、`RR-05=86.96%`、`RR-06=84.00%`、`RR-07=70.45%`、`RR-11=73.68%`、`RR-12=63.16%`、`RR-15=68.42%`、`RR-16=60.53%`。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81、E83–E108 均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
 - 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
 - 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
 
 > [!note] CLI 权限
 > 本机 `gh` 登录令牌仍缺少 `read:project`/`project` scope；本次看板通过已登录的 GitHub 网页初始化。后续需要用 `gh` 脚本批量维护 Project 时，仍需项目所有者在终端完成 `gh auth refresh -s project`（会触发 GitHub sudo 二次验证）。
 
-### 4.5 `#14–#18` 与 `#27–#52` 当前候选与回填映射
+### 4.5 `#14–#18` 与 `#27–#58` 当前候选与回填映射
 
 | Issue | 建议标签 | 关联 RR / RF | 建议状态与验收边界 |
 | --- | --- | --- | --- |
@@ -234,8 +234,13 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#51` | `track:reverse` / `priority:P1` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:movement` / `area:combat-skills` / `area:mobs-economy` | `RR-11-U07/U05`、`RR-05`、`RF-11/05` | `Evidence`（Issue 开放跟踪 `E104-R01..R08`）；E104/C87 **1,015/1,015**、5 份 JSON 双跑及回读一致；闭合 3D 范围、攻击距离、仇恨缺陷、20-tick/5,000 队列/A*、巡逻、水域谓词与重生门控；`RR-11-U05/U07` 升 `B-partial`；Web 未消费 |
 | `#52` | `track:reverse` / `priority:P1` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-04-U06`、`RF-04` | `Needs Verification`；E105 静态合同已计入记分卡，保留 `E105-R01..R12` |
 | `#53` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-16-U02/U05/U06`、`RF-16` | `Needs Verification`；E106 静态合同已计入记分卡，保留 `E106-R01..R10` |
+| `#54` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` / `area:resources-render` | `RR-07-U09/U06/U03`、`RR-06` | `Implementing`；E107 正在闭合 door `0x200`、LinkMob caller、Event/type4 join 与相机透明/深度；未计入分数 |
+| `#55` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-15-U03/U04/U06/U07`、`RF-15` | `Needs Verification`；E108 静态合同已计入记分卡，保留 `E108-R01..R08`，Issue 开放跟踪动态 DB/租约/审计/恢复残余 |
+| `#56` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:movement` / `area:items-growth` / `area:persistence-protocol` / `area:combat-skills` | `RR-16-U04/U02/U05`、`RR-09/10/12` | `Implementing`；E109 续证 `0x8013 DoUpPickItem`、`0x83` producer、HP `0x08` 刷新与装备槽状态；未计入分数 |
+| `#57` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` | `RR-06-U08/U09`、`RF-06` | `Implementing`；E110 聚焦 raw producer/ring、重连/fallback、64-slot 与 `has_tinfo` 跨区清零；未计入分数 |
+| `#58` | `track:reverse` / `priority:P0` / `kind:round` / `status:queued` / `area:entry` / `area:ui-input` / `area:persistence-protocol` | `RR-01-U05/U07`、`RF-01` | `Intake`（排队）；E111 聚焦客户端登录/选服/名册/建角/删角/入世失败状态机与 mux 重排静态链；未计入分数 |
 
-- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46/#47/#48/#49/#50/#51/#52/#53` 对应已收口的 E86、E88、E89、E90、E91、E92、E93、E94、E95、E96、E97、E98、E99、E100、E101、E102、E103、E104、E105 与 E106；`#54/#55/#56` 对应当前在研的 E107/E108/E109。E106 保留 `E106-R01..R10`；现行记分卡 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **106** / 链路 **90**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为静态/夹具或离线/合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
+- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46/#47/#48/#49/#50/#51/#52/#53` 对应已收口的 E86、E88、E89、E90、E91、E92、E93、E94、E95、E96、E97、E98、E99、E100、E101、E102、E103、E104、E105 与 E106；`#55→E108` 已收口静态合同；`#54→E107`、`#56→E109`、`#57→E110` 在研，`#58→E111` 排队。E108 保留 `E108-R01..R08`；现行记分卡 **70.90% / 46.92% A-only**、`A/B/C/D=52/51/12/3`、证据 **107** / 链路 **91**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为静态/夹具或离线/合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
 
 ## 5. 版本与变更追溯
 
@@ -399,3 +404,4 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `0.20` | 2026-12-18 | 同步 E104/C87（Issue `#51`）：记分卡 **69.80% / 46.92%**、`A/B/C/D=52/46/16/4`、证据 **103** / 链路 **87**；`RR-11-U05/U07` 升 `B-partial`，RR-11 **73.68%**；补 `#51` 独立复验评论与标签，保留 `E104-R01..R08` 开放跟踪；E102=`#49`、E105=`#52` 在研，全部静态证据未接入 Web。 |
 | `0.21` | 2026-12-18 | 同步 E102/C88（**890/890**，Issue `#49`）与 E105/C89（**19,584/19,584**，Issue `#52`）：记分卡 **70.90% / 46.92%**、`A/B/C/D=52/51/12/3`、证据 **105** / 链路 **89**；`RR-03-U03/U04/U05/U07` 升 `B-partial`（RR-03 **55.88%**），`RR-04-U06` 升 `B-partial`（RR-04 **80.56%**）；修正 E105 脸页透明统计为 10 张 RGBA 中 6 张含透明、4 张 alpha 全 255；已发布 `#49/#52` 独立复验评论并切换证据/待验证/待浏览器标签；登记 E106=`#53`、E107=`#54`、E108=`#55` 在研。 |
 | `0.22` | 2026-12-18 | 同步 E106/R1E106（**623/623**，Issue `#53`）：记分卡保持 **70.90% / 46.92%**、`A/B/C/D=52/51/12/3`、证据 **106** / 链路 **90**；`RR-16-U02/U05/U06` 维持 `B-partial`，保留 `E106-R01..R10`；`#53` 评论与标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放；E107=`#54`、E108=`#55` 与 E109 三槽并行。 |
+| `0.23` | 2026-12-18 | 同步 E108/C92（**1,036/1,036**，Issue `#55`）：记分卡保持 **70.90% / 46.92%**、`A/B/C/D=52/51/12/3`、证据 **107** / 链路 **91**；`RR-15-U03/U04/U06` 维持 `B-partial`、`RR-15-U07` 维持 `C-lead`，保留 `E108-R01..R08`；`#55` 评论与标签切为 `evidence:B / status:needs-verification / status:needs-browser` 并保持开放；新建 `#57→E110` 与 `#58→E111`，五线队列为 E107/E109/E110 在研、E108 收口跟踪、E111 排队；宿主并发上限仍为主 Agent+3 Worker，Projects 受 `read:project` scope 阻塞。 |
