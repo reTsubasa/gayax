@@ -322,6 +322,36 @@ function roundTriggerBox(box) {
   };
 }
 
+function roundProjectionMetadata(value) {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function roundProjectionMetadataBox(box) {
+  return {
+    min: {
+      x: roundProjectionMetadata(box.min.x),
+      y: roundProjectionMetadata(box.min.y),
+    },
+    max: {
+      x: roundProjectionMetadata(box.max.x),
+      y: roundProjectionMetadata(box.max.y),
+    },
+  };
+}
+
+function clampProjectionMetadataBox(box, world) {
+  return {
+    min: {
+      x: Math.max(0, Math.min(world.width, box.min.x)),
+      y: Math.max(0, Math.min(world.height, box.min.y)),
+    },
+    max: {
+      x: Math.max(0, Math.min(world.width, box.max.x)),
+      y: Math.max(0, Math.min(world.height, box.max.y)),
+    },
+  };
+}
+
 function projectTriggerBox(world, sourceBounds, rawBox, { clampToWorld = true } = {}) {
   const minX = rawBox.min.x - sourceBounds.minX;
   const minY = rawBox.min.y - sourceBounds.minY;
@@ -341,6 +371,42 @@ function projectTriggerBox(world, sourceBounds, rawBox, { clampToWorld = true } 
     return null;
   }
   return roundTriggerBox(box);
+}
+
+function projectZoningPointTriggerBox(world, sourceBounds, rawBox) {
+  const box = projectTriggerBox(world, sourceBounds, rawBox);
+  if (!box) return null;
+  const originalLocal = roundProjectionMetadataBox({
+    min: {
+      x: rawBox.min.x - sourceBounds.minX,
+      y: rawBox.min.y - sourceBounds.minY,
+    },
+    max: {
+      x: rawBox.max.x - sourceBounds.minX,
+      y: rawBox.max.y - sourceBounds.minY,
+    },
+  });
+  const clamped = clampProjectionMetadataBox(originalLocal, world);
+  const clampDelta = roundProjectionMetadataBox({
+    min: {
+      x: clamped.min.x - originalLocal.min.x,
+      y: clamped.min.y - originalLocal.min.y,
+    },
+    max: {
+      x: clamped.max.x - originalLocal.max.x,
+      y: clamped.max.y - originalLocal.max.y,
+    },
+  });
+  return {
+    box,
+    originalLocal,
+    adjusted:
+      originalLocal.min.x < 0
+        || originalLocal.min.y < 0
+        || originalLocal.max.x > world.width
+        || originalLocal.max.y > world.height,
+    clampDelta,
+  };
 }
 
 function triggerBoxCenter(box) {
@@ -392,6 +458,7 @@ function buildPortalGates(world) {
     const usesRealAnchor = Boolean(isPreferredAnchorNeighbor && anchor);
     const combinedZoneMapping = Boolean(neighbor.edge.combinedZoneMapping);
     let triggerBoxes;
+    let triggerBoxProjection = null;
     if (combinedZoneMapping) {
       if (world.id === '499') {
         const entryBox = combinedZoneEntryBox(
@@ -404,12 +471,14 @@ function buildPortalGates(world) {
         triggerBoxes = combinedZoneExitBoxes(world);
       }
     } else {
-      const projected = projectTriggerBox(
+      triggerBoxProjection = projectZoningPointTriggerBox(
         world,
         node.bounds,
         neighbor.direction.triggerBox,
       );
-      triggerBoxes = projected ? [projected] : [];
+      triggerBoxes = triggerBoxProjection
+        ? [triggerBoxProjection.box]
+        : [];
     }
     if (triggerBoxes.length === 0) {
       throw new Error(`Zone ${world.id} 到 Zone ${neighbor.id} 缺少有效触发区域`);
@@ -447,6 +516,13 @@ function buildPortalGates(world) {
       triggerBoxWorld: combinedZoneMapping
         ? structuredClone(neighbor.direction.membershipBox)
         : structuredClone(neighbor.direction.triggerBox),
+      triggerBoxOriginalLocal: triggerBoxProjection
+        ? structuredClone(triggerBoxProjection.originalLocal)
+        : null,
+      triggerBoxAdjusted: triggerBoxProjection?.adjusted ?? false,
+      triggerBoxClampDelta: triggerBoxProjection
+        ? structuredClone(triggerBoxProjection.clampDelta)
+        : null,
       delta: structuredClone(neighbor.direction.delta),
       interactionRadius: PORTAL_GATE_INTERACTION_RADIUS,
       preferredAnchor: usesRealAnchor,

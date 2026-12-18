@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  WORLD_QA_JSON_PATH,
+  WORLD_QA_MARKDOWN_PATH,
+  buildWorldIntegrityReport,
+  renderWorldIntegrityMarkdown,
+  serializeWorldIntegrityReport,
+} from '../scripts/zone-world-integrity-qa.mjs';
+
+const projectRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+const outputDirectory = path.dirname(WORLD_QA_JSON_PATH);
+
+let cachedReport = null;
+
+function report() {
+  if (!cachedReport) {
+    cachedReport = buildWorldIntegrityReport();
+  }
+  return cachedReport;
+}
+
+test('W011 全 Zone 资源、底图、地形、水面与落点摘要冻结', () => {
+  const current = report();
+  assert.equal(current.schema, 'gayax-zone-world-integrity-qa-v1');
+  assert.equal(current.generatedAt, '2026-12-18T00:00:00.000Z');
+  assert.deepEqual(current.summary, {
+    playableZones: 17,
+    terrainZones: 13,
+    missingTerrainZones: ['120', '220', '320', '520'],
+    baseMapWorlds: 6,
+    baseMapLayers: 30,
+    baseMapSeams: 29,
+    baseMapSeamFailures: 0,
+    sourceHighContrastSeams: 11,
+    travelNodes: 17,
+    travelEdges: 18,
+    travelDirections: 36,
+    rawTriggerBoxesInsideSource: 33,
+    rawProjectedArrivalsInsideTarget: 33,
+    portalProjectionMetadataDirections: 36,
+    waterArchivedNifs: 27,
+    waterRuntimeVisibleNifs: 0,
+    waterRuntimeWired: false,
+    waterCensusService: { nodes: 43, paths: 8 },
+    waterCensusWeb: { nodes: 22, paths: 4 },
+    waterCensusSharedNodes: 0,
+    sceneEnvironmentChecked: 12873,
+    sceneFloatingCandidates: 80,
+    scenePenetrationCandidates: 3986,
+    npcOver10: 1056,
+    patrolOver10: 4,
+    spawnGroupsCompared: 16364,
+    spawnWithin1: 14616,
+    spawnOver100: 272,
+    spawnForbiddenCenters: 43,
+    spawnRadiusZeroGroups: 4035,
+    duplicateSpawnClusters: 7,
+    issueCount: 17,
+    openIssueCount: 17,
+  });
+  assert.equal(current.zones.length, 17);
+  assert.equal(current.terrain.summary.totalForbiddenActual, 14_713_287);
+  assert.equal(current.terrain.summary.allSpacing5125, true);
+  assert.equal(current.terrain.summary.allFileLengthsValid, true);
+  assert.equal(current.terrain.summary.allFileHashesMatchMetadata, true);
+  assert.equal(current.mapAndSeams.summary.sourceMedianMismatchRatio, 1.39);
+  assert.equal(current.mapAndSeams.summary.sourceMaximumMismatchRatio, 21.95);
+});
+
+test('W011 地形黄金样本、水面 census 与场景诊断使用实时结果', () => {
+  const current = report();
+  assert.deepEqual(
+    current.terrain.goldenSamples.map((sample) => [
+      sample.x,
+      sample.y,
+      sample.raw,
+      sample.z,
+    ]),
+    [
+      [8322.919922, 13434.7, 10145.074677167708, 7.253733858385],
+      [8279.465039, 13380.35, 10106.67253184348, 5.333626592174],
+      [4831.95, 13342.5, 9408.449536, -29.5775232],
+    ],
+  );
+  assert.equal(
+    current.water.tinfoWaterCensus.archivedEvidenceMatchesLive,
+    true,
+  );
+  assert.deepEqual(
+    current.water.tinfoWaterCensus.liveRecomputed.service.zones,
+    [399, 599],
+  );
+  assert.deepEqual(
+    current.water.tinfoWaterCensus.liveRecomputed.web.zones,
+    [199, 399],
+  );
+  assert.deepEqual(current.sceneGrounding.summary, {
+    zones: 6,
+    zoneErrorCount: 0,
+    environmentChecked: 12873,
+    environmentUnresolved: 0,
+    bridgeRelated: 52,
+    bridgeCandidates: 52,
+    floatingCandidates: 80,
+    terrainPenetrationCandidates: 3986,
+    boundsOverlapCandidates: 609,
+    npcGroupsCompared: 15075,
+    npcActiveGroups: 13870,
+    npcOver10: 1056,
+    patrolPaths: 126,
+    patrolNodes: 1310,
+    patrolOver10: 4,
+    waterNifInstances: 35,
+    waterShapes: 232,
+    waterSampledVertices: 46518,
+    waterTerrainIntersectionCandidates: 166,
+    waterTerrainPenetrationCandidates: 170,
+  });
+  const expectedNpcMaxima = {
+    199: 806.3257,
+    299: 422.1791,
+    399: 127.852,
+    499: 189.101,
+    599: 132.1689,
+  };
+  for (const [zoneId, expected] of Object.entries(expectedNpcMaxima)) {
+    assert.equal(
+      current.sceneGrounding.perZone[zoneId].npcs.maxAbsoluteDelta,
+      expected,
+    );
+  }
+});
+
+test('W011 传送 120↔199 异常、票券与组合区政策保持显式', () => {
+  const current = report();
+  const outbound = current.portals.anomalies['120->199'];
+  assert.equal(outbound.zpid, 36);
+  assert.equal(outbound.rawTriggerBoxInsideSource, false);
+  assert.deepEqual(outbound.rawTriggerBoxOriginalLocal, {
+    min: { x: 511.750098, y: -261.000437 },
+    max: { x: 579.9, y: 103.999563 },
+  });
+  assert.deepEqual(outbound.triggerBox, {
+    min: { x: 511.75, y: 0 },
+    max: { x: 579.9, y: 104 },
+  });
+  assert.deepEqual(outbound.triggerBoxClampDelta, {
+    min: { x: 0, y: 261.000437 },
+    max: { x: 0, y: 0 },
+  });
+  assert.deepEqual(outbound.projectionMetadata, {
+    present: true,
+    originalLocalMatches: true,
+    adjustedMatches: true,
+    clampDeltaMatches: true,
+  });
+  assert.deepEqual(outbound.rawProjectedArrivalLocal, {
+    x: 6968.425049,
+    y: 15837.601563,
+  });
+
+  const inbound = current.portals.anomalies['199->120'];
+  assert.equal(inbound.zpid, 35);
+  assert.equal(inbound.rawTriggerBoxInsideSource, true);
+  assert.equal(inbound.rawProjectedArrivalInsideTarget, false);
+  assert.deepEqual(inbound.rawProjectedArrivalLocal, {
+    x: 470.624976,
+    y: -78.500437,
+  });
+  assert.equal(inbound.triggerBoxClamped, false);
+  assert.equal(inbound.projectionMetadata.adjustedMatches, true);
+
+  const combined = current.portals.directions.filter(
+    (direction) => direction.relation === 'combined-zone-mapping',
+  );
+  assert.equal(combined.length, 2);
+  for (const direction of combined) {
+    assert.equal(direction.rawTriggerBoxOriginalLocal, null);
+    assert.equal(direction.triggerBoxClamped, null);
+    assert.equal(direction.triggerBoxClampDelta, null);
+    assert.deepEqual(direction.projectionMetadata, {
+      present: true,
+      originalLocalMatches: true,
+      adjustedMatches: true,
+      clampDeltaMatches: true,
+    });
+  }
+  assert.deepEqual(
+    current.portals.runtimePolicies.combinedZone499410
+      .portalTriggerBoxCountsByZone,
+    { 499: [1], 410: [4] },
+  );
+  assert.deepEqual(
+    current.portals.runtimePolicies.ticketDirections.map(
+      (direction) => [
+        direction.directionId,
+        direction.zpid,
+        direction.needItemId,
+        direction.needItemType,
+      ],
+    ),
+    [
+      ['199->599', 112, 2031, 2],
+      ['599->199', 111, 2030, 2],
+    ],
+  );
+  assert.equal(
+    current.portals.runtimePolicies.cooldown.webObservedMilliseconds,
+    1500,
+  );
+  assert.equal(
+    current.portals.runtimePolicies.combinedZone499410.bandWorldUnits,
+    220,
+  );
+});
+
+test('W011 SpawnGroup 落点、禁止中心与重复簇保持可复核', () => {
+  const current = report();
+  assert.equal(current.spawnAlignment.summary.groups, 16_629);
+  assert.equal(current.spawnAlignment.summary.noTerrainZoneIds.join(','), '120,220,320,520');
+  assert.equal(current.spawnAlignment.summary.groupsWithoutTerrain, 265);
+  assert.equal(current.spawnAlignment.forbiddenCenterGroups.length, 43);
+  assert.deepEqual(
+    current.spawnAlignment.duplicateClusters.map((cluster) => ({
+      zoneId: cluster.zoneId,
+      x: cluster.x,
+      y: cluster.y,
+      count: cluster.count,
+      groupIds: cluster.groupIds,
+      radii: cluster.radii,
+    })),
+    [
+      {
+        zoneId: '131',
+        x: 2492.93,
+        y: 2269.199,
+        count: 4,
+        groupIds: [1310001, 1310002, 1310003, 1310517],
+        radii: [0],
+      },
+      {
+        zoneId: '299',
+        x: 4123.075,
+        y: 8338.58,
+        count: 2,
+        groupIds: [2990210, 2990211],
+        radii: [100],
+      },
+      {
+        zoneId: '499',
+        x: 7679.7,
+        y: 6255.6,
+        count: 2,
+        groupIds: [4991499, 4991500],
+        radii: [300],
+      },
+      {
+        zoneId: '499',
+        x: 22371.1,
+        y: 8891.1,
+        count: 2,
+        groupIds: [4994220, 4994221],
+        radii: [50],
+      },
+      {
+        zoneId: '499',
+        x: 22657,
+        y: 9137.5,
+        count: 2,
+        groupIds: [4994227, 4994228],
+        radii: [50],
+      },
+      {
+        zoneId: '499',
+        x: 22860.6,
+        y: 9050.1,
+        count: 2,
+        groupIds: [4994045, 4994046],
+        radii: [50],
+      },
+      {
+        zoneId: '499',
+        x: 22931.301,
+        y: 15036.801,
+        count: 2,
+        groupIds: [4993388, 4993389],
+        radii: [300],
+      },
+    ],
+  );
+  const topOutlier = current.spawnAlignment.topOutliers[0];
+  assert.equal(topOutlier.zoneId, '199');
+  assert.equal(topOutlier.groupId, 1991328);
+  assert.ok(Math.abs(topOutlier.absoluteDelta - 806.325718) < 1e-6);
+});
+
+test('W011 冻结前后快照仅新增 portal 投影元数据而不改变触发行为', (t) => {
+  const beforePath = path.join(outputDirectory, 'baseline-before.json');
+  const afterPath = path.join(outputDirectory, 'baseline-after.json');
+  if (!fs.existsSync(beforePath) || !fs.existsSync(afterPath)) {
+    t.skip('缺少 baseline-before/after 快照');
+    return;
+  }
+  const before = JSON.parse(fs.readFileSync(beforePath, 'utf8'));
+  const after = JSON.parse(fs.readFileSync(afterPath, 'utf8'));
+  assert.equal(before.summary.portalProjectionMetadataDirections, 0);
+  assert.equal(after.summary.portalProjectionMetadataDirections, 36);
+  for (const directionId of ['120->199', '199->120']) {
+    const beforeDirection = before.portals.directions.find(
+      (direction) => direction.directionId === directionId,
+    );
+    const afterDirection = after.portals.directions.find(
+      (direction) => direction.directionId === directionId,
+    );
+    assert.deepEqual(
+      afterDirection.triggerBox,
+      beforeDirection.triggerBox,
+    );
+    assert.deepEqual(
+      afterDirection.rawTriggerBoxOriginalLocal,
+      beforeDirection.rawTriggerBoxOriginalLocal,
+    );
+    assert.equal(beforeDirection.projectionMetadata.present, false);
+    assert.equal(afterDirection.projectionMetadata.present, true);
+  }
+  assert.equal(
+    before.issues.find((issue) => issue.id === 'W011-I01').status,
+    'open-silent-clamp',
+  );
+  assert.equal(
+    after.issues.find((issue) => issue.id === 'W011-I01').status,
+    'metadata-preserved-runtime-behavior-unchanged',
+  );
+});
+
+test('W011 只读回读与 Markdown 产物逐字节一致', () => {
+  const current = report();
+  const serialized = serializeWorldIntegrityReport(current);
+  const markdown = renderWorldIntegrityMarkdown(current);
+  assert.ok(serialized.endsWith('\n'));
+  assert.ok(markdown.endsWith('\n'));
+  assert.equal(fs.readFileSync(WORLD_QA_JSON_PATH, 'utf8'), serialized);
+  assert.equal(fs.readFileSync(WORLD_QA_MARKDOWN_PATH, 'utf8'), markdown);
+  assert.match(markdown, /W011 全 Zone 地图、地形、接缝、水体与落点 QA 基线/);
+  assert.match(markdown, /43\/8 vs 22\/4，交集 0/);
+  assert.match(markdown, /metadata-preserved-runtime-behavior-unchanged/);
+  assert.doesNotMatch(serialized, /new Date\(\)/);
+});

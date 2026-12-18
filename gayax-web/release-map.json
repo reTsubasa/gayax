@@ -20,6 +20,19 @@
             "gayax-web/src/gameplay-engine.js",
             "gayax-web/test/rf-w012-e83-growth-fidelity.test.js"
           ]
+        },
+        {
+          "id": "V026-02",
+          "kind": "governance",
+          "title": "建立全 Zone 地图完整性 QA 基线并显式保留传送触发盒投影元数据",
+          "scope": ["world-map", "portals", "qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-66-RF-W011-三国新手村全Zone地图地形碰撞接缝水体与落点QA基线.md",
+            "gayax-web/scripts/zone-world-integrity-qa.mjs",
+            "gayax-web/src/worlds.js",
+            "gayax-web/test/zone-world-integrity-qa.test.js",
+            "gayax-web/test/portal-gates.test.js"
+          ]
         }
       ]
     },

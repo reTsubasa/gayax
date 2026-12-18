@@ -147,6 +147,17 @@ function boxCenter(box) {
   };
 }
 
+function assertBoxClose(actual, expected, tolerance = 1e-6) {
+  for (const edge of ['min', 'max']) {
+    for (const axis of ['x', 'y']) {
+      assert.ok(
+        Math.abs(actual[edge][axis] - expected[edge][axis]) <= tolerance,
+        `${edge}.${axis}: ${actual[edge][axis]} != ${expected[edge][axis]}`,
+      );
+    }
+  }
+}
+
 function findOpenPointInTrigger(world, portal, radius = 18) {
   for (const box of triggerBoxesFor(portal)) {
     for (let xStep = 0; xStep <= 12; xStep += 1) {
@@ -390,6 +401,41 @@ test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时�
       const center = boxCenter(boxes[0]);
       assert.ok(Math.abs(portal.x - center.x) < 1e-3);
       assert.ok(Math.abs(portal.y - center.y) < 1e-3);
+      if (neighbor.edge.combinedZoneMapping) {
+        assert.equal(portal.triggerBoxOriginalLocal, null);
+        assert.equal(portal.triggerBoxAdjusted, false);
+        assert.equal(portal.triggerBoxClampDelta, null);
+      } else {
+        const rawBox = neighbor.direction.triggerBox;
+        const bounds = node.bounds;
+        const expectedOriginalLocal = {
+          min: {
+            x: rawBox.min.x - bounds.minX,
+            y: rawBox.min.y - bounds.minY,
+          },
+          max: {
+            x: rawBox.max.x - bounds.minX,
+            y: rawBox.max.y - bounds.minY,
+          },
+        };
+        assertBoxClose(
+          portal.triggerBoxOriginalLocal,
+          expectedOriginalLocal,
+        );
+        const outside = (
+          expectedOriginalLocal.min.x < 0
+          || expectedOriginalLocal.min.y < 0
+          || expectedOriginalLocal.max.x > bounds.width
+          || expectedOriginalLocal.max.y > bounds.height
+        );
+        assert.equal(portal.triggerBoxAdjusted, outside);
+        assert.ok(portal.triggerBoxClampDelta);
+        for (const edge of ['min', 'max']) {
+          for (const axis of ['x', 'y']) {
+            assert.ok(portal.triggerBoxClampDelta[edge][axis] >= -1e-9);
+          }
+        }
+      }
       assert.equal(portal.visualSource, PORTAL_GATE_VISUAL_SOURCE);
       assert.equal(portal.visualSource, 'client-noconvert-static-model');
       assert.equal(
@@ -450,6 +496,21 @@ test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时�
   const clipped120Trigger = getWorldPortal(WORLDS.get('120'), 'gate-zone-199');
   assert.equal(clipped120Trigger.triggerBox.min.y, 0);
   assert.equal(clipped120Trigger.triggerBox.max.y, 104);
+  assert.deepEqual(clipped120Trigger.triggerBoxOriginalLocal, {
+    min: { x: 511.750098, y: -261.000437 },
+    max: { x: 579.9, y: 103.999563 },
+  });
+  assert.equal(clipped120Trigger.triggerBoxAdjusted, true);
+  assert.deepEqual(clipped120Trigger.triggerBoxClampDelta, {
+    min: { x: 0, y: 261.000437 },
+    max: { x: 0, y: 0 },
+  });
+  const return199Trigger = getWorldPortal(WORLDS.get('199'), 'gate-zone-120');
+  assert.equal(return199Trigger.triggerBoxAdjusted, false);
+  assert.deepEqual(return199Trigger.triggerBoxClampDelta, {
+    min: { x: 0, y: 0 },
+    max: { x: 0, y: 0 },
+  });
   for (const zoneId of ['199', '299', '399']) {
     const world = WORLDS.get(zoneId);
     assert.equal(
