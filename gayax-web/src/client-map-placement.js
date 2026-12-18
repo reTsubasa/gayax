@@ -17,12 +17,46 @@ export const LEGACY_ZONE_MEMBERS_BY_WORLD = Object.freeze({
   599: Object.freeze(['500', '501', '502', '503']),
 });
 
+export const CANONICAL_ZONE_MEMBERS_BY_WORLD = Object.freeze({
+  199: LEGACY_ZONE_MEMBERS_BY_WORLD[199],
+  299: LEGACY_ZONE_MEMBERS_BY_WORLD[299],
+  399: LEGACY_ZONE_MEMBERS_BY_WORLD[399],
+  499: Object.freeze([
+    '400',
+    '401',
+    '402',
+    '403',
+    '404',
+    '405',
+    '406',
+    '407',
+    '408',
+    '409',
+    '410',
+  ]),
+  599: LEGACY_ZONE_MEMBERS_BY_WORLD[599],
+});
+
 export const STANDALONE_BASE_MAP_WORLD_IDS = Object.freeze(['410']);
 
 export const CLIENT_BASE_MAP_IMAGE_ORIENTATION = 'world-y-down';
 export const CLIENT_BASE_MAP_PLACEMENT_POLICY =
   'legacy-zone-bounds-to-modern-world-y-down';
 export const CLIENT_BASE_MAP_PLACEMENT_BASIS = 'B-inferred';
+export const CLIENT_BASE_MAP_COMPOSITIONS = Object.freeze({
+  legacy: Object.freeze({
+    membersByWorld: LEGACY_ZONE_MEMBERS_BY_WORLD,
+    kind: 'legacy-subzone-mosaic',
+    layerRole: 'legacy-composite-visual-member',
+    worldRole: 'legacy-composite-parent-world',
+  }),
+  canonical: Object.freeze({
+    membersByWorld: CANONICAL_ZONE_MEMBERS_BY_WORLD,
+    kind: 'canonical-composite-mosaic',
+    layerRole: 'canonical-composite-visual-member',
+    worldRole: 'canonical-composite-parent-world',
+  }),
+});
 
 export const CLIENT_BASE_MAP_PLACEMENT_EVIDENCE = Object.freeze({
   bounds:
@@ -112,7 +146,40 @@ export function buildClientBaseMapLayer({
   };
 }
 
-export function buildClientWorldBaseMaps(zones, maps) {
+function validateComposition(value) {
+  const composition = String(value ?? 'legacy');
+  if (!Object.hasOwn(CLIENT_BASE_MAP_COMPOSITIONS, composition)) {
+    throw new Error(`未知客户端底图组合模式：${composition}`);
+  }
+  return {
+    name: composition,
+    ...CLIENT_BASE_MAP_COMPOSITIONS[composition],
+  };
+}
+
+function renderDedup(layers, sharedSourceZoneIds) {
+  const counts = new Map();
+  for (const layer of layers) {
+    counts.set(layer.sourceZoneId, (counts.get(layer.sourceZoneId) ?? 0) + 1);
+  }
+  return {
+    scope: 'within-world',
+    key: 'sourceZoneId',
+    duplicateLayerCount: [...counts.values()].reduce(
+      (sum, count) => sum + Math.max(0, count - 1),
+      0,
+    ),
+    sharedSourceZoneIds: [...sharedSourceZoneIds],
+    activationPolicy: 'per-world-single-active-world',
+  };
+}
+
+export function buildClientWorldBaseMaps(
+  zones,
+  maps,
+  { composition = 'legacy' } = {},
+) {
+  const selectedComposition = validateComposition(composition);
   const zoneById = new Map(
     zones
       .filter((zone) => zone?.server?.bounds)
@@ -120,7 +187,9 @@ export function buildClientWorldBaseMaps(zones, maps) {
   );
   const mapById = new Map(maps.map((map) => [String(map.id), map]));
   const worlds = [];
-  for (const [worldId, memberIds] of Object.entries(LEGACY_ZONE_MEMBERS_BY_WORLD)) {
+  for (const [worldId, memberIds] of Object.entries(
+    selectedComposition.membersByWorld,
+  )) {
     const worldZone = zoneById.get(worldId);
     if (!worldZone) continue;
     const worldBounds = requireBounds(worldZone, `世界 Zone ${worldId}`);
@@ -129,7 +198,11 @@ export function buildClientWorldBaseMaps(zones, maps) {
         const sourceZone = zoneById.get(memberId);
         const map = mapById.get(memberId);
         return sourceZone && map
-          ? buildClientBaseMapLayer({ sourceZone, worldZone, map })
+          ? {
+              ...buildClientBaseMapLayer({ sourceZone, worldZone, map }),
+              renderRole: selectedComposition.layerRole,
+              dedupeKey: `base-map:${memberId}`,
+            }
           : null;
       })
       .filter(Boolean);
@@ -142,13 +215,19 @@ export function buildClientWorldBaseMaps(zones, maps) {
     worlds.push({
       worldZoneId: worldId,
       worldZoneName: worldZone.name ?? null,
-      kind: 'legacy-subzone-mosaic',
+      kind: selectedComposition.kind,
+      renderRole: selectedComposition.worldRole,
+      composition: selectedComposition.name,
       policy: CLIENT_BASE_MAP_PLACEMENT_POLICY,
       mappingBasis: CLIENT_BASE_MAP_PLACEMENT_BASIS,
       evidence: CLIENT_BASE_MAP_PLACEMENT_EVIDENCE,
       worldBounds,
       expectedMemberZoneIds: [...memberIds],
       layers,
+      renderDedup: renderDedup(
+        layers,
+        selectedComposition.name === 'canonical' ? ['410'] : [],
+      ),
       coverage: {
         layerCount: layers.length,
         coveredArea: layerArea,
@@ -164,17 +243,27 @@ export function buildClientWorldBaseMaps(zones, maps) {
     const map = mapById.get(worldId);
     if (!worldZone || !map) continue;
     const worldBounds = requireBounds(worldZone, `世界 Zone ${worldId}`);
-    const layer = buildClientBaseMapLayer({ sourceZone: worldZone, worldZone, map });
+    const layer = {
+      ...buildClientBaseMapLayer({ sourceZone: worldZone, worldZone, map }),
+      renderRole: 'playable-runtime-standalone',
+      dedupeKey: `base-map:${worldId}`,
+    };
     worlds.push({
       worldZoneId: worldId,
       worldZoneName: worldZone.name ?? null,
       kind: 'standalone-base-map',
+      renderRole: 'playable-runtime-standalone',
+      composition: selectedComposition.name,
       policy: 'standalone-zone-bounds-y-down',
       mappingBasis: CLIENT_BASE_MAP_PLACEMENT_BASIS,
       evidence: CLIENT_BASE_MAP_PLACEMENT_EVIDENCE,
       worldBounds,
       expectedMemberZoneIds: [worldId],
       layers: [layer],
+      renderDedup: renderDedup(
+        [layer],
+        selectedComposition.name === 'canonical' ? ['410'] : [],
+      ),
       coverage: {
         layerCount: 1,
         coveredArea: worldBounds.width * worldBounds.height,
@@ -188,4 +277,8 @@ export function buildClientWorldBaseMaps(zones, maps) {
   return worlds.sort(
     (left, right) => Number(left.worldZoneId) - Number(right.worldZoneId),
   );
+}
+
+export function buildCanonicalClientWorldBaseMaps(zones, maps) {
+  return buildClientWorldBaseMaps(zones, maps, { composition: 'canonical' });
 }

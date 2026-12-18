@@ -8,6 +8,10 @@ import {
   getPortal,
   getZone,
 } from './game-data.js';
+import {
+  buildZoneIdentity,
+  getTravelZoneAuthority,
+} from './map-zone-authority.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const characterInitPath = path.join(projectRoot, 'imports', 'gayax-character-init.json');
@@ -432,6 +436,7 @@ function createNode(zoneId) {
     zoneId,
     numericZoneId: Number(zoneId),
     name: zone.name,
+    authority: buildZoneIdentity(zoneId),
     role: roleSpec.role,
     countryId: nation?.id ?? null,
     countryName: nation?.name ?? null,
@@ -546,6 +551,12 @@ function buildZoningPointEdge(archiveEdge) {
     webDerived: false,
     directZoningPoint: true,
     combinedZoneMapping: false,
+    authority: {
+      scope: 'active-playable-graph',
+      status: 'active',
+      availableForOnlineTravel: true,
+      source: ZONING_POINT_EDGE_SOURCE,
+    },
     ticketRequired: ticketDirections.length > 0,
     ticketDirections,
     directions,
@@ -609,6 +620,13 @@ function buildCombinedZoneMappingEdge() {
     webDerived: false,
     directZoningPoint: false,
     combinedZoneMapping: true,
+    authority: {
+      scope: 'active-playable-graph',
+      status: 'active-combined-mapping',
+      availableForOnlineTravel: true,
+      source: COMBINED_ZONE_EDGE_SOURCE,
+      canonicalRelationship: '499-parent-with-410-region-membership',
+    },
     ticketRequired: false,
     ticketDirections: [],
     directions,
@@ -699,6 +717,65 @@ function failure(code, message, details = {}) {
   };
 }
 
+function unavailableZoneFailure(identity, side, details = {}) {
+  const common = {
+    zoneId: identity.zoneId,
+    authorityClass: identity.authorityClass,
+    runtimeAvailability: identity.runtimeAvailability,
+    parentZoneId: identity.parentZoneId,
+    regionZoneId: identity.regionZoneId,
+    displayName: identity.displayName,
+    availableForOnlineTravel: false,
+  };
+  if (identity.isLegacyRegion) {
+    return failure(
+      'LEGACY_REGION_UNAVAILABLE',
+      side === 'current'
+        ? '当前位置属于旧版地区分片，已并入父区，不可作为当前在线旅行节点'
+        : '目标位置属于旧版地区分片，当前在线旅行图不提供直达入口',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          legacyRegionId: identity.zoneId,
+          ...common,
+        },
+      },
+    );
+  }
+  if (identity.isServerOverlay) {
+    return failure(
+      'SERVER_ONLY_OVERLAY_NOT_PLAYABLE',
+      '该区是仅服务端市场 overlay/shadow 记录，不是可传送节点',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          overlayZoneId: identity.overlayZoneId,
+          ...common,
+        },
+      },
+    );
+  }
+  if (identity.isClientNameOnly) {
+    return failure(
+      'CLIENT_NAME_ONLY_NOT_PLAYABLE',
+      '该区仅有客户端名称与尺寸占位，没有可运行服务端地图',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          ...common,
+        },
+      },
+    );
+  }
+  return null;
+}
+
 export function getStarterVillages() {
   return clone(starterVillages);
 }
@@ -778,9 +855,19 @@ export function validateTravel(
   const from = fromId ? nodeById.get(fromId) : null;
   const to = toId ? nodeById.get(toId) : null;
   if (!from) {
+    const identity = fromId ? buildZoneIdentity(fromId) : null;
+    const unavailable = identity
+      ? unavailableZoneFailure(identity, 'current')
+      : null;
+    if (unavailable) return unavailable;
     return failure('CURRENT_ZONE_NOT_PLAYABLE', '当前位置不在可传送地图网络中');
   }
   if (!to) {
+    const identity = toId ? buildZoneIdentity(toId) : null;
+    const unavailable = identity
+      ? unavailableZoneFailure(identity, 'destination', { from: clone(from) })
+      : null;
+    if (unavailable) return unavailable;
     return failure(
       'DESTINATION_ZONE_NOT_PLAYABLE',
       '目标地图当前不可前往',
@@ -847,6 +934,7 @@ export function getTravelNetwork() {
   return {
     schemaVersion: 2,
     source: TRAVEL_EVIDENCE_SOURCE,
+    authority: getTravelZoneAuthority(),
     playableZoneCount: nodes.length,
     ticketRuntimePolicy: TICKET_RUNTIME_POLICY,
     starterVillages: getStarterVillages(),

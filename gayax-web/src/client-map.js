@@ -2,6 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  buildCanonicalClientWorldBaseMaps,
+} from './client-map-placement.js';
+import { GAYAX_ZONES } from './game-data.js';
+import {
+  buildZoneIdentity,
+  getZoneAuthorityModel,
+} from './map-zone-authority.js';
+
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadataPath = path.join(projectRoot, 'imports', 'gayax-client-map.json');
 const assetRoot = path.resolve(projectRoot, 'imports', 'gayax-client', 'map');
@@ -17,6 +26,18 @@ export const GAYAX_CLIENT_MAP = fs.existsSync(metadataPath)
       tobZones: [],
       maps: [],
     };
+
+let cachedCanonicalWorldBaseMaps = null;
+
+function canonicalWorldBaseMaps() {
+  if (!cachedCanonicalWorldBaseMaps) {
+    cachedCanonicalWorldBaseMaps = buildCanonicalClientWorldBaseMaps(
+      GAYAX_ZONES,
+      GAYAX_CLIENT_MAP.maps ?? [],
+    );
+  }
+  return cachedCanonicalWorldBaseMaps;
+}
 
 function publicMap(map) {
   const worldPlacement = (GAYAX_CLIENT_MAP.worldBaseMaps ?? []).find(
@@ -63,6 +84,8 @@ function knownLayoutRecordCount(typeCounts) {
 }
 
 export function getClientMapOverview() {
+  const canonicalWorlds = canonicalWorldBaseMaps();
+  const publicCanonicalWorlds = canonicalWorlds.map(publicWorldBaseMap);
   return {
     schema: GAYAX_CLIENT_MAP.schema,
     format: GAYAX_CLIENT_MAP.format,
@@ -76,11 +99,106 @@ export function getClientMapOverview() {
     tobZones: GAYAX_CLIENT_MAP.tobZones.map((zone) => ({ ...zone })),
     maps: GAYAX_CLIENT_MAP.maps.map(publicMap),
     worldBaseMaps: (GAYAX_CLIENT_MAP.worldBaseMaps ?? []).map(publicWorldBaseMap),
+    canonicalWorldBaseMaps: publicCanonicalWorlds,
+    canonicalSummary: {
+      worldCount: publicCanonicalWorlds.length,
+      worldLayerCount: publicCanonicalWorlds.reduce(
+        (sum, world) => sum + world.layers.length,
+        0,
+      ),
+      uniqueSourceMapCount: new Set(
+        publicCanonicalWorlds.flatMap((world) => (
+          world.layers.map((layer) => layer.sourceZoneId)
+        )),
+      ).size,
+      runtimeStandaloneWorldLayerCount: publicCanonicalWorlds
+        .filter((world) => world.kind === 'standalone-base-map')
+        .reduce((sum, world) => sum + world.layers.length, 0),
+      canonical499LayerCount:
+        publicCanonicalWorlds
+          .find((world) => world.worldZoneId === '499')
+          ?.layers.length ?? 0,
+      duplicateWithinWorldCount: publicCanonicalWorlds.reduce(
+        (sum, world) => (
+          sum + (world.renderDedup?.duplicateLayerCount ?? 0)
+        ),
+        0,
+      ),
+    },
+    authority: getZoneAuthorityModel(),
   };
+}
+
+function canonicalCompositionForZone(zoneId, rawWorldZoneId) {
+  const canonicalWorlds = canonicalWorldBaseMaps();
+  if (zoneId === '499') {
+    const world = canonicalWorlds.find((entry) => entry.worldZoneId === '499');
+    if (!world) return null;
+    return {
+      canonicalBaseMapLayers: world.layers.map(publicBaseMapLayer),
+      canonicalBaseMapCoverage: { ...world.coverage },
+      baseMapRenderAuthority: {
+        canonicalWorldZoneIds: ['499', '410'],
+        rawRendererLayerCount:
+          (GAYAX_CLIENT_MAP.worldBaseMaps ?? [])
+            .find((entry) => entry.worldZoneId === '499')
+            ?.layers.length ?? 0,
+        canonicalLayerCount: world.layers.length,
+        rendererActivated: false,
+        activationState: 'deferred-renderer-cutover',
+        activationOwner: 'E123',
+        withinWorldDedupeBy: 'sourceZoneId',
+        sharedSourceZoneIds: ['410'],
+        standalone410WorldPreserved: true,
+      },
+    };
+  }
+  if (zoneId === '410') {
+    const world = canonicalWorlds.find((entry) => entry.worldZoneId === '410');
+    if (!world) return null;
+    return {
+      canonicalBaseMapLayers: world.layers.map(publicBaseMapLayer),
+      canonicalBaseMapCoverage: { ...world.coverage },
+      baseMapRenderAuthority: {
+        canonicalWorldZoneIds: ['410', '499'],
+        rawRendererLayerCount: 1,
+        canonicalLayerCount: world.layers.length,
+        rendererActivated: true,
+        activationState: 'playable-standalone',
+        withinWorldDedupeBy: 'sourceZoneId',
+        sharedSourceZoneIds: ['410'],
+        standalone410WorldPreserved: true,
+      },
+    };
+  }
+  const parentWorld = rawWorldZoneId
+    ? canonicalWorlds.find((entry) => entry.worldZoneId === rawWorldZoneId)
+    : null;
+  if (parentWorld) {
+    const layer = parentWorld.layers.find(
+      (candidate) => candidate.sourceZoneId === zoneId,
+    );
+    return {
+      canonicalBaseMapLayers: layer ? [publicBaseMapLayer(layer)] : [],
+      canonicalBaseMapCoverage: { ...parentWorld.coverage },
+      baseMapRenderAuthority: {
+        canonicalWorldZoneIds: [parentWorld.worldZoneId],
+        rawRendererLayerCount: layer ? 1 : 0,
+        canonicalLayerCount: layer ? 1 : 0,
+        rendererActivated: true,
+        activationState: 'legacy-compatible',
+        withinWorldDedupeBy: 'sourceZoneId',
+        sharedSourceZoneIds: [],
+        standalone410WorldPreserved: true,
+      },
+    };
+  }
+  return null;
 }
 
 export function clientMapSummary(zoneId) {
   const id = String(zoneId);
+  const authority = buildZoneIdentity(id);
   const worldBaseMap = (GAYAX_CLIENT_MAP.worldBaseMaps ?? []).find(
     (entry) => entry.worldZoneId === id,
   );
@@ -88,6 +206,10 @@ export function clientMapSummary(zoneId) {
   if (map) {
     const layer = worldBaseMap?.layers.find(
       (candidate) => candidate.sourceZoneId === id,
+    );
+    const canonical = canonicalCompositionForZone(
+      id,
+      worldBaseMap?.worldZoneId ?? id,
     );
     return {
       status: 'raw-base-map',
@@ -128,11 +250,17 @@ export function clientMapSummary(zoneId) {
         : null,
       ddsLayers: map.ddsLayers,
       presentation: map.presentation,
+      ...(canonical ?? {}),
+      authority,
     };
   }
 
   if (worldBaseMap) {
     const layers = worldBaseMap.layers.map(publicBaseMapLayer);
+    const canonical = canonicalCompositionForZone(
+      id,
+      worldBaseMap.worldZoneId,
+    );
     return {
       status: 'base-map-mosaic',
       worldZoneId: worldBaseMap.worldZoneId,
@@ -164,6 +292,8 @@ export function clientMapSummary(zoneId) {
           '按旧子区全局 bounds 的 Y-down 坐标拼入现代大区；仅在原版底图覆盖区域绘制，'
           + '未覆盖区域保留地形回退，不伪造底图。',
       },
+      ...(canonical ?? {}),
+      authority,
     };
   }
 
@@ -198,6 +328,19 @@ export function clientMapSummary(zoneId) {
       tobOverlayApplied: false,
       pixelMappingStatus: 'not-applicable',
     },
+    canonicalBaseMapLayers: [],
+    canonicalBaseMapCoverage: null,
+    baseMapRenderAuthority: {
+      canonicalWorldZoneIds: [],
+      rawRendererLayerCount: 0,
+      canonicalLayerCount: 0,
+      rendererActivated: false,
+      activationState: 'no-base-map',
+      withinWorldDedupeBy: 'sourceZoneId',
+      sharedSourceZoneIds: [],
+      standalone410WorldPreserved: true,
+    },
+    authority,
   };
 }
 
