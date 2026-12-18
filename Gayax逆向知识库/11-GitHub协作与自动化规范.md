@@ -199,7 +199,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 - 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
 - 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
-- 当前 Issues：追踪范围已扩至 `#52`；`#1/#31/#43` 已关闭。逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#50→E103`；在研为 `#49→E102`、`#51→E104`、`#52→E105`。E100/C84（**1,031/1,031**、18 findings/11 residuals，Issue `#47`）与 E103/C86（**364/364**、12 findings/7 residuals，Issue `#50`）已完成连续双跑及只读回读，Issue 保持开放跟踪各自残余。记分卡现行 **69.44% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/44/18/4`、证据台账 **102 条** / 链路总表 **86 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）；`RR-01=80.56%`、`RR-02=86.84%`、`RR-05=86.96%`、`RR-06=84.00%`、`RR-07=70.45%`、`RR-12=63.16%`、`RR-15=68.42%`、`RR-16=60.53%`。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81、E83–E103（除在研 E102/E104/E105）均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
+- 当前 Issues：追踪范围已扩至 `#52`；`#1/#31/#43` 已关闭。逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#47→E100`、`#48→E101`、`#50→E103`、`#51→E104`；在研为 `#49→E102`、`#52→E105`。E100/C84（**1,031/1,031**、18 findings/11 residuals，Issue `#47`）、E103/C86（**364/364**、12 findings/7 residuals，Issue `#50`）与 E104/C87（**1,015/1,015**、12 findings/8 residuals，Issue `#51`）已完成连续双跑及只读回读，Issue 保持开放跟踪各自残余。记分卡现行 **69.80% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/46/16/4`、证据台账 **103 条** / 链路总表 **87 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）；`RR-01=80.56%`、`RR-02=86.84%`、`RR-05=86.96%`、`RR-06=84.00%`、`RR-07=70.45%`、`RR-11=73.68%`、`RR-12=63.16%`、`RR-15=68.42%`、`RR-16=60.53%`。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81、E83–E104（除在研 E102/E105）均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；Projects 字段仍以本机令牌权限为准。
 - 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
 - 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
 
@@ -228,10 +228,10 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#48` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-01-U05`、`RR-01-U07`、`RF-01` | `Evidence`（Issue 开放跟踪 E101-R01..R07）；E101/C83 **1,052/1,052**、2 份 JSON 回读一致，提交 `00a44f6`；闭合登录回码/认证键、客户端帧、CertifiedUID/入世、UID/CharID 锁、DeleteList、锁表失败域与换服静态链；`RR-01-U05` 升 `B-partial`、`RR-01=80.56%`，保留真实 DB/网络/UI/端到端残余 |
 | `#49` | `track:reverse` / `priority:P1` / `kind:round` / `status:in-progress` | `RR-03-U03/U04/U07`、`RF-03` | `Implementing`；E102 已闭合 47×4 键位/动作表、重绑定、快捷栏与 Jump/Space 静态入口，继续追真实窗口过程、事件队列及服务端 `0x801d/0x8335` 语义；未计入分数 |
 | `#50` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:world-map` / `area:movement` / `area:resources-render` | `RR-06-U09`、`RR-07-U08`、`RR-05-U08` | `Evidence`（Issue 开放跟踪 `E103-R01..R07`）；E103/C86 **364/364**、5 份 JSON 双跑及回读一致；闭合 Zone 599 字节级生成、53/51 缺失矩阵、64-slot/37 邻域、服务端 tinfo 与 27 水面 NIF 5 家族；`RR-06-U09`、`RR-07-U08` 升 `B-partial`；Web 未消费 |
-| `#51` | `track:reverse` / `priority:P1` / `kind:round` / `status:in-progress` | `RR-11-U07/U05`、`RR-05`、`RF-11/05` | `Implementing`；E104 怪物索敌/攻击范围、寻路、地形/水域与移动速度合同在研，尚未计入分数 |
+| `#51` | `track:reverse` / `priority:P1` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` / `area:movement` / `area:combat-skills` / `area:mobs-economy` | `RR-11-U07/U05`、`RR-05`、`RF-11/05` | `Evidence`（Issue 开放跟踪 `E104-R01..R08`）；E104/C87 **1,015/1,015**、5 份 JSON 双跑及回读一致；闭合 3D 范围、攻击距离、仇恨缺陷、20-tick/5,000 队列/A*、巡逻、水域谓词与重生门控；`RR-11-U05/U07` 升 `B-partial`；Web 未消费 |
 | `#52` | `track:reverse` / `priority:P1` / `kind:round` / `status:in-progress` | `RR-04-U06`、`RF-04` | `Implementing`；E105 眼部/脸页/肤色/装备材质组合合同在研，尚未计入分数 |
 
-- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46/#47/#48/#50` 对应已收口的 E86、E88、E89、E90、E91、E92、E93、E94、E95、E96、E97、E98、E99、E100、E101 与 E103；`#49/#51/#52` 对应当前在研的 E102/E104/E105。E100/E103 保留各自静态残余，E101 保留 `E101-R01..R07`；现行记分卡 **69.44% / 46.92% A-only**、`A/B/C/D=52/44/18/4`、证据 **102** / 链路 **86**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为只读/静态、离线或合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
+- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46/#47/#48/#50/#51` 对应已收口的 E86、E88、E89、E90、E91、E92、E93、E94、E95、E96、E97、E98、E99、E100、E101、E103 与 E104；`#49/#52` 对应当前在研的 E102/E105。E104/E100/E103 保留各自静态残余，E101 保留 `E101-R01..R07`；现行记分卡 **69.80% / 46.92% A-only**、`A/B/C/D=52/46/16/4`、证据 **103** / 链路 **87**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为只读/静态、离线或合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
 
 ## 5. 版本与变更追溯
 
@@ -287,7 +287,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 - `V020-06`：行为 PR 的 A 级原版证据定位、对照断言与临时规则硬门禁。
 - `V020-07`：RR-W006F 当前支撑采样与严格落地边界。
 
-边界：`V025-01..03` 与 `V024-01` 属于玩家界面、入口、历史回放与干净检出治理，不构成新逆向结论，也不等于原版 UI 逐屏 1:1；`V023-01` 保持诊断候选权限，不接入权威移动阻挡。E81、E83–E103（除在研 E102/E104/E105）均已收口并计入记分卡，但均不占用产品版本或 `V###-##` 映射，Web 尚未消费；现行 **69.44% / 46.92% A-only**、`A/B/C/D=52/44/18/4`、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。E100=`#47` 保留 0x83 producer、22..31 槽、视觉音频、持久化与 Web 消费残余；E103=`#50` 保留真实 slot/pending、fallback、has_tinfo 清零、Y+10 生成器与水面接线残余；E101=`#48` 保留真实 DB/MyISAM、mux 竞争、完整 UI、多终端换服与 Web 接入残余；E99=`#46` 保留运行态视觉音频、技能经验/DB 与 Web 消费；E97/E98=`#42/#44` 保留在线交接、NIF 运行态与像素；E94/E95/E96 保留动态场景、handler 状态机与真实持久化故障边界。公开基线为 `v0.2.5 / V025-01+V025-02+V025-03`，不代表 `1.0.0`。
+边界：`V025-01..03` 与 `V024-01` 属于玩家界面、入口、历史回放与干净检出治理，不构成新逆向结论，也不等于原版 UI 逐屏 1:1；`V023-01` 保持诊断候选权限，不接入权威移动阻挡。E81、E83–E104（除在研 E102/E105）均已收口并计入记分卡，但均不占用产品版本或 `V###-##` 映射，Web 尚未消费；现行 **69.80% / 46.92% A-only**、`A/B/C/D=52/46/16/4`、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。E104=`#51` 保留实服范围/路径/巡逻/重生轨迹、rail、动态 blocker、水面运行态与 Web 接入残余；E100=`#47` 保留 0x83 producer、22..31 槽、视觉音频、持久化与 Web 消费残余；E103=`#50` 保留真实 slot/pending、fallback、has_tinfo 清零、Y+10 生成器与水面接线残余；E101=`#48` 保留真实 DB/MyISAM、mux 竞争、完整 UI、多终端换服与 Web 接入残余；E99=`#46` 保留运行态视觉音频、技能经验/DB 与 Web 消费；E97/E98=`#42/#44` 保留在线交接、NIF 运行态与像素；E94/E95/E96 保留动态场景、handler 状态机与真实持久化故障边界。公开基线为 `v0.2.5 / V025-01+V025-02+V025-03`，不代表 `1.0.0`。
 
 ### 5.3 Issue、PR 与 CI 门禁
 
@@ -298,7 +298,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 5. `roadmap-quality.yml` 在 PR、push 与手工触发时运行版本校验；`pr-contract.yml` 在 PR 打开/编辑/同步/标签变化时运行元数据校验。
 6. 版本号、变更编号、测试报告哈希与拆分提交必须一起进入 PR；未提交候选不得宣称已发布。
 
-当前本地验证：`verify-release-version.mjs` 通过 `v0.2.5 (7 releases)`；`verify-roadmap.mjs` 通过 17 个前门文档、16 个 RR/RF 节点、任务复选框与 15 个核心测试；`verify-reverse-score.mjs` 通过 **69.44% / 46.92% A-only**、118 单元、16 模块；`verify-repo-hygiene.mjs` 通过且无受限路径。公开干净检出核心测试 **116/116**；最近完整 Node 基线仍为 E82/`v0.2.4` 的 **690/688/2**（`jump-server.test.js:373` 浮点边界与外部 VMDK `1887 !== 1909`），不得写全绿。
+当前本地验证：`verify-release-version.mjs` 通过 `v0.2.5 (7 releases)`；`verify-roadmap.mjs` 通过 17 个前门文档、16 个 RR/RF 节点、任务复选框与 15 个核心测试；`verify-reverse-score.mjs` 通过 **69.80% / 46.92% A-only**、118 单元、16 模块；`verify-repo-hygiene.mjs` 通过且无受限路径。公开干净检出核心测试 **116/116**；最近完整 Node 基线仍为 E82/`v0.2.4` 的 **690/688/2**（`jump-server.test.js:373` 浮点边界与外部 VMDK `1887 !== 1909`），不得写全绿。
 
 ## 6. Actions：自动化门禁
 
@@ -367,6 +367,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 - [x] 完成 E94/C77 文档整合与记分卡复算（**66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、6 个 P0 模块仍低于 85%、`RR-07` **68.18%**）；仅修改仓库文档，未操作 GitHub；E94=`#39` 收口动态对象/门机关/Event 队列/LinkMob/巡逻水体/水面控制器与相机边界静态契约（**203/203**、5 份产物双跑稳定），Issue 保持开放跟踪 E94-R01..R07，记录标签口径 `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C`；E94 仅静态/夹具证据，Web 尚未消费且不改变 `v0.2.4`。
 - [x] 完成 E101/C83 文档与 GitHub 对齐（**68.71% / 46.92%**、`A/B/C/D=52/40/22/4`、证据 **100** / 链路 **84**、`RR-01=80.56%`）；提交 `00a44f6`，Issue `#48` 已发布独立复验评论并更新标签；E100=`#47`、E102=`#49`、E103=`#50` 持续在研。
 - [x] 完成 E100/C84 与 E103/C86 文档与 GitHub 对齐（**69.44% / 46.92%**、`A/B/C/D=52/44/18/4`、证据 **102** / 链路 **86**）；`RR-16-U04`、`RR-12-U07`、`RR-06-U09`、`RR-07-U08` 升 `B-partial`；Issue `#47/#50` 保持开放并更新为静态合同复验状态；E102=`#49`、E104=`#51`、E105=`#52` 三槽在研。
+- [x] 完成 E104/C87 文档与 GitHub 对齐（**69.80% / 46.92%**、`A/B/C/D=52/46/16/4`、证据 **103** / 链路 **87**、`RR-11=73.68%`）；`RR-11-U05/U07` 升 `B-partial`；Issue `#51` 已发布独立复验评论并更新为 `evidence:B` / `status:needs-verification` / `status:needs-browser`；E102=`#49`、E105=`#52` 继续在研。
 - [ ] 如需完全用 `gh` 脚本维护 Projects，由项目所有者补齐 `project` scope；不影响看板日常使用。
 
 ## 9. 版本记录
@@ -391,3 +392,4 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `0.17` | 2026-12-18 | 同步 E94/C77（Issue `#39`）与 **66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、`RR-07` **68.18%**；补 `#39→E94` 台账映射、开放跟踪 `E94-R01..R07`、标签口径 `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C` 与 Projects 范围 `#14–#18/#27–#39`；明确 E94 静态/夹具收口、Web 未消费、Event 0 行/无动态录像、门 `0x200` 写入源、LinkMob caller、水体轴向/fallback、粒子/GrowFade/morph、相机透明排序/深度混合仍开放；本次文档整合未操作 GitHub |
 | `0.18` | 2026-12-18 | 同步 E101/C83 与 **68.71% / 46.92%**、`A/B/C/D=52/40/22/4`、证据 **100** / 链路 **84**、`RR-01=80.56%`；登记 `#48→E101` 独立复验提交 `00a44f6` 与 `evidence:B / status:needs-verification / status:needs-browser`，补 `#46/#47/#49/#50` 当前 mapping，更新公开 `v0.2.5`（7 releases）与当前验证门禁；明确 E100/E102/E103 在研、静态证据未接入 Web。 |
 | `0.19` | 2026-12-18 | 同步 E100/C84（Issue `#47`）与 E103/C86（Issue `#50`）：记分卡 **69.44% / 46.92%**、`A/B/C/D=52/44/18/4`、证据 **102** / 链路 **86**；四项升 `B-partial`，补 `#47/#50` 收口状态与残余，新增 `#51/#52` 在研映射；当前 Issue 范围扩至 `#52`，明确 E102/E104/E105 三槽并行、全部静态证据未接入 Web。 |
+| `0.20` | 2026-12-18 | 同步 E104/C87（Issue `#51`）：记分卡 **69.80% / 46.92%**、`A/B/C/D=52/46/16/4`、证据 **103** / 链路 **87**；`RR-11-U05/U07` 升 `B-partial`，RR-11 **73.68%**；补 `#51` 独立复验评论与标签，保留 `E104-R01..R08` 开放跟踪；E102=`#49`、E105=`#52` 在研，全部静态证据未接入 Web。 |
