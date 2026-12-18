@@ -49,9 +49,12 @@ test('W011 全 Zone 资源、底图、地形、水面与落点摘要冻结', () 
     waterArchivedNifs: 27,
     waterRuntimeVisibleNifs: 0,
     waterRuntimeWired: false,
-    waterCensusService: { nodes: 43, paths: 8 },
+    waterCensusService: { nodes: 22, paths: 4 },
     waterCensusWeb: { nodes: 22, paths: 4 },
-    waterCensusSharedNodes: 0,
+    waterCensusSharedNodes: 22,
+    waterCensusLegacyRawRowDirect: { nodes: 43, paths: 8 },
+    waterCensusLegacyVsReverseSharedNodes: 0,
+    waterCensusStaticReconciled: true,
     sceneEnvironmentChecked: 12873,
     sceneFloatingCandidates: 80,
     scenePenetrationCandidates: 3986,
@@ -64,7 +67,7 @@ test('W011 全 Zone 资源、底图、地形、水面与落点摘要冻结', () 
     spawnRadiusZeroGroups: 4035,
     duplicateSpawnClusters: 7,
     issueCount: 17,
-    openIssueCount: 17,
+    openIssueCount: 16,
   });
   assert.equal(current.zones.length, 17);
   assert.equal(current.terrain.summary.totalForbiddenActual, 14_713_287);
@@ -90,17 +93,66 @@ test('W011 地形黄金样本、水面 census 与场景诊断使用实时结果'
       [4831.95, 13342.5, 9408.449536, -29.5775232],
     ],
   );
-  assert.equal(
-    current.water.tinfoWaterCensus.archivedEvidenceMatchesLive,
-    true,
+  const waterCensus = current.water.tinfoWaterCensus;
+  const liveCensus = waterCensus.liveRecomputed;
+  assert.equal(waterCensus.archivedEvidenceMatchesLive, true);
+  assert.deepEqual(waterCensus.archivedMatches, {
+    e116ReverseRowCensus: true,
+    e94LegacyRawRowDirectCensus: true,
+    e94CurrentWebBaseline: true,
+  });
+  assert.equal(liveCensus.service.nodeCount, 22);
+  assert.equal(liveCensus.service.pathCount, 4);
+  assert.equal(liveCensus.web.nodeCount, 22);
+  assert.equal(liveCensus.web.pathCount, 4);
+  assert.deepEqual(
+    liveCensus.service.zones,
+    [199, 399],
   );
   assert.deepEqual(
-    current.water.tinfoWaterCensus.liveRecomputed.service.zones,
+    liveCensus.web.zones,
+    [199, 399],
+  );
+  assert.equal(liveCensus.sharedNodes, 22);
+  assert.equal(liveCensus.serviceVsWebExactMatch, true);
+  assert.deepEqual(
+    liveCensus.serviceWaterNodeKeys,
+    liveCensus.webWaterNodeKeys,
+  );
+  assert.equal(new Set(liveCensus.serviceWaterNodeKeys).size, 22);
+  assert.equal(liveCensus.legacyRawRowDirect.nodeCount, 43);
+  assert.equal(liveCensus.legacyRawRowDirect.pathCount, 8);
+  assert.deepEqual(
+    liveCensus.legacyRawRowDirect.zones,
     [399, 599],
   );
-  assert.deepEqual(
-    current.water.tinfoWaterCensus.liveRecomputed.web.zones,
-    [199, 399],
+  assert.equal(liveCensus.legacyVsReverseSharedNodes, 0);
+  assert.equal(liveCensus.legacyClassificationInvalidatedByE103, true);
+  assert.equal(
+    liveCensus.comparisonStatus,
+    'static-census-reconciled-runtime-open',
+  );
+  assert.equal(
+    current.water.status,
+    'placement-manifest-only-runtime-unwired',
+  );
+  assert.deepEqual(current.water.runtimeIntegration, {
+    rendererWired: false,
+    collisionWired: false,
+    swimmingWired: false,
+    serverWaterEntities: false,
+  });
+  assert.match(
+    waterCensus.e103RuntimeBoundary.runtimeDisposition,
+    /runtime swimming, north-south axis and server movement remain unobserved/,
+  );
+  assert.equal(
+    current.issues.find((issue) => issue.id === 'W011-I09').status,
+    'open-runtime-gap',
+  );
+  assert.equal(
+    current.issues.find((issue) => issue.id === 'W011-I10').status,
+    'closed-static-census-reconciled-runtime-open',
   );
   assert.deepEqual(current.sceneGrounding.summary, {
     zones: 6,
@@ -350,7 +402,10 @@ test('W011 只读回读与 Markdown 产物逐字节一致', () => {
   assert.equal(fs.readFileSync(WORLD_QA_JSON_PATH, 'utf8'), serialized);
   assert.equal(fs.readFileSync(WORLD_QA_MARKDOWN_PATH, 'utf8'), markdown);
   assert.match(markdown, /W011 全 Zone 地图、地形、接缝、水体与落点 QA 基线/);
-  assert.match(markdown, /43\/8 vs 22\/4，交集 0/);
+  assert.match(markdown, /22\/4 vs 22\/4，共享 22/);
+  assert.match(markdown, /节点集合完全一致 true/);
+  assert.match(markdown, /历史 E94 raw-row direct：43 节点\/8 路径/);
+  assert.match(markdown, /E103 判定分类失效：true/);
   assert.match(markdown, /metadata-preserved-runtime-behavior-unchanged/);
   assert.doesNotMatch(serialized, /new Date\(\)/);
 });

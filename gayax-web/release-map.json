@@ -46,6 +46,20 @@
             "gayax-web/src/e84-combat-table-data.js",
             "gayax-web/test/rf-w012b-e84-mainhand-fidelity.test.js"
           ]
+        },
+        {
+          "id": "V026-04",
+          "kind": "governance",
+          "title": "按 E116 校正 W011 水体 census 并补齐入口与 Zone 主地图浏览器验收",
+          "scope": ["world-map", "entry", "browser-qa", "water", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-66-RF-W011-三国新手村全Zone地图地形碰撞接缝水体与落点QA基线.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-69-RF-W011B-登录3D大厅建删角三国新手村与Zone主地图浏览器验收.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-64-RR-06-RR-07-E116-地图传送重连动态对象type4与水体运行态.md",
+            "gayax-web/scripts/zone-world-integrity-qa.mjs",
+            "gayax-web/scripts/w011b-entry-map-smoke.mjs",
+            "gayax-web/test/zone-world-integrity-qa.test.js"
+          ]
         }
       ]
     },

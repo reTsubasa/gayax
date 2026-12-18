@@ -77,6 +77,7 @@ const EVIDENCE_PATHS = Object.freeze([
   'output/playwright/water-world-qa-report.json',
   'output/reverse-e103-zone599-water/tinfo-water-contract.json',
   'output/reverse-e94-dynamic-scene-doors/patrol-water-census.json',
+  'output/reverse-e116-world-runtime/dynamic-type4-water-contract.json',
   'public/world-renderer.js',
   'src/realtime.js',
   'src/scene-grounding-qa.js',
@@ -975,7 +976,7 @@ function serviceGridIndex(bounds, x, y) {
   };
 }
 
-function servicePointInWater(bounds, grid, x, y) {
+function legacyRawRowDirectPointInWater(bounds, grid, x, y) {
   const index = serviceGridIndex(bounds, x, y);
   if (
     index.ix < 0
@@ -996,7 +997,7 @@ function roundHalfEven(value) {
   return lower % 2 === 0 ? lower : lower + 1;
 }
 
-function webPointInWater(bounds, terrain, grid, x, y) {
+function e103ReverseRowPointInWater(bounds, terrain, grid, x, y) {
   const localX = x - bounds.minX;
   const localY = y - bounds.minY;
   if (
@@ -1021,6 +1022,28 @@ function webPointInWater(bounds, terrain, grid, x, y) {
   return (grid[fileRow * terrain.width + tileX] & 7) === 5;
 }
 
+function patrolWaterCensusComparable(census) {
+  return {
+    nodeCount: census.nodeCount,
+    pathCount: census.pathCount,
+    zones: census.zones,
+    paths: (census.paths ?? []).map((entry) => ({
+      zoneId: entry.zoneId,
+      patrolPathId: entry.patrolPathId,
+      referenceCount: entry.referenceCount ?? null,
+      nodeCount: entry.nodeCount,
+      waterNodeCount: entry.waterNodeCount,
+      waterSerials: entry.waterSerials,
+      waterZRange: entry.waterZRange ?? null,
+    })),
+  };
+}
+
+function patrolWaterCensusMatches(left, right) {
+  return JSON.stringify(patrolWaterCensusComparable(left))
+    === JSON.stringify(patrolWaterCensusComparable(right));
+}
+
 function recomputePatrolWaterCensus() {
   const patrolArchive = readJson('imports/gayax-patrol-nodes.json');
   const pathByKey = new Map(
@@ -1037,8 +1060,10 @@ function recomputePatrolWaterCensus() {
     referenceCounts.set(key, (referenceCounts.get(key) ?? 0) + 1);
   }
   const servicePaths = [];
+  const legacyPaths = [];
   const webPaths = [];
   const serviceKeys = new Set();
+  const legacyKeys = new Set();
   const webKeys = new Set();
   for (const key of [...referenceCounts.keys()].sort()) {
     const entry = pathByKey.get(key);
@@ -1050,40 +1075,52 @@ function recomputePatrolWaterCensus() {
     const bounds = world.original.server.bounds;
     const grid = getTerrainTinfo(terrain);
     const serviceWater = [];
+    const legacyWater = [];
     const webWater = [];
     for (const node of entry.nodes) {
       const nodeKey = `${zoneId}:${entry.patrolPathId}:${node.serial}`;
-      if (servicePointInWater(bounds, grid, node.x, node.y)) {
-        serviceKeys.add(nodeKey);
-        serviceWater.push(node.serial);
+      if (legacyRawRowDirectPointInWater(bounds, grid, node.x, node.y)) {
+        legacyKeys.add(nodeKey);
+        legacyWater.push(node);
       }
-      if (webPointInWater(bounds, terrain, grid, node.x, node.y)) {
+      if (e103ReverseRowPointInWater(bounds, terrain, grid, node.x, node.y)) {
+        serviceKeys.add(nodeKey);
+        serviceWater.push(node);
+      }
+      if (e103ReverseRowPointInWater(bounds, terrain, grid, node.x, node.y)) {
         webKeys.add(nodeKey);
-        webWater.push(node.serial);
+        webWater.push(node);
       }
     }
+    const pathSummary = (waterNodes) => ({
+      zoneId: Number(zoneId),
+      patrolPathId: Number(entry.patrolPathId),
+      referenceCount: referenceCounts.get(key),
+      nodeCount: entry.nodes.length,
+      waterNodeCount: waterNodes.length,
+      waterSerials: waterNodes.map((node) => node.serial),
+      waterZRange: [
+        round(Math.min(...waterNodes.map((node) => node.z)), 3),
+        round(Math.max(...waterNodes.map((node) => node.z)), 3),
+      ],
+    });
     if (serviceWater.length > 0) {
-      servicePaths.push({
-        zoneId: Number(zoneId),
-        patrolPathId: Number(entry.patrolPathId),
-        nodeCount: entry.nodes.length,
-        waterNodeCount: serviceWater.length,
-        waterSerials: serviceWater,
-      });
+      servicePaths.push(pathSummary(serviceWater));
+    }
+    if (legacyWater.length > 0) {
+      legacyPaths.push(pathSummary(legacyWater));
     }
     if (webWater.length > 0) {
-      webPaths.push({
-        zoneId: Number(zoneId),
-        patrolPathId: Number(entry.patrolPathId),
-        nodeCount: entry.nodes.length,
-        waterNodeCount: webWater.length,
-        waterSerials: webWater,
-      });
+      webPaths.push(pathSummary(webWater));
     }
   }
-  const sharedNodes = [...serviceKeys].filter(
+  const sharedNodeKeys = [...serviceKeys].filter((key) => webKeys.has(key));
+  const legacySharedNodeKeys = [...legacyKeys].filter(
+    (key) => serviceKeys.has(key),
+  );
+  const legacyWebSharedNodeKeys = [...legacyKeys].filter(
     (key) => webKeys.has(key),
-  ).length;
+  );
   const summary = (paths) => ({
     nodeCount: paths.reduce(
       (total, entry) => total + entry.waterNodeCount,
@@ -1095,12 +1132,37 @@ function recomputePatrolWaterCensus() {
     ),
     paths,
   });
+  const serviceVsWebExactMatch =
+    serviceKeys.size === webKeys.size
+    && sharedNodeKeys.length === serviceKeys.size;
   return {
-    service: summary(servicePaths),
-    web: summary(webPaths),
-    sharedNodes,
+    service: {
+      semantics:
+        'E103/E116 reverse-row recomputation using roundHalfEven and fileRow = height - 1 - tileY.',
+      ...summary(servicePaths),
+    },
+    legacyRawRowDirect: {
+      semantics:
+        'Legacy E94 simulation used server coordinate formula but indexed raw tinfo rows directly.',
+      ...summary(legacyPaths),
+    },
+    web: {
+      semantics:
+        'Current Web baseline uses roundHalfEven and fileRow = height - 1 - tileY.',
+      ...summary(webPaths),
+    },
+    serviceWaterNodeKeys: [...serviceKeys],
+    legacyRawRowDirectWaterNodeKeys: [...legacyKeys],
+    webWaterNodeKeys: [...webKeys],
+    sharedNodes: sharedNodeKeys.length,
+    legacyVsReverseSharedNodes: legacySharedNodeKeys.length,
+    legacyVsWebSharedNodes: legacyWebSharedNodeKeys.length,
+    serviceVsWebExactMatch,
+    legacyClassificationInvalidatedByE103: true,
     comparisonStatus:
-      sharedNodes === 0 ? 'open-static-orientation-gap' : 'partial-overlap',
+      serviceVsWebExactMatch
+        ? 'static-census-reconciled-runtime-open'
+        : 'static-census-mismatch-runtime-open',
   };
 }
 
@@ -1112,17 +1174,51 @@ function buildWaterAudit() {
   const e103 = readJson(
     'output/reverse-e103-zone599-water/tinfo-water-contract.json',
   );
+  const e116 = readJson(
+    'output/reverse-e116-world-runtime/dynamic-type4-water-contract.json',
+  );
   const runtimeFlags = manifest.placementPlan?.runtimeIntegration ?? {};
   const liveCensus = recomputePatrolWaterCensus();
-  const archivedService = archivedE94.serviceWaterCensus;
+  const archivedLegacyService = archivedE94.serviceWaterCensus;
   const archivedWeb = archivedE94.currentWebWaterBaseline;
-  const archiveMatchesLive = (
-    archivedService.nodeCount === liveCensus.service.nodeCount
-    && archivedService.pathCount === liveCensus.service.pathCount
-    && archivedWeb.nodeCount === liveCensus.web.nodeCount
-    && archivedWeb.pathCount === liveCensus.web.pathCount
-    && archivedE94.comparison?.sharedNodes === liveCensus.sharedNodes
+  const archivedE116Census = e116.patrolWaterCensus;
+  const archivedE116Reverse = archivedE116Census.e103ReverseRowRecomputation;
+  const archivedE116Legacy = archivedE116Census.legacyRawRowDirectCensus;
+  const archivedE116Web = archivedE116Census.currentWebBaseline;
+  const archivedE116CensusMatchesLive = (
+    patrolWaterCensusMatches(liveCensus.service, archivedE116Reverse)
+    && patrolWaterCensusMatches(
+      liveCensus.legacyRawRowDirect,
+      archivedE116Legacy,
+    )
+    && archivedE116Web.nodeCount === liveCensus.web.nodeCount
+    && archivedE116Web.pathCount === liveCensus.web.pathCount
+    && JSON.stringify(archivedE116Web.zones)
+      === JSON.stringify(liveCensus.web.zones)
+    && archivedE116Census.legacyVsReverseSharedNodes
+      === liveCensus.legacyVsReverseSharedNodes
+    && archivedE116Census.legacyClassificationInvalidatedByE103
+      === liveCensus.legacyClassificationInvalidatedByE103
+    && archivedE116Census.currentWebBaseline.exactNodeSetMatch
+      === liveCensus.serviceVsWebExactMatch
   );
+  const archivedE94LegacyMatchesLive = (
+    archivedLegacyService.nodeCount === liveCensus.legacyRawRowDirect.nodeCount
+    && archivedLegacyService.pathCount
+      === liveCensus.legacyRawRowDirect.pathCount
+    && JSON.stringify(archivedLegacyService.zones)
+      === JSON.stringify(liveCensus.legacyRawRowDirect.zones)
+  );
+  const archivedE94WebMatchesLive = (
+    archivedWeb.nodeCount === liveCensus.web.nodeCount
+    && archivedWeb.pathCount === liveCensus.web.pathCount
+    && JSON.stringify(archivedWeb.zones) === JSON.stringify(liveCensus.web.zones)
+    && archivedE94.comparison?.sharedNodes
+      === liveCensus.legacyVsWebSharedNodes
+  );
+  const archiveMatchesLive = archivedE116CensusMatchesLive
+    && archivedE94LegacyMatchesLive
+    && archivedE94WebMatchesLive;
   return {
     status: 'placement-manifest-only-runtime-unwired',
     archive: {
@@ -1142,20 +1238,30 @@ function buildWaterAudit() {
       evidenceGrade: zone.evidenceGrade,
     })),
     tinfoWaterCensus: {
-      evidenceId: archivedE94.evidenceId,
+      evidenceId: e116.evidenceId,
+      supportingEvidenceIds: ['E94', 'E103', e116.evidenceId],
       sourceArtifact:
+        'output/reverse-e116-world-runtime/dynamic-type4-water-contract.json',
+      historicalLegacySourceArtifact:
         'output/reverse-e94-dynamic-scene-doors/patrol-water-census.json',
       liveRecomputed: liveCensus,
       archivedEvidenceMatchesLive: archiveMatchesLive,
-      predicate: archivedE94.waterPredicate,
+      archivedMatches: {
+        e116ReverseRowCensus: archivedE116CensusMatchesLive,
+        e94LegacyRawRowDirectCensus: archivedE94LegacyMatchesLive,
+        e94CurrentWebBaseline: archivedE94WebMatchesLive,
+      },
+      predicate: archivedE116Census.waterPredicate,
+      legacyPredicate: archivedE94.waterPredicate,
       e103RuntimeBoundary: {
         runtimeIntegration:
           e103.water?.clientEvidence?.runtimeIntegration ?? runtimeFlags,
         runtimeBoundary:
           e103.water?.clientEvidence?.runtimeBoundary ?? null,
+        runtimeDisposition: archivedE116Census.runtimeDisposition ?? null,
       },
       censusPolicyDifference:
-        'server direct row indexing + trunc(0.5+) vs web roundHalfEven + inverted file row',
+        'E94 raw-row direct + trunc(0.5+) is invalidated by E103 row reversal; E103/E116 reverse-row service and Web both use roundHalfEven + fileRow = height - 1 - tileY',
     },
     zone599MetadataConflict:
       e103.clientStreaming?.zone599Interaction ?? null,
@@ -1500,6 +1606,7 @@ function buildIssues({
       zone: '199,399,599',
       object: 'tinfo water predicate census',
       coordinates: {
+        correctedZones: waterAudit.tinfoWaterCensus.liveRecomputed.service.zones,
         server: {
           nodes: waterAudit.tinfoWaterCensus.liveRecomputed.service.nodeCount,
           paths: waterAudit.tinfoWaterCensus.liveRecomputed.service.pathCount,
@@ -1510,15 +1617,34 @@ function buildIssues({
           paths: waterAudit.tinfoWaterCensus.liveRecomputed.web.pathCount,
           zones: waterAudit.tinfoWaterCensus.liveRecomputed.web.zones,
         },
+        legacyRawRowDirect: {
+          nodes:
+            waterAudit.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect
+              .nodeCount,
+          paths:
+            waterAudit.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect
+              .pathCount,
+          zones:
+            waterAudit.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect.zones,
+        },
         sharedNodes: waterAudit.tinfoWaterCensus.liveRecomputed.sharedNodes,
+        legacyVsReverseSharedNodes:
+          waterAudit.tinfoWaterCensus.liveRecomputed
+            .legacyVsReverseSharedNodes,
+        serviceVsWebExactMatch:
+          waterAudit.tinfoWaterCensus.liveRecomputed.serviceVsWebExactMatch,
+        legacyClassificationInvalidatedByE103:
+          waterAudit.tinfoWaterCensus.liveRecomputed
+            .legacyClassificationInvalidatedByE103,
       },
       evidence:
-        'Live recomputation reproduces server 43 nodes / 8 paths versus Web 22 / 4 with zero shared nodes; row/index orientation remains unresolved.',
-      severity: 'high',
+        'E103/E116 reverse-row recomputation reconciles service and Web to 22 nodes / 4 paths in Zones 199,399 with 22 shared nodes. Legacy raw-row direct 43/8 (Zones 399,599) has zero intersection and is invalidated; real axis/swimming/collision/deceleration remain open under W011-I09 / E116-R07.',
+      severity: 'medium',
       reproduce:
         'node scripts/zone-world-integrity-qa.mjs --write',
-      status: 'open-static-orientation-gap',
+      status: 'closed-static-census-reconciled-runtime-open',
       grade: 'B-static/D-runtime',
+      remainingRuntimeIssue: 'W011-I09 / E116-R07',
     },
     {
       id: 'W011-I11',
@@ -1755,6 +1881,18 @@ export function buildWorldIntegrityReport({
       },
       waterCensusSharedNodes:
         waterAudit.tinfoWaterCensus.liveRecomputed.sharedNodes,
+      waterCensusLegacyRawRowDirect: {
+        nodes:
+          waterAudit.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect
+            .nodeCount,
+        paths:
+          waterAudit.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect
+            .pathCount,
+      },
+      waterCensusLegacyVsReverseSharedNodes:
+        waterAudit.tinfoWaterCensus.liveRecomputed.legacyVsReverseSharedNodes,
+      waterCensusStaticReconciled:
+        waterAudit.tinfoWaterCensus.liveRecomputed.serviceVsWebExactMatch,
       sceneEnvironmentChecked: sceneAudit.summary.environmentChecked,
       sceneFloatingCandidates: sceneAudit.summary.floatingCandidates,
       scenePenetrationCandidates:
@@ -1838,8 +1976,12 @@ export function renderWorldIntegrityMarkdown(report) {
       `${report.summary.waterArchivedNifs} 归档 / ${report.summary.waterRuntimeVisibleNifs} 可见`,
     ],
     [
-      '水面巡逻 census（服务端 vs Web）',
-      `${report.summary.waterCensusService.nodes}/${report.summary.waterCensusService.paths} vs ${report.summary.waterCensusWeb.nodes}/${report.summary.waterCensusWeb.paths}，交集 ${report.summary.waterCensusSharedNodes}`,
+      '水面巡逻 census（E103/E116 服务端 vs Web）',
+      `${report.summary.waterCensusService.nodes}/${report.summary.waterCensusService.paths} vs ${report.summary.waterCensusWeb.nodes}/${report.summary.waterCensusWeb.paths}，共享 ${report.summary.waterCensusSharedNodes}`,
+    ],
+    [
+      '历史 raw-row direct census',
+      `${report.summary.waterCensusLegacyRawRowDirect.nodes}/${report.summary.waterCensusLegacyRawRowDirect.paths}，对 reverse-row 交集 ${report.summary.waterCensusLegacyVsReverseSharedNodes}`,
     ],
     [
       '场景实例/悬空/穿地',
@@ -1853,7 +1995,10 @@ export function renderWorldIntegrityMarkdown(report) {
       '重复中心簇/radius=0 组',
       `${report.summary.duplicateSpawnClusters} / ${report.summary.spawnRadiusZeroGroups}`,
     ],
-    ['开放问题', report.summary.issueCount],
+    [
+      '问题/开放',
+      `${report.summary.issueCount} / ${report.summary.openIssueCount}`,
+    ],
   ];
   lines.push(markdownTable(['指标', '值'], summaryRows));
   lines.push('');
@@ -1982,10 +2127,16 @@ export function renderWorldIntegrityMarkdown(report) {
     `- 归档水面 NIF ${report.water.archive.archivedNifs} 个；运行态可见 ${report.water.archive.runtimeVisibleNifs} 个，renderer/collision/swimming/serverWaterEntities = ${Object.values(report.water.runtimeIntegration).map(Boolean).join('/')}。`,
   );
   lines.push(
-    `- 实时巡逻 census：服务端 ${report.water.tinfoWaterCensus.liveRecomputed.service.nodeCount} 节点/${report.water.tinfoWaterCensus.liveRecomputed.service.pathCount} 路径，Web ${report.water.tinfoWaterCensus.liveRecomputed.web.nodeCount}/${report.water.tinfoWaterCensus.liveRecomputed.web.pathCount}，共享 ${report.water.tinfoWaterCensus.liveRecomputed.sharedNodes}。`,
+    `- 实时巡逻 census（E103/E116 reverse-row 校正）：服务端 ${report.water.tinfoWaterCensus.liveRecomputed.service.nodeCount} 节点/${report.water.tinfoWaterCensus.liveRecomputed.service.pathCount} 路径（Zone ${report.water.tinfoWaterCensus.liveRecomputed.service.zones.join(',')}），Web ${report.water.tinfoWaterCensus.liveRecomputed.web.nodeCount}/${report.water.tinfoWaterCensus.liveRecomputed.web.pathCount}（Zone ${report.water.tinfoWaterCensus.liveRecomputed.web.zones.join(',')}），共享 ${report.water.tinfoWaterCensus.liveRecomputed.sharedNodes}，节点集合完全一致 ${report.water.tinfoWaterCensus.liveRecomputed.serviceVsWebExactMatch}。`,
   );
   lines.push(
-    `- E94 归档与实时重算一致：${report.water.tinfoWaterCensus.archivedEvidenceMatchesLive}。`,
+    `- 历史 E94 raw-row direct：${report.water.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect.nodeCount} 节点/${report.water.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect.pathCount} 路径（Zone ${report.water.tinfoWaterCensus.liveRecomputed.legacyRawRowDirect.zones.join(',')}），与 reverse-row 共享 ${report.water.tinfoWaterCensus.liveRecomputed.legacyVsReverseSharedNodes}；E103 判定分类失效：${report.water.tinfoWaterCensus.liveRecomputed.legacyClassificationInvalidatedByE103}。`,
+  );
+  lines.push(
+    `- E116/E94 归档与实时重算一致：${report.water.tinfoWaterCensus.archivedEvidenceMatchesLive}（reverse=${report.water.tinfoWaterCensus.archivedMatches.e116ReverseRowCensus}，legacy=${report.water.tinfoWaterCensus.archivedMatches.e94LegacyRawRowDirectCensus}，Web=${report.water.tinfoWaterCensus.archivedMatches.e94CurrentWebBaseline}）。`,
+  );
+  lines.push(
+    `- 运行态边界：${report.water.tinfoWaterCensus.e103RuntimeBoundary.runtimeDisposition ?? report.water.tinfoWaterCensus.e103RuntimeBoundary.runtimeBoundary}；真实 axis、游泳、碰撞与减速仍由 W011-I09 / E116-R07 保持开放。`,
   );
   lines.push('');
   lines.push('## 场景、NPC、Patrol 与落点');
@@ -2107,10 +2258,10 @@ function printSummary(report, serialized, mode) {
     `zones=${report.summary.playableZones} terrain=${report.summary.terrainZones}/17 missing=${report.summary.missingTerrainZones.join(',')}`,
     `maps=${report.summary.baseMapWorlds} worlds/${report.summary.baseMapLayers} layers/${report.summary.baseMapSeams} seams failures=${report.summary.baseMapSeamFailures}`,
     `travel=${report.summary.travelNodes} nodes/${report.summary.travelEdges} edges/${report.summary.travelDirections} directions rawBox=${report.summary.rawTriggerBoxesInsideSource}/34 rawArrival=${report.summary.rawProjectedArrivalsInsideTarget}/34 metadata=${report.summary.portalProjectionMetadataDirections}/36`,
-    `water=${report.summary.waterArchivedNifs} archived/${report.summary.waterRuntimeVisibleNifs} visible census=${report.summary.waterCensusService.nodes}/${report.summary.waterCensusService.paths} vs ${report.summary.waterCensusWeb.nodes}/${report.summary.waterCensusWeb.paths} shared=${report.summary.waterCensusSharedNodes}`,
+    `water=${report.summary.waterArchivedNifs} archived/${report.summary.waterRuntimeVisibleNifs} visible census=${report.summary.waterCensusService.nodes}/${report.summary.waterCensusService.paths} vs ${report.summary.waterCensusWeb.nodes}/${report.summary.waterCensusWeb.paths} shared=${report.summary.waterCensusSharedNodes} legacy=${report.summary.waterCensusLegacyRawRowDirect.nodes}/${report.summary.waterCensusLegacyRawRowDirect.paths} legacyShared=${report.summary.waterCensusLegacyVsReverseSharedNodes} staticReconciled=${report.summary.waterCensusStaticReconciled}`,
     `scene=${report.summary.sceneEnvironmentChecked} env/${report.summary.sceneFloatingCandidates} floating/${report.summary.scenePenetrationCandidates} penetration npc>10=${report.summary.npcOver10}`,
     `spawn=${report.summary.spawnGroupsCompared} compared/${report.summary.spawnWithin1} within1/${report.summary.spawnOver100} over100/${report.summary.spawnForbiddenCenters} forbidden radius0=${report.summary.spawnRadiusZeroGroups} clusters=${report.summary.duplicateSpawnClusters}`,
-    `issues=${report.summary.issueCount} sha256=${sha256(Buffer.from(serialized))}`,
+    `issues=${report.summary.issueCount} open=${report.summary.openIssueCount} sha256=${sha256(Buffer.from(serialized))}`,
   ];
   process.stdout.write(`${lines.join('\n')}\n`);
 }
