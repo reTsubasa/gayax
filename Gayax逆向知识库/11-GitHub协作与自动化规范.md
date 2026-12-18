@@ -199,14 +199,14 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 - 看板：[Gayax 1:1 Roadmap](https://github.com/users/reTsubasa/projects/1)，关联 `reTsubasa/gayax`，当前为 Private。
 - 字段：内置 `Status`、`Assignees`、`Sub-issues progress`，以及 12 个项目字段 `Track / Node / Wave / Priority / Evidence / Maturity / Target Gate / Owner / Owner Role / Start Date / Target Date / Evidence Link`。
-- 当前 Issues：`#1–#39` 已创建，`#1` 与 `#31` 已关闭、其余开放。首批 `#1–#9` 已加入并回填初始字段；`#14–#18` 已补齐交接评论与 G3/G4 相关标签；`#28→E79`、`#29→E80`、`#30→RF-W003E`、`#31→E82`、`#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`，其中 `#33/#34/#35` 已由主 Agent 同步评论并复验；E91=`#36`（`RR-05-U07`/`RR-07-U05`，**518/518**，`B-partial`）已收口静态契约并由主 Agent 发布独立复验评论、加 `evidence:B`，**Issue 保持开放**跟踪 E91-R01..R08；E92=`#37`（`RR-16-U07`，**502/502**，`C-lead`）、E93=`#38`（`RR-15-U07`，**293/293**，`C-lead`）与 E94=`#39`（`RR-07-U09`，**203/203**，`C-lead`）已收口。E94 闭合 `heartbeat → tick_update → door/barrier/castle/event` 调用链、Event 11 列/39B 与 32×16B 队列、门 11/屏障 12/机关 5/6/10 阈值、1,204 Object/2,378 ObjectSpawn/32,069 SpawnGroup、98 组/313 成员 LinkMob、51/51 `tinfo`、Patrol 1,829 节点/229 路径、RRW007B 水体 43/8 对 Web 22/4（交集 0）、27 水面 NIF/229 shape/10 particle/58,097 顶点/1 morph 与相机透明边界，并使 `RR-07` 升至 **68.18%**；Event 表 0 行/无在线动态录像、door `0x200` 写入源、三个 LinkMob helper caller、水体轴向/fallback、粒子/GrowFade/morph、相机透明排序/深度混合与 Web 消费仍开放。因本机 `gh` 缺少 `project` scope，`#14–#18/#27–#39` 的 Projects 字段仍未回填，但这不等于 Issue 评论未同步。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81/C65（**86/86**）、E83/C67（**223/223**）、E84/C68（**227/227**）、E85/C69（**42/42**）、E86/C70（**506/506**）、E87/C71（**47/47**）、E88/C72（**54/54**）、E89/C73（**342/342**）、E90/C74（**265/265**）、E91/C74（**518/518**）、E92/C75（**502/502**）、E93/C76（**293/293**）与 E94/C77（**203/203**）均已收口并计入记分卡；其中 E81、E83—E91 与 E94 为只读/静态证据，E92 为 SSH 只读盘点与 `syntheticOnly=true / liveCapture=false` 离线样本，E93 为 SSH CLI 只读盘点、本地镜像与合成租约规格，均未改变 `v0.2.4` 产品行为，Web 尚未消费；记分卡现行 **66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、6 个 P0 模块仍低于 85%。E91-R01..R08、E92 的 R01/R08、E93 的 R01/R02/R04/R05/R07/R08 与 E94 的 E94-R01..R07 仍开放；`#39` 标签口径为 `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C`。**本次文档整合子任务只更新仓库文档，未执行任何 GitHub Issue/PR/Projects/标签变更；已完成评论与复验的结果以主 Agent 回执为准。**
+- 当前 Issues：追踪范围已扩至 `#50`；`#1/#31/#43` 已关闭。现有逆向轮次映射为 `#32→E86`、`#33→E88`、`#34→E89`、`#35→E90`、`#36→E91`、`#37→E92`、`#38→E93`、`#39→E94`、`#40→E95`、`#41→E96`、`#42→E97`、`#44→E98`、`#46→E99`、`#48→E101`；在研为 `#47→E100`、`#49→E102`、`#50→E103`。E101/C83（**1,052/1,052**、14 findings/7 residuals）已经主 Agent 独立复验并提交 `00a44f6`，Issue `#48` 已写入复验评论并更新为 `evidence:B / status:needs-verification / status:needs-browser`、移除 `status:in-progress`，保持开放跟踪真实 DB/MyISAM、mux 竞争、完整 UI、多终端换服与 Web 接入。记分卡现行 **68.71% 交付度 / 46.92% A-only 可实施度**、`A/B/C/D=52/40/22/4`、证据台账 **100 条** / 链路总表 **84 条**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%（RR-01/06/07/15/16）；`RR-01=80.56%`、`RR-02=86.84%`、`RR-05=86.96%`、`RR-07=68.18%`、`RR-15=68.42%`、`RR-16=56.58%`。E83/C67 映射既有台账 `#8`、E84/C68 映射 `#7`，E81/C65、E85/C69 与 E87/C71 没有独立 Issue。E81、E83–E101（除在研 E100/E102/E103）均为只读静态/夹具、离线样本或合成规格证据，Web 尚未消费，不构成运行态 1:1；`#48` 本轮已同步，Projects 字段仍以本机令牌权限为准。
 - 自动流转：`Sync with issue status` 已开启；`Auto-add to project` 已开启，范围为 `reTsubasa/gayax` 的 `is:issue,pr is:open`；`Item added` → `Intake`，`Pull request linked` → `Implementing`，`Item closed` / `Pull request merged` → `Accepted`，`Auto-close issue` 在 `Status=Accepted` 时关闭。
 - 视图：`Executive`、`Now / Next`、`Reverse Track`、`Forward Track`、`Needs Verification`、`Blocked`、`PR Review`、`Timeline`。
 
 > [!note] CLI 权限
 > 本机 `gh` 登录令牌仍缺少 `read:project`/`project` scope；本次看板通过已登录的 GitHub 网页初始化。后续需要用 `gh` 脚本批量维护 Project 时，仍需项目所有者在终端完成 `gh auth refresh -s project`（会触发 GitHub sudo 二次验证）。
 
-### 4.5 `#14–#18` 与 `#27–#39` 当前候选与回填映射
+### 4.5 `#14–#18` 与 `#27–#50` 当前候选与回填映射
 
 | Issue | 建议标签 | 关联 RR / RF | 建议状态与验收边界 |
 | --- | --- | --- | --- |
@@ -223,8 +223,13 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `#37` | `track:reverse` / `area:persistence-protocol` / `priority:P0` / `evidence:C` | `RR-16`、`RF-16` | `Evidence`（已收口，Issue 开放）；E92/C75 **502/502**，SSH 只读盘点与 `syntheticOnly=true / liveCapture=false` 离线 capture/replay/fuzz，主 Agent 独立双跑复核、8 份产物哈希稳定；`RR-16-U07` 由 `D-open` 升 `C-lead`；真实在线抓包/R01/R08 与端到端回放对拍仍为 D 门禁，Web 未消费 |
 | `#38` | `track:reverse` / `area:persistence-protocol` / `priority:P0` / `evidence:C` | `RR-15`、`RF-15` | `Evidence`（已收口，Issue 开放）；E93/C76 **293/293**，SSH CLI 只读盘点与本地镜像复核、22 份运维脚本启停缺口、历史长时日志、`v0.2.4` 发布追溯缺口及 16 项租约故障/256 轮 churn 合成规格，主 Agent 独立双跑复核、7 份产物哈希稳定；`RR-15-U07` 由 `D-open` 升 `C-lead`；实际恢复/PITR/跨区租约原语义/长时故障注入与 soak/部署回滚/单时点快照/运行态端到端仍为 D 门禁，固定 `sleep` 下界不是实测 RTO，合成规格不是原服务实现，Web 未消费且不改变 `v0.2.4` |
 | `#39` | `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C` | `RR-07`、`RF-07` | `Evidence`（静态契约已收口，Issue 保持开放跟踪 `E94-R01..R07`）；E94/C77 **203/203**，只读 `zoned`、Event/对象/LinkMob/巡逻/水体导入与 27 份水面 NIF，5 份产物双跑一致；闭合 `heartbeat → tick_update → door/barrier/castle/event`、Event 11 列/39B 与 32×16B 队列、门 11/屏障 12/机关 5/6/10、1,204 Object/2,378 ObjectSpawn/32,069 SpawnGroup、98 组/313 成员 LinkMob、51/51 `tinfo`、Patrol 1,829 节点/229 路径、RRW007B 水体 43/8 对 Web 22/4（交集 0）、27 水面 NIF/229 shape/10 particle/58,097 顶点/1 morph 静态盘点与相机透明边界；`RR-07-U09` 由 `D-open` 升 `C-lead`，`RR-07` 升至 **68.18%**；Event 0 行/无在线动态录像、door `0x200` 写入源、三个 LinkMob helper caller、水体轴向/fallback、粒子/GrowFade/morph、相机透明排序/深度混合及 Web 消费仍开放；标签口径为 `evidence:C`，本子任务未操作 GitHub |
+| `#46` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-10`、`RR-02`、`RF-10` | `Evidence`（Issue 开放跟踪 E99-R01..R10）；E99/C82 **1,547/1,547**、5 份 JSON 稳定；闭合 `skill.dat` 65×0x944、3,889 Art、21 个被动 handler、6 个 caller 门控、29 个主动函数与费用/时间/子弹静态合同；`RR-10-U04/U05/U06` 与 `RR-02-U06=B-partial`，Web 尚未消费 |
+| `#47` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` | `RR-16-U04`、`RR-12-U07`、`RF-16/12` | `Implementing`；E100 外观状态、`0x83` 通知与重连快照正在收口。已核对 E85/E86/E92/E95/E97 输入口径、PE 三段 dispatch、`0x30/0x83/0xaf/0x1b1/0x58` 与主要调用链；verifier/JSON/报告落盘中，未计入分数 |
+| `#48` | `track:reverse` / `priority:P0` / `kind:round` / `evidence:B` / `status:needs-verification` / `status:needs-browser` | `RR-01-U05`、`RR-01-U07`、`RF-01` | `Evidence`（Issue 开放跟踪 E101-R01..R07）；E101/C83 **1,052/1,052**、2 份 JSON 回读一致，提交 `00a44f6`；闭合登录回码/认证键、客户端帧、CertifiedUID/入世、UID/CharID 锁、DeleteList、锁表失败域与换服静态链；`RR-01-U05` 升 `B-partial`、`RR-01=80.56%`，保留真实 DB/网络/UI/端到端残余 |
+| `#49` | `track:reverse` / `priority:P1` / `kind:round` / `status:in-progress` | `RR-03-U03/U04/U07`、`RF-03` | `Implementing`；E102 已闭合 47×4 键位/动作表、重绑定、快捷栏与 Jump/Space 静态入口，继续追真实窗口过程、事件队列及服务端 `0x801d/0x8335` 语义；未计入分数 |
+| `#50` | `track:reverse` / `priority:P0` / `kind:round` / `status:in-progress` / `area:world-map` / `area:movement` / `area:resources-render` | `RR-06-U09`、`RR-07-U08`、`RR-05-U08` | `Implementing`；E103 正在闭合 Zone 599 生成、64-slot/fallback、缺失 `tinfo` 120/220/320/520 与 43/8↔22/4 水面映射/轴向，已复核 `add_watermap`、`ext_tinfo` 与 `fix_hmap`；未计入分数 |
 
-- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 已分别绑定 E79（`0x83`/15×15/Zone 131）、E80（detail/Zone 599）、RF-W003E（`v0.2.3 / V023-01` 静态碰撞诊断）与 E82（`v0.2.4 / V024-01` 玩家文案/错误链与重启复验），并同步回填 `#27` 与 `#15`；`#32` 对应 E86/C70（**506/506**，只读收口，`RR-16-U06=B-partial`）；`#33` 对应 E88/C72（**54/54**，`RR-07-U06=B-partial`）、`#34` 对应 E89/C73（**342/342**，`RR-06-U08=B-partial`）、`#35` 对应 E90/C74（**265/265**，`RR-05-U07`、`RR-07-U05` 升 `B-partial`），三者已由主 Agent 同步评论并复验；`#36` 对应 E91/C74（**518/518**，`RR-05-U07`/`RR-07-U05` 维持 `B-partial`，静态契约已收口、评论与 `evidence:B` 已同步、Issue 开放跟踪 E91-R01..R08）；`#37` 对应 E92/C75（**502/502**，`RR-16-U07` 升 `C-lead`，离线样本与 SSH 只读边界），`#38` 对应 E93/C76（**293/293**，`RR-15-U07` 升 `C-lead`，只读/本地镜像/合成规格边界），`#39` 对应 E94/C77（**203/203**，`RR-07-U09` 由 `D-open` 升 `C-lead`，动态对象/门机关/Event 队列/LinkMob/巡逻水体/水面控制器与相机边界静态盘点，Issue 开放跟踪 E94-R01..R07，标签口径 `evidence:C`）。E81/C65（**86/86**）、E83/C67（**223/223**）、E84/C68（**227/227**）、E85/C69（**42/42**）、E86/C70（**506/506**）、E87/C71（**47/47**）与 E94/C77（**203/203**）均已收口并计入记分卡；E83 映射 `#8`、E84 映射 `#7`、E81/E85/E87 没有独立 Issue、E86 对应 `#32`；上述证据均为只读/静态、离线或合成规格收口，Web 尚未消费；记分卡现行 **66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、`RR-07` **68.18%**，但 6 个 P0 模块仍低于 85%，未达到 80%。`#14–#18/#27–#39` 的 Projects 字段受 `project` scope 阻塞；本次文档整合未操作 GitHub，也不把 Projects 字段缺失写成 Issue 评论未同步。
+- `#27` 为逆向交付度 80% 与记分卡总追踪；`#28–#31` 绑定 E79、E80、RF-W003E 与 E82，`#32–#42/#44/#46/#48` 对应已收口的 E86、E88、E89、E90、E91、E92、E93、E94、E95、E96、E97、E98、E99 与 E101；`#47/#49/#50` 对应当前在研的 E100/E102/E103。E101/C83 **1,052/1,052** 已独立复验并提交，Issue `#48` 保留 `E101-R01..R07`；现行记分卡 **68.71% / 46.92% A-only**、`A/B/C/D=52/40/22/4`、证据 **100** / 链路 **84**、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。上述证据均为只读/静态、离线或合成规格收口，Web 尚未消费；Projects 字段仍受本机令牌权限约束，不与 Issue 评论/标签状态混写。
 
 ## 5. 版本与变更追溯
 
@@ -235,7 +240,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 - `MAJOR`：达到新的原版完整度里程碑，或出现不兼容的协议/存档变更；
 - 新增可验证能力/系统切片：升 `MINOR`；
 - 缺陷、性能、资源修订、QA 加固及无能力新增的文档/治理修正：升 `PATCH`；
-- 只有 1:1 内容完整且通过严格门禁后才允许进入 `1.0.0`；当前工作树 `v0.2.4` 明示仍在复刻过程中。
+- 只有 1:1 内容完整且通过严格门禁后才允许进入 `1.0.0`；当前公开基线 `v0.2.5` 明示仍在复刻过程中。
 
 | 用途 | 文件/接口 | 约束 |
 | --- | --- | --- |
@@ -245,9 +250,15 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | 运行态查询 | `GET /api/version`；`GET /api/health` 的 `version` | 返回当前运行版本，不依赖静态文档猜测 |
 | 界面显示 | 右下角 `#appVersion` | 从 `/api/version` 读取版本号 |
 
-### 5.2 当前 `v0.2.4` 与前序版本变更映射
+### 5.2 当前 `v0.2.5` 与前序版本变更映射
 
-`release-map.json` 当前声明 `0.1.0`、`0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 与 `0.2.4` 六次 release。当前 `v0.2.4` 对应 E82/C66 与 Issue `#31`，包含：
+`release-map.json` 当前声明 `0.1.0`、`0.2.0`、`0.2.1`、`0.2.2`、`0.2.3`、`0.2.4` 与 `0.2.5` 七次 release。当前公开 `v0.2.5` 对应 Issue `#43`（已关闭）与 PR `#45`，包含：
+
+- `V025-01`：将 `/workbench` 收回数据与资源归档界面，移除旧 2D 世界入口并统一跳转正式 3D 游戏，清理用户可见工程元话语并加强文案隔离回归；
+- `V025-02`：恢复 E93 历史版本回放校验并固定 `v0.2.4` 输入身份，在隔离临时目录复跑；
+- `V025-03`：将 131 条 `model.dat` 攻击/受击范围派生表内置到公开源码，解除干净检出对未入库导入目录的依赖。
+
+上一版本 `v0.2.4` 对应 E82/C66 与 Issue `#31`，包含：
 
 - `V024-01`：清除玩家端残留的“服务器、地形切片、映射暂不可用”等工程术语，封堵接口错误原样上屏与场景解码异常泄漏，改为游戏内提示并扩展玩家文案隔离回归。
 
@@ -274,7 +285,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 - `V020-06`：行为 PR 的 A 级原版证据定位、对照断言与临时规则硬门禁。
 - `V020-07`：RR-W006F 当前支撑采样与严格落地边界。
 
-边界：`V024-01` 只修复玩家文案、错误链与服务重启复验，不构成新逆向结论，也不等于原版 UI 逐屏 1:1；`V023-01` 保持诊断候选权限，不接入权威移动阻挡；E81/C65 **86/86**、E83/C67 **223/223**、E84/C68 **227/227**、E85/C69 **42/42**、E86/C70 **506/506**、E87/C71 **47/47**、E88/C72 **54/54**、E89/C73 **342/342**、E90/C74 **265/265**、E91/C74 **518/518**、E94/C77 **203/203** 均为只读/静态逆向收口，E92/C75 **502/502** 为 SSH 只读盘点与 `syntheticOnly=true / liveCapture=false` 离线 capture/replay/fuzz 收口，E93/C76 **293/293** 为 SSH CLI 只读盘点、本地镜像与合成租约规格收口，均已计入记分卡，不占用产品或 `V###-##` 版本映射，Web 尚未消费。E91-R01..R08 仍开放；E92 的 R01/R08 与 E93 的实际恢复/PITR/跨区租约原语义/长时故障注入/soak/部署回滚/单时点快照/运行态端到端仍为 D 门禁；E94 的 `E94-R01..R06` 为 C 级残余、`E94-R07` 为 `D-open`（Event 0 行/无在线动态录像、door `0x200` 写入源、三个 LinkMob helper caller、水体轴向/fallback、粒子/GrowFade/morph、相机透明排序/深度混合与动态端到端录像）。E93 的固定 `sleep` 下界不是实测 RTO、合成夹具不是原服务实现、`v0.2.4` 发布映射通过不代表具备回滚能力。E83 映射 `#8`、E84 映射 `#7`、E86 对应 `#32`、E88=`#33`、E89=`#34`、E90=`#35`、E91=`#36`、E92=`#37`、E93=`#38`、E94=`#39`，E81/E85/E87 没有独立 Issue；`#33/#34/#35` 已同步评论并复验，`#36` 已收口静态契约并同步评论、保持开放跟踪运行态残余，E92=`#37`、E93=`#38` 已收口，E94=`#39` 保持开放跟踪 `E94-R01..R07`（标签口径 `evidence:C`，本子任务未操作 GitHub），`#14–#18/#27–#39` 的 Projects 字段受 `project` scope 阻塞但不影响评论同步。动态黄金轨迹、完整成长/Mob AI、40 项之外下行构造器、真实在线握手/登录抓包、动态快照/跨区/重传、294 handler 状态机、实时 DB/计费互证、邮件/拒收下游、gamed GM 部署边界、E88 运行态/Web 消费、E89 active-zone/在线重试/DB 写回、E90 运行态候选/传播时序、E91 clone/越界/重试/传播与运行态实例、E92 真实在线抓包/R01/R08/端到端回放对拍、E93 实际恢复/PITR/长时故障注入与 soak/部署回滚/单时点快照/运行态端到端、E94 动态场景/门机关/LinkMob/水体/相机实际运行与 Web 权威接入仍开放。`V022-01` 只闭合地形网格与分块切片；`V020-02` 仍待完整原版物品布局对照，`V020-04` 的更高范围高处下落终验待收口；`0.2.4` 是当前工作树候选版本，全部变更未提交、未 PR，不代表公开主线或 `1.0.0`。
+边界：`V025-01..03` 与 `V024-01` 属于玩家界面、入口、历史回放与干净检出治理，不构成新逆向结论，也不等于原版 UI 逐屏 1:1；`V023-01` 保持诊断候选权限，不接入权威移动阻挡。E81、E83–E101（除在研 E100/E102/E103）均已收口并计入记分卡，但均不占用产品版本或 `V###-##` 映射，Web 尚未消费；现行 **68.71% / 46.92% A-only**、`A/B/C/D=52/40/22/4`、P0 `D-open=0` 但 5 个 P0 模块仍低于 85%，未达到 80%。E101=`#48` 保留真实 DB/MyISAM、mux 竞争、完整 UI、多终端换服与 Web 接入残余；E99=`#46` 保留运行态视觉音频、技能经验/DB 与 Web 消费；E97/E98=`#42/#44` 保留在线交接、NIF 运行态与像素；E94/E95/E96 保留动态场景、handler 状态机与真实持久化故障边界。公开基线为 `v0.2.5 / V025-01+V025-02+V025-03`，不代表 `1.0.0`。
 
 ### 5.3 Issue、PR 与 CI 门禁
 
@@ -285,7 +296,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 5. `roadmap-quality.yml` 在 PR、push 与手工触发时运行版本校验；`pr-contract.yml` 在 PR 打开/编辑/同步/标签变化时运行元数据校验。
 6. 版本号、变更编号、测试报告哈希与拆分提交必须一起进入 PR；未提交候选不得宣称已发布。
 
-当前本地验证：`verify-release-version.mjs` 通过 `v0.2.4 (6 releases)`；`app-version-smoke.mjs` 通过；E82 玩家文案隔离首轮 `61/61`、错误链定向 `20/20`，重启后 `/api/version` 与 `/api/health` 均返回 `0.2.4`；完整 Node **690 tests / 688 pass / 2 fail / 0 cancelled / 0 skipped**，两项既有失败均为 `jump-server.test.js:373` 浮点边界与外部 VMDK `1887 !== 1909`。E75/`v0.2.2` 的 `688/686/2` 仅作历史已保存基线。
+当前本地验证：`verify-release-version.mjs` 通过 `v0.2.5 (7 releases)`；`verify-roadmap.mjs` 通过 17 个前门文档、16 个 RR/RF 节点、86 个任务复选框与 15 个核心测试；`verify-reverse-score.mjs` 通过 **68.71% / 46.92% A-only**、118 单元、16 模块；`verify-repo-hygiene.mjs` 通过 443 个跟踪文件且无受限路径。公开干净检出核心测试 **116/116**；最近完整 Node 基线仍为 E82/`v0.2.4` 的 **690/688/2**（`jump-server.test.js:373` 浮点边界与外部 VMDK `1887 !== 1909`），不得写全绿。
 
 ## 6. Actions：自动化门禁
 
@@ -342,16 +353,17 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 - [x] 落盘 `V020-06` 证据优先门禁：行为 PR 缺少 `evidence:A`、精确原版定位、对照断言或差异清单即拒绝；新增正反例 6/6。
 - [x] 在工作树升级至 `v0.2.1` 并落盘 `V021-01..02`：玩家文案隔离、统一物品 Card 去调试信息，入口 Chromium 18/18、版本徽标与 `v0.2.1 (3 releases)` 校验通过。
 - [x] 在工作树升级至 `v0.2.2` 并落盘 `V022-01`：五处地形网格与分块边界修复、双黄金样本 `<1e-9`、地形/切片/渲染 50/50、认证 API 1/1、版本徽标与 `v0.2.2 (4 releases)` 校验通过。
-- [ ] 将 `v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4`、`V020-01..07`、`V021-01..02`、`V022-01`、`V023-01`、`V024-01`、相关测试报告哈希与拆分提交通过 PR 纳入公开基线。
+- [x] 将 `v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4/v0.2.5`、`V020-01..07`、`V021-01..02`、`V022-01`、`V023-01`、`V024-01`、`V025-01..03`、相关测试报告哈希与版本映射纳入公开 `master=b8ba678`；PR `#45` 已合并、Issue `#43` 已关闭。
 - [x] 完成 E86/C70 文档整合与记分卡复算（当时为 **64.96% / 46.92%**、`A/B/C/D=52/29/29/8`、P0 `D-open=4`）；该子任务仅修改仓库文档，未操作 GitHub Issue/PR/Projects/标签，当时 E87/E88 仍为在研。
 - [x] 完成 E87/C71 文档整合与记分卡复算（**65.41% / 46.92%**、`A/B/C/D=52/30/29/7`、P0 `D-open=3`）；该子任务仅修改仓库文档，未操作 GitHub Issue/PR/Projects/标签，E88 仍在研。
 - [x] 完成 E88/C72、E89/C73、E90/C74 文档整合与记分卡复算（**66.23% / 46.92%**、`A/B/C/D=52/33/26/7`、P0 `D-open=3`、6 个 P0 模块低于 85%）；仅修改仓库文档，未操作 GitHub；`#33/#34/#35` 已由主 Agent 同步评论并复验，`#36=E91`、`#37=E92` 在研。
-- [ ] 在补齐 `project` scope 后，把 `#14–#18/#27–#39` 回填 Track/Node/Wave/Priority/Evidence/Maturity/Target Gate/Owner/日期/Evidence Link 字段。
+- [ ] 在补齐 `project` scope 后，把 `#14–#18/#27–#50` 回填 Track/Node/Wave/Priority/Evidence/Maturity/Target Gate/Owner/日期/Evidence Link 字段。
 - [x] 完成 E88/E89/E90 的 GitHub 台账映射与评论复验：`#33↔E88`、`#34↔E89`、`#35↔E90` 已同步并复验，E83 映射 `#8`、E84 映射 `#7`、E86 对应 `#32`，E81/E85/E87 无独立 Issue；E91/E92 登记为 `#36/#37`，随后 E92 在下一项收口；E93 登记为 `#38`；Projects 字段仍归上条 `project` scope 待办。
 - [x] 完成 E92/C75 文档整合与记分卡复算（**66.44% / 46.92%**、`A/B/C/D=52/33/27/6`、P0 `D-open=2`）；仅修改仓库文档，未操作 GitHub；E92=`#37` 已收口，`RR-16-U07` 升 `C-lead`、RR-16 模块 **56.58%**，明确 SSH 只读、`syntheticOnly=true`、`liveCapture=false`、R01/R08 的 D 门禁；E91=`#36` 在研。
 - [x] 完成 E93/C76 文档整合与记分卡复算（**66.65% / 46.92%**、`A/B/C/D=52/33/28/5`、P0 `D-open=1` 仅 RR-07）；仅修改仓库文档，未操作 GitHub；E93=`#38` 已收口，`RR-15-U07` 升 `C-lead`、RR-15 模块 **60.53%**，明确 SSH CLI 只读盘点、本地镜像、22 份运维脚本启停缺口、历史长时日志、发布追溯缺口与合成租约规格；实际恢复/PITR/跨区租约原语义/长时故障注入与 soak/部署回滚/单时点快照/运行态端到端仍为 D 门禁；固定 `sleep` 下界不是实测 RTO、合成夹具不是原服务实现、E93 不改变 `v0.2.4` 且 Web 未消费；E91=`#36` 在研。
 - [x] 完成 E91/C74 文档整合与 E90 残余校正（**66.65% / 46.92%**、`A/B/C/D=52/33/28/5`、P0 `D-open=1` 仅 RR-07）；仅修改仓库文档，未操作 GitHub；E91=`#36` 已收口静态契约（**518/518**、42 函数、227 锚点、13 组/16 项夹具、双跑一致），主 Agent 已发布独立复验评论并加 `evidence:B`，Issue 保持开放跟踪 E91-R01..R08；`RR-05-U07`、`RR-07-U05` 维持 `B-partial`，E90-R01 已闭合，bit7/E90-R04/R05/R06/R07 与 Web 权威接入仍开放。
 - [x] 完成 E94/C77 文档整合与记分卡复算（**66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、6 个 P0 模块仍低于 85%、`RR-07` **68.18%**）；仅修改仓库文档，未操作 GitHub；E94=`#39` 收口动态对象/门机关/Event 队列/LinkMob/巡逻水体/水面控制器与相机边界静态契约（**203/203**、5 份产物双跑稳定），Issue 保持开放跟踪 E94-R01..R07，记录标签口径 `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C`；E94 仅静态/夹具证据，Web 尚未消费且不改变 `v0.2.4`。
+- [x] 完成 E101/C83 文档与 GitHub 对齐（**68.71% / 46.92%**、`A/B/C/D=52/40/22/4`、证据 **100** / 链路 **84**、`RR-01=80.56%`）；提交 `00a44f6`，Issue `#48` 已发布独立复验评论并更新标签；E100=`#47`、E102=`#49`、E103=`#50` 持续在研。
 - [ ] 如需完全用 `gh` 脚本维护 Projects，由项目所有者补齐 `project` scope；不影响看板日常使用。
 
 ## 9. 版本记录
@@ -374,3 +386,4 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 | `0.15` | 2026-12-18 | 同步 E93/C76 与 **66.65% / 46.92%**、`A/B/C/D=52/33/28/5`、P0 `D-open=1`（仅 RR-07）；登记 E93=`#38` 已收口、`RR-15-U07` 由 `D-open` 升 `C-lead`、RR-15 模块 **60.53%**；新增 `#38` 台账映射与边界，明确 SSH CLI 只读盘点、本地镜像、22 份运维脚本启停缺口、历史长时日志、发布追溯缺口、16 项租约故障/256 轮 churn 仅合成规格；保留实际恢复/PITR/跨区租约原语义/长时故障注入与 soak/部署回滚/单时点快照/运行态端到端的 D 门禁，固定 `sleep` 下界不是实测 RTO，Web 未消费且不改变 `v0.2.4`；更新 `#14–#18/#27–#38` Projects scope 阻塞说明并保持 `#36=E91` 在研 |
 | `0.16` | 2026-12-18 | 同步 E91/C74 与 **66.65% / 46.92%**、`A/B/C/D=52/33/28/5`、P0 `D-open=1`（仅 RR-07）；登记 E91=`#36` 已收口静态契约（**518/518**，42 函数/227 锚点/13 组 16 项夹具）并同步独立复验评论与 `evidence:B`，Issue 保持开放跟踪 E91-R01..R08；核对 `#36` 标签为 `area:world-map` / `area:movement` / `evidence:B` 并将 RR/RF 映射登记为 `RR-05/07`、`RF-05/07`；同步 E90-R01 由 E91 闭合、RR-05-U07/RR-07-U05 维持 `B-partial`、bit7/运行态/传播/动态轨迹/Web 接入仍开放 |
 | `0.17` | 2026-12-18 | 同步 E94/C77（Issue `#39`）与 **66.84% / 46.92%**、`A/B/C/D=52/33/29/4`、P0 `D-open=0`、`RR-07` **68.18%**；补 `#39→E94` 台账映射、开放跟踪 `E94-R01..R07`、标签口径 `track:reverse` / `area:world-map` / `area:movement` / `priority:P0` / `evidence:C` 与 Projects 范围 `#14–#18/#27–#39`；明确 E94 静态/夹具收口、Web 未消费、Event 0 行/无动态录像、门 `0x200` 写入源、LinkMob caller、水体轴向/fallback、粒子/GrowFade/morph、相机透明排序/深度混合仍开放；本次文档整合未操作 GitHub |
+| `0.18` | 2026-12-18 | 同步 E101/C83 与 **68.71% / 46.92%**、`A/B/C/D=52/40/22/4`、证据 **100** / 链路 **84**、`RR-01=80.56%`；登记 `#48→E101` 独立复验提交 `00a44f6` 与 `evidence:B / status:needs-verification / status:needs-browser`，补 `#46/#47/#49/#50` 当前 mapping，更新公开 `v0.2.5`（7 releases）与当前验证门禁；明确 E100/E102/E103 在研、静态证据未接入 Web。 |
