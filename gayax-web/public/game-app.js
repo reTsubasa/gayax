@@ -8,6 +8,7 @@ import {
   buildCombatFeedback,
   createCombatFeedbackRuntime,
 } from './combat-feedback.js';
+import { reduceCombatResourceFeedback } from './combat-resource-feedback.js';
 import { createGameFramePacer } from './frame-pacing.js';
 import {
   MOVEMENT_KEY_DIRECTIONS,
@@ -2852,26 +2853,54 @@ function handleCombatEvent(payload = {}) {
       triggerActorAnimation(actor, 'hit');
     }
   }
-  if (actor) {
-    actor.hp = payload.targetHp ?? actor.hp;
-    actor.maxHp = payload.targetMaxHp ?? actor.maxHp;
-  }
-  if (targetIsSelf && state.playerInfo) {
-    if (finiteNumberOrNull(payload.targetHp) !== null) {
-      state.playerInfo.hp = payload.targetHp;
+  const self = state.players.get(state.selfId) ?? null;
+  const resourceReduction = reduceCombatResourceFeedback({
+    selfId: state.selfId,
+    self: self ?? (targetIsSelf ? actor : null),
+    playerInfo: state.playerInfo,
+    target: targetIsSelf ? null : actor,
+  }, payload);
+  const resourceFields = [
+    'hp',
+    'maxHp',
+    'mp',
+    'maxMp',
+    'sp',
+    'maxSp',
+  ];
+  const reducedSelf = resourceReduction.state.self;
+  const reducedSelfActor = self ?? (targetIsSelf ? actor : null);
+  if (reducedSelf && reducedSelfActor) {
+    for (const field of resourceFields) {
+      if (
+        resourceReduction.applied[field]
+        && Object.hasOwn(reducedSelf, field)
+      ) {
+        reducedSelfActor[field] = reducedSelf[field];
+      }
     }
-    if (finiteNumberOrNull(payload.targetMaxHp) !== null) {
-      state.playerInfo.maxHp = payload.targetMaxHp;
+  }
+  const reducedPlayerInfo = resourceReduction.state.playerInfo;
+  if (state.playerInfo && reducedPlayerInfo) {
+    for (const field of resourceFields) {
+      if (
+        resourceReduction.applied[field]
+        && Object.hasOwn(reducedPlayerInfo, field)
+      ) {
+        state.playerInfo[field] = reducedPlayerInfo[field];
+      }
     }
   }
-  if (
-    payload.mpAfter !== undefined
-    && state.playerInfo
-    && attackerIsSelf
-  ) {
-    state.playerInfo.mp = payload.mpAfter;
-    const self = state.players.get(state.selfId);
-    if (self) self.mp = payload.mpAfter;
+  const reducedTarget = resourceReduction.state.target;
+  if (actor && !targetIsSelf && reducedTarget) {
+    for (const field of ['hp', 'maxHp']) {
+      if (
+        resourceReduction.applied[field]
+        && Object.hasOwn(reducedTarget, field)
+      ) {
+        actor[field] = reducedTarget[field];
+      }
+    }
   }
   if (incomingAttack) {
     if (!state.dead && feedback) {
