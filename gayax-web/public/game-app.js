@@ -6916,8 +6916,8 @@ function initializeZoneMap(world, travel) {
     hudCanvas.dataset.zoneId = zoneMap.worldId;
     hudCanvas.dataset.zoneMapGeneration = String(generation);
   }
-  const region = resolveAtlasRegion(world);
-  if (region && (String(world.id) === region || String(world.id) === '410')) {
+  const region = isRegionMapEligible(world);
+  if (region) {
     const image = new Image();
     image.decoding = 'async';
     image.onload = () => {
@@ -8444,9 +8444,26 @@ const regionMaps = new Map([
   ['599', ['沙漠', 'ep', 4000, 1600]],
 ]);
 
+const regionMapEligibleZones = new Set([
+  '199',
+  '220',
+  '299',
+  '320',
+  '399',
+  '410',
+  '499',
+  '520',
+  '599',
+]);
+
 function resolveAtlasRegion(world) {
   const region = String(world.clientMap?.authority?.parentZoneId ?? (String(world.id) === '410' ? '499' : world.id));
   return regionMaps.has(region) ? region : null;
+}
+
+function isRegionMapEligible(world) {
+  if (!regionMapEligibleZones.has(String(world?.id ?? ''))) return null;
+  return resolveAtlasRegion(world);
 }
 
 function projectRegionPoint(region, world, self, image) {
@@ -8518,7 +8535,7 @@ function appendRegionMap(body) {
   };
   image.src = '/map-' + code + '.png';
   atlas.append(image);
-  if (String(world.id) === region || String(world.id) === '410') {
+  if (isRegionMapEligible(world)) {
     const pointer = appendTextElement(atlas, 'span', 'atlas-pointer', '▲');
     pointer.hidden = true;
     pointer.setAttribute('aria-label', '我的位置');
@@ -8949,6 +8966,9 @@ function cleanupGame() {
     delete canvas.dataset.pointerRotation;
     delete canvas.dataset.pointerState;
     delete canvas.dataset.pointerRotationSource;
+    delete canvas.dataset.mapCoverage;
+    delete canvas.dataset.baseMapLayers;
+    delete canvas.dataset.terrainFallback;
   }
   clearTimeout(state.zoneAnnouncementTimer);
   state.zoneAnnouncementTimer = null;

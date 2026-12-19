@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.5",
+  "current": "0.5.6",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.6",
+      "date": "2026-12-20",
+      "title": "五国 HUD 主地图与十七区真实浏览器闭环",
+      "summary": "按 E126/E123 修正 HUD 区域主图与图册指针资格：九个可承载地图的 Zone 加载区域主图并显示投影指针，其余八区保持地形主图；以真实 Chromium 完成 17 个 Active Zone、27 次访问与 16/16 断言。",
+      "changes": [
+        {
+          "id": "V079-01",
+          "kind": "bugfix",
+          "title": "修复 HUD 区域主图资格、跨区图册指针与离场清理并补齐十七区浏览器验收",
+          "scope": ["world-map", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w058-five-country-hud-map-browser.mjs",
+            "gayax-web/test/rf-w058-five-country-hud-map-browser.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-160-RF-W058-五国HUD主地图与17Zone真实浏览器闭环.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.5",
       "date": "2026-12-20",
