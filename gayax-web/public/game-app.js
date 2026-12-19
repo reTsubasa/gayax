@@ -84,6 +84,10 @@ import {
 import {
   resolveZoneMapPointerTelemetry,
 } from './rf-w042-zone-map-hud-contract.js';
+import {
+  createZoneAnnouncementState,
+  resolveZoneRefresh,
+} from './rf-w043-zone-announcement-contract.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -321,6 +325,7 @@ const state = {
   zoneMap: null,
   zoneMapGeneration: 0,
   lastZoneAnnouncementKey: null,
+  zoneAnnouncementState: createZoneAnnouncementState(),
   zoneAnnouncementTimer: null,
   pendingZoneEntryMode: null,
   nameplates: new Map(),
@@ -2102,6 +2107,7 @@ function connectGameSocket(ticket) {
   state.jumpSeq = 0;
   state.lastMoveVector = '0,0';
   state.lastZoneAnnouncementKey = null;
+  state.zoneAnnouncementState = createZoneAnnouncementState();
   const socket = new WebSocket(websocketUrl());
   state.ws = socket;
   socket.addEventListener('open', () => {
@@ -5130,29 +5136,91 @@ function startGameLoop() {
 }
 
 function announceZoneEntry(payload, { mode = 'initial' } = {}) {
-  const announcement = resolveZoneEntryAnnouncement(payload, {
+  const legacyAnnouncement = resolveZoneEntryAnnouncement(payload, {
     mode,
     previousKey: state.lastZoneAnnouncementKey,
   });
-  if (!announcement.shouldAnnounce) return announcement;
-  state.lastZoneAnnouncementKey = announcement.key;
+  if (legacyAnnouncement.duplicate) return legacyAnnouncement;
+  state.lastZoneAnnouncementKey = legacyAnnouncement.key;
+
+  const authority = payload.zoneAnnouncementAuthority ?? null;
+  if (!authority) {
+    if (!legacyAnnouncement.shouldAnnounce) return legacyAnnouncement;
+    const liveRegion = $('#zoneAnnouncement');
+    if (liveRegion) {
+      liveRegion.dataset.zoneId = legacyAnnouncement.worldId;
+      liveRegion.dataset.mode = mode;
+      liveRegion.textContent = legacyAnnouncement.text;
+      liveRegion.classList.add('is-visible');
+    }
+    clearTimeout(state.zoneAnnouncementTimer);
+    state.zoneAnnouncementTimer = window.setTimeout(() => {
+      liveRegion?.classList.remove('is-visible');
+    }, ZONE_ENTRY_ANNOUNCEMENT_MS);
+    appendChatMessage(
+      { system: true, text: legacyAnnouncement.text },
+      true,
+      { announce: false },
+    );
+    return legacyAnnouncement;
+  }
+
+  const self = payload.self
+    ?? state.players.get(payload.selfId)
+    ?? payload.players?.find((player) => (
+      sameActorId(player.id, payload.selfId)
+    ))
+    ?? null;
+  const resolution = resolveZoneRefresh(
+    state.zoneAnnouncementState,
+    authority,
+    {
+      zoneId: payload.world?.id ?? authority.currentZone?.id ?? null,
+      x: self?.x,
+      y: self?.y,
+      acp: authority.source?.acp ?? 936,
+    },
+  );
+  state.zoneAnnouncementState = resolution.state;
   const liveRegion = $('#zoneAnnouncement');
   if (liveRegion) {
-    liveRegion.dataset.zoneId = announcement.worldId;
+    liveRegion.dataset.zoneId = String(
+      authority.currentZone?.id
+      ?? authority.currentZoneId
+      ?? legacyAnnouncement.worldId,
+    );
     liveRegion.dataset.mode = mode;
-    liveRegion.textContent = announcement.text;
-    liveRegion.classList.add('is-visible');
+    liveRegion.dataset.zoneAnnouncementBranch = resolution.branch ?? '';
+    liveRegion.dataset.zoneAnnouncementChanged = String(
+      Boolean(resolution.changed),
+    );
+    liveRegion.dataset.zoneAnnouncementSuppressed = String(
+      !resolution.shouldAnnounce,
+    );
+    liveRegion.dataset.zoneAnnouncementName = resolution.name ?? '';
   }
   clearTimeout(state.zoneAnnouncementTimer);
+  state.zoneAnnouncementTimer = null;
+  if (!resolution.shouldAnnounce) {
+    if (liveRegion) {
+      liveRegion.textContent = '';
+      liveRegion.classList.remove('is-visible');
+    }
+    return resolution;
+  }
+  if (liveRegion) {
+    liveRegion.textContent = resolution.text;
+    liveRegion.classList.add('is-visible');
+  }
   state.zoneAnnouncementTimer = window.setTimeout(() => {
     liveRegion?.classList.remove('is-visible');
   }, ZONE_ENTRY_ANNOUNCEMENT_MS);
   appendChatMessage(
-    { system: true, text: announcement.text },
+    { system: true, text: resolution.text },
     true,
     { announce: false },
   );
-  return announcement;
+  return resolution;
 }
 
 function appendChatMessage(message, system, options = {}) {
@@ -8226,6 +8294,7 @@ function cleanupGame() {
   state.zoneMap = null;
   state.lastZoneMapAt = 0;
   state.lastZoneAnnouncementKey = null;
+  state.zoneAnnouncementState = createZoneAnnouncementState();
   state.pendingZoneEntryMode = null;
   const canvas = $('#zoneMapCanvas');
   if (canvas) {
@@ -8249,6 +8318,10 @@ function cleanupGame() {
     zoneAnnouncement.classList.remove('is-visible');
     delete zoneAnnouncement.dataset.zoneId;
     delete zoneAnnouncement.dataset.mode;
+    delete zoneAnnouncement.dataset.zoneAnnouncementBranch;
+    delete zoneAnnouncement.dataset.zoneAnnouncementChanged;
+    delete zoneAnnouncement.dataset.zoneAnnouncementSuppressed;
+    delete zoneAnnouncement.dataset.zoneAnnouncementName;
   }
   state.selfId = null;
   state.playerInfo = null;

@@ -72,18 +72,18 @@ export const RF_W043_RESIDUAL_SPECS = Object.freeze([
   Object.freeze({
     id: 'RF-W043-R01',
     area: 'browser-runtime-wiring',
-    status: 'open',
+    status: 'closed',
     summary:
-      'The browser HUD does not yet consume session.zoneAnnouncementAuthority; W042 remains frozen pending coordinated fixture/source-drift decoupling.',
-    boundary: 'browserLocationTriggerWired=false',
+      'The browser HUD consumes session/travel zoneAnnouncementAuthority, resolves it through the W043 state machine, and emits branch/changed/suppressed/name telemetry.',
+    boundary: 'browserLocationTriggerWired=true',
   }),
   Object.freeze({
     id: 'RF-W043-R02',
     area: 'zone321-browser-announcement',
-    status: 'open',
+    status: 'closed',
     summary:
-      'The shipped W042 cross-zone path still emits 进入水牢地区。 while classic bit0/whitelist semantics suppress the 0x1a announcement for Zone 321.',
-    boundary: 'zone321SuppressionWiredInBrowser=false',
+      'Zone 321 direct-name refresh suppresses the 0x1a announcement in the browser while preserving HUD, main map, generation, and arrival feedback.',
+    boundary: 'zone321SuppressionWiredInBrowser=true',
   }),
   Object.freeze({
     id: 'RF-W043-R03',
@@ -687,7 +687,14 @@ export function assertRfW043ResidualRegisterInvariants(register) {
     || register.residuals.some((entry, index) => (
       entry.id !== RF_W043_RESIDUAL_SPECS[index].id
       || entry.boundary !== RF_W043_RESIDUAL_SPECS[index].boundary
-      || entry.status !== 'open'
+      || entry.status !== RF_W043_RESIDUAL_SPECS[index].status
+      || entry.remainsOpen !== (entry.status === 'open')
+      || (entry.status === 'closed'
+        && (!Array.isArray(entry.closedByEvidence)
+          || entry.closedByEvidence.length === 0))
+      || (entry.status === 'open'
+        && (!Array.isArray(entry.closedByEvidence)
+          || entry.closedByEvidence.length !== 0))
     ))
   ) {
     throw new Error('RF-W043 residual register mismatch');

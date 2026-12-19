@@ -30,6 +30,9 @@ import {
   resolveClassicLocation,
   resolveZoneRefresh,
 } from '../public/rf-w043-zone-announcement-contract.js';
+import {
+  inspectRfW043BrowserWiring,
+} from '../public/rf-w043-zone-announcement-browser-contract.js';
 import { config } from '../src/config.js';
 import { GameHub } from '../src/realtime.js';
 import {
@@ -58,11 +61,15 @@ export const RF_W043_OUTPUT_DIRECTORY_RELATIVE =
 export const RF_W043_SOURCE_INPUT_PATHS = Object.freeze([
   'gayax-web/imports/gayax-client/lang/936/location.txt',
   'gayax-web/imports/gayax-client/lang/936/zones.txt',
+  'gayax-web/public/game-app.js',
+  'gayax-web/public/rf-w043-zone-announcement-browser-contract.js',
   'gayax-web/public/rf-w043-zone-announcement-contract.js',
+  'gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs',
   'gayax-web/scripts/qa-rf-w043-zone-announcement.mjs',
   'gayax-web/scripts/verify-rf-w043-zone-announcement.mjs',
   'gayax-web/src/realtime.js',
   'gayax-web/src/zone-announcement-authority.js',
+  'gayax-web/test/rf-w043-zone-announcement-browser.test.js',
   'gayax-web/test/rf-w043-zone-announcement.test.js',
 ]);
 
@@ -987,25 +994,24 @@ function evaluateAssertions({
       const gameApp = gameAppBuffer.toString('utf8');
       const w042Contract = w042ContractBuffer.toString('utf8');
       const w042Test = w042TestBuffer.toString('utf8');
-      assert.equal(gameApp.includes('zoneAnnouncementAuthority'), false);
-      assert.equal(
-        gameApp.includes('rf-w043-zone-announcement-contract'),
-        false,
-      );
-      assert.equal(gameApp.includes('resolveZoneRefresh'), false);
+      const wiring = inspectRfW043BrowserWiring(gameApp);
+      assert.equal(wiring.wired, true, JSON.stringify(wiring.checks));
+      assert.deepEqual(wiring.forbiddenMarkersFound, []);
       assert.equal(w042Contract.includes('进入水牢地区。'), true);
       assert.equal(w042Test.includes('进入水牢地区。'), true);
       context.browserBoundary = {
-        w042Frozen: true,
-        w043WiredInGameApp: false,
+        w042HistoricalWitnessFrozen: true,
+        w043WiredInGameApp: true,
         gameApp: sourceIdentity(
           'gayax-web/public/game-app.js',
           gameAppBuffer,
         ),
-        w042CrossZoneAnnouncement: '进入水牢地区。',
-        w043BrowserResidual: 'RF-W043-R01/R02',
+        wiringChecks: wiring.checks,
+        w042HistoricalCrossZoneAnnouncement: '进入水牢地区。',
+        browserEvidence:
+          'gayax-web/output/rf-w043-zone-announcement-browser/report.json',
       };
-      return 'game-app.js has no W043 wiring; W042 still announces 水牢 once';
+      return 'game-app.js consumes W043 authority and telemetry; W042 historical witness remains frozen';
     }],
     [RF_W043_ASSERTION_NAMES[17], () => {
       assert.deepEqual(
@@ -1065,10 +1071,10 @@ function buildContract({
     round: RF_W043_ROUND,
     generatedAt: RF_W043_GENERATED_AT,
     scope: [...RF_W043_SCOPE],
-    status: 'server-authority-and-state-machine-verified-browser-wiring-frozen',
+    status: 'server-authority-state-machine-and-browser-wiring-verified',
     originalParityClaim: false,
     browserRuntimeClaimedHere: false,
-    browserWiringApplied: false,
+    browserWiringApplied: true,
     evidenceIds: ['E123', 'E126', 'E127', 'E129'],
     classicContract: {
       locationFile: 'location.txt',
@@ -1135,11 +1141,16 @@ function buildResidualRegister() {
     round: RF_W043_ROUND,
     generatedAt: RF_W043_GENERATED_AT,
     originalParityClaim: false,
-    browserWiringApplied: false,
+    browserWiringApplied: true,
     residuals: RF_W043_RESIDUAL_SPECS.map((entry) => ({
       ...entry,
-      closedByEvidence: [],
-      remainsOpen: true,
+      closedByEvidence: entry.status === 'closed'
+        ? [
+            'gayax-web/public/game-app.js',
+            'gayax-web/output/rf-w043-zone-announcement-browser/report.json',
+          ]
+        : [],
+      remainsOpen: entry.status === 'open',
     })),
   };
 }
@@ -1149,8 +1160,8 @@ export function renderRfW043Report(contract, residualRegister) {
     '# RF-W043 地区播报与 location 触发权威',
     '',
     `- Work item：\`${contract.workItem}\`；Issue：\`${contract.issue}\`；Round：\`${contract.round}\`；生成时间：\`${contract.generatedAt}\`。`,
-    '- 本轮只落地服务端 authority、公开纯状态机、会话载荷与确定性验证；遵守 W042 冻结，不修改 `game-app.js`。',
-    '- 原版证据边界：E123/E126 为静态二进制合同；本轮不宣称浏览器已 1:1 接线，也不宣称实时客户端像素或音频已观测。',
+    '- 本轮落地服务端 authority、公开纯状态机、会话载荷、`game-app.js` 最小接线与确定性验证；W042 历史见证保持冻结。',
+    '- 原版证据边界：E123/E126 为静态二进制合同；浏览器接线由 W043 浏览器验收独立见证，实时客户端像素或音频仍未观测。',
     '',
     '## 原版定位',
     '',
@@ -1163,7 +1174,8 @@ export function renderRfW043Report(contract, residualRegister) {
     '',
     '- `src/zone-announcement-authority.js`：只读解析 GBK `location.txt`（47 条）与 `zones.txt`（49 条），校验冻结 bytes/SHA-256，构造当前 Zone 服务端边界与纯 JSON authority。',
     '- `public/rf-w043-zone-announcement-contract.js`：实现现代本地坐标到原版 client world 的 `(local+min)*20` 映射、严格最近点/半径、五步 flag 序列、同指针边界、zone 回退、bit0 与七 ID 白名单分流。',
-    '- `src/realtime.js`：仅在 `sessionPayload()` 下发 `zoneAnnouncementAuthority`；不修改 W042 的 `game-app.js` 或 `zone-map-ux.js`。',
+    '- `src/realtime.js`：在 `sessionPayload()` 下发 `zoneAnnouncementAuthority`；不修改 W042 的 `zone-map-ux.js` 与历史见证。',
+    '- `public/game-app.js`：消费 session/travel `zoneAnnouncementAuthority`，调用 W043 状态机并按 branch/changed/suppressed/name 输出可回读遥测，离场时对称清理；Zone 321 保留 HUD、主地图、generation 与到达 toast。',
     '- 现代坐标映射：`clientWorldX=(localX+serverBounds.minX)*20`，`clientWorldY=(localY+serverBounds.minY)*20`。',
     '',
     '## 验收矩阵',
@@ -1184,7 +1196,7 @@ export function renderRfW043Report(contract, residualRegister) {
     `- 断言：\`${contract.assertions.length}/${contract.assertions.length}\`；全部由 verifier 独立解析原表与纯状态机复算。`,
     `- 固定输入：\`location.txt\` ${contract.sources.location.bytes} B / \`${contract.sources.location.sha256}\`；\`zones.txt\` ${contract.sources.zones.bytes} B / \`${contract.sources.zones.sha256}\`。`,
     `- bit0 集合：\`${contract.authoritySummary.bit0ZoneIds.join(',')}\`；直接刷新白名单：\`${contract.authoritySummary.directNameWhitelist.join(',')}\`。`,
-    `- 浏览器冻结边界：\`game-app.js\` SHA-256 \`${contract.browserBoundary.gameApp.sha256}\`，确认尚无 W043 import/消费者。`,
+    `- 浏览器接线边界：\`game-app.js\` SHA-256 \`${contract.browserBoundary.gameApp.sha256}\`，已消费 W043 authority 并输出四项遥测；W042 历史见证仍保持冻结，动态证据见 \`${contract.browserBoundary.browserEvidence}\`。`,
     '',
     '## 具名残余',
     '',
@@ -1196,7 +1208,7 @@ export function renderRfW043Report(contract, residualRegister) {
     '',
     '## 回滚',
     '',
-    '- 解除接线：移除 `realtime.js` 中的 `getZoneAnnouncementAuthority` import 与 `sessionPayload()` 的 `zoneAnnouncementAuthority` 字段。',
+    '- 解除接线：移除 `realtime.js` 中的 `getZoneAnnouncementAuthority` import 与 `sessionPayload()` 的 `zoneAnnouncementAuthority` 字段，并撤回 `game-app.js` 的 W043 状态机消费、遥测写入与清理。',
     '- 完全回滚：删除本轮两个新增源码、verifier/QA、测试、输出目录与本报告；不改动 W042、W041、共享索引、版本文件、数据库或 Git。',
     '',
     '## 复验',
@@ -1207,9 +1219,12 @@ export function renderRfW043Report(contract, residualRegister) {
     'node --check gayax-web/scripts/verify-rf-w043-zone-announcement.mjs',
     'node --check gayax-web/scripts/qa-rf-w043-zone-announcement.mjs',
     'node --test --test-reporter=spec gayax-web/test/rf-w043-zone-announcement.test.js',
+    'node --test --test-reporter=spec gayax-web/test/rf-w043-zone-announcement-browser.test.js',
     'node gayax-web/scripts/qa-rf-w043-zone-announcement.mjs --write',
     'node gayax-web/scripts/verify-rf-w043-zone-announcement.mjs --verify',
     'node gayax-web/scripts/qa-rf-w043-zone-announcement.mjs --verify',
+    'node gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs --write',
+    'node gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs --verify',
     '```',
     '',
   ];
@@ -1300,7 +1315,7 @@ export function createRfW043Bundle({ sourceOverrides = new Map() } = {}) {
       directNameWhitelistCount: RF_W043_DIRECT_NAME_WHITELIST.length,
       starterSpawnCount: contract.starterSpawns.length,
       residualCount: residualRegister.residuals.length,
-      browserWiringApplied: false,
+      browserWiringApplied: true,
     },
   };
   const manifestBuffer = Buffer.from(prettyJson(manifest), 'utf8');

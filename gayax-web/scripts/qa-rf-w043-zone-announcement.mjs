@@ -68,16 +68,18 @@ export function runRfW043LiveAudit({
     throw new Error(JSON.stringify(integrity.mismatches));
   }
   const { contract, residualRegister, manifest } = bundle;
+  const browserWiringApplied =
+    manifest.summary.browserWiringApplied === true;
   return {
     schema: RF_W043_QA_SCHEMA,
-    status: 'passed-server-authority-contract-browser-wiring-separate',
+    status: 'passed-server-authority-contract-browser-wiring-applied',
     workItem: contract.workItem,
     issue: contract.issue,
     issueNumber: contract.issueNumber,
     round: contract.round,
     scope: contract.scope,
     browserRuntimeClaimedHere: false,
-    browserWiringApplied: false,
+    browserWiringApplied,
     originalParityClaim: false,
     summary: {
       assertionsPassed: manifest.summary.assertionsPassed,
@@ -91,7 +93,7 @@ export function runRfW043LiveAudit({
       starterSpawnCount: manifest.summary.starterSpawnCount,
       residualCount: manifest.summary.residualCount,
       zone321Suppressed: true,
-      browserWiringApplied: false,
+      browserWiringApplied,
     },
     authoritySummary: contract.authoritySummary,
     zone321: contract.zone321,
