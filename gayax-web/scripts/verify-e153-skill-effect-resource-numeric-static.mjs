@@ -1470,16 +1470,18 @@ export function modelHostileMemory({ mode, victimRawKind }) {
   return mode === 1 && (resolved === 4 || resolved === 0x18);
 }
 
-export function passiveSlotAddresses(actorBase, slotIndex) {
+export function passiveSlotAddresses(actorBase, slotIndex, effectIndex = 0) {
   const base = requireInteger(actorBase, 'actorBase');
   const slot = requireInteger(slotIndex, 'slotIndex');
+  const effect = requireInteger(effectIndex, 'effectIndex');
   if (slot < 0 || slot > 29) throw new RangeError('slotIndex 必须在 0..29');
+  if (effect < 0 || effect > 3) throw new RangeError('effectIndex 必须在 0..3');
   const record = base + 0xe90 + slot * 0x20;
   return {
     record,
     artId: record,
-    effect: record + 4 + slot * 2,
-    amount: record + 0xc + slot * 4,
+    effect: record + 4 + effect * 2,
+    amount: record + 0xc + effect * 4,
   };
 }
 
@@ -1508,8 +1510,8 @@ export function modelPassiveAttribute({
 export function modelPassiveHp({
   actorPresent,
   artPresent,
-  slot,
-  amountIndex,
+  effectIndex,
+  passiveSlot,
   deadFlag,
   amount,
   rawMaxHp,
@@ -1519,8 +1521,10 @@ export function modelPassiveHp({
   if (!actorPresent || !artPresent) {
     return { applied: false, reason: 'null-actor-or-art', calls: [] };
   }
-  if (slot < 0 || slot > 3 || amountIndex < 0 || amountIndex > 29) {
-    return { applied: false, reason: 'slot-or-amount-index-out-of-range', calls: [] };
+  const effect = requireInteger(effectIndex, 'effectIndex');
+  const slot = requireInteger(passiveSlot, 'passiveSlot');
+  if (effect < 0 || effect > 3 || slot < 0 || slot > 29) {
+    return { applied: false, reason: 'effect-index-or-passive-slot-out-of-range', calls: [] };
   }
   if (deadFlag) return { applied: false, reason: 'dead-flag-0x200', calls: [] };
   if (amount === 0) return { applied: false, reason: 'zero-amount', calls: [] };
@@ -1530,8 +1534,14 @@ export function modelPassiveHp({
   if (resolvedKind === 2 && Boolean(notifyFlag)) {
     calls.push('spawn_set_dirty_hp');
   }
+  const slotAddresses = passiveSlotAddresses(0, slot, effect);
   return {
     applied: true,
+    effectIndex: effect,
+    passiveSlot: slot,
+    recordOffset: slotAddresses.record,
+    effectOffset: slotAddresses.effect,
+    amountOffset: slotAddresses.amount,
     slotEffect: 139,
     slotAmount: amount,
     rawOffset: PASSIVE_RESOURCE_OFFSETS.hp,
@@ -2420,7 +2430,8 @@ export function runSkillEffectResourceNumericStaticModels() {
     },
   };
   const passiveFixtures = {
-    slotAddresses: passiveSlotAddresses(0x1000, 29),
+    slotAddresses: passiveSlotAddresses(0x1000, 29, 0),
+    slotAddressesEffect3: passiveSlotAddresses(0x1000, 29, 3),
     attributePassiveHighClamp: modelPassiveAttribute({
       effect: 129,
       raw: 244,
@@ -2436,8 +2447,8 @@ export function runSkillEffectResourceNumericStaticModels() {
     passiveHpPlayerNotify: modelPassiveHp({
       actorPresent: true,
       artPresent: true,
-      slot: 0,
-      amountIndex: 4,
+      effectIndex: 0,
+      passiveSlot: 4,
       deadFlag: false,
       amount: 50,
       rawMaxHp: 1000,
@@ -2447,8 +2458,8 @@ export function runSkillEffectResourceNumericStaticModels() {
     passiveHpNonPlayer: modelPassiveHp({
       actorPresent: true,
       artPresent: true,
-      slot: 1,
-      amountIndex: 5,
+      effectIndex: 1,
+      passiveSlot: 5,
       deadFlag: false,
       amount: 50,
       rawMaxHp: 1000,
@@ -2458,8 +2469,8 @@ export function runSkillEffectResourceNumericStaticModels() {
     passiveHpDeadGuard: modelPassiveHp({
       actorPresent: true,
       artPresent: true,
-      slot: 0,
-      amountIndex: 0,
+      effectIndex: 0,
+      passiveSlot: 0,
       deadFlag: true,
       amount: 50,
       rawMaxHp: 1000,
@@ -2489,8 +2500,14 @@ export function runSkillEffectResourceNumericStaticModels() {
     slotAddresses: {
       record: 0x2230,
       artId: 0x2230,
-      effect: 0x226e,
-      amount: 0x22b0,
+      effect: 0x2234,
+      amount: 0x223c,
+    },
+    slotAddressesEffect3: {
+      record: 0x2230,
+      artId: 0x2230,
+      effect: 0x223a,
+      amount: 0x2248,
     },
     attributePassiveHighClamp: {
       rawAfter: 264,
@@ -3254,9 +3271,17 @@ export function verifySkillEffectResourceNumericStaticEvidence() {
   collector.add(
     'model.passive',
     'passive.slot-address',
-    'passive slot 29 AoS addresses are record=0x2230, effect=0x226e, amount=0x22b0 from actor base 0x1000',
-    isDeepStrictEqual(p.slotAddresses, pe.slotAddresses),
-    p.slotAddresses,
+    'passive slot 29 AoS addresses from actor base 0x1000: k=0 record=0x2230/effect=0x2234/amount=0x223c; k=3 effect=0x223a/amount=0x2248',
+    isDeepStrictEqual(p.slotAddresses, pe.slotAddresses)
+      && isDeepStrictEqual(p.slotAddressesEffect3, pe.slotAddressesEffect3)
+      && p.slotAddresses.effect === p.slotAddresses.record + 4
+      && p.slotAddresses.amount === p.slotAddresses.record + 0xc
+      && p.slotAddressesEffect3.effect === p.slotAddressesEffect3.record + 0xa
+      && p.slotAddressesEffect3.amount === p.slotAddressesEffect3.record + 0x18,
+    {
+      effectIndex0: p.slotAddresses,
+      effectIndex3: p.slotAddressesEffect3,
+    },
   );
   collector.add(
     'model.passive',
@@ -3281,8 +3306,14 @@ export function verifySkillEffectResourceNumericStaticEvidence() {
     'passive HP adds raw+0xb7c, always calls cmaxhp, and calls dirty HP only for base2 with nonzero flag',
     p.passiveHpPlayerNotify.rawAfter === pe.passiveHpPlayerNotify.rawAfter
       && isDeepStrictEqual(p.passiveHpPlayerNotify.calls, pe.passiveHpPlayerNotify.calls)
+      && p.passiveHpPlayerNotify.effectIndex === 0
+      && p.passiveHpPlayerNotify.passiveSlot === 4
+      && p.passiveHpPlayerNotify.amountOffset === 0xf1c
       && p.passiveHpNonPlayer.rawAfter === pe.passiveHpNonPlayer.rawAfter
       && isDeepStrictEqual(p.passiveHpNonPlayer.calls, pe.passiveHpNonPlayer.calls)
+      && p.passiveHpNonPlayer.effectIndex === 1
+      && p.passiveHpNonPlayer.passiveSlot === 5
+      && p.passiveHpNonPlayer.amountOffset === 0xf40
       && p.passiveHpDeadGuard.applied === false,
     {
       player: p.passiveHpPlayerNotify,
@@ -3511,6 +3542,8 @@ function buildSchemaDocument(evidence) {
     assertionContract: {
       areas: evidence.verification.areas,
       assertionsCount: evidence.verification.assertionsCount,
+      staticAssertions: evidence.verification.staticAssertions,
+      modelAssertions: evidence.verification.modelAssertions,
       passedAssertions: evidence.verification.passedAssertions,
       failedAssertions: evidence.verification.failedAssertions,
       uniqueAssertionIds: evidence.verification.uniqueAssertionIds,
@@ -3672,11 +3705,11 @@ function buildContractDocument() {
         hpdrain: 'requires returned resistance < 0; leech=trunc((skillBonus*reference)*f32(0.01)); general_hp_damage(caster,caster,-leech) then cap caster<=maxHP; outFlag is passed but unread',
       },
       passive: {
-        slotLayout: 'actor+0xe90+n*0x20: ArtID +0, effect u16 +4+2*n, amount i32 +0xc+4*n, n=0..29',
-        handlerInput: 'Art+0x104 effect ids (4*u16), Art+0x11c amounts (4*i32)',
+        slotLayout: 'actor+0xe90+n*0x20 (n=0..29): ArtID +0, effect u16 +4+2*k, amount i32 +0xc+4*k (k=0..3)',
+        handlerInput: 'stack ABI [ebp+0x10]=effect index k (0..3), [ebp+0x14]=passive slot n (0..29); Art+0x104 holds 4*u16 effect ids and Art+0x11c holds 4*i32 amounts',
         attributes: PASSIVE_ATTRIBUTE_MAP,
         resources: PASSIVE_RESOURCE_OFFSETS,
-        hpHandler: 'guard actor/art/slot0..3/index0..29/dead0x200/amount!=0; write slot effect139+amount; rawHP += amount; always spawn_adjust_cmaxhp; base2+notify adds spawn_set_dirty_hp',
+        hpHandler: 'guard actor/art, effect index k=0..3, passive slot n=0..29, dead0x200, amount!=0; write slot effect139+amount; rawHP += amount; always spawn_adjust_cmaxhp; base2+notify adds spawn_set_dirty_hp',
         depassiveHp: 'null/dead0x200/amount0 abort; rawHP -= amount clamp>=0; unconditional spawn_adjust_cmaxhp then spawn_set_dirty_hp',
         strengthHandler: 'rawSTR+0x74 += amount; derived+0x4c=clamp(raw,0,255); base2+notify calls adjust_damage(1), change_modspeed(1), update_basicstat(1); else first two(0), no basicstat',
       },

@@ -19,6 +19,7 @@ import {
   FUNCTION_SPECS,
   INPUT_SPECS,
   ISSUE,
+  OUTPUT_DIRECTORY,
   OUTPUT_DIRECTORY_RELATIVE,
   PASSIVE_ATTRIBUTE_MAP,
   PASSIVE_RESOURCE_OFFSETS,
@@ -908,16 +909,40 @@ test('行为方向、资源扣除、被动属性与 HP/STR 通知链模型', () 
   assert.deepEqual(passive.slotAddresses, {
     record: 0x2230,
     artId: 0x2230,
-    effect: 0x226e,
-    amount: 0x22b0,
+    effect: 0x2234,
+    amount: 0x223c,
   });
   assert.deepEqual(expectations.slotAddresses, passive.slotAddresses);
-  assert.deepEqual(passiveSlotAddresses(0x1000, 0), {
+  assert.deepEqual(passive.slotAddressesEffect3, {
+    record: 0x2230,
+    artId: 0x2230,
+    effect: 0x223a,
+    amount: 0x2248,
+  });
+  assert.deepEqual(expectations.slotAddressesEffect3, passive.slotAddressesEffect3);
+  assert.deepEqual(passiveSlotAddresses(0x1000, 0, 0), {
     record: 0x1e90,
     artId: 0x1e90,
     effect: 0x1e94,
     amount: 0x1e9c,
   });
+  assert.deepEqual(passiveSlotAddresses(0x1000, 0, 3), {
+    record: 0x1e90,
+    artId: 0x1e90,
+    effect: 0x1e9a,
+    amount: 0x1ea8,
+  });
+  for (const passiveSlot of [0, 1, 4, 29]) {
+    for (const effectIndex of [0, 1, 2, 3]) {
+      const record = 0x1000 + 0xe90 + passiveSlot * 0x20;
+      assert.deepEqual(passiveSlotAddresses(0x1000, passiveSlot, effectIndex), {
+        record,
+        artId: record,
+        effect: record + 4 + effectIndex * 2,
+        amount: record + 0xc + effectIndex * 4,
+      });
+    }
+  }
   assert.throws(
     () => passiveSlotAddresses(0x1000, -1),
     /slotIndex 必须在 0\.\.29/u,
@@ -925,6 +950,14 @@ test('行为方向、资源扣除、被动属性与 HP/STR 通知链模型', () 
   assert.throws(
     () => passiveSlotAddresses(0x1000, 30),
     /slotIndex 必须在 0\.\.29/u,
+  );
+  assert.throws(
+    () => passiveSlotAddresses(0x1000, 0, -1),
+    /effectIndex 必须在 0\.\.3/u,
+  );
+  assert.throws(
+    () => passiveSlotAddresses(0x1000, 0, 4),
+    /effectIndex 必须在 0\.\.3/u,
   );
 
   assert.deepEqual(
@@ -979,12 +1012,38 @@ test('行为方向、资源扣除、被动属性与 HP/STR 通知链模型', () 
   assert.equal(passive.passiveHpDeadGuard.reason, 'dead-flag-0x200');
   assert.equal(passive.passiveHpPlayerNotify.rawAfter, 1050);
   assert.equal(passive.passiveHpPlayerNotify.rawOffset, 0xb7c);
+  assert.deepEqual(passive.passiveHpPlayerNotify, {
+    applied: true,
+    effectIndex: 0,
+    passiveSlot: 4,
+    recordOffset: 0xf10,
+    effectOffset: 0xf14,
+    amountOffset: 0xf1c,
+    slotEffect: 139,
+    slotAmount: 50,
+    rawOffset: 0xb7c,
+    rawAfter: 1050,
+    calls: ['spawn_adjust_cmaxhp', 'spawn_set_dirty_hp'],
+  });
+  assert.deepEqual(passive.passiveHpNonPlayer, {
+    applied: true,
+    effectIndex: 1,
+    passiveSlot: 5,
+    recordOffset: 0xf30,
+    effectOffset: 0xf36,
+    amountOffset: 0xf40,
+    slotEffect: 139,
+    slotAmount: 50,
+    rawOffset: 0xb7c,
+    rawAfter: 1050,
+    calls: ['spawn_adjust_cmaxhp'],
+  });
   assert.deepEqual(
     modelPassiveHp({
       actorPresent: false,
       artPresent: true,
-      slot: 0,
-      amountIndex: 0,
+      effectIndex: 0,
+      passiveSlot: 0,
       deadFlag: false,
       amount: 10,
       rawMaxHp: 1000,
@@ -997,8 +1056,8 @@ test('行为方向、资源扣除、被动属性与 HP/STR 通知链模型', () 
     modelPassiveHp({
       actorPresent: true,
       artPresent: true,
-      slot: 0,
-      amountIndex: 0,
+      effectIndex: 0,
+      passiveSlot: 0,
       deadFlag: false,
       amount: 0,
       rawMaxHp: 1000,
@@ -1011,15 +1070,55 @@ test('行为方向、资源扣除、被动属性与 HP/STR 通知链模型', () 
     modelPassiveHp({
       actorPresent: true,
       artPresent: true,
-      slot: 4,
-      amountIndex: 0,
+      effectIndex: 4,
+      passiveSlot: 0,
       deadFlag: false,
       amount: 10,
       rawMaxHp: 1000,
       rawKind: 2,
       notifyFlag: 1,
     }),
-    { applied: false, reason: 'slot-or-amount-index-out-of-range', calls: [] },
+    { applied: false, reason: 'effect-index-or-passive-slot-out-of-range', calls: [] },
+  );
+  assert.deepEqual(
+    modelPassiveHp({
+      actorPresent: true,
+      artPresent: true,
+      effectIndex: 0,
+      passiveSlot: 30,
+      deadFlag: false,
+      amount: 10,
+      rawMaxHp: 1000,
+      rawKind: 2,
+      notifyFlag: 1,
+    }),
+    { applied: false, reason: 'effect-index-or-passive-slot-out-of-range', calls: [] },
+  );
+  assert.deepEqual(
+    modelPassiveHp({
+      actorPresent: true,
+      artPresent: true,
+      effectIndex: 3,
+      passiveSlot: 29,
+      deadFlag: false,
+      amount: 10,
+      rawMaxHp: 1000,
+      rawKind: 4,
+      notifyFlag: 1,
+    }),
+    {
+      applied: true,
+      effectIndex: 3,
+      passiveSlot: 29,
+      recordOffset: 0x1230,
+      effectOffset: 0x123a,
+      amountOffset: 0x1248,
+      slotEffect: 139,
+      slotAmount: 10,
+      rawOffset: 0xb7c,
+      rawAfter: 1010,
+      calls: ['spawn_adjust_cmaxhp'],
+    },
   );
 
   assert.deepEqual(passive.depassiveHpClamp, {
@@ -1251,11 +1350,27 @@ test('五文件 exact-set 双写稳定、canonical JSON 与 manifest 自排除',
   });
   assert.deepEqual(parsed['schema.json'].assertionContract.areas, expectedAreaCounts);
   assert.equal(parsed['schema.json'].assertionContract.assertionsCount, 268);
+  assert.equal(parsed['schema.json'].assertionContract.staticAssertions, 228);
+  assert.equal(parsed['schema.json'].assertionContract.modelAssertions, 40);
+  assert.equal(parsed['schema.json'].assertionContract.passedAssertions, 268);
   assert.equal(parsed['schema.json'].assertionContract.failedAssertions, 0);
+  assert.equal(parsed['schema.json'].assertionContract.uniqueAssertionIds, 268);
   assert.equal(parsed['schema.json'].residualContract.expectedCount, 12);
   assert.equal(parsed['schema.json'].artifactContract.manifestSelfExcluded, true);
   assert.equal(parsed['contract.json'].corrections.length, 14);
   assert.equal(parsed['contract.json'].implementationRequirements.length, 10);
+  assert.equal(
+    parsed['contract.json'].behaviorContract.passive.slotLayout,
+    'actor+0xe90+n*0x20 (n=0..29): ArtID +0, effect u16 +4+2*k, amount i32 +0xc+4*k (k=0..3)',
+  );
+  assert.equal(
+    parsed['contract.json'].behaviorContract.passive.handlerInput,
+    'stack ABI [ebp+0x10]=effect index k (0..3), [ebp+0x14]=passive slot n (0..29); Art+0x104 holds 4*u16 effect ids and Art+0x11c holds 4*i32 amounts',
+  );
+  assert.equal(
+    parsed['contract.json'].behaviorContract.passive.hpHandler,
+    'guard actor/art, effect index k=0..3, passive slot n=0..29, dead0x200, amount!=0; write slot effect139+amount; rawHP += amount; always spawn_adjust_cmaxhp; base2+notify adds spawn_set_dirty_hp',
+  );
   assert.deepEqual(
     parsed['contract.json'].residualIds,
     RESIDUALS.map((entry) => entry.id),
@@ -1283,6 +1398,23 @@ test('五文件 exact-set 双写稳定、canonical JSON 与 manifest 自排除',
   assert.equal(parsed['evidence.json'].staticEvidence.passiveE99.comparison.length, 21);
   assert.equal(parsed['evidence.json'].verification.assertions.length, 268);
   assert.equal(parsed['evidence.json'].verification.failedAssertions, 0);
+  const slotAddressAssertion = parsed['evidence.json'].verification.assertions.find(
+    (entry) => entry.id === 'passive.slot-address',
+  );
+  assert.deepEqual(slotAddressAssertion.observed, {
+    effectIndex0: {
+      record: 0x2230,
+      artId: 0x2230,
+      effect: 0x2234,
+      amount: 0x223c,
+    },
+    effectIndex3: {
+      record: 0x2230,
+      artId: 0x2230,
+      effect: 0x223a,
+      amount: 0x2248,
+    },
+  });
   assert.equal(
     parsed['evidence.json'].staticEvidence.art.census.zeroEffectRows.length,
     212,
@@ -1296,8 +1428,17 @@ test('五文件 exact-set 双写稳定、canonical JSON 与 manifest 自排除',
     {
       record: 0x2230,
       artId: 0x2230,
-      effect: 0x226e,
-      amount: 0x22b0,
+      effect: 0x2234,
+      amount: 0x223c,
+    },
+  );
+  assert.deepEqual(
+    parsed['evidence.json'].modelEvidence.passiveFixtures.slotAddressesEffect3,
+    {
+      record: 0x2230,
+      artId: 0x2230,
+      effect: 0x223a,
+      amount: 0x2248,
     },
   );
   assert.deepEqual(
@@ -1330,6 +1471,14 @@ test('五文件 exact-set 双写稳定、canonical JSON 与 manifest 自排除',
         pin.sha256,
       ]),
     ),
+  );
+  const repositoryVerified = verifySkillEffectResourceNumericStaticOutputArtifacts();
+  assert.equal(repositoryVerified.outputDirectory, OUTPUT_DIRECTORY);
+  assert.equal(repositoryVerified.status, 'verified');
+  assert.deepEqual(repositoryVerified.filePins, baselineWritten.filePins);
+  assert.deepEqual(
+    directoryHashes(OUTPUT_DIRECTORY),
+    directoryHashes(baselineOutputDirectory),
   );
 });
 
