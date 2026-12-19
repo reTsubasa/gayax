@@ -49,14 +49,14 @@ test('传送门资源清单与模型接口返回原版 noconvert 静态模型', 
     const manifestBytes = Buffer.from(await manifestResponse.arrayBuffer());
     const manifest = JSON.parse(manifestBytes.toString('utf8'));
     assert.equal(manifest.source, 'client-grs-portal-resources');
-    assert.equal(manifest.summary.models, 2);
-    assert.equal(manifest.summary.textures, 4);
+    assert.equal(manifest.summary.models, 3);
+    assert.equal(manifest.summary.textures, 5);
     assert.equal(manifest.summary.primitives, 4);
     assert.equal(manifest.summary.vertexCount, 991);
     assert.equal(manifest.summary.triangleCount, 1210);
     assert.equal(manifest.evidence.selection.source, 'web-replica-temporary');
-    assert.equal(manifest.models.length, 2);
-    assert.equal(manifest.textures.length, 4);
+    assert.equal(manifest.models.length, 3);
+    assert.equal(manifest.textures.length, 5);
 
     const manifestHead = await fetch(`${baseUrl}/api/portal-assets/manifest`, {
       method: 'HEAD',
@@ -110,12 +110,52 @@ test('传送门资源清单与模型接口返回原版 noconvert 静态模型', 
       assert.equal(Number(head.headers.get('content-length')), bytes.length);
       assert.equal((await head.arrayBuffer()).byteLength, 0);
     }
+
+    const portal1Response = await fetch(
+      `${baseUrl}/api/portal-assets/meshes/portal_1.json`,
+    );
+    assert.equal(portal1Response.status, 200);
+    assert.equal(
+      portal1Response.headers.get('content-type'),
+      'application/json; charset=utf-8',
+    );
+    assert.equal(
+      portal1Response.headers.get('cache-control'),
+      'public, max-age=3600',
+    );
+    const portal1Bytes = Buffer.from(await portal1Response.arrayBuffer());
+    assert.equal(
+      Number(portal1Response.headers.get('content-length')),
+      portal1Bytes.length,
+    );
+    const portal1 = JSON.parse(portal1Bytes.toString('utf8'));
+    assert.equal(portal1.id, 'portal_1');
+    assert.equal(portal1.metadataOnly, true);
+    assert.equal(portal1.runtimeStatus, 'blocked-metadata-only');
+    assert.equal(portal1.summary.primitiveCount, 0);
+    assert.equal(portal1.summary.triangleCount, 0);
+    assert.equal(portal1.summary.vertexCount, 0);
+    assert.deepEqual(
+      portal1.directGateBindings.map((binding) => binding.gateCode),
+      ['G09', 'G15', 'G19', 'G24'],
+    );
+
+    const portal1Head = await fetch(
+      `${baseUrl}/api/portal-assets/meshes/portal_1.json`,
+      { method: 'HEAD' },
+    );
+    assert.equal(portal1Head.status, 200);
+    assert.equal(
+      Number(portal1Head.headers.get('content-length')),
+      portal1Bytes.length,
+    );
+    assert.equal((await portal1Head.arrayBuffer()).byteLength, 0);
   } finally {
     await app.close();
   }
 });
 
-test('传送门纹理接口返回四张原版 PNG 并支持 HEAD', async () => {
+test('传送门纹理接口返回五张原版 PNG 并支持 HEAD', async () => {
   const app = createApplication({
     dbPath: ':memory:',
     logger: { error() {} },
@@ -128,6 +168,7 @@ test('传送门纹理接口返回四张原版 PNG 并支持 HEAD', async () => {
       'es_portal_01.png',
       'ge_portal_00.png',
       'ge_portal_01.png',
+      'portal_1_00.png',
     ]) {
       const response = await fetch(
         `${baseUrl}/api/portal-assets/textures/${textureName}`,
@@ -166,12 +207,14 @@ test('传送门资源接口拒绝未知资源、非白名单后缀与路径穿�
   try {
     for (const route of [
       '/api/portal-assets/meshes/el_portal.json',
-      '/api/portal-assets/meshes/portal_1.json',
       '/api/portal-assets/meshes/es_portal.json.bak',
+      '/api/portal-assets/meshes/portal_1.json.bak',
       '/api/portal-assets/textures/el_portal_00.png',
       '/api/portal-assets/textures/ge_fire02_00.png',
       '/api/portal-assets/textures/es_portal_02.png',
+      '/api/portal-assets/textures/portal_1_01.png',
       '/api/portal-assets/textures/es_portal_00.dds',
+      '/api/portal-assets/textures/portal_1_00.dds',
     ]) {
       const response = await fetch(`${baseUrl}${route}`);
       assert.equal(response.status, 404, route);

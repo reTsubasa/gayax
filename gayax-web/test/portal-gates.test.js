@@ -22,6 +22,11 @@ import {
   COMBINED_ZONE_TRANSITION_POSITION_SOURCE,
   PORTAL_GATE_MODEL_SELECTION_SOURCE,
   PORTAL_GATE_INTERACTION_RADIUS,
+  PORTAL_GATE_PORTAL1_ANIMATION_STATUS,
+  PORTAL_GATE_PORTAL1_MODEL_SELECTION_POLICY,
+  PORTAL_GATE_PORTAL1_MODEL_SELECTION_SOURCE,
+  PORTAL_GATE_PORTAL1_ORIGINAL_JOIN_STATUS,
+  PORTAL_GATE_PORTAL1_RUNTIME_VISIBILITY_STATUS,
   PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
   PORTAL_GATE_VISUAL_SOURCE,
   ZONING_TRANSITION_POSITION_SOURCE,
@@ -33,6 +38,9 @@ import {
   getWorldPortal,
   publicWorld,
 } from '../src/worlds.js';
+import {
+  resolvePortal1DirectGateBinding,
+} from '../public/rf-w064-portal1-direct-gate-contract.js';
 
 class SocketClient {
   constructor(url, ticket) {
@@ -518,23 +526,60 @@ test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时�
       }
       assert.equal(portal.visualSource, PORTAL_GATE_VISUAL_SOURCE);
       assert.equal(portal.visualSource, 'client-noconvert-static-model');
+      const directPortal1Binding = resolvePortal1DirectGateBinding(portal);
+      const usesPortal1 = Boolean(directPortal1Binding);
       assert.equal(
         portal.proceduralFallbackVisualSource,
-        PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
+        usesPortal1 ? null : PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
       );
-      assert.equal(portal.modelAssetId, portal.exactAnchor ? 'es_portal' : 'ge_portal');
+      assert.equal(
+        portal.modelAssetId,
+        usesPortal1
+          ? 'portal_1'
+          : portal.exactAnchor
+            ? 'es_portal'
+            : 'ge_portal',
+      );
       assert.equal(
         portal.modelPath,
         `/api/portal-assets/meshes/${portal.modelAssetId}.json`,
       );
-      assert.equal(portal.modelSelectionSource, PORTAL_GATE_MODEL_SELECTION_SOURCE);
+      assert.equal(
+        portal.modelSelectionSource,
+        usesPortal1
+          ? PORTAL_GATE_PORTAL1_MODEL_SELECTION_SOURCE
+          : PORTAL_GATE_MODEL_SELECTION_SOURCE,
+      );
       assert.equal(
         portal.modelSelectionPolicy,
-        portal.exactAnchor ? 'exact-portal-anchor' : 'web-derived-gate',
+        usesPortal1
+          ? PORTAL_GATE_PORTAL1_MODEL_SELECTION_POLICY
+          : portal.exactAnchor
+            ? 'exact-portal-anchor'
+            : 'web-derived-gate',
       );
       assert.equal(portal.modelVisualSource, 'client-noconvert-static-model');
-      assert.equal(portal.animationStatus, 'static-only');
-      assert.equal(portal.originalJoinStatus, 'not-evidenced');
+      assert.equal(
+        portal.animationStatus,
+        usesPortal1
+          ? PORTAL_GATE_PORTAL1_ANIMATION_STATUS
+          : 'static-only',
+      );
+      assert.equal(
+        portal.originalJoinStatus,
+        usesPortal1
+          ? PORTAL_GATE_PORTAL1_ORIGINAL_JOIN_STATUS
+          : 'not-evidenced',
+      );
+      if (usesPortal1) {
+        assert.equal(
+          portal.runtimeVisibilityStatus,
+          PORTAL_GATE_PORTAL1_RUNTIME_VISIBILITY_STATUS,
+        );
+        assert.equal(portal.fallbackModelId, null);
+        assert.equal(portal.visible, false);
+        assert.equal(portal.visibleInWorld, false);
+      }
       if (portal.exactAnchor) {
         realAnchorCount += 1;
         assert.equal(portal.anchorPortalId, node.portalId);
@@ -550,9 +595,27 @@ test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时�
   }
   assert.equal(realAnchorCount, 6);
   const allGates = collectDirectedGates();
+  const portal1Gates = allGates.filter(
+    ({ gate }) => gate.modelAssetId === 'portal_1',
+  );
+  assert.deepEqual(
+    portal1Gates.map(({ gate }) => [
+      gate.zoneId,
+      gate.destinationZoneId,
+      gate.routeZpid,
+    ]),
+    [
+      ['199', '299', 43],
+      ['299', '199', 44],
+      ['299', '399', 49],
+      ['399', '299', 50],
+    ],
+  );
+  assert.equal(portal1Gates.length, 4);
   assert.equal(allGates.filter(({ gate }) => gate.modelAssetId === 'es_portal').length, 6);
-  assert.equal(allGates.filter(({ gate }) => gate.modelAssetId === 'ge_portal').length, 30);
+  assert.equal(allGates.filter(({ gate }) => gate.modelAssetId === 'ge_portal').length, 26);
   assert.equal(allGates.filter(({ gate }) => gate.visible).length, 0);
+  assert.equal(allGates.filter(({ gate }) => gate.visibleInWorld).length, 0);
   assert.equal(getWorldPortal(WORLDS.get('199'), 'gate-zone-120').exactAnchor, true);
   const nation299Gate = getWorldPortal(WORLDS.get('199'), 'gate-zone-299');
   assert.equal(nation299Gate.exactAnchor, false);

@@ -83,6 +83,13 @@ import {
   getEtcZoneSceneIdentity,
   resolveEtcZoneSceneAssetId,
 } from './etc-zone-identity.js';
+import {
+  RF_W064_PORTAL1_FORGED_RENDERABLE_REASON,
+  RF_W064_PORTAL1_MODEL_ID,
+  RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+  assertPortal1MetadataOnlyPackage,
+  isRfW064Portal1ModelId,
+} from './rf-w064-portal1-direct-gate-contract.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -2496,6 +2503,9 @@ export const ENVIRONMENT_TEXTURE_URL_PATTERN =
 export const PORTAL_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
+const PORTAL_MODEL_ID_PATTERN = /^(?:(?:es|ge)_portal|portal_1)$/;
+const PORTAL_TEXTURE_NAME_PATTERN =
+  /^(?:(?:es|ge)_portal_0[01]|portal_1_00)\.png$/;
 export const WEAPON_ATTACHMENT_RULES_SOURCE = 'web-replica-temporary';
 export const CHARACTER_MODEL_OVERLAY_ALPHA_STATE = Object.freeze({
   cutoff: 0,
@@ -3287,9 +3297,11 @@ function emptyPortalRenderStats() {
     total: 0,
     real: 0,
     fallback: 0,
+    blocked: 0,
     loading: 0,
     errors: {},
     byModel: {},
+    blockedReasons: {},
     fallbackReasons: {},
     placements: [],
     cameraIntersections: 0,
@@ -4003,7 +4015,7 @@ export function portalModelUrl(
   basePath = PORTAL_MODEL_BASE_PATH,
 ) {
   const id = String(modelId ?? '').trim().toLowerCase();
-  if (!/^(?:es|ge)_portal$/.test(id)) {
+  if (!PORTAL_MODEL_ID_PATTERN.test(id)) {
     throw new TypeError(`无效的传送门模型 ID：${modelId}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${id}.json`;
@@ -4014,7 +4026,7 @@ export function portalTextureUrl(
   basePath = PORTAL_TEXTURE_BASE_PATH,
 ) {
   const name = String(fileName ?? '').trim().toLowerCase();
-  if (!/^(?:es|ge)_portal_0[01]\.png$/.test(name)) {
+  if (!PORTAL_TEXTURE_NAME_PATTERN.test(name)) {
     throw new TypeError(`无效的传送门纹理文件名：${fileName}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${name}`;
@@ -4022,14 +4034,24 @@ export function portalTextureUrl(
 
 export function resolvePortalModelId(portal) {
   const explicit = String(portal?.modelAssetId ?? '').trim().toLowerCase();
-  if (/^(?:es|ge)_portal$/.test(explicit)) {
-    return explicit;
+  if (explicit) {
+    return PORTAL_MODEL_ID_PATTERN.test(explicit) ? explicit : null;
   }
   return portal?.exactAnchor ? 'es_portal' : 'ge_portal';
 }
 
 export function resolvePortalModelRenderState(portal, record) {
   const modelId = resolvePortalModelId(portal);
+  if (isRfW064Portal1ModelId(modelId)) {
+    const errorReason = record?.status === 'error'
+      ? record.error?.code
+      : null;
+    return {
+      mode: 'blocked',
+      modelId: RF_W064_PORTAL1_MODEL_ID,
+      reason: errorReason ?? RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+    };
+  }
   if (!modelId) {
     return { mode: 'fallback', modelId: null, reason: 'missing-portal-model' };
   }
@@ -4228,6 +4250,17 @@ export function resolvePortalRenderData(world) {
     .filter((portal) => portal?.visible !== false && portal?.visibleInWorld !== false)
     .map((portal) => {
     const modelAssetId = resolvePortalModelId(portal);
+    const portal1 = isRfW064Portal1ModelId(modelAssetId)
+      || isRfW064Portal1ModelId(portal?.modelAssetId);
+    const hasExplicitProceduralFallback = Object.hasOwn(
+      portal ?? {},
+      'proceduralFallbackVisualSource',
+    );
+    const proceduralFallbackVisualSource = portal1
+      ? null
+      : hasExplicitProceduralFallback
+        ? portal.proceduralFallbackVisualSource
+        : PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE;
     return {
       id: portal.id,
       destinationZoneId: portal.destinationZoneId,
@@ -4240,18 +4273,32 @@ export function resolvePortalRenderData(world) {
       webDerived: Boolean(portal.webDerived),
       positionSource: portal.positionSource ?? 'web-replica-temporary',
       visualSource: portal.visualSource
-        ?? PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
-      proceduralFallbackVisualSource: portal.proceduralFallbackVisualSource
-        ?? PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
+        ?? (portal1
+          ? 'client-noconvert-static-model'
+          : PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE),
+      proceduralFallbackVisualSource,
       modelAssetId,
-      modelPath: portal.modelPath
-        ?? portalModelUrl(modelAssetId),
+      modelPath: modelAssetId
+        ? (portal1
+          ? portalModelUrl(modelAssetId)
+          : portal.modelPath ?? portalModelUrl(modelAssetId))
+        : null,
       modelSelectionSource: portal.modelSelectionSource
         ?? PORTAL_MODEL_SELECTION_SOURCE,
       modelVisualSource: portal.modelVisualSource
         ?? 'client-noconvert-static-model',
-      animationStatus: portal.animationStatus ?? 'static-only',
+      animationStatus: portal.animationStatus
+        ?? (portal1
+          ? 'metadata-only-runtime-blocked'
+          : 'static-only'),
       anchorPortalId: portal.anchorPortalId ?? null,
+      ...(portal1
+        ? {
+            runtimeVisibilityStatus:
+              portal.runtimeVisibilityStatus ?? 'open-runtime-unobserved',
+            fallbackModelId: null,
+          }
+        : {}),
     };
     });
 }
@@ -10355,13 +10402,6 @@ export function createWorldRenderer({
       return environmentTextureUrl(fileName, environmentTextureBasePath);
     }
     if (texture.kind === 'portal') {
-      if (
-        portalTextureBasePath === PORTAL_TEXTURE_BASE_PATH
-        && typeof texture.url === 'string'
-        && texture.url.startsWith('/')
-      ) {
-        return texture.url;
-      }
       return portalTextureUrl(fileName, portalTextureBasePath);
     }
     if (texture.kind === 'village-prop') {
@@ -12166,6 +12206,9 @@ export function createWorldRenderer({
   function requestPortalModel(modelId) {
     const key = String(modelId ?? '').trim().toLowerCase();
     const existing = portalModelCache.get(key);
+    if (existing?.status === 'blocked') {
+      return existing;
+    }
     if (existing?.status === 'ready') {
       queueCharacterModelGpuUpload(existing, {
         kind: 'portal',
@@ -12193,7 +12236,12 @@ export function createWorldRenderer({
       summary: null,
       source: null,
       selectionPolicy: null,
-      animationStatus: 'static-only',
+      animationStatus: isRfW064Portal1ModelId(key)
+        ? 'metadata-only-runtime-blocked'
+        : 'static-only',
+      metadataOnly: false,
+      runtimeStatus: null,
+      blockedReason: null,
       gpu: null,
       error: null,
       failedAt: 0,
@@ -12202,6 +12250,30 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchPortalModelJson(key);
+        if (isRfW064Portal1ModelId(key)) {
+          try {
+            assertPortal1MetadataOnlyPackage(rawPackage);
+          } catch (error) {
+            const forgedError = new Error(
+              'portal_1 仅允许 metadata-only 证据包，拒绝伪造的可渲染模型',
+            );
+            forgedError.code =
+              RF_W064_PORTAL1_FORGED_RENDERABLE_REASON;
+            forgedError.violations = error?.violations ?? null;
+            throw forgedError;
+          }
+          record.status = 'blocked';
+          record.summary = rawPackage.summary ?? null;
+          record.source = rawPackage.source ?? null;
+          record.selectionPolicy = rawPackage.selectionPolicy ?? null;
+          record.animationStatus = rawPackage.animationStatus
+            ?? 'metadata-only-runtime-blocked';
+          record.metadataOnly = true;
+          record.runtimeStatus = rawPackage.runtimeStatus
+            ?? 'blocked-metadata-only';
+          record.blockedReason = RF_W064_PORTAL1_RUNTIME_BLOCK_REASON;
+          return record;
+        }
         const { decoded, renderData } = await runModelDecodeJob(
           'portal',
           () => {
@@ -13792,6 +13864,9 @@ export function createWorldRenderer({
       textureCount: record.renderData?.textures?.length ?? 0,
       selectionPolicy: record.selectionPolicy,
       animationStatus: record.animationStatus,
+      metadataOnly: record.metadataOnly === true,
+      runtimeStatus: record.runtimeStatus ?? null,
+      blockedReason: record.blockedReason ?? null,
       hasGpu: Boolean(record.gpu),
       failedAt: record.failedAt || null,
     }));
@@ -13801,6 +13876,7 @@ export function createWorldRenderer({
         ...lastPortalRenderStats,
         errors: { ...lastPortalRenderStats.errors },
         byModel: { ...lastPortalRenderStats.byModel },
+        blockedReasons: { ...lastPortalRenderStats.blockedReasons },
         fallbackReasons: { ...lastPortalRenderStats.fallbackReasons },
         placements: lastPortalRenderStats.placements.map((placement) => ({
           ...placement,
@@ -16557,6 +16633,14 @@ export function createWorldRenderer({
       const modelId = resolvePortalModelId(portal);
       const record = modelId ? requestPortalModel(modelId) : null;
       const renderState = resolvePortalModelRenderState(portal, record);
+      if (renderState.mode === 'blocked') {
+        stats.blocked += 1;
+        const reason = renderState.reason
+          ?? RF_W064_PORTAL1_RUNTIME_BLOCK_REASON;
+        stats.blockedReasons[reason] =
+          (stats.blockedReasons[reason] ?? 0) + 1;
+        continue;
+      }
       const elevation = portalElevation(portal);
       if (renderState.mode === 'model' && record?.status === 'ready') {
         queueCharacterModelGpuUpload(record, {

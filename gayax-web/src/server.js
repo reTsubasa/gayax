@@ -77,6 +77,7 @@ import {
   getPortalAssetManifest,
   getPortalAssetModel,
   getPortalAssetTexture,
+  PortalAssetIntegrityError,
 } from './portal-assets.js';
 import {
   etcZoneAssetSummary,
@@ -623,6 +624,7 @@ export function createApplication(overrides = {}) {
   const logger = settings.logger || console;
   const database = new GameDatabase(settings.dbPath);
   const worlds = settings.worlds || WORLDS;
+  const portalAssetOptions = settings.portalAssetOptions || {};
   const waterRuntime =
     settings.waterRuntime || getDefaultWaterRuntimeWiring();
   const hub = new GameHub(database, {
@@ -804,7 +806,7 @@ export function createApplication(overrides = {}) {
       (method === 'GET' || method === 'HEAD')
       && route === '/api/portal-assets/manifest'
     ) {
-      const body = JSON.stringify(getPortalAssetManifest());
+      const body = JSON.stringify(getPortalAssetManifest(portalAssetOptions));
       const bytes = Buffer.byteLength(body);
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -816,9 +818,14 @@ export function createApplication(overrides = {}) {
     }
 
     const portalModelMatch =
-      /^\/api\/portal-assets\/meshes\/(es_portal|ge_portal)\.json$/i.exec(route);
+      /^\/api\/portal-assets\/meshes\/(es_portal|ge_portal|portal_1)\.json$/i.exec(
+        route,
+      );
     if (portalModelMatch && (method === 'GET' || method === 'HEAD')) {
-      const asset = getPortalAssetModel(portalModelMatch[1]);
+      const asset = getPortalAssetModel(
+        portalModelMatch[1],
+        portalAssetOptions,
+      );
       if (!asset) {
         throw new AppError(404, 'PORTAL_MODEL_NOT_FOUND', '传送门模型资源不存在');
       }
@@ -836,9 +843,14 @@ export function createApplication(overrides = {}) {
     }
 
     const portalTextureMatch =
-      /^\/api\/portal-assets\/textures\/((?:es|ge)_portal_0[01]\.png)$/i.exec(route);
+      /^\/api\/portal-assets\/textures\/((?:(?:es|ge)_portal_0[01]|portal_1_00)\.png)$/i.exec(
+        route,
+      );
     if (portalTextureMatch && (method === 'GET' || method === 'HEAD')) {
-      const asset = getPortalAssetTexture(portalTextureMatch[1]);
+      const asset = getPortalAssetTexture(
+        portalTextureMatch[1],
+        portalAssetOptions,
+      );
       if (!asset) {
         throw new AppError(404, 'PORTAL_TEXTURE_NOT_FOUND', '传送门贴图资源不存在');
       }
@@ -1996,6 +2008,15 @@ export function createApplication(overrides = {}) {
     } catch (error) {
       if (res.headersSent) {
         res.destroy();
+        return;
+      }
+      if (error instanceof PortalAssetIntegrityError) {
+        sendJson(res, 503, {
+          error: {
+            code: 'PORTAL_ASSET_INTEGRITY_FAILED',
+            message: '传送门静态资产归档完整性校验失败',
+          },
+        });
         return;
       }
       if (error instanceof AppError) {
