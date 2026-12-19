@@ -1,8 +1,37 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.29",
+  "current": "0.4.30",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.30",
+      "date": "2026-12-19",
+      "title": "区域地图与切区定位",
+      "summary": "统一右上角与 M 键地图方向，支持大图缩放、加载重试和跨区位置清理。",
+      "changes": [
+        {
+          "id": "V070-01",
+          "kind": "feature",
+          "title": "五区地图与角色定位",
+          "scope": ["world-map", "hud"],
+          "refs": ["gayax-web/public/game-app.js", "gayax-web/public/game.css"]
+        },
+        {
+          "id": "V070-02",
+          "kind": "bugfix",
+          "title": "修复方向、切区残留和加载失败重试",
+          "scope": ["world-map"],
+          "refs": ["gayax-web/public/game-app.js"]
+        },
+        {
+          "id": "V070-03",
+          "kind": "feature",
+          "title": "角色资源和技能冷却反馈",
+          "scope": ["combat", "hud"],
+          "refs": ["gayax-web/public/rf-w051-gameplay-state.js", "gayax-web/public/skill-ui.js"]
+        }
+      ]
+    },
     {
       "version": "0.4.29",
       "date": "2026-12-19",

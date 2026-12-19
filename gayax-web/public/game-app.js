@@ -16,6 +16,7 @@ import {
   isComposingKeyboardEvent,
   isInteractiveKeyboardTarget,
   isTypingKeyboardTarget,
+  jumpRejectionMessage,
   resolveKeyboardCommand,
 } from './input-keymap.js';
 import { createMagicAssetClient } from './magic-assets.js';
@@ -96,6 +97,21 @@ import {
   normalizeJumpGroundProvenance,
   validateJumpGroundProvenance,
 } from './rf-w046-jump-terrain-provenance.js';
+import {
+  beginOptimisticSkillCooldown,
+  beginPendingCombat,
+  clearAllOptimisticSkillCooldowns,
+  createSkillCooldownState,
+  effectiveSkillCooldown,
+  markPendingCombatCommitted,
+  pendingCombatMatchesEvent,
+  projectAuthoritativeExperience,
+  reconcileAuthoritativePlayer,
+  reconcileCombatCooldownEvent,
+  reconcileSkillCooldowns,
+  reduceCombatError,
+  resolveSkillAvailability,
+} from './rf-w051-gameplay-state.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -291,6 +307,7 @@ const state = {
   uiIconManifestPromise: null,
   attackReadyAt: 0,
   skillReadyAt: new Map(),
+  cooldownState: createSkillCooldownState(),
   travelReadyAt: 0,
   travelPendingId: null,
   travelRouteTargetId: null,
@@ -2315,6 +2332,79 @@ function finiteNumberOrNull(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function safeNonNegativeIntegerOrFallback(value, fallback) {
+  const number = finiteNumberOrNull(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : fallback;
+}
+
+function gameplayStateContext(now = Date.now()) {
+  return {
+    effects: state.gameplayRules?.skillEffects ?? {},
+    runtimeCatalog: state.gameplayRules?.skillRuntime ?? {},
+    now,
+  };
+}
+
+function resetSkillCooldownState() {
+  state.cooldownState = createSkillCooldownState();
+  state.skillReadyAt.clear();
+}
+
+function syncSkillReadyAt(now = Date.now()) {
+  const context = gameplayStateContext(now);
+  state.skillReadyAt.clear();
+  for (const skillKey of Object.keys(context.effects)) {
+    const skillId = Number(skillKey);
+    if (!Number.isSafeInteger(skillId) || skillId < 1) continue;
+    const cooldown = effectiveSkillCooldown(
+      state.cooldownState,
+      skillId,
+      context,
+    );
+    if (cooldown.readyAt > now) {
+      state.skillReadyAt.set(skillId, cooldown.readyAt);
+    }
+  }
+}
+
+function currentSkillCooldown(skillId, now = Date.now()) {
+  return effectiveSkillCooldown(
+    state.cooldownState,
+    skillId,
+    gameplayStateContext(now),
+  );
+}
+
+function clearOptimisticCooldowns(now = Date.now()) {
+  state.cooldownState = clearAllOptimisticSkillCooldowns(state.cooldownState);
+  syncSkillReadyAt(now);
+}
+
+function reconcileAuthoritativeCooldowns(
+  rawCooldowns,
+  { now = Date.now(), markPending = true } = {},
+) {
+  const context = gameplayStateContext(now);
+  const result = reconcileSkillCooldowns(
+    state.cooldownState,
+    rawCooldowns,
+    context,
+  );
+  if (!result.applied) return result;
+  state.cooldownState = result.state;
+  if (markPending) {
+    state.pendingCombat = markPendingCombatCommitted(
+      state.pendingCombat,
+      {
+        cooldownState: state.cooldownState,
+        ...context,
+      },
+    ).pending;
+  }
+  syncSkillReadyAt(now);
+  return result;
+}
+
 function setDeathBackgroundInert(inert) {
   const gameView = $('#gameView');
   if (!gameView) return;
@@ -2543,7 +2633,7 @@ function restoreAliveState({
   hideDeathOverlay();
   clearMovement();
   state.attackReadyAt = 0;
-  state.skillReadyAt.clear();
+  clearOptimisticCooldowns();
   state.pendingCombat = null;
   state.selectedTarget = null;
   state.hoveredTarget = null;
@@ -2566,34 +2656,36 @@ function restoreAliveState({
 
 function applyPlayerPayload(player, { syncLifecycle = true } = {}) {
   if (!player || typeof player !== 'object' || !state.playerInfo) return;
+  const now = Date.now();
   const wasDead = state.dead;
-  state.playerInfo = { ...state.playerInfo, ...player };
+  const projection = reconcileAuthoritativePlayer(state.playerInfo, player);
+  const authoritative = projection.fields;
+  state.playerInfo = {
+    ...state.playerInfo,
+    ...player,
+    ...authoritative,
+  };
+  if (Object.hasOwn(player, 'skillCooldowns')) {
+    reconcileAuthoritativeCooldowns(player.skillCooldowns, { now });
+  }
   registerSkillNames(player);
   const self = state.players.get(state.selfId);
   if (self) {
     Object.assign(self, {
-      name: player.name ?? self.name,
-      color: player.color ?? self.color,
-      level: player.level ?? self.level,
-      xp: player.xp ?? self.xp ?? 0,
-      xpRequired: player.xpRequired ?? self.xpRequired ?? null,
-      xpPercent: player.xpPercent ?? self.xpPercent ?? null,
-      skillXp: player.skillXp ?? self.skillXp ?? 0,
-      skillXpPortion: player.skillXpPortion ?? self.skillXpPortion ?? 40,
-      skillLevel: player.skillLevel ?? self.skillLevel ?? 1,
-      skillXpInLevel: player.skillXpInLevel ?? self.skillXpInLevel ?? 0,
-      skillXpRequired: player.skillXpRequired ?? self.skillXpRequired ?? null,
-      skillXpPercent: player.skillXpPercent ?? self.skillXpPercent ?? null,
-      gold: player.gold ?? self.gold ?? 0,
-      hp: player.hp ?? self.hp,
-      maxHp: player.maxHp ?? self.maxHp,
-      mp: player.mp ?? self.mp,
-      maxMp: player.maxMp ?? self.maxMp,
-      sp: player.sp ?? self.sp,
-      maxSp: player.maxSp ?? self.maxSp,
-      raceId: player.raceId ?? self.raceId,
-      classId: player.classId ?? self.classId,
-      genderId: player.genderId ?? self.genderId,
+      name: typeof player.name === 'string' && player.name
+        ? player.name
+        : self.name,
+      color: typeof player.color === 'string' && player.color
+        ? player.color
+        : self.color,
+      ...authoritative,
+      gold: finiteNumberOrNull(player.gold) ?? self.gold ?? 0,
+      raceId: safeNonNegativeIntegerOrFallback(player.raceId, self.raceId),
+      classId: safeNonNegativeIntegerOrFallback(player.classId, self.classId),
+      genderId: safeNonNegativeIntegerOrFallback(
+        player.genderId,
+        self.genderId,
+      ),
     });
     if (Object.hasOwn(player, 'appearance')) {
       self.appearance = player.appearance;
@@ -2693,7 +2785,7 @@ function handlePlayerDied(payload = {}) {
   state.respawnCause = cause;
   state.pendingCombat = null;
   state.attackReadyAt = 0;
-  state.skillReadyAt.clear();
+  clearOptimisticCooldowns();
   state.cameraDrag = null;
   state.pointerDown = null;
   $('#touchJoystick')?.classList.remove('is-active');
@@ -2831,6 +2923,22 @@ function handleCombatEvent(payload = {}) {
   const defeated = feedback?.defeated === true;
   const attacker = resolveActor(payload.attackerId);
   const actor = resolveActor(payload.targetId);
+  const pendingMatched = pendingCombatMatchesEvent(state.pendingCombat, payload);
+  if (
+    attackerIsSelf
+    && (payload.kind === 'skill' || payload.skillId !== undefined)
+  ) {
+    const now = Date.now();
+    const cooldownUpdate = reconcileCombatCooldownEvent(
+      state.cooldownState,
+      payload,
+      gameplayStateContext(now),
+    );
+    if (cooldownUpdate.applied) {
+      state.cooldownState = cooldownUpdate.state;
+      syncSkillReadyAt(now);
+    }
+  }
   if (feedback) combatFeedback.play(feedback);
   if (attacker) {
     triggerActorAnimation(
@@ -2923,7 +3031,7 @@ function handleCombatEvent(payload = {}) {
             : 'is-hit';
     appendCombatMessage(describeCombatEvent(payload, feedback), tone);
   } else if (attackerIsSelf) {
-    state.pendingCombat = null;
+    if (pendingMatched) state.pendingCombat = null;
     const tone = defeated
       ? 'is-defeat'
       : payload.effectKind === 'heal'
@@ -2949,7 +3057,7 @@ function handleCombatEvent(payload = {}) {
 }
 
 function handleCombatReward(payload) {
-  state.pendingCombat = null;
+  if (state.pendingCombat?.type === 'basic') state.pendingCombat = null;
   if (payload.player) applyPlayerPayload(payload.player);
   const rewards = [];
   if (payload.xp) rewards.push(`${payload.xp} 经验`);
@@ -3705,28 +3813,33 @@ function handleServerError(payload) {
     state.respawnPending = false;
     updateDeathCountdown();
   }
-  const rejectedCombat = state.pendingCombat;
-  if (isOutOfRangeError(payload) && rejectedCombat?.targetId !== undefined) {
-    if (rejectedCombat.type === 'basic') state.attackReadyAt = 0;
-    if (rejectedCombat.type === 'skill') {
-      state.skillReadyAt.delete(rejectedCombat.skillId);
-    }
-    state.pendingCombat = null;
-    if (startAutoApproach({
-      targetId: rejectedCombat.targetId,
-      action: rejectedCombat.type === 'skill' ? 'skill' : 'basic',
-      skillId: rejectedCombat.skillId ?? null,
-      range: rejectedCombat.range ?? basicAttackRange(),
-    })) {
+  const now = Date.now();
+  const combatOutcome = reduceCombatError({
+    pending: state.pendingCombat,
+    payload,
+    cooldownState: state.cooldownState,
+    ...gameplayStateContext(now),
+  });
+  if (combatOutcome.matched) {
+    state.pendingCombat = combatOutcome.pending;
+    state.cooldownState = combatOutcome.cooldownState;
+    if (combatOutcome.action.rollbackAttack) state.attackReadyAt = 0;
+    syncSkillReadyAt(now);
+    const approach = combatOutcome.action.autoApproach;
+    if (
+      isOutOfRangeError(payload)
+      && approach
+      && startAutoApproach({
+        targetId: approach.targetId,
+        action: approach.action,
+        skillId: approach.skillId ?? null,
+        range: approach.range ?? basicAttackRange(),
+      })
+    ) {
       refreshActionBarState();
       return;
     }
-  }
-  if (state.pendingCombat) {
-    if (state.pendingCombat.type === 'basic') state.attackReadyAt = 0;
-    if (state.pendingCombat.type === 'skill') {
-      state.skillReadyAt.delete(state.pendingCombat.skillId);
-    }
+  } else if (combatOutcome.reason === 'pending-combat-expired') {
     state.pendingCombat = null;
   }
   if (state.pendingLearnSkillId !== null) {
@@ -4164,7 +4277,7 @@ function handleInputAck(payload = {}) {
   if (!self) return;
   const at = predictionClockTimestamp();
   if (!self.jumpPrediction) resetSelfJumpPrediction(self, at, self);
-  reconcileJumpAck(self.jumpPrediction, {
+  const result = reconcileJumpAck(self.jumpPrediction, {
     jumpSeq: payload.jumpSeq,
     accepted: payload.accepted !== false,
     z: payload.z,
@@ -4173,6 +4286,10 @@ function handleInputAck(payload = {}) {
     timestamp: at,
   });
   syncSelfJumpRenderState(self);
+  if (result?.accepted === false) {
+    showToast(payload.message || jumpRejectionMessage(payload));
+    refreshActionBarState();
+  }
 }
 
 function isJumpRejectionError(payload) {
@@ -4193,9 +4310,7 @@ function handleJumpRejectionError(payload) {
   if (!self) return;
   rollbackSelfJumpPrediction(self, performance.now());
   refreshActionBarState();
-  if (payload?.code === 'RATE_LIMITED') {
-    showToast(payload.message || '跳跃输入过于频繁');
-  }
+  showToast(jumpRejectionMessage(payload));
 }
 
 function recordActorMotionSample(
@@ -4341,7 +4456,14 @@ async function startGameSession(payload) {
   state.gameReady = false;
   state.lastFrameAt = performance.now();
   state.selfId = payload.selfId;
-  state.playerInfo = payload.player;
+  const initialPlayer = payload.player && typeof payload.player === 'object'
+    ? payload.player
+    : {};
+  const initialPlayerProjection = reconcileAuthoritativePlayer({}, initialPlayer);
+  state.playerInfo = {
+    ...initialPlayer,
+    ...initialPlayerProjection.fields,
+  };
   state.world = payload.world;
   if (state.world) {
     if (payload.movementRules?.terrainCollision) {
@@ -4364,7 +4486,13 @@ async function startGameSession(payload) {
     ?? state.characterOptions?.gameplayRules
     ?? state.gameplayRules;
   state.attackReadyAt = 0;
-  state.skillReadyAt.clear();
+  resetSkillCooldownState();
+  if (Object.hasOwn(initialPlayer, 'skillCooldowns')) {
+    reconcileAuthoritativeCooldowns(initialPlayer.skillCooldowns, {
+      now: Date.now(),
+      markPending: false,
+    });
+  }
   state.autoApproach = null;
   state.travelReadyAt = 0;
   state.travelPendingId = null;
@@ -4429,7 +4557,24 @@ async function startGameSession(payload) {
   const zonePlaceName = resolveZonePlaceName(payload.world, payload.travel);
   const reconnectDead = payload.player?.dead === true;
   if (self && state.playerInfo) {
-    for (const field of ['hp', 'maxHp', 'mp', 'maxMp', 'sp', 'maxSp']) {
+    for (const field of [
+      'hp',
+      'maxHp',
+      'mp',
+      'maxMp',
+      'sp',
+      'maxSp',
+      'level',
+      'xp',
+      'xpRequired',
+      'xpPercent',
+      'skillXp',
+      'skillXpPortion',
+      'skillLevel',
+      'skillXpInLevel',
+      'skillXpRequired',
+      'skillXpPercent',
+    ]) {
       const value = finiteNumberOrNull(state.playerInfo[field]);
       if (value !== null) self[field] = value;
     }
@@ -4685,14 +4830,18 @@ function updateHud() {
     refreshActionBarState();
     return;
   }
-  const maxHp = Math.max(1, self.maxHp || 1);
-  const hp = Math.max(0, Math.min(maxHp, self.hp ?? 0));
+  const maxHp = Math.max(1, finiteNumberOrNull(self.maxHp) ?? 1);
+  const hp = Math.max(0, Math.min(maxHp, finiteNumberOrNull(self.hp) ?? 0));
+  const maxMp = Math.max(0, finiteNumberOrNull(self.maxMp) ?? 0);
+  const mp = Math.max(0, Math.min(maxMp, finiteNumberOrNull(self.mp) ?? 0));
+  const maxSp = Math.max(0, finiteNumberOrNull(self.maxSp) ?? 0);
+  const sp = Math.max(0, Math.min(maxSp, finiteNumberOrNull(self.sp) ?? 0));
   $('#hudHpFill').style.width = `${(hp / maxHp) * 100}%`;
   $('#hudHpText').textContent = `HP ${Math.round(hp)} / ${Math.round(maxHp)}`;
   $('#hudMpText').textContent =
-    `MP ${Math.round(self.mp ?? 0)} / ${Math.round(self.maxMp ?? 0)}`;
+    `MP ${Math.round(mp)} / ${Math.round(maxMp)}`;
   $('#hudSpText').textContent =
-    `SP ${Math.round(self.sp ?? 0)} / ${Math.round(self.maxSp ?? 0)}`;
+    `SP ${Math.round(sp)} / ${Math.round(maxSp)}`;
   const experience = experienceSnapshot({
     ...self,
     ...state.playerInfo,
@@ -5782,6 +5931,38 @@ function skillDisplayName(skillId) {
   return state.skillNames.get(Number(skillId)) || '未知技能';
 }
 
+function skillActionDetailFor(presentation) {
+  return presentation.actionDetailLabel
+    || presentation.detailLabel
+    || '该技能暂时无法施放';
+}
+
+function skillAvailabilityFor(
+  skillId,
+  presentation,
+  now = Date.now(),
+  selectedTarget = state.selectedTarget,
+) {
+  const cooldown = currentSkillCooldown(skillId, now);
+  return resolveSkillAvailability({
+    skillId,
+    presentation,
+    effect: presentation.effect,
+    player: state.playerInfo,
+    selectedTarget,
+    selfId: state.selfId,
+    cooldownReadyAt: cooldown.readyAt,
+    now,
+    dead: state.dead,
+  });
+}
+
+function pendingCombatRejectionMessage(reason) {
+  if (reason === 'same-skill-in-flight') return '该技能正在施放中';
+  if (reason === 'same-action-in-flight') return '该动作正在结算中';
+  return '当前动作尚未结算，请稍后再试';
+}
+
 function createActionButton({
   kind,
   slot,
@@ -5800,6 +5981,9 @@ function createActionButton({
   button.dataset.shortcut = hotbarKeyLabel(slot);
   if (skillId !== null) button.dataset.skillId = String(skillId);
   button.title = title || label;
+  button.dataset.baseLabel = `${title || label} · 槽位 ${slot + 1}`;
+  button.setAttribute('aria-keyshortcuts', hotbarKeyLabel(slot));
+  button.setAttribute('aria-label', button.dataset.baseLabel);
   const key = document.createElement('kbd');
   key.textContent = hotbarKeyLabel(slot);
   const icon = document.createElement('span');
@@ -5834,6 +6018,7 @@ function createEmptyActionSlot(slot) {
   button.dataset.slot = String(slot);
   button.dataset.shortcut = hotbarKeyLabel(slot);
   button.title = `快捷栏槽 ${slot + 1} · 尚未指派技能`;
+  button.setAttribute('aria-label', `快捷栏槽 ${slot + 1}，空槽，快捷键 ${hotbarKeyLabel(slot)}`);
   const key = document.createElement('kbd');
   key.textContent = hotbarKeyLabel(slot);
   const icon = document.createElement('span');
@@ -5878,7 +6063,7 @@ function renderActionBar() {
       skillId: entry.skillId,
       iconId: skillIconIdFor(entry.skillId),
       title:
-        `${name} Lv.${entry.level} · ${presentation.statusLabel} · ${presentation.detailLabel} · 槽 ${slot + 1}`,
+        `${name} Lv.${entry.level} · ${presentation.statusLabel} · ${skillActionDetailFor(presentation)} · 槽 ${slot + 1}`,
     }));
   }
   refreshActionBarState();
@@ -5913,7 +6098,8 @@ function refreshActionBarState() {
       const target = state.selectedTarget;
       const unavailable = !target
         || target.id === state.selfId
-        || target.entityKind !== 'mob';
+        || target.entityKind !== 'mob'
+        || target.dead === true;
       button.disabled = state.dead || remaining > 0;
       button.classList.toggle('is-cooling', remaining > 0);
       button.classList.toggle('is-unavailable', unavailable);
@@ -5923,6 +6109,17 @@ function refreshActionBarState() {
           ? `${(remaining / 1000).toFixed(1)}s`
           : '';
       }
+      const status = remaining > 0
+        ? `冷却中 ${(remaining / 1000).toFixed(1)} 秒`
+        : state.dead
+          ? '已倒下'
+          : unavailable
+            ? '需目标'
+            : '可发动';
+      button.setAttribute(
+        'aria-label',
+        `${button.dataset.baseLabel || '普通攻击'}，${status}`,
+      );
       continue;
     }
     const skillId = Number(button.dataset.skillId);
@@ -5931,16 +6128,16 @@ function refreshActionBarState() {
       button.disabled = true;
       button.classList.add('is-unavailable');
       if (cooldownText) cooldownText.textContent = '不可施放';
+      button.setAttribute(
+        'aria-label',
+        `${button.dataset.baseLabel || '技能'}，不可施放`,
+      );
       continue;
     }
-    const effect = presentation.effect;
-    const total = Math.max(100, Number(effect.cooldownMs ?? 1500));
-    const remaining = Math.max(0, (state.skillReadyAt.get(skillId) ?? 0) - now);
-    const mp = Number(state.playerInfo?.mp ?? 0);
-    const target = state.selectedTarget;
-    const needsTarget = effect.kind !== 'heal';
-    const unavailable = mp < (effect.mpCost ?? 0)
-      || (needsTarget && (!target || target.id === state.selfId || target.entityKind !== 'mob'));
+    const availability = skillAvailabilityFor(skillId, presentation, now);
+    const total = availability.totalCooldownMs;
+    const remaining = availability.remainingMs;
+    const unavailable = !availability.available;
     button.disabled = state.dead || remaining > 0;
     button.classList.toggle('is-cooling', remaining > 0);
     button.classList.toggle('is-unavailable', unavailable);
@@ -5948,12 +6145,17 @@ function refreshActionBarState() {
     if (cooldownText) {
       cooldownText.textContent = remaining > 0
         ? `${(remaining / 1000).toFixed(1)}s`
-        : mp < (effect.mpCost ?? 0)
-          ? '法力不足'
-          : needsTarget && unavailable
-            ? '需目标'
-            : '';
+        : unavailable
+          ? availability.label
+          : '';
     }
+    const status = remaining > 0
+      ? `冷却中 ${(remaining / 1000).toFixed(1)} 秒`
+      : availability.label;
+    button.setAttribute(
+      'aria-label',
+      `${button.dataset.baseLabel || skillDisplayName(skillId)}，${status}`,
+    );
   }
   refreshTravelCooldownState();
 }
@@ -5969,6 +6171,10 @@ function performBasicAttack() {
   const target = state.selectedTarget;
   if (!target || target.id === state.selfId) {
     showToast('请先点击地图中的敌对生物');
+    return;
+  }
+  if (target.dead === true) {
+    showToast('攻击目标已不存在');
     return;
   }
   if (target.entityKind !== 'mob') {
@@ -6009,17 +6215,23 @@ function dispatchBasicAttack(targetId) {
     showToast('攻击目标已不存在');
     return;
   }
+  const pendingResult = beginPendingCombat(state.pendingCombat, {
+    type: 'basic',
+    targetId: target.id,
+    range: basicAttackRange(),
+  }, { now });
+  if (!pendingResult.ok) {
+    showToast(pendingCombatRejectionMessage(pendingResult.reason));
+    refreshActionBarState();
+    return;
+  }
   if (!sendEnvelope('combat.attack', { targetId: target.id })) {
     showToast('世界连接尚未就绪');
     return;
   }
   const cooldown = Math.max(300, Number(state.playerInfo?.combatStats?.cooldownMs ?? 800));
   state.attackReadyAt = now + cooldown;
-  state.pendingCombat = {
-    type: 'basic',
-    targetId: target.id,
-    range: basicAttackRange(),
-  };
+  state.pendingCombat = pendingResult.pending;
   refreshActionBarState();
 }
 
@@ -6032,15 +6244,16 @@ function performSkill(skillId) {
     return;
   }
   const now = Date.now();
-  if (now < (state.skillReadyAt.get(skillId) ?? 0)) {
-    showToast(`${skillDisplayName(skillId)} 尚在冷却`);
+  const availability = skillAvailabilityFor(skillId, presentation, now);
+  if (!availability.available) {
+    showToast(
+      availability.reason === 'cooldown'
+        ? `${skillDisplayName(skillId)} 尚在冷却`
+        : availability.message,
+    );
     return;
   }
   const effect = presentation.effect;
-  if (Number(state.playerInfo?.mp ?? 0) < Number(effect.mpCost ?? 0)) {
-    showToast('法力不足');
-    return;
-  }
   const target = state.selectedTarget;
   if (
     effect.kind !== 'heal'
@@ -6083,13 +6296,22 @@ function dispatchSkillCast(skillId, targetId) {
   const presentation = skillPresentationFor(skillId);
   if (!presentation.castable) return;
   const now = Date.now();
-  if (now < (state.skillReadyAt.get(skillId) ?? 0)) return;
   const effect = presentation.effect;
-  if (Number(state.playerInfo?.mp ?? 0) < Number(effect.mpCost ?? 0)) {
-    showToast('法力不足');
+  const target = targetId === null ? null : resolveActor(targetId);
+  const availability = skillAvailabilityFor(
+    skillId,
+    presentation,
+    now,
+    target,
+  );
+  if (!availability.available) {
+    if (availability.reason === 'target-required') {
+      showToast('技能目标已不存在');
+    } else {
+      showToast(availability.message);
+    }
     return;
   }
-  const target = targetId === null ? null : resolveActor(targetId);
   if (
     effect.kind !== 'heal'
     && (!target || target.entityKind !== 'mob' || target.dead)
@@ -6100,17 +6322,29 @@ function dispatchSkillCast(skillId, targetId) {
   const payload = effect.kind === 'heal'
     ? { skillId }
     : { skillId, targetId: target.id };
-  if (!sendEnvelope('combat.skill', payload)) {
-    showToast('世界连接尚未就绪');
-    return;
-  }
-  state.skillReadyAt.set(skillId, now + Math.max(100, Number(effect.cooldownMs ?? 1500)));
-  state.pendingCombat = {
+  const pendingResult = beginPendingCombat(state.pendingCombat, {
     type: 'skill',
     skillId,
     targetId: target?.id ?? null,
     range: Number(effect.range) > 0 ? Number(effect.range) : 110,
-  };
+  }, { now });
+  if (!pendingResult.ok) {
+    showToast(pendingCombatRejectionMessage(pendingResult.reason));
+    refreshActionBarState();
+    return;
+  }
+  if (!sendEnvelope('combat.skill', payload)) {
+    showToast('世界连接尚未就绪');
+    return;
+  }
+  state.pendingCombat = pendingResult.pending;
+  const optimistic = beginOptimisticSkillCooldown(state.cooldownState, {
+    skillId,
+    effect,
+    now,
+  });
+  if (optimistic.applied) state.cooldownState = optimistic.state;
+  syncSkillReadyAt(now);
   refreshActionBarState();
 }
 
@@ -6574,6 +6808,7 @@ const ZONE_MAP_PADDING = 7;
 function updateZoneMapSourceStatus() {
   const zoneMap = state.zoneMap;
   if (!zoneMap) return;
+  if (zoneMap.showingRegion) return;
   const failedLayer = Array.from(zoneMap.images.values()).some(
     (entry) => entry.status === 'failed',
   );
@@ -6619,9 +6854,33 @@ function initializeZoneMap(world, travel) {
     selfRotation: 0,
   };
   state.zoneMap = zoneMap;
+  const hudCanvas = $('#zoneMapCanvas');
+  if (hudCanvas) {
+    for (const key of Object.keys(hudCanvas.dataset)) {
+      if (key.startsWith('pointer')) delete hudCanvas.dataset[key];
+    }
+    delete hudCanvas.dataset.region;
+    delete hudCanvas.dataset.mapKind;
+    hudCanvas.dataset.zoneId = zoneMap.worldId;
+    hudCanvas.dataset.zoneMapGeneration = String(generation);
+  }
+  const region = resolveAtlasRegion(world);
+  if (region && (String(world.id) === region || String(world.id) === '410')) {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => {
+      if (state.zoneMap !== zoneMap) return;
+      zoneMap.regionImage = image;
+      zoneMap.region = region;
+      updateZoneMapSourceStatus();
+      drawZoneMap();
+    };
+    image.src = '/map-' + regionMaps.get(region)[1] + '.png';
+  }
   const titleNode = $('#zoneMapTitle');
   if (titleNode) titleNode.textContent = title;
   updateZoneMapSourceStatus();
+  if (isPanelOpen('world')) renderWorldDrawer();
 
   const terrainPreviewUrl = world?.terrain?.preview?.dataUrl;
   if (terrainPreviewUrl) {
@@ -6841,6 +7100,59 @@ function drawZoneMap() {
   if (!ctx) return;
   const width = canvas.width;
   const height = canvas.height;
+  const actor = state.players.get(state.selfId);
+  const regionImage = zoneMap.regionImage;
+  if (regionImage && actor) {
+    const location = projectRegionPoint(zoneMap.region, world, actor, regionImage);
+    if (location) {
+      const layout = fitZoneMapLayout({
+        canvasWidth: width,
+        canvasHeight: height,
+        worldWidth: regionImage.naturalWidth,
+        worldHeight: regionImage.naturalHeight,
+        padding: 0,
+      });
+      const arrow = resolveZoneMapArrow({
+        dirX: actor.dirX,
+        dirY: actor.dirY,
+        fallbackRotation: zoneMap.selfRotation,
+        moving: Boolean(actor.isMoving),
+      });
+      if (arrow.hasDirection) zoneMap.selfRotation = arrow.rotation;
+      const point = {
+        x: layout.originX + location.x * layout.scale,
+        y: layout.originY + location.y * layout.scale,
+      };
+      ctx.fillStyle = '#100f0d';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(regionImage, layout.originX, layout.originY, layout.drawWidth, layout.drawHeight);
+      const rotation = Math.atan2(arrow.x, arrow.y);
+      drawZoneMapPlayerArrow(ctx, point, { ...arrow, rotation });
+      if (zoneMap.atlas?.isConnected) updateAtlasPointer(zoneMap.atlas, world, actor, arrow);
+      if (!zoneMap.showingRegion) {
+        zoneMap.showingRegion = true;
+        canvas.dataset.region = zoneMap.region;
+        const name = regionMaps.get(zoneMap.region)[0];
+        $('#zoneMapSource').textContent = name;
+        canvas.setAttribute('aria-label', name + '全图，' + zoneMap.title);
+      }
+      Object.assign(canvas.dataset, {
+        mapKind: 'regional-map', zoneId: zoneMap.worldId,
+        zoneMapGeneration: zoneMap.generation, pointerProjection: 'regional-image',
+        pointerX: point.x, pointerY: point.y, pointerRotation: rotation,
+        pointerWorldX: actor.rx ?? actor.x, pointerWorldY: actor.ry ?? actor.y,
+        pointerState: arrow.isMoving ? 'moving' : 'idle',
+        pointerRotationSource: arrow.hasDirection ? 'direction' : 'fallback',
+        mapCoverage: '1.000', baseMapLayers: '1', terrainFallback: 'false',
+      });
+      return;
+    }
+  }
+  if (canvas.dataset.region) {
+    zoneMap.showingRegion = false;
+    delete canvas.dataset.region;
+    updateZoneMapSourceStatus();
+  }
   const worldWidth = Math.max(
     1,
     finiteNumberOrNull(world.width)
@@ -6986,6 +7298,8 @@ function drawZoneMap() {
     canvas.dataset.pointerState = telemetry.state;
     canvas.dataset.pointerRotationSource = telemetry.rotationSource;
     drawZoneMapPlayerArrow(ctx, point, arrow);
+    const atlas = zoneMap.atlas;
+    if (atlas?.isConnected) updateAtlasPointer(atlas, world, self, arrow);
   }
 }
 
@@ -7368,39 +7682,7 @@ function clampPercent(value) {
 }
 
 function experienceSnapshot(player = state.playerInfo) {
-  const level = Math.max(1, Number(player?.level) || 1);
-  const xp = Math.max(0, Number(player?.xp) || 0);
-  const xpRequiredValue = finiteNumberOrNull(player?.xpRequired);
-  const xpRequired = xpRequiredValue !== null && xpRequiredValue > 0
-    ? Math.floor(xpRequiredValue)
-    : null;
-  const xpPercent = finiteNumberOrNull(player?.xpPercent);
-  const skillXp = Math.max(0, Number(player?.skillXp ?? 0) || 0);
-  const skillLevel = Math.max(1, Number(player?.skillLevel) || 1);
-  const skillXpRequiredValue = finiteNumberOrNull(player?.skillXpRequired);
-  const skillXpRequired = skillXpRequiredValue !== null
-    && skillXpRequiredValue > 0
-    ? Math.floor(skillXpRequiredValue)
-    : null;
-  const skillXpInLevel = Math.max(0, Number(player?.skillXpInLevel) || 0);
-  return {
-    level,
-    xp,
-    xpRequired,
-    xpPercent: clampPercent(
-      xpPercent ?? (xpRequired ? (xp / xpRequired) * 100 : 100),
-    ),
-    skillXp,
-    skillLevel,
-    skillXpInLevel,
-    skillXpRequired,
-    skillXpPercent: clampPercent(
-      player?.skillXpPercent
-      ?? (skillXpRequired
-        ? (skillXpInLevel / skillXpRequired) * 100
-        : 100),
-    ),
-  };
+  return projectAuthoritativeExperience(player);
 }
 
 function createExperienceMeter({
@@ -7562,7 +7844,7 @@ function createSkillTrainingSection() {
         copy,
         'span',
         '',
-        `Lv.${entry.level} · ${presentation.statusLabel} · ${presentation.detailLabel}`,
+        `Lv.${entry.level} · ${presentation.statusLabel} · ${skillActionDetailFor(presentation)}`,
       );
       item.append(copy);
       if (presentation.castable) {
@@ -8048,12 +8330,114 @@ function createTravelNetworkEntry(overview) {
   return button;
 }
 
+const regionMaps = new Map([
+  ['199', ['北海之国', 'ge', 2000, 9500]],
+  ['299', ['辽野之国', 'es', 800, 2600]],
+  ['399', ['日出之国', 'el', -5000, 6000]],
+  ['499', ['国界战区', 'fr', 0, 7000]],
+  ['599', ['沙漠', 'ep', 4000, 1600]],
+]);
+
+function resolveAtlasRegion(world) {
+  const region = String(world.clientMap?.authority?.parentZoneId ?? (String(world.id) === '410' ? '499' : world.id));
+  return regionMaps.has(region) ? region : null;
+}
+
+function projectRegionPoint(region, world, self, image) {
+  const bounds = world.original?.server?.bounds ?? currentTravelNode()?.bounds;
+  if (!bounds || !image.naturalWidth) return null;
+  const [, , targetX, targetY] = regionMaps.get(region);
+  const globalX = (bounds.minX + (self.rx ?? self.x)) / 5;
+  const globalY = (bounds.minY + (self.ry ?? self.y)) / 5;
+  const pixelX = 125 + Math.trunc((targetX + Math.trunc(Math.fround(globalX))) / 4);
+  const pixelY = 125 + Math.trunc((targetY - Math.trunc(Math.fround(globalY))) / 4);
+  if (!(pixelX >= 125 && pixelX < image.naturalWidth - 125
+    && pixelY >= 125 && pixelY < image.naturalHeight - 125)) return null;
+  return { x: pixelX, y: pixelY };
+}
+
+function updateAtlasPointer(atlas, world, self, arrow) {
+  const image = atlas.querySelector('img');
+  const pointer = atlas.querySelector('.atlas-pointer');
+  if (!pointer) return;
+  const point = projectRegionPoint(atlas.dataset.region, world, self, image);
+  pointer.hidden = !point;
+  if (!point) return;
+  pointer.style.left = point.x / image.naturalWidth * 100 + '%';
+  pointer.style.top = point.y / image.naturalHeight * 100 + '%';
+  const rotation = Math.atan2(arrow.x, arrow.y);
+  pointer.style.transform = 'translate(-50%, -50%) rotate(' + rotation + 'rad)';
+}
+
+function appendRegionMap(body) {
+  const world = state.world;
+  if (!world || !state.zoneMap) return;
+  const region = resolveAtlasRegion(world);
+  const spec = regionMaps.get(region);
+  if (!spec) return;
+  const [name, code] = spec;
+  const section = document.createElement('section');
+  section.className = 'region-atlas';
+  const header = appendTextElement(section, 'header', '', '');
+  appendTextElement(header, 'strong', '', name);
+  const zoom = appendTextElement(header, 'button', '', '放大');
+  zoom.disabled = true;
+  zoom.type = 'button';
+  zoom.setAttribute('aria-pressed', 'false');
+  const viewport = appendTextElement(section, 'div', 'atlas-viewport', '');
+  const atlas = appendTextElement(viewport, 'div', 'atlas-image', '');
+  atlas.dataset.region = region;
+  state.zoneMap.atlas = atlas;
+  const image = new Image();
+  image.alt = name + '全图';
+  image.onload = () => {
+    if (!atlas.isConnected || state.zoneMap?.atlas !== atlas) return;
+    drawZoneMap();
+    zoom.hidden = false;
+    zoom.disabled = false;
+  };
+  image.onerror = () => {
+    if (!atlas.isConnected || state.zoneMap?.atlas !== atlas) return;
+    zoom.hidden = true;
+    image.hidden = true;
+    const pointer = atlas.querySelector('.atlas-pointer');
+    if (pointer) pointer.hidden = true;
+    const retry = appendTextElement(atlas, 'button', '', '重新加载地图');
+    retry.type = 'button';
+    retry.onclick = () => {
+      if (state.zoneMap?.atlas !== atlas) return;
+      retry.remove();
+      image.hidden = false;
+      image.src = '/map-' + code + '.png';
+    };
+  };
+  image.src = '/map-' + code + '.png';
+  atlas.append(image);
+  if (String(world.id) === region || String(world.id) === '410') {
+    const pointer = appendTextElement(atlas, 'span', 'atlas-pointer', '▲');
+    pointer.hidden = true;
+    pointer.setAttribute('aria-label', '我的位置');
+  }
+  zoom.onclick = () => {
+    const enlarged = atlas.classList.toggle('enlarged');
+    zoom.textContent = enlarged ? '全图' : '放大';
+    zoom.setAttribute('aria-pressed', String(enlarged));
+    const focus = atlas.querySelector('.atlas-pointer:not([hidden])') ?? image;
+    const center = focus.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    viewport.scrollLeft += center.left - frame.left + (center.width - frame.width) / 2;
+    viewport.scrollTop += center.top - frame.top + (center.height - frame.height) / 2;
+  };
+  body.append(section);
+}
+
 function renderWorldDrawer() {
   if (!isPanelOpen('world')) return;
   $('#utilityDrawerTitle').textContent = '世界地图';
   $('#utilityDrawerKicker').textContent = 'WORLD MAP';
   const body = $('#utilityDrawerBody');
   body.replaceChildren();
+  appendRegionMap(body);
   const overview = currentTravelOverview();
   const currentNode = currentTravelNode();
   const neighbors = state.travel?.neighbors ?? [];
@@ -8341,6 +8725,11 @@ async function openPanel(kind) {
   } else if (kind === 'world') {
     renderWorldDrawer();
   }
+  panelCardElement(kind)?.scrollIntoView?.({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: 'auto',
+  });
   updateTravelRouteResume();
 }
 
@@ -8445,6 +8834,7 @@ function cleanupGame() {
   if (canvas) {
     delete canvas.dataset.mapKind;
     delete canvas.dataset.zoneId;
+    delete canvas.dataset.region;
     delete canvas.dataset.zoneMapGeneration;
     delete canvas.dataset.pointerProjection;
     delete canvas.dataset.pointerX;
@@ -8473,7 +8863,7 @@ function cleanupGame() {
   state.travel = null;
   state.gameplayRules = null;
   state.attackReadyAt = 0;
-  state.skillReadyAt.clear();
+  resetSkillCooldownState();
   state.travelReadyAt = 0;
   state.travelPendingId = null;
   state.nearbyPortalId = null;
