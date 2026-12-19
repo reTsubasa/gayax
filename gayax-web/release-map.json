@@ -1,8 +1,33 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.22",
+  "current": "0.4.23",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.23",
+      "date": "2026-12-19",
+      "title": "RF-W044B 原版 14 步地区标题动画浏览器接线与 20ms 队列",
+      "summary": "将原版 14 步标题参数、x/y/third/delay 与同步注册语义接入真实 HUD、DOM/CSS 和 20ms 高优先级就绪队列；支持普通旅行取消、Zone 321 抑制、重入与离场清理，完成真实 Chromium 14/14 步与三张截图见证，保留实时像素/音频/循环节拍残余。",
+      "changes": [
+        {
+          "id": "V063-01",
+          "kind": "feature",
+          "title": "接入 RF-W044 经典地区标题动画浏览器运行链",
+          "scope": ["world-map", "zone-announcement", "title-animation", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-133-RF-W044B-14步标题动画浏览器接线与20ms队列.md",
+            "gayax-web/public/rf-w044-classic-title-animation.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/index.html",
+            "gayax-web/public/game.css",
+            "gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs",
+            "gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs",
+            "gayax-web/test/rf-w044-classic-title-animation.test.js",
+            "gayax-web/test/rf-w044-classic-title-animation-browser.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.22",
       "date": "2026-12-19",

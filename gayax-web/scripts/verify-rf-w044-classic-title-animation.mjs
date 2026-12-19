@@ -8,8 +8,13 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   RF_W044_ASSERTION_NAMES,
+  RF_W044_BROWSER_CONTROLLER_SCHEMA,
+  RF_W044_BROWSER_EVENT_NAMES,
+  RF_W044_BROWSER_POLL_INTERVAL_MS,
   RF_W044_CONTRACT_SCHEMA,
   RF_W044_GENERATED_AT,
+  RF_W044_HIGH_PRIORITY_QUEUE_CAPACITY,
+  RF_W044_HIGH_PRIORITY_QUEUE_SCHEMA,
   RF_W044_RESIDUAL_REGISTER_SCHEMA,
   RF_W044_RESIDUAL_SPECS,
   RF_W044_ROUND,
@@ -21,9 +26,11 @@ import {
   RF_W044_TITLE_Y_VALUES,
   RF_W044_WORK_ITEM,
   assertClassicTitleAnimationInvariants,
+  createClassicTitleAnimationDomController,
   createClassicTitleAnimationPlan,
   createClassicTitleAnimationRegistrations,
   createClassicTitleAnimationRunner,
+  createClassicTitleHighPriorityQueue,
 } from '../public/rf-w044-classic-title-animation.js';
 
 export const RF_W044_VERIFIER_SCHEMA =
@@ -52,12 +59,30 @@ export const RF_W044_E123_VERIFIER_PATH =
   'gayax-web/scripts/verify-e123-zone-map-ui-announcement.mjs';
 export const RF_W044_MODULE_PATH =
   'gayax-web/public/rf-w044-classic-title-animation.js';
+export const RF_W044_GAME_APP_PATH =
+  'gayax-web/public/game-app.js';
+export const RF_W044_INDEX_PATH =
+  'gayax-web/public/index.html';
+export const RF_W044_CSS_PATH =
+  'gayax-web/public/game.css';
+export const RF_W044_UNIT_TEST_PATH =
+  'gayax-web/test/rf-w044-classic-title-animation.test.js';
+export const RF_W044_BROWSER_QA_PATH =
+  'gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs';
+export const RF_W044_BROWSER_TEST_PATH =
+  'gayax-web/test/rf-w044-classic-title-animation-browser.test.js';
 
 export const RF_W044_SOURCE_INPUT_PATHS = Object.freeze([
   RF_W044_E123_REPORT_PATH,
   RF_W044_E110_REPORT_PATH,
   RF_W044_E123_VERIFIER_PATH,
   RF_W044_MODULE_PATH,
+  RF_W044_GAME_APP_PATH,
+  RF_W044_INDEX_PATH,
+  RF_W044_CSS_PATH,
+  RF_W044_UNIT_TEST_PATH,
+  RF_W044_BROWSER_QA_PATH,
+  RF_W044_BROWSER_TEST_PATH,
 ]);
 
 const PINNED_EVIDENCE = Object.freeze({
@@ -233,6 +258,97 @@ function createManualScheduler() {
   };
 }
 
+function createVerifierFakeDom() {
+  const classes = new Set();
+  const properties = new Map();
+  const events = [];
+  const listeners = new Map();
+  const root = {
+    hidden: true,
+    dataset: {},
+    classList: {
+      add(name) {
+        classes.add(name);
+      },
+      remove(name) {
+        classes.delete(name);
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    },
+    style: {
+      setProperty(name, value) {
+        properties.set(name, String(value));
+      },
+      getPropertyValue(name) {
+        return properties.get(name) ?? '';
+      },
+      removeProperty(name) {
+        properties.delete(name);
+      },
+    },
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(handler);
+    },
+    dispatchEvent(event) {
+      events.push(event);
+      for (const handler of listeners.get(event.type) ?? []) handler(event);
+      return true;
+    },
+  };
+  const textElement = { textContent: '' };
+  root.querySelector = () => textElement;
+  return {
+    root,
+    textElement,
+    events,
+    properties,
+    classes,
+  };
+}
+
+function createVerifierFakeTimers() {
+  let nextHandle = 1;
+  const records = new Map();
+  const scheduled = [];
+  const cleared = [];
+  return {
+    records,
+    scheduled,
+    cleared,
+    setIntervalFn(handler, delay) {
+      const handle = nextHandle;
+      nextHandle += 1;
+      const record = {
+        handle,
+        handler,
+        delay,
+        cleared: false,
+      };
+      records.set(handle, record);
+      scheduled.push({ handle, delay });
+      return handle;
+    },
+    clearIntervalFn(handle) {
+      cleared.push(handle);
+      const record = records.get(handle);
+      if (record) record.cleared = true;
+    },
+    active() {
+      return [...records.values()].filter((entry) => !entry.cleared);
+    },
+    tickAll() {
+      for (const record of this.active()) record.handler();
+    },
+  };
+}
+
+function hasOnlyEmptyClassicTitleDataset(root) {
+  return Object.keys(root.dataset).length === 0;
+}
+
 function evaluateAssertions(sourceBuffers) {
   const assertions = [];
   const push = (name, condition, detail) => {
@@ -247,9 +363,22 @@ function evaluateAssertions(sourceBuffers) {
   const e110Buffer = sourceBuffers.get(RF_W044_E110_REPORT_PATH);
   const e123VerifierBuffer = sourceBuffers.get(RF_W044_E123_VERIFIER_PATH);
   const moduleBuffer = sourceBuffers.get(RF_W044_MODULE_PATH);
+  const gameAppBuffer = sourceBuffers.get(RF_W044_GAME_APP_PATH);
+  const indexBuffer = sourceBuffers.get(RF_W044_INDEX_PATH);
+  const cssBuffer = sourceBuffers.get(RF_W044_CSS_PATH);
+  const unitTestBuffer = sourceBuffers.get(RF_W044_UNIT_TEST_PATH);
+  const browserQaBuffer = sourceBuffers.get(RF_W044_BROWSER_QA_PATH);
+  const browserTestBuffer = sourceBuffers.get(RF_W044_BROWSER_TEST_PATH);
   const e123Text = e123Buffer.toString('utf8');
   const e110Text = e110Buffer.toString('utf8');
   const e123VerifierText = e123VerifierBuffer.toString('utf8');
+  const moduleText = moduleBuffer.toString('utf8');
+  const gameAppText = gameAppBuffer.toString('utf8');
+  const indexText = indexBuffer.toString('utf8');
+  const cssText = cssBuffer.toString('utf8');
+  const unitTestText = unitTestBuffer.toString('utf8');
+  const browserQaText = browserQaBuffer.toString('utf8');
+  const browserTestText = browserTestBuffer.toString('utf8');
 
   const evidencePins = [
     [RF_W044_E123_REPORT_PATH, e123Buffer],
@@ -262,8 +391,10 @@ function evaluateAssertions(sourceBuffers) {
   ));
   push(
     'frozen-evidence-inputs-pinned',
-    evidencePinned && moduleBuffer.length > 0,
-    `E123=${sha256(e123Buffer).slice(0, 12)},E110=${sha256(e110Buffer).slice(0, 12)},module=${sha256(moduleBuffer).slice(0, 12)}`,
+    evidencePinned
+      && moduleBuffer.length > 0
+      && [...sourceBuffers.values()].every((buffer) => buffer.length > 0),
+    `E123=${sha256(e123Buffer).slice(0, 12)},E110=${sha256(e110Buffer).slice(0, 12)},module=${sha256(moduleBuffer).slice(0, 12)},sources=${sourceBuffers.size}`,
   );
 
   const parsedY = parseNumericArray(
@@ -357,7 +488,7 @@ function evaluateAssertions(sourceBuffers) {
     plan !== null
     && plan.schema === 'gayax-rf-w044-classic-title-animation-plan-v1'
     && plan.stepCount === 14
-    && plan.browserWiringApplied === false
+    && plan.browserWiringApplied === true
     && plan.liveRuntimeClaim === false
     && Object.isFrozen(plan)
     && Object.isFrozen(plan.steps)
@@ -368,7 +499,7 @@ function evaluateAssertions(sourceBuffers) {
   push(
     'plan-schema-and-immutability',
     planInvariant,
-    'plan frozen; step copies isolated; browserWiringApplied=false',
+    'plan frozen; step copies isolated; browserWiringApplied=true; liveRuntimeClaim=false',
   );
 
   let nullThrew = false;
@@ -651,6 +782,698 @@ function evaluateAssertions(sourceBuffers) {
     'fifth schedule error clears handles 1..4 and rethrows',
   );
 
+  const readinessTimers = createVerifierFakeTimers();
+  const readinessQueue = createClassicTitleHighPriorityQueue({
+    capacity: 2,
+    now: () => 1000,
+    setIntervalFn: readinessTimers.setIntervalFn,
+    clearIntervalFn: readinessTimers.clearIntervalFn,
+  });
+  const readinessDelivered = [];
+  const readinessHandle = readinessQueue.schedule(
+    { dueAt: 1100, label: 'readiness' },
+    () => readinessDelivered.push('readiness'),
+  );
+  const earlyPoll = readinessQueue.poll(1079);
+  const inclusivePoll = readinessQueue.poll(1080);
+  inclusivePoll.deliver();
+  const readinessSnapshot = readinessQueue.getSnapshot();
+  const queueReadinessWorked = (
+    readinessSnapshot.schema === RF_W044_HIGH_PRIORITY_QUEUE_SCHEMA
+    && readinessSnapshot.capacity === 2
+    && readinessSnapshot.readinessWindowMs === 20
+    && readinessSnapshot.pollIntervalMs === 20
+    && earlyPoll === null
+    && inclusivePoll.handle === readinessHandle
+    && inclusivePoll.polledAt === 1080
+    && inclusivePoll.dueAt === 1100
+    && inclusivePoll.earlyByMs === 20
+    && isDeepStrictEqual(readinessDelivered, ['readiness'])
+    && readinessSnapshot.pending === 0
+    && readinessSnapshot.deliveredCount === 1
+  );
+  push(
+    'browser-queue-uses-20ms-inclusive-readiness',
+    queueReadinessWorked,
+    'dueAt=1100; poll(1079)=null; poll(1080)=ready; earlyByMs=20',
+  );
+
+  const headQueue = createClassicTitleHighPriorityQueue({
+    now: () => 1000,
+    setIntervalFn: readinessTimers.setIntervalFn,
+    clearIntervalFn: readinessTimers.clearIntervalFn,
+  });
+  headQueue.schedule({ dueAt: 1200, label: 'head' }, () => {});
+  headQueue.schedule({ dueAt: 1000, label: 'behind-head' }, () => {});
+  const blockedBehindHead = headQueue.poll(1080);
+  const headReady = headQueue.poll(1180);
+  const secondReady = headQueue.poll(1180);
+  const queueHeadOnlyWorked = (
+    blockedBehindHead === null
+    && headReady.registration.label === 'head'
+    && secondReady.registration.label === 'behind-head'
+    && headQueue.getSnapshot().pending === 0
+    && headQueue.getSnapshot().deliveredCount === 2
+  );
+  push(
+    'browser-queue-pops-head-only-fifo',
+    queueHeadOnlyWorked,
+    'head due1200 blocks later-row due1000; one pop per poll',
+  );
+
+  const boundedQueue = createClassicTitleHighPriorityQueue({
+    capacity: 2,
+    now: () => 1000,
+    setIntervalFn: readinessTimers.setIntervalFn,
+    clearIntervalFn: readinessTimers.clearIntervalFn,
+  });
+  const boundedFirst = boundedQueue.schedule({ dueAt: 1100 }, () => {});
+  boundedQueue.schedule({ dueAt: 1200 }, () => {});
+  let overflowCode = null;
+  try {
+    boundedQueue.schedule({ dueAt: 1300 }, () => {});
+  } catch (error) {
+    overflowCode = error.code;
+  }
+  const overflowSnapshot = boundedQueue.getSnapshot();
+  const cancelledFirst = boundedQueue.cancelScheduled(boundedFirst);
+  const cancelledFirstAgain = boundedQueue.cancelScheduled(boundedFirst);
+  boundedQueue.schedule({ dueAt: 1300 }, () => {});
+  const clearedQueueCount = boundedQueue.clear();
+  const clearedQueueSnapshot = boundedQueue.getSnapshot();
+  const queueCapacityWorked = (
+    overflowCode === 'RF_W044_QUEUE_CAPACITY_EXCEEDED'
+    && overflowSnapshot.rejectedOverflowCount === 1
+    && overflowSnapshot.pending === 2
+    && RF_W044_HIGH_PRIORITY_QUEUE_CAPACITY === 500
+    && cancelledFirst === true
+    && cancelledFirstAgain === false
+    && clearedQueueCount === 2
+    && clearedQueueSnapshot.pending === 0
+    && clearedQueueSnapshot.cancelledCount === 3
+  );
+  push(
+    'browser-queue-capacity-and-cancel-cleanup',
+    queueCapacityWorked,
+    'capacity=500 contract; overflow fails closed; cancel and clear drain queue',
+  );
+
+  const baseDom = createVerifierFakeDom();
+  const baseTimers = createVerifierFakeTimers();
+  const baseClock = { value: 1000 };
+  const baseSteps = [];
+  const baseCompletions = [];
+  const basePlays = [];
+  baseDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.play,
+    (event) => basePlays.push(event.detail),
+  );
+  baseDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.step,
+    (event) => {
+      baseSteps.push({
+        time: baseClock.value,
+        detail: event.detail,
+        domHidden: baseDom.root.hidden,
+        domVisible: baseDom.classes.has('is-visible'),
+        text: baseDom.textElement.textContent,
+        styleX: baseDom.properties.get('--classic-title-x'),
+        styleY: baseDom.properties.get('--classic-title-y'),
+        thirdStyle:
+          baseDom.properties.get('--classic-title-third-argument'),
+        dataset: { ...baseDom.root.dataset },
+      });
+    },
+  );
+  baseDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.complete,
+    (event) => baseCompletions.push(event.detail),
+  );
+  const baseController = createClassicTitleAnimationDomController({
+    root: baseDom.root,
+    textElement: baseDom.textElement,
+    now: () => baseClock.value,
+    setIntervalFn: baseTimers.setIntervalFn,
+    clearIntervalFn: baseTimers.clearIntervalFn,
+  });
+  const baseHandle = baseController.play('图本萨');
+  const baseArmed = baseController.getSnapshot();
+  const controllerArmsSynchronously = (
+    baseHandle.runId === 1
+    && baseHandle.plan.stepCount === 14
+    && baseArmed.schema === RF_W044_BROWSER_CONTROLLER_SCHEMA
+    && baseArmed.active === true
+    && baseArmed.scheduledRuns === 1
+    && baseArmed.completedRuns === 0
+    && baseArmed.queue.pending === 14
+    && baseArmed.queue.deliveredCount === 0
+    && baseArmed.queue.running === true
+    && baseArmed.dom.hidden === true
+    && baseArmed.dom.text === ''
+    && baseArmed.dom.x === '128px'
+    && baseArmed.dom.dataset.classicTitleState === 'armed'
+    && baseArmed.dom.dataset.classicTitleRunId === '1'
+    && baseArmed.dom.dataset.classicTitleName === '图本萨'
+    && baseDom.events.filter(
+      (event) => event.type === RF_W044_BROWSER_EVENT_NAMES.play,
+    ).length === 1
+    && basePlays.length === 1
+    && basePlays[0].pending === 14
+    && basePlays[0].totalSteps === 14
+    && baseTimers.scheduled.length === 1
+    && baseTimers.active().length === 1
+  );
+  push(
+    'browser-controller-arms-fourteen-steps-synchronously',
+    controllerArmsSynchronously,
+    'play arms 14 pending entries, root hidden, x=128px, 1 timer',
+  );
+
+  for (let current = 1020; current <= 6100; current += 20) {
+    baseClock.value = current;
+    baseTimers.tickAll();
+    if (baseCompletions.length > 0) break;
+  }
+  const expectedPollTimes = [
+    1080, 1180, 1280, 1380, 5080, 5180, 5280, 5380, 5480, 5580, 5680,
+    5780, 5880, 5980,
+  ];
+  const exactControllerDom = (
+    baseSteps.length === 14
+    && baseSteps.every((entry, index) => (
+      entry.detail.step === index + 1
+      && entry.detail.x === 0x80
+      && entry.detail.y === RF_W044_TITLE_Y_VALUES[index]
+      && entry.detail.thirdArgument === 0x49
+      && entry.detail.delayArgument === RF_W044_TITLE_DELAY_ARGUMENTS[index]
+      && entry.detail.registeredAt === 1000
+      && entry.detail.dueAt
+        === 1000 + RF_W044_TITLE_DELAY_ARGUMENTS[index]
+      && entry.domHidden === false
+      && entry.domVisible === true
+      && entry.text === '图本萨'
+      && entry.styleX === '128px'
+      && entry.styleY === `${RF_W044_TITLE_Y_VALUES[index]}px`
+      && entry.thirdStyle === '73'
+      && entry.dataset.classicTitleState === 'running'
+      && entry.dataset.classicTitleRunId === '1'
+      && entry.dataset.classicTitleName === '图本萨'
+      && entry.dataset.classicTitleStep === String(index + 1)
+      && entry.dataset.classicTitleX === '128'
+      && entry.dataset.classicTitleY
+        === String(RF_W044_TITLE_Y_VALUES[index])
+      && entry.dataset.classicTitleThirdArgument === '73'
+      && entry.dataset.classicTitleDelayArgument
+        === String(RF_W044_TITLE_DELAY_ARGUMENTS[index])
+      && entry.dataset.classicTitleRegisteredAt === '1000'
+      && entry.dataset.classicTitleDueAt
+        === String(1000 + RF_W044_TITLE_DELAY_ARGUMENTS[index])
+    ))
+    && baseSteps[3].detail.y === 100
+  );
+  push(
+    'browser-controller-applies-exact-x-y-steps-to-dom',
+    exactControllerDom,
+    `steps=14,y=[${baseSteps.map((entry) => entry.detail.y).join(',')}],third=0x49`,
+  );
+
+  const controllerPollDriver = (
+    RF_W044_BROWSER_POLL_INTERVAL_MS === 20
+    && baseTimers.scheduled.length === 1
+    && baseTimers.scheduled[0].delay === 20
+    && isDeepStrictEqual(
+      baseSteps.map((entry) => entry.time),
+      expectedPollTimes,
+    )
+    && baseSteps[0].time === 1080
+    && baseSteps[13].time === 5980
+    && baseSteps[13].time - baseSteps[0].time === 4900
+    && baseSteps[13].time - baseSteps[0].time !== 46_500
+  );
+  push(
+    'browser-controller-uses-20ms-poll-driver',
+    controllerPollDriver,
+    'setInterval=20ms; first=1080; last=5980; visible span=4900ms',
+  );
+
+  const baseCompleted = baseController.getSnapshot();
+  const controllerCompletesAndClears = (
+    baseCompletions.length === 1
+    && baseCompletions[0].runId === 1
+    && baseCompletions[0].name === '图本萨'
+    && baseCompletions[0].totalSteps === 14
+    && baseCompletions[0].dom.hidden === true
+    && baseCompletions[0].dom.text === ''
+    && baseCompleted.active === false
+    && baseCompleted.completedRuns === 1
+    && baseCompleted.cancelledRuns === 0
+    && baseCompleted.lastStep === 14
+    && baseCompleted.lastCompletedName === '图本萨'
+    && baseCompleted.lastError === null
+    && baseCompleted.queue.pending === 0
+    && baseCompleted.queue.deliveredCount === 14
+    && baseCompleted.queue.running === false
+    && baseCompleted.dom.hidden === true
+    && baseCompleted.dom.visible === false
+    && baseCompleted.dom.text === ''
+    && hasOnlyEmptyClassicTitleDataset(baseDom.root)
+    && baseDom.properties.get('--classic-title-x') === undefined
+    && baseDom.properties.get('--classic-title-y') === undefined
+    && baseDom.properties.get('--classic-title-third-argument') === undefined
+    && baseTimers.active().length === 0
+  );
+  push(
+    'browser-controller-completes-and-clears-dom',
+    controllerCompletesAndClears,
+    'complete=1/14; timer cleared; DOM text/style/dataset cleaned',
+  );
+
+  const reentryDom = createVerifierFakeDom();
+  const reentryTimers = createVerifierFakeTimers();
+  const reentryClock = { value: 1000 };
+  const reentrySteps = [];
+  const reentryPlays = [];
+  const reentryCancels = [];
+  const reentryCompletions = [];
+  let reentryController;
+  let reentryHandle = null;
+  reentryDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.step,
+    (event) => {
+      reentrySteps.push({
+        time: reentryClock.value,
+        runId: event.detail.runId,
+        name: event.detail.name,
+        step: event.detail.step,
+        datasetRunId: reentryDom.root.dataset.classicTitleRunId,
+      });
+      if (event.detail.runId === 1 && event.detail.step === 1) {
+        reentryHandle = reentryController.play('维奥瓦');
+      }
+    },
+  );
+  reentryDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.play,
+    (event) => reentryPlays.push(event.detail),
+  );
+  reentryDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.cancel,
+    (event) => reentryCancels.push(event.detail),
+  );
+  reentryDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.complete,
+    (event) => reentryCompletions.push(event.detail),
+  );
+  reentryController = createClassicTitleAnimationDomController({
+    root: reentryDom.root,
+    textElement: reentryDom.textElement,
+    now: () => reentryClock.value,
+    setIntervalFn: reentryTimers.setIntervalFn,
+    clearIntervalFn: reentryTimers.clearIntervalFn,
+  });
+  const supersededHandle = reentryController.play('图本萨');
+  reentryClock.value = 1080;
+  reentryTimers.tickAll();
+  const reentryImmediate = (
+    reentryHandle?.runId === 2
+    && supersededHandle.cancel('late') === false
+    && reentryCancels.length === 1
+    && reentryCancels[0].runId === 1
+    && reentryCancels[0].reason === 'superseded'
+    && reentryCancels[0].firedCount === 1
+    && reentryCancels[0].dom.hidden === true
+    && reentryCancels[0].dom.text === ''
+    && reentryPlays.length === 2
+    && reentryPlays[1].runId === 2
+    && reentryPlays[1].name === '维奥瓦'
+    && reentryPlays[1].pending === 14
+    && reentryDom.root.dataset.classicTitleRunId === '2'
+    && reentryDom.root.dataset.classicTitleName === '维奥瓦'
+    && reentryController.getSnapshot().activeRunId === 2
+    && reentryController.getSnapshot().queue.pending === 14
+    && reentryTimers.scheduled.length === 2
+    && reentryTimers.cleared.length === 1
+    && reentryTimers.active().length === 1
+  );
+  for (let current = 1100; current <= 6200; current += 20) {
+    reentryClock.value = current;
+    reentryTimers.tickAll();
+    if (reentryCompletions.length > 0) break;
+  }
+  const reentryRun2 = reentrySteps.filter((entry) => entry.runId === 2);
+  const controllerReentryWorks = (
+    reentryImmediate
+    && reentrySteps.filter((entry) => entry.runId === 1).length === 1
+    && reentryRun2.length === 14
+    && reentryRun2.every((entry, index) => (
+      entry.step === index + 1
+      && entry.name === '维奥瓦'
+      && entry.datasetRunId === '2'
+    ))
+    && reentryRun2[0].time === 1160
+    && reentryRun2[13].time === 6060
+    && reentryCompletions.length === 1
+    && reentryCompletions[0].runId === 2
+    && reentryController.getSnapshot().active === false
+    && reentryController.getSnapshot().completedRuns === 1
+    && reentryController.getSnapshot().cancelledRuns === 1
+    && reentryController.getSnapshot().lastCancelReason === 'superseded'
+    && reentryController.getSnapshot().queue.pending === 0
+    && reentryTimers.active().length === 0
+    && reentryDom.root.hidden === true
+    && reentryDom.textElement.textContent === ''
+  );
+  push(
+    'browser-controller-reentry-cancels-old-run',
+    controllerReentryWorks,
+    'run1 superseded after step1; run2 14/14 completes; no old leakage',
+  );
+
+  const suppressDom = createVerifierFakeDom();
+  const suppressTimers = createVerifierFakeTimers();
+  const suppressClock = { value: 1000 };
+  const suppressSteps = [];
+  const suppressCancels = [];
+  suppressDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.step,
+    (event) => suppressSteps.push(event.detail.step),
+  );
+  suppressDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.cancel,
+    (event) => suppressCancels.push(event.detail),
+  );
+  const suppressController = createClassicTitleAnimationDomController({
+    root: suppressDom.root,
+    textElement: suppressDom.textElement,
+    now: () => suppressClock.value,
+    setIntervalFn: suppressTimers.setIntervalFn,
+    clearIntervalFn: suppressTimers.clearIntervalFn,
+  });
+  suppressController.play('图本萨');
+  suppressClock.value = 1080;
+  suppressTimers.tickAll();
+  const suppressed = suppressController.cancel('zone-suppressed');
+  const suppressedAgain = suppressController.cancel('zone-suppressed-again');
+  for (let current = 1100; current <= 7000; current += 20) {
+    suppressClock.value = current;
+    suppressTimers.tickAll();
+  }
+  const suppressSnapshot = suppressController.getSnapshot();
+  const controllerSuppressionWorks = (
+    suppressed === true
+    && suppressedAgain === false
+    && isDeepStrictEqual(suppressSteps, [1])
+    && suppressCancels.length === 1
+    && suppressCancels[0].runId === 1
+    && suppressCancels[0].reason === 'zone-suppressed'
+    && suppressCancels[0].firedCount === 1
+    && suppressCancels[0].dom.hidden === true
+    && suppressCancels[0].dom.visible === false
+    && suppressCancels[0].dom.text === ''
+    && hasOnlyEmptyClassicTitleDataset(suppressDom.root)
+    && suppressDom.root.hidden === true
+    && suppressDom.classes.has('is-visible') === false
+    && suppressDom.textElement.textContent === ''
+    && suppressDom.properties.size === 0
+    && suppressTimers.active().length === 0
+    && suppressTimers.cleared.length === 1
+    && suppressSnapshot.active === false
+    && suppressSnapshot.cancelledRuns === 1
+    && suppressSnapshot.completedRuns === 0
+    && suppressSnapshot.lastCancelReason === 'zone-suppressed'
+    && suppressSnapshot.queue.pending === 0
+    && suppressSnapshot.queue.running === false
+    && suppressSnapshot.queue.deliveredCount === 1
+  );
+  push(
+    'browser-controller-suppression-cancels-and-clears',
+    controllerSuppressionWorks,
+    'cancel(zone-suppressed) clears DOM/timer; delayed 20ms polls emit nothing',
+  );
+
+  const disposeDom = createVerifierFakeDom();
+  const disposeTimers = createVerifierFakeTimers();
+  const disposeController = createClassicTitleAnimationDomController({
+    root: disposeDom.root,
+    textElement: disposeDom.textElement,
+    now: () => 1000,
+    setIntervalFn: disposeTimers.setIntervalFn,
+    clearIntervalFn: disposeTimers.clearIntervalFn,
+  });
+  disposeController.play('图本萨');
+  const firstControllerDispose = disposeController.dispose();
+  const secondControllerDispose = disposeController.dispose();
+  let controllerPlayThrew = false;
+  try {
+    disposeController.play('维奥瓦');
+  } catch (error) {
+    controllerPlayThrew = /disposed/i.test(error.message);
+  }
+  const controllerDisposeWorks = (
+    firstControllerDispose === true
+    && secondControllerDispose === false
+    && controllerPlayThrew === true
+    && disposeTimers.active().length === 0
+    && disposeTimers.cleared.length === 1
+    && disposeTimers.scheduled.length === 1
+    && disposeDom.root.hidden === true
+    && disposeDom.textElement.textContent === ''
+    && hasOnlyEmptyClassicTitleDataset(disposeDom.root)
+    && disposeDom.properties.size === 0
+    && disposeController.getSnapshot().disposed === true
+    && disposeController.getSnapshot().active === false
+  );
+  push(
+    'browser-controller-dispose-blocks-and-cleans',
+    controllerDisposeWorks,
+    'dispose clears active timer/DOM; repeat=false; play throws disposed',
+  );
+
+  const invalidDom = createVerifierFakeDom();
+  const invalidTimers = createVerifierFakeTimers();
+  const invalidErrors = [];
+  invalidDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.error,
+    (event) => invalidErrors.push(event.detail),
+  );
+  const invalidController = createClassicTitleAnimationDomController({
+    root: invalidDom.root,
+    textElement: invalidDom.textElement,
+    now: () => 1000,
+    setIntervalFn: invalidTimers.setIntervalFn,
+    clearIntervalFn: invalidTimers.clearIntervalFn,
+  });
+  const invalidPlayResult = invalidController.play(123);
+  const invalidPlayBoundary = (
+    invalidPlayResult === null
+    && invalidErrors.length === 1
+    && /string/i.test(invalidErrors[0].message)
+    && invalidController.getSnapshot().failedRuns === 1
+    && invalidController.getSnapshot().active === false
+    && invalidTimers.active().length === 0
+    && invalidDom.root.hidden === true
+    && invalidDom.textElement.textContent === ''
+  );
+
+  const errorDom = createVerifierFakeDom();
+  const errorTimers = createVerifierFakeTimers();
+  const errorClock = { value: 1000 };
+  const controllerErrors = [];
+  const controllerErrorCancels = [];
+  const originalDomSetProperty = errorDom.root.style.setProperty;
+  errorDom.root.style.setProperty = (name, value) => {
+    if (name === '--classic-title-y') throw new Error('DOM write exploded');
+    originalDomSetProperty(name, value);
+  };
+  errorDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.error,
+    (event) => controllerErrors.push(event.detail),
+  );
+  errorDom.root.addEventListener(
+    RF_W044_BROWSER_EVENT_NAMES.cancel,
+    (event) => controllerErrorCancels.push(event.detail),
+  );
+  const errorDomController = createClassicTitleAnimationDomController({
+    root: errorDom.root,
+    textElement: errorDom.textElement,
+    now: () => errorClock.value,
+    setIntervalFn: errorTimers.setIntervalFn,
+    clearIntervalFn: errorTimers.clearIntervalFn,
+  });
+  const errorDomHandle = errorDomController.play('图本萨');
+  errorClock.value = 1080;
+  let pollThrew = false;
+  try {
+    errorTimers.tickAll();
+  } catch {
+    pollThrew = true;
+  }
+  const errorSnapshot = errorDomController.getSnapshot();
+  const controllerErrorWorks = (
+    errorDomHandle !== null
+    && pollThrew === false
+    && invalidPlayBoundary
+    && controllerErrors.length === 1
+    && controllerErrors[0].message === 'DOM write exploded'
+    && controllerErrors[0].dom.hidden === true
+    && controllerErrors[0].dom.text === ''
+    && controllerErrorCancels.length === 1
+    && controllerErrorCancels[0].reason === 'scheduler-error'
+    && errorSnapshot.active === false
+    && errorSnapshot.failedRuns === 1
+    && errorSnapshot.lastError.message === 'DOM write exploded'
+    && errorSnapshot.queue.pending === 0
+    && errorSnapshot.queue.running === false
+    && errorTimers.active().length === 0
+    && errorDom.root.hidden === true
+    && errorDom.classes.has('is-visible') === false
+    && errorDom.textElement.textContent === ''
+    && hasOnlyEmptyClassicTitleDataset(errorDom.root)
+    && errorDom.properties.size === 0
+  );
+  push(
+    'browser-controller-error-cleans-without-leak',
+    controllerErrorWorks,
+    'invalid play -> null; DOM throw -> one error event, timer/queue/DOM clean',
+  );
+
+  const gameAppWired = (
+    /createClassicTitleHighPriorityQueue/.test(moduleText)
+    && /createClassicTitleAnimationDomController/.test(moduleText)
+    && /dueAt > current \+ readinessWindowMs/.test(moduleText)
+    && /import\s*\{\s*createClassicTitleAnimationDomController,?\s*\}\s*from\s*['"]\.\/rf-w044-classic-title-animation\.js['"]/
+      .test(gameAppText)
+    && new RegExp(
+      "createClassicTitleAnimationDomController\\(\\{\\s*root:\\s*\\$\\('#classicZoneTitle'\\),\\s*textElement:\\s*\\$\\('#classicZoneTitleText'\\),\\s*\\}\\)",
+    ).test(gameAppText)
+    && (gameAppText.match(/classicTitleController\.play\(/g) ?? []).length === 2
+    && [
+      'session-reconnect',
+      'session-transition',
+      'zone-suppressed',
+      'cleanup-game',
+      'pagehide',
+    ].every((reason) => (
+      gameAppText.includes(`classicTitleController.cancel('${reason}')`)
+    ))
+    && gameAppText.includes(
+      'function resolveZoneTitleTransitionCancelReason(payload)',
+    )
+    && gameAppText.includes(
+      "return resolution.shouldAnnounce ? 'session-transition' : 'zone-suppressed';",
+    )
+    && /classicTitleController\.cancel\(\s*resolveZoneTitleTransitionCancelReason\(payload\),?\s*\);/
+      .test(gameAppText)
+    && (() => {
+      const startIndex = gameAppText.indexOf(
+        'async function startGameSession(payload)',
+      );
+      const announceDefinitionIndex = gameAppText.indexOf(
+        'function announceZoneEntry(',
+        startIndex,
+      );
+      const startText = gameAppText.slice(startIndex, announceDefinitionIndex);
+      const hiddenIndex = startText.indexOf(
+        "$('#gameLoading').hidden = true;",
+      );
+      const announceIndex = startText.indexOf(
+        'announceZoneEntry(payload, { mode: zoneEntryMode });',
+      );
+      return hiddenIndex > 0 && announceIndex > hiddenIndex;
+    })()
+  );
+  push(
+    'game-app-wires-classic-title-animation',
+    gameAppWired,
+    'controller imported/instantiated; 2 play calls; 5 cancel reasons; announce after loading hidden',
+  );
+
+  const titleRootIndex = indexText.indexOf('id="classicZoneTitle"');
+  const overlayMarkers = [
+    'class="classic-zone-title"',
+    'id="classicZoneTitleText"',
+    'aria-hidden="true"',
+    'hidden',
+  ];
+  const cssMarkers = [
+    '.classic-zone-title {',
+    '--classic-title-x: 128px;',
+    '--classic-title-y: 0px;',
+    'width: calc(100% - 128px);',
+    'height: 100px;',
+    'overflow: hidden;',
+    'left: var(--classic-title-x);',
+    'bottom: calc(100% - var(--classic-title-y));',
+    'color: #00c800;',
+    'font-family: Arial, Helvetica, sans-serif;',
+    'font-size: 20px;',
+    'font-weight: 700;',
+    'line-height: 20px;',
+  ];
+  const overlayAndCssWired = (
+    titleRootIndex > 0
+    && overlayMarkers.every((marker) => (
+      indexText.indexOf(marker, titleRootIndex) > titleRootIndex
+    ))
+    && cssMarkers.every((marker) => cssText.includes(marker))
+    && RF_W044_TITLE_STYLE.browserColorCss === '#00c800'
+    && RF_W044_TITLE_STYLE.browserFontSizeCss === '20px'
+    && RF_W044_TITLE_STYLE.browserLineHeightCss === '20px'
+    && unitTestText.includes(
+      'RF-W044 真实入口、HUD DOM 与 CSS 接线保持有界且可审计',
+    )
+  );
+  push(
+    'index-and-css-expose-classic-title-overlay',
+    overlayAndCssWired,
+    'index overlay hidden; Arial/700/20px/#00c800; x=128px; y clip=100px',
+  );
+
+  const boundedResiduals = RF_W044_RESIDUAL_SPECS.map((entry) => [
+    entry.id,
+    entry.status,
+    entry.boundary,
+    entry.closedByEvidence.length,
+  ]);
+  const boundedClaims = (
+    plan?.browserWiringApplied === true
+    && plan?.liveRuntimeClaim === false
+    && RF_W044_SCHEDULER_CONTRACT.browserPollingWindowApplied === true
+    && RF_W044_SCHEDULER_CONTRACT.browserQueueCapacity === 500
+    && RF_W044_SCHEDULER_CONTRACT.browserPollIntervalMs === 20
+    && RF_W044_SCHEDULER_CONTRACT.browserQueueReadinessExpression
+      === 'dueAt <= now + 20'
+    && RF_W044_SCHEDULER_CONTRACT.browserQueueDeliveryMode
+      === 'head-only-single-pop'
+    && RF_W044_SCHEDULER_CONTRACT.browserDomDriver
+      === '20ms-interval-readiness-queue'
+    && RF_W044_SCHEDULER_CONTRACT.exactOriginalLoopCadenceObserved === false
+    && browserQaBuffer.length > 0
+    && browserTestBuffer.length > 0
+    && browserQaText.includes('window.__rfW044BrowserEvents')
+    && browserQaText.includes('w044-zone-299-step4')
+    && browserQaText.includes('w044-zone-399-reentry-step4')
+    && browserQaText.includes('w044-zone-321-suppressed')
+    && browserQaText.includes('travel399To321CancelsAsZoneSuppressed')
+    && browserQaText.includes('selfExcluded: MANIFEST_JSON')
+    && browserQaText.includes('sourceInputs: readSourceInputs()')
+    && browserTestText.includes(
+      'RF-W044 浏览器 manifest 自排除、exact-set、截图哈希可回读且篡改会失败',
+    )
+    && isDeepStrictEqual(boundedResiduals, [
+      ['RF-W044-R01', 'closed', 'classicTitleAnimationWired=true', 5],
+      ['RF-W044-R02', 'open', 'liveRuntimeObserved=false', 0],
+      ['RF-W044-R03', 'closed', 'w043LiveSourcePinDecoupled=true', 2],
+      ['RF-W044-R04', 'open', 'exactOriginalPixelMappingClaim=false', 0],
+      ['RF-W044-R05', 'open', 'exactOriginalLoopCadenceObserved=false', 0],
+    ])
+  );
+  push(
+    'browser-wiring-claims-remain-bounded',
+    boundedClaims,
+    'wiring/polling/browser-QA closed; live pixels/font/audio, pixel mapping and loop cadence remain open',
+  );
+
   const manifestSetBoundary = (
     isDeepStrictEqual(
       expectedArtifactSet(),
@@ -708,10 +1531,25 @@ export function assertRfW044ContractInvariants(contract) {
   }
   if (
     contract.originalParityClaim !== false
-    || contract.browserWiringApplied !== false
+    || contract.browserWiringApplied !== true
+    || contract.browserPollingWindowApplied !== true
     || contract.liveRuntimeClaim !== false
   ) {
     throw new Error('RF-W044 contract overstates runtime closure');
+  }
+  if (
+    contract.schedulerContract?.browserPollingWindowApplied !== true
+    || contract.schedulerContract?.browserQueueCapacity !== 500
+    || contract.schedulerContract?.browserPollIntervalMs !== 20
+    || contract.schedulerContract?.browserQueueReadinessExpression
+      !== 'dueAt <= now + 20'
+    || contract.schedulerContract?.browserQueueDeliveryMode
+      !== 'head-only-single-pop'
+    || contract.schedulerContract?.browserDomDriver
+      !== '20ms-interval-readiness-queue'
+    || contract.schedulerContract?.exactOriginalLoopCadenceObserved !== false
+  ) {
+    throw new Error('RF-W044 browser scheduler boundary mismatch');
   }
   if (
     !Array.isArray(contract.scheduleSteps)
@@ -729,16 +1567,38 @@ export function assertRfW044ResidualRegisterInvariants(register) {
     !register
     || register.schema !== RF_W044_RESIDUAL_REGISTER_SCHEMA
     || register.workItem !== RF_W044_WORK_ITEM
+    || register.browserWiringApplied !== true
+    || register.liveRuntimeClaim !== false
   ) {
     throw new Error('RF-W044 residual register identity mismatch');
   }
   if (
-    register.residuals.length !== 3
-    || register.residuals.some((entry) => (
-      entry.status !== 'open'
-      || entry.remainsOpen !== true
-      || entry.closedByEvidence.length !== 0
-    ))
+    !Array.isArray(register.residuals)
+    || register.residuals.length !== 5
+    || register.residuals.some((entry, index) => {
+      const expected = RF_W044_RESIDUAL_SPECS[index];
+      if (
+        entry.id !== expected.id
+        || entry.area !== expected.area
+        || entry.status !== expected.status
+        || entry.boundary !== expected.boundary
+        || entry.summary !== expected.summary
+        || !Array.isArray(entry.closedByEvidence)
+        || !isDeepStrictEqual(
+          entry.closedByEvidence,
+          [...expected.closedByEvidence],
+        )
+      ) {
+        return true;
+      }
+      if (entry.status === 'closed') {
+        return entry.remainsOpen !== false
+          || entry.closedByEvidence.length === 0;
+      }
+      return entry.status !== 'open'
+        || entry.remainsOpen !== true
+        || entry.closedByEvidence.length !== 0;
+    })
   ) {
     throw new Error('RF-W044 residual register boundary mismatch');
   }
@@ -752,12 +1612,12 @@ export function buildRfW044ResidualRegister() {
     round: RF_W044_ROUND,
     generatedAt: RF_W044_GENERATED_AT,
     classicTitleAnimationModuleImplemented: true,
-    browserWiringApplied: false,
+    browserWiringApplied: true,
     liveRuntimeClaim: false,
     residuals: RF_W044_RESIDUAL_SPECS.map((entry) => ({
       ...entry,
-      closedByEvidence: [],
-      remainsOpen: true,
+      closedByEvidence: [...entry.closedByEvidence],
+      remainsOpen: entry.status !== 'closed',
     })),
   };
   assertRfW044ResidualRegisterInvariants(register);
@@ -766,17 +1626,18 @@ export function buildRfW044ResidualRegister() {
 
 export function renderRfW044Report(contract, residualRegister) {
   const lines = [
-    '# RF-W044 原版 14 步地区标题动画调度合同与最小实现',
+    '# RF-W044 原版 14 步地区标题动画浏览器接线与 20ms 队列',
     '',
     `- Work item：\`${contract.workItem}\`；Round：\`${contract.round}\`；生成时间：\`${contract.generatedAt}\`。`,
-    '- 本轮只落地独立纯模块、调度语义、TDD 夹具与确定性 verifier；未修改 `game-app.js`，未进行浏览器接线。',
-    '- 原版证据边界：E123/E110 为静态二进制合同；实时字体光栅、ACP 字形、像素、音频和真实帧节奏仍未观察。',
+    '- 本轮将 14 步标题动画接入 `game-app.js` 地区入口流程、独立 HUD DOM/CSS 图层与 20ms 高优先就绪队列，并补齐单测、确定性 verifier 与真实浏览器验收。',
+    '- 原版证据边界：E123/E110 为静态二进制合同；实时字体光栅、ACP 字形、像素通道/基线/裁剪、音频与原版应用事件循环节拍仍未观察。',
     '',
     '## 原版定位',
     '',
     '- E123：`0x0047bd2e -> 0x00555fc0` 在地区名称变化后执行标题动画；`0x00555feb -> 0x004f3490(name,0x14,0xff00c800)` 创建标题文本，字体 `Arial`、权重 `700`。',
     '- E123：`0x00555fc0` 连续发出 14 次 `0x004fa150(x,y,third,delay,0,0)`，参数为 `x=0x80`、`third=0x49`，并固定下列 y/delay 序列。',
     '- E110 + 原版字节复核：`0x004fa150` 在 delay 非零时读取 `GetTickCount()`，计算 `due=GetTickCount()+delay` 后写入高优先队列记录 `+0x14`；轮询在 `due <= now+0x14`（20ms 窗口）时弹出。',
+    '- E123/W043 合同：bit0=1（含 Zone 321）抑制地区公告与标题动画；bit0=0 名称变化时先按原版 14 步序列创建标题，同时保留现代 live region/聊天播报。',
     '- 因 14 次调用在函数内同步注册而非逐项等待，`delayArgument` 是相对各次注册时刻的到期偏移；正确序列最后一个事件约为起始后 5,000ms，而不是将 14 项 delay 串行相加的 46,500ms。',
     '',
     '## 固定调度步骤',
@@ -790,10 +1651,12 @@ export function renderRfW044Report(contract, residualRegister) {
     '## 本轮实现',
     '',
     '- `public/rf-w044-classic-title-animation.js`：冻结 14 步、标题样式与调度合同；`createClassicTitleAnimationPlan()` 返回隔离且不可变的计划。',
-    '- `createClassicTitleAnimationRegistrations()`：对每一步独立读取注入时钟并计算 `dueAt=registeredAt+delayArgument`，同时保留高优先队列与 20ms readiness 元数据。',
-    '- `createClassicTitleAnimationRunner()`：开始时同步注册全部 14 步；支持外部调度器注入、取消清理、重入取代、过期回调丢弃、`dispose()` 与调度异常回滚。',
-    '- 默认浏览器调度器只在触发时使用 `delayArgument` 交给 `setTimeout`；未实现原版 20ms 高优先队列轮询，因此该边界继续开放。',
-    '- 设计边界：只接受字符串名称并原样保留（包括空字符串）；非字符串 fail-closed。模块不自己生成 DOM、字体或音频。',
+    '- `createClassicTitleAnimationRegistrations()`：逐步读取注入时钟并计算 `dueAt=registeredAt+delayArgument`；`createClassicTitleAnimationRunner()` 同步注册全部 14 步，并提供取消、重入取代、过期回调丢弃、`dispose()` 与异常回滚。',
+    '- `createClassicTitleHighPriorityQueue()`：500 容量、20ms 注入式 interval pump、`dueAt <= now + 20` 含边界就绪、仅检查并弹出队头一条；取消与清空对称释放记录。',
+    '- `createClassicTitleAnimationDomController()`：`play()` 同步武装 14 条并由 20ms pump 驱动，逐步写入 `--classic-title-x/y`、`--classic-title-third-argument` 与审计 dataset；完成、抑制、重入、释放与错误路径均清空计时器和 DOM。',
+    '- `public/index.html` / `public/game.css`：独立 `#classicZoneTitle` 100px 裁剪带覆盖层，以 `#00c800`、`Arial`、700、20px/20px 保守映射原版参数；精确原版像素锚点和裁剪仍登记为 residual。',
+    '- `public/game-app.js`：在会话切换、重连、离场与 `pagehide` 取消旧标题；`resolveZoneTitleTransitionCancelReason()` 复用 W043 解析预览，将普通旅行归因为 `session-transition`、抑制目标归因为 `zone-suppressed`；标题在 `#gameLoading` 隐藏后启动，bit0=0 使用解析后的地区名称播放，Zone 321/受抑制分支取消且不播报。',
+    '- 设计边界：只接受字符串名称并原样保留（包括空字符串）；非字符串 fail-closed。当前像素颜色通道/基线/裁剪与时序抖动并未宣称为原版运行态 1:1。',
     '',
     '## 确定性夹具',
     '',
@@ -802,12 +1665,15 @@ export function renderRfW044Report(contract, residualRegister) {
     `- 逐次递增时钟 \`1000..1013ms\` 时，首项 dueAt=\`${contract.fixtures.incrementingClockRegistrations[0].dueAt}\`，末项 dueAt=\`${contract.fixtures.incrementingClockRegistrations[13].dueAt}\`，距首项注册仅 ${contract.fixtures.lastDueAt - contract.fixtures.incrementingClockRegistrations[0].registeredAt} ms。`,
     '- 取消夹具：触发前 3 步后取消，剩余 11 个 handle 全部清理，旧回调即使迟到也不会增加步数或触发完成。',
     '- 重入夹具：第 1 步回调内启动新标题，旧运行以 `superseded` 清理，只有新运行完成 14/14。',
+    '- 队列夹具：dueAt=1100 时 `poll(1079)=null`、`poll(1080)` 命中；队头阻塞时后续到期项不越序；容量溢出 fail-closed 且取消/清空归零。',
+    '- 浏览器控制夹具：固定 `now=1000ms`，20ms pump 下 14 步在 `1080..5980ms`（含 20ms 提前窗）送达，可见步跨度 4900ms；完成、抑制、重入、dispose 与 DOM 异常均不泄漏 timer/队列项。',
     '',
     '## 验证结论',
     '',
     `- 断言：\`${contract.assertions.length}/${contract.assertions.length}\`；无参 verifier 只读复算并对 4 文件 exact-set 回读。`,
     `- 证据源：E123 ${contract.sources.e123.bytes} B / \`${contract.sources.e123.sha256}\`；E110 ${contract.sources.e110.bytes} B / \`${contract.sources.e110.sha256}\`；E123 verifier ${contract.sources.e123Verifier.bytes} B / \`${contract.sources.e123Verifier.sha256}\`。`,
-    `- 模块：${contract.sources.module.bytes} B / \`${contract.sources.module.sha256}\`。`,
+    `- 接线源：module ${contract.sources.module.bytes} B / \`${contract.sources.module.sha256}\`；game-app ${contract.sources.gameApp.bytes} B / \`${contract.sources.gameApp.sha256}\`；index ${contract.sources.index.bytes} B / \`${contract.sources.index.sha256}\`；css ${contract.sources.css.bytes} B / \`${contract.sources.css.sha256}\`；unit test ${contract.sources.unitTest.bytes} B / \`${contract.sources.unitTest.sha256}\`；browser QA ${contract.sources.browserQa.bytes} B / \`${contract.sources.browserQa.sha256}\`；browser test ${contract.sources.browserTest.bytes} B / \`${contract.sources.browserTest.sha256}\`。`,
+    '- 真实浏览器 QA：`qa-rf-w044-classic-title-animation-browser.mjs` 驱动 299→399→321 旅行、真实 computedStyle、session-transition/zone-suppressed 原因、重入/离场清理与 3 张 PNG 截图；输出以 `gayax-web/output/rf-w044-classic-title-animation-browser/manifest.json` 为准。',
     `- 原版锚点：\`${RF_W044_SOURCE_ANCHORS.titleAnimation.start}..${RF_W044_SOURCE_ANCHORS.titleAnimation.endExclusive}\`、\`${RF_W044_SOURCE_ANCHORS.scheduler.start}..${RF_W044_SOURCE_ANCHORS.scheduler.endExclusive}\`。`,
     '',
     '## 具名残余',
@@ -820,18 +1686,22 @@ export function renderRfW044Report(contract, residualRegister) {
     '',
     '## 失败断言与回退',
     '',
-    '- 首次运行测试因模块不存在而红灯；实现后 9/9 测试转绿，再经确定性 verifier 复算。',
-    '- 任何 E123/E110 哈希漂移、14 步数组漂移、串行等待语义、取消/重入清理不完整或 exact-set 不匹配均 fail-closed。',
-    '- 回退：删除本轮新增模块、测试、verifier、输出目录与报告；不改 W043、产品入口、共享索引、版本或 Git。',
+    '- 更新旧合同后，16/16 单测与 32/32 verifier 断言通过；真实浏览器 QA 与 manifest 单独回读。',
+    '- 任何 E123/E110 哈希漂移、14 步数组漂移、20ms 窗口/单弹语义、DOM 映射、重入/抑制/异常清理、接线顺序或 exact-set 不匹配均 fail-closed。',
+    '- 回退：还原 `game-app.js` / `index.html` / `game.css` 的 W044 接线并删除 W044 自有模块、测试、脚本、输出与报告；不改 W043 历史 fixture、共享索引、版本或 Git。',
     '',
     '## 复验',
     '',
     '```powershell',
     'node --check gayax-web/public/rf-w044-classic-title-animation.js',
+    'node --check gayax-web/public/game-app.js',
     'node --check gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs',
+    'node --check gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs',
     'node --test --test-reporter=spec gayax-web/test/rf-w044-classic-title-animation.test.js',
     'node gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs --write',
     'node gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs',
+    'node gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs --write',
+    'node gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs --verify',
     '```',
     '',
   ];
@@ -857,7 +1727,8 @@ export function createRfW044Bundle({ sourceOverrides = new Map() } = {}) {
     round: RF_W044_ROUND,
     generatedAt: RF_W044_GENERATED_AT,
     originalParityClaim: false,
-    browserWiringApplied: false,
+    browserWiringApplied: true,
+    browserPollingWindowApplied: true,
     liveRuntimeClaim: false,
     classicTitleAnimationModuleImplemented: true,
     sources: {
@@ -865,6 +1736,12 @@ export function createRfW044Bundle({ sourceOverrides = new Map() } = {}) {
       e110: byPath.get(RF_W044_E110_REPORT_PATH),
       e123Verifier: byPath.get(RF_W044_E123_VERIFIER_PATH),
       module: byPath.get(RF_W044_MODULE_PATH),
+      gameApp: byPath.get(RF_W044_GAME_APP_PATH),
+      index: byPath.get(RF_W044_INDEX_PATH),
+      css: byPath.get(RF_W044_CSS_PATH),
+      unitTest: byPath.get(RF_W044_UNIT_TEST_PATH),
+      browserQa: byPath.get(RF_W044_BROWSER_QA_PATH),
+      browserTest: byPath.get(RF_W044_BROWSER_TEST_PATH),
     },
     sourceAnchors: RF_W044_SOURCE_ANCHORS,
     titleStyle: RF_W044_TITLE_STYLE,
@@ -936,7 +1813,8 @@ export function createRfW044Bundle({ sourceOverrides = new Map() } = {}) {
       queueReadinessWindowMs:
         RF_W044_SCHEDULER_CONTRACT.queueReadinessWindowMs,
       residualCount: residualRegister.residuals.length,
-      browserWiringApplied: false,
+      browserWiringApplied: true,
+      browserPollingWindowApplied: true,
       liveRuntimeClaim: false,
     },
   };
@@ -1212,7 +2090,7 @@ function helpText() {
   return [
     '用法：node scripts/verify-rf-w044-classic-title-animation.mjs [--verify|--write|--help]',
     '',
-    '  --verify  只读复算 RF-W044 证据/14步/runner，并校验 4 文件 exact-set',
+    '  --verify  只读复算 RF-W044 证据/14步/20ms队列/DOM接线，并校验 4 文件 exact-set',
     '  --write   确定性写入 4 文件 exact-set 后立即回读',
     '  --help    显示帮助',
     '',
@@ -1285,6 +2163,7 @@ export function runRfW044VerifierCli(
         'mismatches=0',
         `assertions=${summary.assertionsPassed}/${summary.assertionsTotal}`,
         `steps=${summary.stepCount},maxDelay=${summary.maximumDelayArgumentMilliseconds},serialSum=${summary.delayArgumentSumMilliseconds},readinessWindow=${summary.queueReadinessWindowMs}`,
+        `browserWiring=${summary.browserWiringApplied},browserPollingWindow=${summary.browserPollingWindowApplied}`,
         `residuals=${summary.residualCount}`,
         `module.sha256=${bundle.contract.sources.module.sha256}`,
         `manifest.sha256=${sha256(manifestBuffer)}`,

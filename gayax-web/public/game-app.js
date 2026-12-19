@@ -88,6 +88,9 @@ import {
   createZoneAnnouncementState,
   resolveZoneRefresh,
 } from './rf-w043-zone-announcement-contract.js';
+import {
+  createClassicTitleAnimationDomController,
+} from './rf-w044-classic-title-animation.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -708,6 +711,10 @@ const views = {
   create: $('#characterCreateView'),
   game: $('#gameView'),
 };
+const classicTitleController = createClassicTitleAnimationDomController({
+  root: $('#classicZoneTitle'),
+  textElement: $('#classicZoneTitleText'),
+});
 
 let toastTimer = null;
 
@@ -2108,6 +2115,7 @@ function connectGameSocket(ticket) {
   state.lastMoveVector = '0,0';
   state.lastZoneAnnouncementKey = null;
   state.zoneAnnouncementState = createZoneAnnouncementState();
+  classicTitleController.cancel('session-reconnect');
   const socket = new WebSocket(websocketUrl());
   state.ws = socket;
   socket.addEventListener('open', () => {
@@ -4205,6 +4213,9 @@ function terrainPatchFetcher(worldId, onProgress) {
 async function startGameSession(payload) {
   state.sessionGeneration += 1;
   const sessionGeneration = state.sessionGeneration;
+  classicTitleController.cancel(
+    resolveZoneTitleTransitionCancelReason(payload),
+  );
   const zoneEntryMode = state.pendingZoneEntryMode === 'travel'
     ? 'travel'
     : 'initial';
@@ -4348,7 +4359,6 @@ async function startGameSession(payload) {
     ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走入区域通道自动换图或打开地图规划路线`
     : '查看周围环境';
   $('#chatMessages').replaceChildren();
-  announceZoneEntry(payload, { mode: zoneEntryMode });
   renderActionBar();
   refreshActionBarState();
   state.lastZoneMapAt = 0;
@@ -4404,6 +4414,7 @@ async function startGameSession(payload) {
     measureOverlayViewport();
     state.lastFrameAt = performance.now();
     $('#gameLoading').hidden = true;
+    announceZoneEntry(payload, { mode: zoneEntryMode });
     updateTravelRouteResume();
     updatePortalPrompt();
     updatePortalLabels();
@@ -4417,6 +4428,7 @@ async function startGameSession(payload) {
     sendEnvelope('ping', { clientTime: state.pingSentAt });
   } catch (error) {
     if (state.sessionGeneration === sessionGeneration) {
+      classicTitleController.cancel('session-transition');
       showGameError(error);
     }
   }
@@ -5146,6 +5158,8 @@ function announceZoneEntry(payload, { mode = 'initial' } = {}) {
   const authority = payload.zoneAnnouncementAuthority ?? null;
   if (!authority) {
     if (!legacyAnnouncement.shouldAnnounce) return legacyAnnouncement;
+    classicTitleController.cancel('session-transition');
+    classicTitleController.play(legacyAnnouncement.placeName);
     const liveRegion = $('#zoneAnnouncement');
     if (liveRegion) {
       liveRegion.dataset.zoneId = legacyAnnouncement.worldId;
@@ -5202,12 +5216,15 @@ function announceZoneEntry(payload, { mode = 'initial' } = {}) {
   clearTimeout(state.zoneAnnouncementTimer);
   state.zoneAnnouncementTimer = null;
   if (!resolution.shouldAnnounce) {
+    classicTitleController.cancel('zone-suppressed');
     if (liveRegion) {
       liveRegion.textContent = '';
       liveRegion.classList.remove('is-visible');
     }
     return resolution;
   }
+  classicTitleController.cancel('session-transition');
+  classicTitleController.play(resolution.name);
   if (liveRegion) {
     liveRegion.textContent = resolution.text;
     liveRegion.classList.add('is-visible');
@@ -5221,6 +5238,28 @@ function announceZoneEntry(payload, { mode = 'initial' } = {}) {
     { announce: false },
   );
   return resolution;
+}
+
+function resolveZoneTitleTransitionCancelReason(payload) {
+  const authority = payload.zoneAnnouncementAuthority ?? null;
+  if (!authority) return 'session-transition';
+  const self = payload.self
+    ?? state.players.get(payload.selfId)
+    ?? payload.players?.find((player) => (
+      sameActorId(player.id, payload.selfId)
+    ))
+    ?? null;
+  const resolution = resolveZoneRefresh(
+    state.zoneAnnouncementState,
+    authority,
+    {
+      zoneId: payload.world?.id ?? authority.currentZone?.id ?? null,
+      x: self?.x,
+      y: self?.y,
+      acp: authority.source?.acp ?? 936,
+    },
+  );
+  return resolution.shouldAnnounce ? 'session-transition' : 'zone-suppressed';
 }
 
 function appendChatMessage(message, system, options = {}) {
@@ -8296,6 +8335,7 @@ function cleanupGame() {
   state.lastZoneAnnouncementKey = null;
   state.zoneAnnouncementState = createZoneAnnouncementState();
   state.pendingZoneEntryMode = null;
+  classicTitleController.cancel('cleanup-game');
   const canvas = $('#zoneMapCanvas');
   if (canvas) {
     delete canvas.dataset.mapKind;
@@ -8388,6 +8428,7 @@ window.addEventListener('resize', () => {
 });
 
 window.addEventListener('pagehide', () => {
+  classicTitleController.cancel('pagehide');
   combatFeedback.clear();
 });
 
