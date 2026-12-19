@@ -4,6 +4,10 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.5.2] - 2026-12-20
+
+- **V075-01**：按 E169 对齐 ZPID 传送落点：使用源世界坐标加 ZPID delta，仅当目标区域 `tinfo` 禁止时整体回退 `origin XYZ`；保留 Zone 321 下层落点与传送后禁止区 `origin Z`，补 `89/51/91/103/45` 回归夹具。
+
 ## [0.5.1] - 2026-12-19
 
 - **V074-01**：按原版延长射线、±500 候选、`propagate=4` 过滤与无背面剔除规则接入室外相机真实三角网遮挡，消除桥体粗 AABB 假命中；仍标记为 `presentation-only` 回退，不改变桥高或权威移动碰撞。

@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.1",
+  "current": "0.5.2",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.2",
+      "date": "2026-12-20",
+      "title": "ZPID 传送落点与 tinfo 整体回退",
+      "summary": "按 E169 静态闭环修复传送落点：源世界坐标加 ZPID delta，禁止区整体回退 origin XYZ，并保留 Zone 321 下层落点与传送后的 origin Z。",
+      "changes": [
+        {
+          "id": "V075-01",
+          "kind": "bugfix",
+          "title": "对齐原版 ZPID 到达落点与 tinfo 整体回退",
+          "scope": ["world-map", "travel", "teleport", "tests"],
+          "refs": [
+            "gayax-web/src/zpid-arrival.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/test/e169-zpid-arrival-tinfo-fallback.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-150-RR-06-RR-07-RR-02-E169-ZPID传送落点tinfo回退与室内坐标链静态闭环.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.1",
       "date": "2026-12-19",
