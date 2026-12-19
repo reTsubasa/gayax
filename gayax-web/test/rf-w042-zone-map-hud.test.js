@@ -7,6 +7,59 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  RF_W042_HISTORICAL_BROWSER_WITNESS_PINS,
+  RF_W042_HISTORICAL_SOURCE_PINS,
+  RF_W042_MANIFEST_SCHEMA,
+  RF_W042_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+  RF_W042_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+  RF_W042_SOURCE_FIXTURE_DIRECTORY,
+  RF_W042_SOURCE_FIXTURE_EXPECTED_FILES,
+  RF_W042_SOURCE_FIXTURE_IDENTIFIER,
+  RF_W042_SOURCE_FIXTURE_INDEX_PATH,
+  RF_W042_SOURCE_FIXTURE_INDEX_PIN,
+  RF_W042_SOURCE_FIXTURE_SCHEMA,
+  RF_W042_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+  RF_W042_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+  RF_W042_VERIFIER_ARTIFACT_NAMES,
+  createRfW042Bundle,
+  getRfW042HistoricalFixture,
+  getRfW042HistoricalModules,
+  inspectRfW042BrowserWriteGuard,
+  inspectRfW042OutputDirectory,
+  inspectRfW042SourceDrift,
+  inspectRfW042Supersession,
+  loadRfW042HistoricalFixture,
+  parseRfW042VerifierArgs,
+  runRfW042OutputMutationChecks,
+  runRfW042VerifierCli,
+  verifyRfW042BundleIntegrity,
+  verifyRfW042HistoricalBrowserWitness,
+  verifyRfW042OutputDirectory,
+  writeRfW042Artifacts,
+} from '../scripts/verify-rf-w042-zone-map-hud.mjs';
+import {
+  RF_W042_QA_SCHEMA,
+  parseRfW042QaArgs,
+  runRfW042LiveAudit,
+  runRfW042QaCli,
+} from '../scripts/qa-rf-w042-zone-map-hud.mjs';
+import {
+  parseRfW042BrowserArgs,
+  runRfW042BrowserEvidence,
+  runRfW042BrowserCli,
+} from '../scripts/qa-rf-w042-zone-map-hud-browser.mjs';
+
+const webRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+const repoRoot = path.resolve(webRoot, '..');
+const sourceFixturePath = path.resolve(
+  repoRoot,
+  RF_W042_SOURCE_FIXTURE_DIRECTORY,
+);
+const historicalModules = getRfW042HistoricalModules();
+const {
   RF_W042_ASSERTION_NAMES,
   RF_W042_CLASSIC_EVIDENCE,
   RF_W042_CONTRACT_SCHEMA,
@@ -31,39 +84,11 @@ import {
   inspectRfW042SourceWiring,
   resolveZoneMapPointerTelemetry,
   stableJson,
-} from '../public/rf-w042-zone-map-hud-contract.js';
-import {
+} = historicalModules.contract;
+const {
   resolveZoneEntryAnnouncement,
   resolveZoneMapArrow,
-} from '../public/zone-map-ux.js';
-import {
-  RF_W042_MANIFEST_SCHEMA,
-  RF_W042_VERIFIER_ARTIFACT_NAMES,
-  createRfW042Bundle,
-  inspectRfW042OutputDirectory,
-  parseRfW042VerifierArgs,
-  runRfW042OutputMutationChecks,
-  runRfW042VerifierCli,
-  verifyRfW042BundleIntegrity,
-  verifyRfW042OutputDirectory,
-  writeRfW042Artifacts,
-} from '../scripts/verify-rf-w042-zone-map-hud.mjs';
-import {
-  RF_W042_QA_SCHEMA,
-  parseRfW042QaArgs,
-  runRfW042LiveAudit,
-  runRfW042QaCli,
-} from '../scripts/qa-rf-w042-zone-map-hud.mjs';
-
-const webRoot = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '..',
-);
-const liveGameAppPath = path.join(
-  webRoot,
-  'public',
-  'game-app.js',
-);
+} = historicalModules.zoneMapUx;
 const temporaryRoots = [];
 
 const WIRED_GAME_APP_FIXTURE = [
@@ -122,6 +147,67 @@ function makeTempDirectory(prefix = 'cli') {
 
 function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
+}
+
+function copyHistoricalFixture(prefix = 'fixture-copy') {
+  const root = makeTempDirectory(prefix);
+  const destination = path.join(root, 'fixture');
+  fs.cpSync(sourceFixturePath, destination, { recursive: true });
+  return destination;
+}
+
+function makeCurrentSourceTree(prefix = 'current') {
+  const root = makeTempDirectory(prefix);
+  fs.cpSync(
+    path.join(sourceFixturePath, 'source'),
+    root,
+    { recursive: true },
+  );
+  return root;
+}
+
+function hashPathTree(root) {
+  const entries = [];
+  const walk = (directory, relativeDirectory) => {
+    for (const entry of fs.readdirSync(directory, {
+      withFileTypes: true,
+    }).sort((left, right) => left.name.localeCompare(right.name))) {
+      const absolutePath = path.join(directory, entry.name);
+      const relativePath = relativeDirectory
+        ? `${relativeDirectory}/${entry.name}`
+        : entry.name;
+      const stat = fs.lstatSync(absolutePath);
+      if (stat.isSymbolicLink()) {
+        entries.push({
+          path: relativePath,
+          kind: 'symlink',
+          target: fs.readlinkSync(absolutePath),
+        });
+      } else if (stat.isDirectory()) {
+        entries.push({ path: relativePath, kind: 'directory' });
+        walk(absolutePath, relativePath);
+      } else {
+        const buffer = fs.readFileSync(absolutePath);
+        entries.push({
+          path: relativePath,
+          kind: 'file',
+          bytes: buffer.length,
+          sha256: sha256(buffer),
+        });
+      }
+    }
+  };
+  walk(root, '');
+  return entries;
+}
+
+function artifactFingerprint(bundle) {
+  return Object.fromEntries(
+    RF_W042_VERIFIER_ARTIFACT_NAMES.map((name) => [
+      name,
+      sha256(bundle.files.get(name)),
+    ]),
+  );
 }
 
 function close(actual, expected, tolerance = 1e-9) {
@@ -595,13 +681,16 @@ test('RF-W042 runtime-wiring-is-present-and-source-bounded', () => {
   );
   assert.equal(drawer.checks.worldDrawerNotUsedForTelemetry, false);
 
-  const liveSource = fs.readFileSync(liveGameAppPath, 'utf8');
-  const liveWiring = inspectRfW042SourceWiring(liveSource);
+  const historicalSource = getRfW042HistoricalFixture()
+    .sourceBuffersByLogicalPath
+    .get('gayax-web/public/game-app.js')
+    .toString('utf8');
+  const historicalWiring = inspectRfW042SourceWiring(historicalSource);
   assert.equal(
-    liveWiring.wired,
+    historicalWiring.wired,
     true,
     `TDD failure: game-app.js W042 wiring incomplete: ${Object.entries(
-      liveWiring.checks,
+      historicalWiring.checks,
     ).filter(([, passed]) => !passed).map(([name]) => name).join(', ')}`,
   );
 });
@@ -751,4 +840,1002 @@ test('RF-W042 QA/verifier 确定性 4 文件 exact-set、自排除与篡改闭�
   const missing = runRfW042VerifierCli(['--verify'], cliDir, { bundle });
   assert.equal(missing.exitCode, 1);
   assert.match(missing.stderr, /verify-failed/);
+});
+
+test('RF-W042B 不可变 19 文件 fixture：index、源码与浏览器见证 pins', () => {
+  const fixture = loadRfW042HistoricalFixture();
+  assert.equal(fixture.schema, RF_W042_SOURCE_FIXTURE_SCHEMA);
+  assert.equal(
+    fixture.fixtureIdentifier,
+    RF_W042_SOURCE_FIXTURE_IDENTIFIER,
+  );
+  assert.deepEqual(
+    fixture.exactFileSet,
+    [...RF_W042_SOURCE_FIXTURE_EXPECTED_FILES],
+  );
+  assert.equal(fixture.exactFileSet.length, 19);
+  assert.equal(
+    fixture.exactFileSet.filter((entry) => entry.startsWith('source/'))
+      .length,
+    8,
+  );
+  assert.equal(
+    fixture.exactFileSet.filter(
+      (entry) => entry.startsWith('browser-witness/'),
+    ).length,
+    10,
+  );
+  assert.deepEqual(
+    {
+      bytes: fixture.indexIdentity.bytes,
+      lines: fixture.indexIdentity.lines,
+      sha256: fixture.indexIdentity.sha256,
+    },
+    RF_W042_SOURCE_FIXTURE_INDEX_PIN,
+  );
+  assert.equal(
+    fixture.indexIdentity.path,
+    'snapshot-index.json',
+  );
+  assert.equal(
+    fixture.index.schema,
+    RF_W042_SOURCE_FIXTURE_SCHEMA,
+  );
+  assert.deepEqual(
+    fixture.index,
+    JSON.parse(
+      fs.readFileSync(
+        path.resolve(repoRoot, RF_W042_SOURCE_FIXTURE_INDEX_PATH),
+        'utf8',
+      ),
+    ),
+  );
+  assert.equal(fixture.sourceRows.length, 8);
+  assert.equal(
+    fixture.sourceRows.reduce(
+      (total, entry) => total + entry.bytes,
+      0,
+    ),
+    RF_W042_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+  );
+  assert.equal(
+    fixture.index.aggregateSourceManifestSha256,
+    RF_W042_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+  );
+  assert.equal(fixture.browserWitnesses.length, 10);
+  assert.equal(
+    fixture.browserWitnesses.reduce(
+      (total, entry) => total + entry.bytes,
+      0,
+    ),
+    RF_W042_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+  );
+  assert.equal(
+    fixture.index.aggregateBrowserWitnessManifestSha256,
+    RF_W042_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+  );
+  assert.deepEqual(fixture.index.sources, fixture.sourceRows);
+  assert.deepEqual(
+    fixture.index.browserWitnesses,
+    fixture.browserWitnesses,
+  );
+
+  for (const pin of RF_W042_HISTORICAL_SOURCE_PINS) {
+    const row = fixture.sourceRows.find(
+      (entry) => entry.key === pin.key,
+    );
+    assert.ok(row, pin.key);
+    assert.equal(row.logicalPath, pin.logicalPath);
+    assert.equal(row.fixturePath, pin.fixturePath);
+    assert.equal(row.bytes, pin.bytes);
+    assert.equal(row.lines, pin.lines);
+    assert.equal(row.sha256, pin.sha256);
+    const buffer =
+      fixture.sourceBuffersByLogicalPath.get(pin.logicalPath);
+    assert.ok(buffer);
+    assert.equal(buffer.length, pin.bytes);
+    assert.equal(sha256(buffer), pin.sha256);
+    assert.equal(
+      row.anchors.every(
+        (entry) => entry.occurrences >= 1 && entry.firstLine >= 1,
+      ),
+      true,
+    );
+  }
+
+  for (const pin of RF_W042_HISTORICAL_BROWSER_WITNESS_PINS) {
+    const row = fixture.browserWitnesses.find(
+      (entry) => entry.key === pin.key,
+    );
+    assert.ok(row, pin.key);
+    assert.equal(row.logicalOutputPath, pin.logicalOutputPath);
+    assert.equal(row.fixturePath, pin.fixturePath);
+    assert.equal(row.bytes, pin.bytes);
+    assert.equal(row.lines, pin.lines);
+    assert.equal(row.sha256, pin.sha256);
+    const buffer = fixture.browserWitnessBuffersByKey.get(pin.key);
+    assert.ok(buffer);
+    assert.equal(buffer.length, pin.bytes);
+    assert.equal(sha256(buffer), pin.sha256);
+  }
+
+  assert.equal(fixture.browserWitness.status, 'verified');
+  assert.equal(fixture.browserWitness.assertionsPassed, 11);
+  assert.equal(fixture.browserWitness.assertionsTotal, 11);
+  assert.equal(fixture.browserWitness.screenshotCount, 7);
+  assert.equal(fixture.browserWitness.diagnosticsClean, true);
+  assert.equal(
+    fixture.browserWitness.manifestPin.sha256,
+    RF_W042_HISTORICAL_BROWSER_WITNESS_PINS.find(
+      (entry) => entry.key === 'manifest',
+    ).sha256,
+  );
+  assert.equal(
+    fixture.browserWitness.reportJsonPin.sha256,
+    RF_W042_HISTORICAL_BROWSER_WITNESS_PINS.find(
+      (entry) => entry.key === 'reportJson',
+    ).sha256,
+  );
+  assert.deepEqual(fixture.browserWitness.crossZone, {
+    fromZoneId: '399',
+    toZoneId: '321',
+    previousGeneration: 8,
+    generation: 9,
+    coordsText: '4612, 1814',
+    baseMapLayers: 0,
+    hasTerrainFallback: true,
+    announcementText: '进入水牢地区。',
+    announcementMode: 'travel',
+    announcementOccurrencesInChat: 1,
+  });
+  assert.deepEqual(
+    fixture.browserWitness.residualIds,
+    [
+      'RF-W042-R01',
+      'RF-W042-R02',
+      'RF-W042-R03',
+      'RF-W042-R04',
+      'RF-W042-R05',
+      'RF-W042-R06',
+    ],
+  );
+
+  const historical = verifyRfW042HistoricalBrowserWitness();
+  assert.equal(historical.status, 'verified');
+  assert.deepEqual(historical.mismatches, []);
+  assert.equal(historical.witness.manifest.summary.assertionsPassed, 11);
+  assert.equal(historical.witness.report.steps.crossZone.zoneId, '321');
+  assert.equal(
+    historical.sourceObservation.currentWorkingTreeUsedForHistoricalReadback,
+    false,
+  );
+});
+
+test('RF-W042B fixture 缺失、额外、篡改与链接均 fail-closed', async () => {
+  const rejectFixture = (fixtureRoot, pattern) => {
+    assert.throws(
+      () => loadRfW042HistoricalFixture({
+        sourceFixtureRoot: fixtureRoot,
+      }),
+      pattern,
+    );
+  };
+
+  const missing = copyHistoricalFixture('fixture-missing');
+  fs.rmSync(
+    path.join(
+      missing,
+      'source',
+      'gayax-web',
+      'public',
+      'zone-map-ux.js',
+    ),
+  );
+  rejectFixture(
+    missing,
+    /source-fixture-exact-file-set-mismatch/,
+  );
+
+  const extraFile = copyHistoricalFixture('fixture-extra-file');
+  fs.writeFileSync(path.join(extraFile, 'extra.txt'), 'extra\n');
+  rejectFixture(extraFile, /source-fixture-extra-file/);
+
+  const extraDirectory = copyHistoricalFixture(
+    'fixture-extra-directory',
+  );
+  fs.mkdirSync(path.join(extraDirectory, 'extra-directory'));
+  rejectFixture(
+    extraDirectory,
+    /source-fixture-extra-directory/,
+  );
+
+  const tamperedSource = copyHistoricalFixture(
+    'fixture-tampered-source',
+  );
+  fs.appendFileSync(
+    path.join(
+      tamperedSource,
+      'source',
+      'gayax-web',
+      'public',
+      'game-app.js',
+    ),
+    '\n// forged historical source\n',
+  );
+  rejectFixture(
+    tamperedSource,
+    /source-fixture-source-identity-mismatch/,
+  );
+
+  const tamperedWitness = copyHistoricalFixture(
+    'fixture-tampered-witness',
+  );
+  fs.appendFileSync(
+    path.join(
+      tamperedWitness,
+      'browser-witness',
+      'w042-zone-321.png',
+    ),
+    Buffer.from([0x00]),
+  );
+  rejectFixture(
+    tamperedWitness,
+    /source-fixture-browser-witness-identity-mismatch/,
+  );
+
+  const tamperedIndex = copyHistoricalFixture(
+    'fixture-tampered-index',
+  );
+  fs.appendFileSync(
+    path.join(tamperedIndex, 'snapshot-index.json'),
+    '\n',
+  );
+  rejectFixture(
+    tamperedIndex,
+    /source-fixture-index-identity-mismatch/,
+  );
+
+  const fileReplacedByDirectory = copyHistoricalFixture(
+    'fixture-file-as-directory',
+  );
+  const replacedFilePath = path.join(
+    fileReplacedByDirectory,
+    'source',
+    'gayax-web',
+    'public',
+    'zone-map-ux.js',
+  );
+  fs.rmSync(replacedFilePath);
+  fs.mkdirSync(replacedFilePath);
+  rejectFixture(
+    fileReplacedByDirectory,
+    /source-fixture-extra-directory/,
+  );
+
+  const directoryReplacedByFile = copyHistoricalFixture(
+    'fixture-directory-as-file',
+  );
+  const replacedDirectoryPath = path.join(
+    directoryReplacedByFile,
+    'source',
+    'gayax-web',
+    'public',
+  );
+  fs.rmSync(replacedDirectoryPath, { recursive: true });
+  fs.writeFileSync(replacedDirectoryPath, 'not a directory\n');
+  rejectFixture(
+    directoryReplacedByFile,
+    /source-fixture-extra-file/,
+  );
+
+  const rootAsFile = path.join(
+    makeTempDirectory('fixture-root-file'),
+    'fixture',
+  );
+  fs.writeFileSync(rootAsFile, 'not a directory\n');
+  rejectFixture(rootAsFile, /source-fixture-root-not-directory/);
+
+  const rootJunctionParent = makeTempDirectory('fixture-root-junction');
+  const rootJunction = path.join(rootJunctionParent, 'fixture-link');
+  try {
+    fs.symlinkSync(sourceFixturePath, rootJunction, 'junction');
+    rejectFixture(
+      rootJunction,
+      /source-fixture-root-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  const nestedJunction = copyHistoricalFixture(
+    'fixture-nested-junction',
+  );
+  const nestedTarget = path.join(
+    path.dirname(nestedJunction),
+    'relocated-public',
+  );
+  const nestedSource = path.join(
+    nestedJunction,
+    'source',
+    'gayax-web',
+    'public',
+  );
+  fs.renameSync(nestedSource, nestedTarget);
+  try {
+    fs.symlinkSync(nestedTarget, nestedSource, 'junction');
+    rejectFixture(
+      nestedJunction,
+      /source-fixture-entry-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  const leafSymlink = copyHistoricalFixture('fixture-leaf-symlink');
+  const leafTarget = path.join(
+    path.dirname(leafSymlink),
+    'external-zone-map-ux.js',
+  );
+  const leafSource = path.join(
+    leafSymlink,
+    'source',
+    'gayax-web',
+    'public',
+    'zone-map-ux.js',
+  );
+  fs.renameSync(leafSource, leafTarget);
+  try {
+    fs.symlinkSync(leafTarget, leafSource, 'file');
+    rejectFixture(
+      leafSymlink,
+      /source-fixture-entry-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  const cliRoot = makeTempDirectory('fixture-tampered-cli');
+  const outDirectory = path.join(cliRoot, 'out');
+  const verifier = runRfW042VerifierCli(
+    ['--verify'],
+    outDirectory,
+    { sourceFixtureRoot: tamperedSource },
+  );
+  assert.equal(verifier.exitCode, 1);
+  assert.match(
+    verifier.stderr,
+    /source-fixture-source-identity-mismatch/,
+  );
+  const qa = runRfW042QaCli(
+    ['--json'],
+    outDirectory,
+    { sourceFixtureRoot: tamperedSource },
+  );
+  assert.equal(qa.exitCode, 1);
+  assert.match(
+    qa.stderr,
+    /source-fixture-source-identity-mismatch/,
+  );
+  const browser = await runRfW042BrowserCli(
+    ['--verify'],
+    outDirectory,
+    { sourceFixtureRoot: tamperedSource },
+  );
+  assert.equal(browser.exitCode, 1);
+  assert.match(
+    browser.stderr,
+    /source-fixture-source-identity-mismatch/,
+  );
+  assert.equal(fs.existsSync(outDirectory), false);
+});
+
+test('RF-W042B 默认历史回读与当前 8 源漂移严格分层', () => {
+  const fixtureBefore = hashPathTree(sourceFixturePath);
+  const baselineBundle = createRfW042Bundle();
+  const baselineFingerprint = artifactFingerprint(baselineBundle);
+
+  const cleanCurrent = makeCurrentSourceTree('current-clean');
+  const cleanDrift = inspectRfW042SourceDrift({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: cleanCurrent,
+  });
+  assert.equal(cleanDrift.status, 'no-drift');
+  assert.equal(cleanDrift.driftDetected, false);
+  assert.equal(cleanDrift.byteDrift.unchangedSourceCount, 8);
+  assert.equal(cleanDrift.byteDrift.driftedSourceCount, 0);
+  assert.equal(cleanDrift.byteDrift.missingSourceCount, 0);
+  assert.equal(cleanDrift.anchorDrift.checkedCount, 22);
+  assert.equal(cleanDrift.anchorDrift.driftCount, 0);
+  assert.equal(cleanDrift.historicalReadback.status, 'verified');
+  assert.equal(cleanDrift.historicalReadback.assertions, 17);
+  assert.equal(
+    cleanDrift.historicalReadback.currentWorkingTreeRead,
+    false,
+  );
+  assert.equal(cleanDrift.historicalReadback.fixtureOnly, true);
+  assert.equal(
+    cleanDrift.historicalReadback.browserWitnessStatus,
+    'verified',
+  );
+  assert.equal(
+    cleanDrift.readonlyBoundary.currentProductModulesImported,
+    false,
+  );
+  assert.equal(
+    cleanDrift.readonlyBoundary
+      .currentSourcesParticipateInHistoricalExitCode,
+    false,
+  );
+
+  const driftedCurrent = makeCurrentSourceTree('current-drifted');
+  fs.appendFileSync(
+    path.join(
+      driftedCurrent,
+      'gayax-web',
+      'public',
+      'game-app.js',
+    ),
+    '\n// append-only current drift\n',
+  );
+  const indexPath = path.join(
+    driftedCurrent,
+    'gayax-web',
+    'public',
+    'index.html',
+  );
+  fs.writeFileSync(
+    indexPath,
+    `<!-- prepended current drift -->\n${fs.readFileSync(indexPath, 'utf8')}`,
+  );
+  fs.rmSync(
+    path.join(
+      driftedCurrent,
+      'gayax-web',
+      'scripts',
+      'qa-rf-w042-zone-map-hud.mjs',
+    ),
+  );
+  const drift = inspectRfW042SourceDrift({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: driftedCurrent,
+  });
+  assert.equal(drift.status, 'drift-detected');
+  assert.equal(drift.driftDetected, true);
+  assert.equal(drift.byteDrift.unchangedSourceCount, 5);
+  assert.equal(drift.byteDrift.driftedSourceCount, 2);
+  assert.equal(drift.byteDrift.missingSourceCount, 1);
+  assert.equal(drift.anchorDrift.checkedCount, 22);
+  assert.ok(drift.anchorDrift.driftCount >= 4);
+  const sourceByKey = new Map(
+    drift.byteDrift.entries.map((entry) => [entry.key, entry]),
+  );
+  assert.equal(sourceByKey.get('gameApp').status, 'drifted');
+  assert.equal(sourceByKey.get('gameApp').anchors.driftCount, 0);
+  assert.equal(sourceByKey.get('indexHtml').status, 'drifted');
+  assert.ok(sourceByKey.get('indexHtml').anchors.driftCount >= 2);
+  assert.equal(sourceByKey.get('qa').status, 'missing');
+  assert.equal(sourceByKey.get('qa').actual, null);
+  for (const key of [
+    'w042Contract',
+    'zoneMapUx',
+    'browserQa',
+    'verifier',
+    'unitTest',
+  ]) {
+    assert.equal(sourceByKey.get(key).status, 'unchanged');
+  }
+  assert.equal(drift.historicalReadback.status, 'verified');
+  assert.equal(drift.historicalReadback.assertions, 17);
+  assert.equal(drift.historicalReadback.browserWitnessStatus, 'verified');
+
+  assert.deepEqual(
+    artifactFingerprint(createRfW042Bundle()),
+    baselineFingerprint,
+  );
+
+  const cliRoot = makeTempDirectory('drift-cli');
+  const outputDirectory = path.join(cliRoot, 'out');
+  const written = runRfW042QaCli(
+    ['--write'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(written.exitCode, 0, written.stderr);
+  assert.match(written.stdout, /historical-audit-pass/);
+  assert.match(written.stdout, /mode=historical-fixture-only/);
+  assert.match(written.stdout, /assertions=17\/17/);
+  const outputBefore = hashPathTree(outputDirectory);
+  const currentBefore = hashPathTree(driftedCurrent);
+
+  const verifierDrift = runRfW042VerifierCli(
+    ['--source-drift'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(verifierDrift.exitCode, 0, verifierDrift.stderr);
+  assert.match(verifierDrift.stdout, /status=drift-detected/);
+  assert.match(verifierDrift.stdout, /driftDetected=true/);
+  assert.match(verifierDrift.stdout, /historicalReadback=verified/);
+  assert.match(verifierDrift.stdout, /assertions=17\/17/);
+  assert.match(verifierDrift.stdout, /browserWitness=verified/);
+  assert.match(
+    verifierDrift.stdout,
+    /sources=8,unchanged:5,drifted:2,missing:1/,
+  );
+  assert.match(
+    verifierDrift.stdout,
+    /currentSourcesParticipateInHistoricalExitCode=false/,
+  );
+  const qaDrift = runRfW042QaCli(
+    ['--source-drift'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(qaDrift.exitCode, 0, qaDrift.stderr);
+  assert.equal(qaDrift.stdout, verifierDrift.stdout);
+
+  const defaultVerify = runRfW042VerifierCli(
+    [],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(defaultVerify.exitCode, 0, defaultVerify.stderr);
+  assert.match(defaultVerify.stdout, /readback-match/);
+  assert.match(defaultVerify.stdout, /mismatches=0/);
+  assert.match(defaultVerify.stdout, /fixture\.files=19/);
+  assert.match(defaultVerify.stdout, /sourceDrift=isolated/);
+  assert.match(defaultVerify.stdout, /browserWitness=verified/);
+  const qaVerify = runRfW042QaCli(
+    ['--verify'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(qaVerify.exitCode, 0, qaVerify.stderr);
+  assert.match(qaVerify.stdout, /readback-match/);
+  const audit = runRfW042QaCli(
+    ['--json'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+    },
+  );
+  assert.equal(audit.exitCode, 0, audit.stderr);
+  const auditJson = JSON.parse(audit.stdout);
+  assert.equal(auditJson.historicalFixtureOnly, true);
+  assert.equal(auditJson.summary.historicalFixtureFileCount, 19);
+  assert.equal(auditJson.summary.historicalSourceFileCount, 8);
+  assert.equal(
+    auditJson.summary.historicalBrowserWitnessFileCount,
+    10,
+  );
+  assert.equal(auditJson.summary.browserAssertionsPassed, 11);
+  assert.equal(auditJson.summary.browserDiagnosticsClean, true);
+
+  const cleanCliDrift = runRfW042VerifierCli(
+    ['--source-drift'],
+    outputDirectory,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: cleanCurrent,
+    },
+  );
+  assert.equal(cleanCliDrift.exitCode, 0, cleanCliDrift.stderr);
+  assert.match(cleanCliDrift.stdout, /status=no-drift/);
+  assert.match(cleanCliDrift.stdout, /driftDetected=false/);
+  assert.match(
+    cleanCliDrift.stdout,
+    /sources=8,unchanged:8,drifted:0,missing:0/,
+  );
+
+  assert.deepEqual(hashPathTree(outputDirectory), outputBefore);
+  assert.deepEqual(hashPathTree(sourceFixturePath), fixtureBefore);
+  assert.deepEqual(hashPathTree(driftedCurrent), currentBefore);
+
+  const rootJunctionParent = makeTempDirectory(
+    'current-root-junction',
+  );
+  const rootJunction = path.join(rootJunctionParent, 'current-link');
+  try {
+    fs.symlinkSync(cleanCurrent, rootJunction, 'junction');
+    assert.throws(
+      () => inspectRfW042SourceDrift({
+        sourceFixtureRoot: sourceFixturePath,
+        currentSourceRoot: rootJunction,
+      }),
+      /current-source-root-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  assert.deepEqual(
+    parseRfW042VerifierArgs(['--source-drift']),
+    { mode: 'source-drift' },
+  );
+  assert.deepEqual(
+    parseRfW042QaArgs(['--source-drift']),
+    { mode: 'source-drift' },
+  );
+  assert.match(
+    runRfW042VerifierCli(['--help'], outputDirectory).stdout,
+    /--source-drift/,
+  );
+  assert.match(
+    runRfW042QaCli(['--help'], outputDirectory).stdout,
+    /--source-drift/,
+  );
+});
+
+test('RF-W042B browser 历史见证回读与写入前置守卫', async () => {
+  assert.deepEqual(parseRfW042BrowserArgs([]), { mode: 'verify' });
+  assert.deepEqual(parseRfW042BrowserArgs(['--verify']), {
+    mode: 'verify',
+  });
+  assert.deepEqual(parseRfW042BrowserArgs(['--write']), {
+    mode: 'write',
+  });
+  assert.deepEqual(parseRfW042BrowserArgs(['--help']), {
+    mode: 'help',
+  });
+  assert.throws(
+    () => parseRfW042BrowserArgs(['--write', '--verify']),
+    /一次/,
+  );
+  assert.throws(
+    () => parseRfW042BrowserArgs(['--bad']),
+    /未知参数/,
+  );
+
+  const fixtureBefore = hashPathTree(sourceFixturePath);
+  const verifyRoot = makeTempDirectory('browser-verify');
+  const unusedOutput = path.join(verifyRoot, 'not-read-by-verify');
+  const verify = await runRfW042BrowserCli(
+    [],
+    unusedOutput,
+    { sourceFixtureRoot: sourceFixturePath },
+  );
+  assert.equal(verify.exitCode, 0, verify.stderr);
+  assert.match(
+    verify.stdout,
+    /historical-witness-readback-match/,
+  );
+  assert.match(verify.stdout, /source=immutable-historical-fixture/);
+  assert.match(verify.stdout, /fixture\.files=19/);
+  assert.match(verify.stdout, /status=passed/);
+  assert.match(verify.stdout, /assertions=11\/11/);
+  assert.match(verify.stdout, /screenshots=7/);
+  assert.match(verify.stdout, /diagnostics=0\/0\/0\/0\/0/);
+  assert.match(verify.stdout, /399->321/);
+  assert.match(verify.stdout, /coords=4612, 1814/);
+  assert.match(verify.stdout, /进入水牢地区。/);
+  assert.match(verify.stdout, /chatCount=1/);
+  assert.match(
+    verify.stdout,
+    new RegExp(
+      `manifest\\.sha256=${RF_W042_HISTORICAL_BROWSER_WITNESS_PINS.find(
+        (entry) => entry.key === 'manifest',
+      ).sha256}`,
+    ),
+  );
+  assert.equal(fs.existsSync(unusedOutput), false);
+
+  fs.mkdirSync(unusedOutput);
+  fs.writeFileSync(
+    path.join(unusedOutput, 'report.json'),
+    '{"poisoned":"proof-output-is-ignored"}',
+  );
+  const poisonedBefore = hashPathTree(unusedOutput);
+  const verifyPoisoned = await runRfW042BrowserCli(
+    ['--verify'],
+    unusedOutput,
+    { sourceFixtureRoot: sourceFixturePath },
+  );
+  assert.equal(
+    verifyPoisoned.exitCode,
+    0,
+    verifyPoisoned.stderr,
+  );
+  assert.equal(verifyPoisoned.stdout, verify.stdout);
+  assert.deepEqual(hashPathTree(unusedOutput), poisonedBefore);
+
+  const help = await runRfW042BrowserCli(['--help'], unusedOutput);
+  assert.equal(help.exitCode, 0);
+  assert.match(help.stdout, /不可变历史 fixture/);
+  assert.match(help.stdout, /source drift/);
+  assert.match(help.stdout, /RF-W043 supersession/);
+  const unknown = await runRfW042BrowserCli(
+    ['--bad'],
+    unusedOutput,
+  );
+  assert.equal(unknown.exitCode, 1);
+  assert.match(unknown.stderr, /未知参数/);
+
+  const cleanCurrent = makeCurrentSourceTree('browser-clean');
+  const cleanGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: cleanCurrent,
+    supersessionRoot: cleanCurrent,
+  });
+  assert.equal(cleanGuard.allowed, true);
+  assert.deepEqual(cleanGuard.blockingCodes, []);
+  assert.equal(cleanGuard.drift.status, 'no-drift');
+  assert.equal(cleanGuard.drift.historicalReadback.status, 'verified');
+  assert.equal(cleanGuard.supersession.superseded, false);
+  assert.equal(
+    cleanGuard.policy.failClosedBeforeOutputDeletion,
+    true,
+  );
+  assert.equal(
+    cleanGuard.policy.failClosedOnSourceDrift,
+    true,
+  );
+  assert.equal(
+    cleanGuard.policy.failClosedOnW043Supersession,
+    true,
+  );
+  assert.equal(
+    cleanGuard.policy.historicalFixtureWriteAllowed,
+    false,
+  );
+
+  const driftedCurrent = makeCurrentSourceTree(
+    'browser-drifted',
+  );
+  fs.appendFileSync(
+    path.join(
+      driftedCurrent,
+      'gayax-web',
+      'public',
+      'zone-map-ux.js',
+    ),
+    '\n// browser guard drift\n',
+  );
+  const driftGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: driftedCurrent,
+    supersessionRoot: cleanCurrent,
+  });
+  assert.equal(driftGuard.allowed, false);
+  assert.deepEqual(driftGuard.blockingCodes, [
+    'source-drift-detected',
+  ]);
+  assert.equal(driftGuard.drift.byteDrift.driftedSourceCount, 1);
+  assert.equal(driftGuard.supersession.superseded, false);
+
+  const w043Existence = makeCurrentSourceTree(
+    'browser-w043-exists',
+  );
+  fs.writeFileSync(
+    path.join(
+      w043Existence,
+      'gayax-web',
+      'public',
+      'rf-w043-zone-announcement-contract.js',
+    ),
+    'export const RF_W043 = true;\n',
+  );
+  fs.writeFileSync(
+    path.join(
+      w043Existence,
+      'gayax-web',
+      'public',
+      'rf-w043-zone-announcement-browser-contract.js',
+    ),
+    'export const RF_W043_BROWSER = true;\n',
+  );
+  const existenceGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: cleanCurrent,
+    supersessionRoot: w043Existence,
+  });
+  assert.equal(existenceGuard.allowed, false);
+  assert.ok(
+    existenceGuard.blockingCodes.includes('rf-w043-superseded'),
+  );
+  assert.equal(
+    existenceGuard.supersession.supersededBy,
+    'RF-W043',
+  );
+  assert.ok(
+    existenceGuard.supersession.signals.some(
+      (signal) => (
+        signal.kind === 'rf-w043-module-present'
+        && signal.path.endsWith(
+          'rf-w043-zone-announcement-contract.js',
+        )
+      ),
+    ),
+  );
+  assert.ok(
+    existenceGuard.supersession.signals.some(
+      (signal) => (
+        signal.kind === 'rf-w043-module-present'
+        && signal.path.endsWith(
+          'rf-w043-zone-announcement-browser-contract.js',
+        )
+      ),
+    ),
+  );
+
+  const w043Content = makeCurrentSourceTree(
+    'browser-w043-content',
+  );
+  fs.mkdirSync(
+    path.join(w043Content, 'gayax-web', 'src'),
+    { recursive: true },
+  );
+  fs.writeFileSync(
+    path.join(w043Content, 'gayax-web', 'src', 'realtime.js'),
+    "// RF-W043 supersession content-only signal\n",
+  );
+  const contentGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: cleanCurrent,
+    supersessionRoot: w043Content,
+  });
+  assert.equal(contentGuard.allowed, false);
+  assert.ok(
+    contentGuard.blockingCodes.includes('rf-w043-superseded'),
+  );
+  assert.equal(contentGuard.drift.driftDetected, false);
+  assert.ok(
+    contentGuard.supersession.signals.some(
+      (signal) => (
+        signal.kind === 'rf-w043-runtime-reference'
+        && signal.path === 'gayax-web/src/realtime.js'
+        && signal.markers.includes('RF-W043')
+      ),
+    ),
+  );
+
+  const missingCurrent = makeCurrentSourceTree(
+    'browser-missing-source',
+  );
+  fs.rmSync(
+    path.join(
+      missingCurrent,
+      'gayax-web',
+      'public',
+      'game-app.js',
+    ),
+  );
+  const missingGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: sourceFixturePath,
+    currentSourceRoot: missingCurrent,
+    supersessionRoot: missingCurrent,
+  });
+  assert.equal(missingGuard.allowed, false);
+  assert.ok(
+    missingGuard.blockingCodes.includes('source-drift-detected'),
+  );
+  assert.equal(missingGuard.drift.byteDrift.missingSourceCount, 1);
+
+  const corruptedFixture = copyHistoricalFixture(
+    'browser-corrupt-fixture',
+  );
+  fs.appendFileSync(
+    path.join(
+      corruptedFixture,
+      'source',
+      'gayax-web',
+      'public',
+      'index.html',
+    ),
+    '\n<!-- corrupt guard fixture -->\n',
+  );
+  const corruptGuard = inspectRfW042BrowserWriteGuard({
+    sourceFixtureRoot: corruptedFixture,
+    currentSourceRoot: cleanCurrent,
+    supersessionRoot: cleanCurrent,
+  });
+  assert.equal(corruptGuard.allowed, false);
+  assert.ok(
+    corruptGuard.blockingCodes.includes(
+      'source-drift-check-failed',
+    ),
+  );
+  assert.equal(corruptGuard.drift, null);
+
+  const blockedRoot = makeTempDirectory('browser-blocked-write');
+  const blockedOutput = path.join(blockedRoot, 'out');
+  fs.mkdirSync(blockedOutput);
+  const oldWitness = new Map([
+    ['manifest.json', '{"old":"manifest-sentinel"}\n'],
+    ['report.json', '{"old":"report-sentinel"}\n'],
+    ['report.md', '# old witness sentinel\n'],
+    ['w042-zone-199.png', 'not-a-real-png-sentinel'],
+  ]);
+  for (const [name, text] of oldWitness) {
+    fs.writeFileSync(path.join(blockedOutput, name), text);
+  }
+  const blockedBefore = hashPathTree(blockedOutput);
+  const blocked = await runRfW042BrowserCli(
+    ['--write'],
+    blockedOutput,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: driftedCurrent,
+      supersessionRoot: cleanCurrent,
+    },
+  );
+  assert.equal(blocked.exitCode, 1);
+  assert.match(blocked.stderr, /write-blocked/);
+  assert.match(blocked.stderr, /source-drift-detected/);
+  assert.match(blocked.stderr, /outputDeletionPerformed=false/);
+  assert.doesNotMatch(blocked.stderr, /rf-w043-superseded/);
+  assert.deepEqual(hashPathTree(blockedOutput), blockedBefore);
+  await assert.rejects(
+    () => runRfW042BrowserEvidence(
+      blockedOutput,
+      {
+        sourceFixtureRoot: sourceFixturePath,
+        currentSourceRoot: driftedCurrent,
+        supersessionRoot: cleanCurrent,
+      },
+    ),
+    (error) => (
+      error?.code === 'browser-write-blocked-before-output-deletion'
+      && error?.guard?.allowed === false
+    ),
+  );
+  assert.deepEqual(hashPathTree(blockedOutput), blockedBefore);
+
+  const w043Blocked = await runRfW042BrowserCli(
+    ['--write'],
+    blockedOutput,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: cleanCurrent,
+      supersessionRoot: w043Existence,
+    },
+  );
+  assert.equal(w043Blocked.exitCode, 1);
+  assert.match(w043Blocked.stderr, /write-blocked/);
+  assert.match(w043Blocked.stderr, /rf-w043-superseded/);
+  assert.doesNotMatch(w043Blocked.stderr, /source-drift-detected/);
+  assert.match(w043Blocked.stderr, /outputDeletionPerformed=false/);
+  assert.deepEqual(hashPathTree(blockedOutput), blockedBefore);
+
+  const nonexistentBlockedOutput = path.join(
+    blockedRoot,
+    'must-not-be-created',
+  );
+  const nonexistentBlocked = await runRfW042BrowserCli(
+    ['--write'],
+    nonexistentBlockedOutput,
+    {
+      sourceFixtureRoot: sourceFixturePath,
+      currentSourceRoot: cleanCurrent,
+      supersessionRoot: w043Content,
+    },
+  );
+  assert.equal(nonexistentBlocked.exitCode, 1);
+  assert.match(nonexistentBlocked.stderr, /rf-w043-superseded/);
+  assert.equal(fs.existsSync(nonexistentBlockedOutput), false);
+
+  assert.deepEqual(hashPathTree(sourceFixturePath), fixtureBefore);
 });

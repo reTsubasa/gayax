@@ -7,22 +7,13 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { chromium } from 'file:///C:/Users/hyc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core/index.mjs';
-
-import { createApplication } from '../src/server.js';
 import {
-  RF_W042_CROSS_ZONE_ACCEPTANCE,
-  RF_W042_HUD_DATASET_ATTRIBUTES,
-  RF_W042_HUD_DATASET_KEYS,
-  RF_W042_MAIN_MAP_KIND,
-  RF_W042_PROJECTION_KIND,
-  RF_W042_RESIDUAL_SPECS,
-  RF_W042_THREE_STARTER_VILLAGES,
-} from '../public/rf-w042-zone-map-hud-contract.js';
-import {
-  fitZoneMapLayout,
-  worldToZoneMapCanvasPoint,
-} from '../public/zone-map-ux.js';
+  RF_W042_SOURCE_OBSERVATION_BINDING,
+  RF_W042_SOURCE_FIXTURE_IDENTIFIER,
+  getRfW042HistoricalModules,
+  inspectRfW042BrowserWriteGuard,
+  verifyRfW042HistoricalBrowserWitness,
+} from './verify-rf-w042-zone-map-hud.mjs';
 
 export const RF_W042_BROWSER_SCHEMA =
   'gayax-rf-w042-zone-map-hud-browser-v1';
@@ -35,9 +26,12 @@ export const RF_W042_BROWSER_VIEWPORT = Object.freeze({
 });
 export const RF_W042_CHROME_PATH =
   'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PLAYWRIGHT_MODULE_URL =
+  'file:///C:/Users/hyc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core/index.mjs';
 
 const scriptPath = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(scriptPath), '..');
+const repoRoot = path.resolve(projectRoot, '..');
 const defaultOutputDirectory = path.join(
   projectRoot,
   'output',
@@ -53,6 +47,20 @@ const PNG_SIGNATURE = Buffer.from([
 const username = 'w042_browser_player';
 const password = 'W042-Browser-2026!';
 const storageKey = 'gayax-web-session-v1';
+const historicalModules = getRfW042HistoricalModules();
+const {
+  RF_W042_CROSS_ZONE_ACCEPTANCE,
+  RF_W042_HUD_DATASET_ATTRIBUTES,
+  RF_W042_HUD_DATASET_KEYS,
+  RF_W042_MAIN_MAP_KIND,
+  RF_W042_PROJECTION_KIND,
+  RF_W042_RESIDUAL_SPECS,
+  RF_W042_THREE_STARTER_VILLAGES,
+} = historicalModules.contract;
+const {
+  fitZoneMapLayout,
+  worldToZoneMapCanvasPoint,
+} = historicalModules.zoneMapUx;
 const characters = Object.freeze([
   Object.freeze({ ...RF_W042_THREE_STARTER_VILLAGES[0], name: 'W042图本萨' }),
   Object.freeze({ ...RF_W042_THREE_STARTER_VILLAGES[1], name: 'W042维奥瓦' }),
@@ -509,7 +517,7 @@ async function captureScreenshot(page, outputDirectory, screenshots, name) {
   return record;
 }
 
-function createInitialReport() {
+function createInitialReport(writeGuard = null) {
   return {
     schema: RF_W042_BROWSER_SCHEMA,
     generatedAt: '2026-12-19T00:00:00.000Z',
@@ -523,6 +531,23 @@ function createInitialReport() {
     account: username,
     browser: RF_W042_CHROME_PATH,
     node: process.version,
+    sourceObservation: {
+      mode: 'guarded-current-runtime-observation',
+      historicalFixtureIdentifier:
+        RF_W042_SOURCE_FIXTURE_IDENTIFIER,
+      historicalFixtureBinding: RF_W042_SOURCE_OBSERVATION_BINDING,
+      currentWorkingTreeUsedForHistoricalReadback: false,
+      currentWorkingTreeUsedForRuntimeObservation: true,
+      sourceDriftCheckedBeforeOutputDeletion: true,
+      w043SupersessionCheckedBeforeOutputDeletion: true,
+      writeGuard: writeGuard
+        ? {
+          schema: writeGuard.schema,
+          allowed: writeGuard.allowed,
+          blockingCodes: [...writeGuard.blockingCodes],
+        }
+        : null,
+    },
     originalLocator: [
       'E123：原版 Zone 主图 512×512、MapFrame 540×540、Minimap 141×146、Direction 480×20/20×20；公告 messageId 26 与模板“进入%s地区。”。',
       'E126：原版五区路由顺序 ge→noImageBand→ep→el→es→fr、开区间、EP/ES 交换、noImage throttle 未初始化尺寸风险，以及 Y-up 投影公式均冻结为静态证据。',
@@ -574,6 +599,7 @@ function createInitialReport() {
       '原版 bit0 白名单可能抑制 Zone 321 的 0x1a 公告；当前 Web travel 流继续播报“进入水牢地区。”并保持 RF-W042-R06 开放。',
       'W041 仍固定修改前 game-app.js；本切片不改 W041，最终由 root 协调 post-W042 重 pin。',
       '未修改数据库持久化、服务器、资产、共享索引、版本、Git 或 W041/W036/W038/E144/E147/E148 夹具。',
+      '浏览器写入只记录通过 source drift 与 RF-W043 supersession 守卫的当前运行时观察，不回写历史 fixture。',
     ],
   };
 }
@@ -828,25 +854,84 @@ export function verifyRfW042BrowserArtifacts(
 }
 
 function prepareOutputDirectory(outputDirectory) {
-  fs.mkdirSync(outputDirectory, { recursive: true });
-  for (const entry of fs.readdirSync(outputDirectory, { withFileTypes: true })) {
+  let outputStat = null;
+  try {
+    outputStat = fs.lstatSync(outputDirectory);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  if (!outputStat) {
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    return;
+  }
+  if (outputStat.isSymbolicLink() || !outputStat.isDirectory()) {
+    throw new Error('输出目录不是普通目录');
+  }
+  const entries = fs.readdirSync(outputDirectory)
+    .map((name) => ({
+      name,
+      fullPath: path.join(outputDirectory, name),
+    }));
+  for (const entry of entries) {
+    const entryStat = fs.lstatSync(entry.fullPath);
     const known = [REPORT_JSON, REPORT_MARKDOWN, MANIFEST_JSON].includes(entry.name)
       || /^w042-.*\.png$/.test(entry.name);
     if (!known) {
       throw new Error(`输出目录包含未知条目：${entry.name}`);
     }
-    if (!entry.isFile()) {
+    if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
       throw new Error(`输出条目不是普通文件：${entry.name}`);
     }
-    fs.rmSync(path.join(outputDirectory, entry.name), { force: true });
+  }
+  for (const entry of entries) {
+    fs.rmSync(entry.fullPath, { force: true });
   }
 }
 
 export async function runRfW042BrowserEvidence(
   outputDirectory = defaultOutputDirectory,
+  {
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+    supersessionRoot = currentSourceRoot,
+  } = {},
 ) {
+  const guardOptions = {
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+    currentSourceRoot,
+    supersessionRoot,
+  };
+  const writeGuard = inspectRfW042BrowserWriteGuard(guardOptions);
+  if (!writeGuard.allowed) {
+    const error = new Error(JSON.stringify({
+      code: 'browser-write-blocked-before-output-deletion',
+      blockingReasons: writeGuard.blockingReasons,
+    }));
+    error.code = 'browser-write-blocked-before-output-deletion';
+    error.guard = writeGuard;
+    throw error;
+  }
+  const [
+    { chromium },
+    { createApplication },
+  ] = await Promise.all([
+    import(PLAYWRIGHT_MODULE_URL),
+    import('../src/server.js'),
+  ]);
+  const postImportGuard = inspectRfW042BrowserWriteGuard(guardOptions);
+  if (!postImportGuard.allowed) {
+    const error = new Error(JSON.stringify({
+      code: 'browser-write-blocked-after-runtime-import',
+      blockingReasons: postImportGuard.blockingReasons,
+    }));
+    error.code = 'browser-write-blocked-after-runtime-import';
+    error.guard = postImportGuard;
+    throw error;
+  }
   prepareOutputDirectory(outputDirectory);
-  const report = createInitialReport();
+  const report = createInitialReport(postImportGuard);
   const screenshotRecords = [];
   const serverErrors = [];
   const app = createApplication({
@@ -1386,61 +1471,149 @@ function helpText() {
   return [
     '用法：node scripts/qa-rf-w042-zone-map-hud-browser.mjs [--write|--verify|--help]',
     '',
-    '  --write   运行 headless Chromium 三村、移动/停止、重连与 399→321 验收并写产物',
-    '  --verify  只读回读既有产物 exact-set、PNG 尺寸与 SHA-256（默认）',
+    '  --write   先检查 8 源 source drift 与 RF-W043 supersession；任一命中即 fail-closed，仅通过后才可删除旧见证并运行当前 Chromium 验收',
+    '  --verify  只读回读不可变历史 fixture 中 11/11 断言、7 张 1440×900 PNG 与零诊断见证（默认）',
     '  --help    显示帮助',
     '',
   ].join('\n');
 }
 
-async function main() {
-  const options = parseRfW042BrowserArgs(process.argv.slice(2));
-  if (options.mode === 'help') {
-    process.stdout.write(helpText());
-    return;
+function historicalVerifyText(result) {
+  const { fixture, witness } = result;
+  return [
+    '[qa-rf-w042-zone-map-hud-browser] historical-witness-readback-match',
+    'source=immutable-historical-fixture',
+    `fixture=${fixture.fixtureIdentifier}`,
+    `fixture.files=${fixture.exactFileSet.length}`,
+    `status=${witness.report.status}`,
+    `assertions=${witness.assertionsPassed}/${witness.assertionsTotal}`,
+    `screenshots=${witness.screenshotCount}`,
+    'diagnostics=0/0/0/0/0',
+    `crossZone=${witness.crossZone.fromZoneId}->${witness.crossZone.toZoneId},coords=${witness.crossZone.coordsText},announcement=${witness.crossZone.announcementText},chatCount=${witness.crossZone.announcementOccurrencesInChat}`,
+    `manifest.sha256=${witness.manifestPin.sha256}`,
+    '',
+  ].join('\n');
+}
+
+export async function runRfW042BrowserCli(
+  argv = process.argv.slice(2),
+  outputDirectory = defaultOutputDirectory,
+  {
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+    supersessionRoot = currentSourceRoot,
+  } = {},
+) {
+  let options;
+  try {
+    options = parseRfW042BrowserArgs(argv);
+  } catch (error) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: `${error.message}\n`,
+    };
   }
-  if (options.mode === 'write') {
-    const report = await runRfW042BrowserEvidence(defaultOutputDirectory);
-    const mismatches = verifyRfW042BrowserArtifacts(defaultOutputDirectory);
+  if (options.mode === 'help') {
+    return { exitCode: 0, stdout: helpText(), stderr: '' };
+  }
+  if (options.mode === 'verify') {
+    const historical = verifyRfW042HistoricalBrowserWitness({
+      repoRoot: rootDirectory,
+      sourceFixtureRoot,
+    });
+    if (historical.status !== 'verified') {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: [
+          '[qa-rf-w042-zone-map-hud-browser] historical-verify-failed',
+          JSON.stringify(historical.mismatches),
+          '',
+        ].join('\n'),
+      };
+    }
+    return {
+      exitCode: 0,
+      stdout: historicalVerifyText(historical),
+      stderr: '',
+    };
+  }
+  const guardOptions = {
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+    currentSourceRoot,
+    supersessionRoot,
+  };
+  const preGuard = inspectRfW042BrowserWriteGuard(guardOptions);
+  if (!preGuard.allowed) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: [
+        '[qa-rf-w042-zone-map-hud-browser] write-blocked',
+        `blockingCodes=${preGuard.blockingCodes.join(',')}`,
+        'outputDeletionPerformed=false',
+        JSON.stringify(preGuard.blockingReasons, null, 2),
+        '',
+      ].join('\n'),
+    };
+  }
+  try {
+    const report = await runRfW042BrowserEvidence(
+      outputDirectory,
+      guardOptions,
+    );
+    const mismatches = verifyRfW042BrowserArtifacts(outputDirectory);
     if (mismatches.length > 0) {
       throw new Error(JSON.stringify(mismatches, null, 2));
     }
     const manifestText = fs.readFileSync(
-      path.join(defaultOutputDirectory, MANIFEST_JSON),
+      path.join(outputDirectory, MANIFEST_JSON),
       'utf8',
     );
-    process.stdout.write(`${[
-      '[qa-rf-w042-zone-map-hud-browser] written',
-      `status=${report.status}`,
-      `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
-      `screenshots=${report.summary.screenshots}`,
-      `diagnostics=${report.summary.browserConsoleErrors}/${report.summary.browserPageErrors}/${report.summary.requestFailures}/${report.summary.failedResponses}/${report.summary.serverErrors}`,
-      `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
-      '',
-    ].join('\n')}`);
-    return;
+    return {
+      exitCode: 0,
+      stdout: [
+        '[qa-rf-w042-zone-map-hud-browser] written',
+        'sourceObservation=guarded-current-runtime',
+        'sourceDrift=verified',
+        'w043Supersession=clear',
+        `status=${report.status}`,
+        `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
+        `screenshots=${report.summary.screenshots}`,
+        `diagnostics=${report.summary.browserConsoleErrors}/${report.summary.browserPageErrors}/${report.summary.requestFailures}/${report.summary.failedResponses}/${report.summary.serverErrors}`,
+        `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
+        '',
+      ].join('\n'),
+      stderr: '',
+    };
+  } catch (error) {
+    const guardBlocked = (
+      error?.code === 'browser-write-blocked-before-output-deletion'
+      || error?.code === 'browser-write-blocked-after-runtime-import'
+    );
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: [
+        guardBlocked
+          ? '[qa-rf-w042-zone-map-hud-browser] write-blocked'
+          : '[qa-rf-w042-zone-map-hud-browser] write-failed',
+        ...(guardBlocked ? ['outputDeletionPerformed=false'] : []),
+        error?.stack || error?.message || String(error),
+        '',
+      ].join('\n'),
+    };
   }
-  const mismatches = verifyRfW042BrowserArtifacts(defaultOutputDirectory);
-  if (mismatches.length > 0) {
-    process.stderr.write(`${JSON.stringify(mismatches, null, 2)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  const report = JSON.parse(
-    fs.readFileSync(path.join(defaultOutputDirectory, REPORT_JSON), 'utf8'),
-  );
-  const manifestText = fs.readFileSync(
-    path.join(defaultOutputDirectory, MANIFEST_JSON),
-    'utf8',
-  );
-  process.stdout.write(`${[
-    '[qa-rf-w042-zone-map-hud-browser] readback-match',
-    `status=${report.status}`,
-    `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
-    `screenshots=${report.summary.screenshots}`,
-    `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
-    '',
-  ].join('\n')}`);
+}
+
+async function main() {
+  const result = await runRfW042BrowserCli();
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.exitCode !== 0) process.exitCode = result.exitCode;
 }
 
 const invokedDirectly = process.argv[1]

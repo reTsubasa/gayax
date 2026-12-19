@@ -1,0 +1,369 @@
+{
+  "schema": "gayax-rf-w042-zone-map-hud-evidence-fixture-v1",
+  "schemaVersion": 1,
+  "fixtureIdentifier": "rf-w042-zone-map-hud/source-observation-v1",
+  "fixtureStatus": "immutable-historical-source-and-browser-witness",
+  "fixedTimestamp": "2026-12-19T00:00:00.000Z",
+  "observedWorkItem": "RF-W042",
+  "observedIssue": 128,
+  "observedIssueRef": "#128",
+  "observedRound": 124,
+  "snapshotScope": "observed-w042-working-tree-and-browser-witness",
+  "claimedGloballyFrozen": true,
+  "selfExcludedFromFiles": "snapshot-index.json",
+  "exactFileSet": [
+    "browser-witness/manifest.json",
+    "browser-witness/report.json",
+    "browser-witness/report.md",
+    "browser-witness/w042-reconnect-399.png",
+    "browser-witness/w042-zone-199.png",
+    "browser-witness/w042-zone-299.png",
+    "browser-witness/w042-zone-321.png",
+    "browser-witness/w042-zone-399-moving.png",
+    "browser-witness/w042-zone-399-stopped.png",
+    "browser-witness/w042-zone-399.png",
+    "snapshot-index.json",
+    "source/gayax-web/public/game-app.js",
+    "source/gayax-web/public/index.html",
+    "source/gayax-web/public/rf-w042-zone-map-hud-contract.js",
+    "source/gayax-web/public/zone-map-ux.js",
+    "source/gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+    "source/gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+    "source/gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+    "source/gayax-web/test/rf-w042-zone-map-hud.test.js"
+  ],
+  "sourceCount": 8,
+  "browserWitnessCount": 10,
+  "totalSourceBytes": 487568,
+  "totalBrowserWitnessBytes": 8276002,
+  "aggregateSourceManifestSha256": "6208da9ba62febe4ff434e43f39035575b31484f69d19490ca0c3ac7fbf3849f",
+  "aggregateBrowserWitnessManifestSha256": "77782caa55cb3840c049fe175a4811378a355e35598d7562595a76aae4003e55",
+  "sources": [
+    {
+      "key": "gameApp",
+      "logicalPath": "gayax-web/public/game-app.js",
+      "fixturePath": "source/gayax-web/public/game-app.js",
+      "role": "w042-runtime-game-app-pointer-telemetry-and-cleanup",
+      "bytes": 273173,
+      "lines": 8342,
+      "sha256": "633bd91cba5854e3030328c007bb0cc46e40e8a71babc1d6b34771c4b3452a3d",
+      "anchors": [
+        {
+          "anchor": "} from './rf-w042-zone-map-hud-contract.js';",
+          "occurrences": 1,
+          "firstLine": 86
+        },
+        {
+          "anchor": "canvas.dataset.pointerRotationSource = telemetry.rotationSource;",
+          "occurrences": 1,
+          "firstLine": 6775
+        },
+        {
+          "anchor": "delete canvas.dataset.pointerRotationSource;",
+          "occurrences": 1,
+          "firstLine": 8242
+        }
+      ]
+    },
+    {
+      "key": "indexHtml",
+      "logicalPath": "gayax-web/public/index.html",
+      "fixturePath": "source/gayax-web/public/index.html",
+      "role": "w042-player-map-shell-and-canvas-surface",
+      "bytes": 38054,
+      "lines": 839,
+      "sha256": "e848252e5cace9db9ad0e05d6e7f26584dc729a0ae91298d47f5a47bac92ef56",
+      "anchors": [
+        {
+          "anchor": "id=\"zoneMapCard\"",
+          "occurrences": 1,
+          "firstLine": 492
+        },
+        {
+          "anchor": "id=\"zoneMapCanvas\"",
+          "occurrences": 1,
+          "firstLine": 514
+        }
+      ]
+    },
+    {
+      "key": "w042Contract",
+      "logicalPath": "gayax-web/public/rf-w042-zone-map-hud-contract.js",
+      "fixturePath": "source/gayax-web/public/rf-w042-zone-map-hud-contract.js",
+      "role": "w042-frozen-contract-pointer-descriptor-and-residuals",
+      "bytes": 30010,
+      "lines": 878,
+      "sha256": "a815bef7a9b166640b96645bed9514055362f459c2bd11ec9201c787308a644f",
+      "anchors": [
+        {
+          "anchor": "进入水牢地区。",
+          "occurrences": 3,
+          "firstLine": 121
+        },
+        {
+          "anchor": "RF-W042-R01",
+          "occurrences": 1,
+          "firstLine": 244
+        },
+        {
+          "anchor": "RF-W042-R06",
+          "occurrences": 1,
+          "firstLine": 284
+        }
+      ]
+    },
+    {
+      "key": "zoneMapUx",
+      "logicalPath": "gayax-web/public/zone-map-ux.js",
+      "fixturePath": "source/gayax-web/public/zone-map-ux.js",
+      "role": "w042-shared-projection-arrow-and-announcement-model",
+      "bytes": 11654,
+      "lines": 393,
+      "sha256": "a6b488b788151274a6930a6f3df958ffe0939736ec44225663f1fd99097f302f",
+      "anchors": [
+        {
+          "anchor": "export function fitZoneMapLayout(",
+          "occurrences": 1,
+          "firstLine": 216
+        },
+        {
+          "anchor": "export function resolveZoneMapArrow(",
+          "occurrences": 1,
+          "firstLine": 293
+        },
+        {
+          "anchor": "export function resolveZoneEntryAnnouncement(",
+          "occurrences": 1,
+          "firstLine": 353
+        }
+      ]
+    },
+    {
+      "key": "browserQa",
+      "logicalPath": "gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+      "fixturePath": "source/gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+      "role": "w042-chromium-historical-witness-runner",
+      "bytes": 54718,
+      "lines": 1456,
+      "sha256": "355ccee2a41d2ced830e68dd1ae7b9204172d78892ac21810fb83d700eeb2817",
+      "anchors": [
+        {
+          "anchor": "crossZoneReplacesMainMapAndAnnouncesOnce",
+          "occurrences": 2,
+          "firstLine": 557
+        },
+        {
+          "anchor": "进入水牢地区。",
+          "occurrences": 2,
+          "firstLine": 574
+        },
+        {
+          "anchor": "--verify",
+          "occurrences": 5,
+          "firstLine": 627
+        }
+      ]
+    },
+    {
+      "key": "qa",
+      "logicalPath": "gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+      "fixturePath": "source/gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+      "role": "w042-qa-deterministic-bundle-audit",
+      "bytes": 8766,
+      "lines": 265,
+      "sha256": "cd24ba8cffce3963c8362ef4d5907dde984f15d93a7aaea69be1e59239c0cbfd",
+      "anchors": [
+        {
+          "anchor": "runRfW042LiveAudit",
+          "occurrences": 2,
+          "firstLine": 66
+        },
+        {
+          "anchor": "RF_W042_VERIFIER_ARTIFACT_NAMES",
+          "occurrences": 3,
+          "firstLine": 13
+        }
+      ]
+    },
+    {
+      "key": "verifier",
+      "logicalPath": "gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+      "fixturePath": "source/gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+      "role": "w042-verifier-contract-assertions-and-exact-set",
+      "bytes": 45317,
+      "lines": 1353,
+      "sha256": "a4e71f142016b4bb12f95e688d6b78a1e1a019757529f2c824057b382b66e4c3",
+      "anchors": [
+        {
+          "anchor": "RF_W042_SOURCE_INPUT_PATHS",
+          "occurrences": 4,
+          "firstLine": 51
+        },
+        {
+          "anchor": "RF_W042_ASSERTION_NAMES",
+          "occurrences": 7,
+          "firstLine": 12
+        },
+        {
+          "anchor": "gayax-rf-w042-zone-map-hud-manifest-v1",
+          "occurrences": 1,
+          "firstLine": 42
+        }
+      ]
+    },
+    {
+      "key": "unitTest",
+      "logicalPath": "gayax-web/test/rf-w042-zone-map-hud.test.js",
+      "fixturePath": "source/gayax-web/test/rf-w042-zone-map-hud.test.js",
+      "role": "w042-original-unit-contract-and-source-wiring-tests",
+      "bytes": 25876,
+      "lines": 754,
+      "sha256": "b8c91646b8c9e60a51564367b08bb9ec217057352beeac3626b1ebaa11bb1eb8",
+      "anchors": [
+        {
+          "anchor": "runtime-wiring-is-present-and-source-bounded",
+          "occurrences": 1,
+          "firstLine": 575
+        },
+        {
+          "anchor": "399→321",
+          "occurrences": 1,
+          "firstLine": 479
+        },
+        {
+          "anchor": "QA/verifier 确定性 4 文件 exact-set",
+          "occurrences": 1,
+          "firstLine": 609
+        }
+      ]
+    }
+  ],
+  "browserWitnesses": [
+    {
+      "key": "manifest",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/manifest.json",
+      "fixturePath": "browser-witness/manifest.json",
+      "role": "w042-browser-artifact-exact-set-and-summary",
+      "bytes": 2519,
+      "lines": 91,
+      "sha256": "065c18921c8383ffff28589bec0b98a49d6aed77c5d53b219a0a1dca961ba817"
+    },
+    {
+      "key": "reportJson",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/report.json",
+      "fixturePath": "browser-witness/report.json",
+      "role": "w042-recorded-browser-witness-facts",
+      "bytes": 45304,
+      "lines": 1355,
+      "sha256": "c17aef9de778ebd2726cb17b446b8f3182f760e6f2768bdedfee853bf8a9e1e0"
+    },
+    {
+      "key": "reportMarkdown",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/report.md",
+      "fixturePath": "browser-witness/report.md",
+      "role": "w042-recorded-browser-witness-report",
+      "bytes": 6307,
+      "lines": 79,
+      "sha256": "2bf972c4e5cac5b0c4be802e448e6709e83da40d985f4cbd78f953f52cddbffc"
+    },
+    {
+      "key": "zone199Screenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-199.png",
+      "fixturePath": "browser-witness/w042-zone-199.png",
+      "role": "w042-zone199-main-map-initial-pointer",
+      "bytes": 1238319,
+      "lines": null,
+      "sha256": "1f0ec744171b4398baaf79270f0f87b5065e7d578e1dd649e97f060cda9ebcf2"
+    },
+    {
+      "key": "zone299Screenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-299.png",
+      "fixturePath": "browser-witness/w042-zone-299.png",
+      "role": "w042-zone299-main-map-initial-pointer",
+      "bytes": 1482115,
+      "lines": null,
+      "sha256": "7673f0fb96d73591923303fe154969b90c27988baafe8bb2a752a4dfa3623c2e"
+    },
+    {
+      "key": "zone399Screenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-399.png",
+      "fixturePath": "browser-witness/w042-zone-399.png",
+      "role": "w042-zone399-main-map-initial-pointer",
+      "bytes": 1278273,
+      "lines": null,
+      "sha256": "7d3759201436645b3b6fd7627e08485c6de4f47da5a49dfb71858bfcba583552"
+    },
+    {
+      "key": "zone399MovingScreenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-399-moving.png",
+      "fixturePath": "browser-witness/w042-zone-399-moving.png",
+      "role": "w042-zone399-moving-pointer-frame",
+      "bytes": 1268483,
+      "lines": null,
+      "sha256": "92e673557be631940740e8c12492232d16cc984048ee9915ef9459c91adafa79"
+    },
+    {
+      "key": "zone399StoppedScreenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-399-stopped.png",
+      "fixturePath": "browser-witness/w042-zone-399-stopped.png",
+      "role": "w042-zone399-stopped-retained-rotation",
+      "bytes": 1262774,
+      "lines": null,
+      "sha256": "89e87a85189f3902d560f2b1ca8c172d9009a117bedac92a8cf11d9abd1b20b2"
+    },
+    {
+      "key": "reconnectScreenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-reconnect-399.png",
+      "fixturePath": "browser-witness/w042-reconnect-399.png",
+      "role": "w042-reconnect399-initial-frame0",
+      "bytes": 1266807,
+      "lines": null,
+      "sha256": "e03bbadd105e569515af2ea009938a48ae9a6c319369fcb1280259f9bb5c0be3"
+    },
+    {
+      "key": "zone321Screenshot",
+      "logicalOutputPath": "gayax-web/output/forward-rf-w042-browser/w042-zone-321.png",
+      "fixturePath": "browser-witness/w042-zone-321.png",
+      "role": "w042-zone321-cross-zone-map-and-announcement",
+      "bytes": 425101,
+      "lines": null,
+      "sha256": "d445a6e0277caa77f7e8cf4b075cf567a13ac2f61fd7e09c7f84e0699d4a661a"
+    }
+  ],
+  "historicalFacts": {
+    "workItem": "RF-W042",
+    "issueRef": "#128",
+    "round": 124,
+    "browserWitnessSchema": "gayax-rf-w042-zone-map-hud-browser-v1",
+    "browserAssertionsPassed": 11,
+    "browserAssertionsTotal": 11,
+    "browserScreenshots": 7,
+    "browserDiagnosticsClean": true,
+    "starterZoneIds": [
+      "199",
+      "299",
+      "399"
+    ],
+    "crossZone": {
+      "fromZoneId": "399",
+      "toZoneId": "321",
+      "previousGeneration": 8,
+      "generation": 9,
+      "coordsText": "4612, 1814",
+      "baseMapLayers": 0,
+      "hasTerrainFallback": true,
+      "announcementText": "进入水牢地区。",
+      "announcementMode": "travel",
+      "announcementOccurrencesInChat": 1
+    },
+    "residualIds": [
+      "RF-W042-R01",
+      "RF-W042-R02",
+      "RF-W042-R03",
+      "RF-W042-R04",
+      "RF-W042-R05",
+      "RF-W042-R06"
+    ],
+    "zone321SuppressionBoundary": "RF-W042-R06 classic321SuppressionMatched=false; modern travel announcement retained historically"
+  }
+}
