@@ -2,6 +2,9 @@
 
 目标：基于 Gayax 原客户端/服务端资源与逆向证据，复刻一款可通过 Web 浏览器游玩的 B/S 架构多人在线游戏。它是持续工程目标，但不以兼容旧服运营环境或旧二进制封包为第一优先。
 
+> [!important] 2026-12-20 最新在线发布（`v0.5.4 / V077-01`，PID `75348`）
+> 已补齐五张原版 HUD 主地图 `map-el/ep/es/fr/ge.png`：逐字节对照客户端 `uidata.grs`（15,916,169 B、SHA-256 `ff67e678…b4c9c`）的固定条目，纳入 Git 与干净发布包，修复大厅及游戏内 `/map-*.png` 404。资产校验器与专项测试 `17/17`，覆盖 exact-set、单字节漂移、额外文件、目录替代和 PNG CRC；发布包 `--web-root` PASS。部署由提交 `98fff28` 启动，旧 PID `146032` → 新 PID `75348`；在线 `/api/version`、`/api/health` 均为 `0.5.4`、17 Worlds、`droppedSteps=0`、`resyncs=0`，五图 HTTP `200` 且字节 SHA 与原版一致。切换前备份 `gayax-web.pre-v0.5.4-20261219-172015.sqlite`（344,064 B、`integrity_check=ok`、SHA-256 `176ed8c5…c2451bfe`）。这修复的是原版 HUD 地图资源打包缺口，不代表 3D 地形/建筑/水体已 1:1；记分卡保持 **71.51% / 46.92% A-only**、161 证据 / 145 链路。
+
 > [!important] 2026-12-20 最新在线发布（`v0.5.3 / V076-01`，PID `146032`）
 > 已按 E171 将 `FUN_004a5b00` 严格单面合同迁移到室外相机：`det/uNum/vNum/tNum >= +1e-5f`、`f32(uNum+vNum) <= det`、严格 `t < best`，逆线性局部方向不归一化，命中距离保持世界尺度；移除 `cullMode: 'none'` 与 `doubleSided` 求交依赖，仍保持 `presentation-only / authoritativeCollision=false / completeCollisionGeometry=false`、延长射线、安全边距与 `propagate=4` 过滤。E171 原版验证器 **88/88**、专项 **6/6**；正向相机与相邻测试 **11/11**、冻结相机 QA **13/13**、发布相关组合 **32/32**；`app-version-smoke` 桌面/移动端均识别 `0.5.3`，在线 `/api/version` 与 `/api/health` 均为 `0.5.3`、17 Worlds、`droppedSteps=0`、`resyncs=0`。部署由提交 `297acc0` 的干净导出启动，旧 PID `84452` → 新 PID `146032`；切换前在线备份 `gayax-web/data/backups/gayax-web.pre-v0.5.3-20261219-171250.sqlite`（344,064 B、`integrity_check=ok`、SHA-256 `176ed8c568680b71b74ab984280c9c323954d240f8d03be1fd599c54c2451bfe`）。E171 实机 D3D8/像素对拍仍开放；正式记分卡保持 **71.51% / 46.92% A-only**、161 证据 / 145 链路，不提前提高。
 
