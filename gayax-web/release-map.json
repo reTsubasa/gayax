@@ -1,8 +1,32 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.8",
+  "current": "0.4.9",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.9",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 支撑状态机与三探针水平扫掠第二切片",
+      "summary": "按原版常量与调用顺序落地支撑返回码 0..5、mode 3/4 降高、f/w 哨兵、100 采样、起点抬升、单侧侧滑与 float32 探针偏移；接入 base-only code 2 跳跃诊断，并以 fresh Chromium 固定场景验证。权威水平碰撞、动态黄金轨迹与静态 0x85 仍未接入。",
+      "changes": [
+        {
+          "id": "V049-01",
+          "kind": "feature",
+          "title": "落地 RF-W035 支撑状态机与三探针水平扫掠第二切片",
+          "scope": ["world-map", "terrain", "movement", "collision", "jump", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-108-RF-W035-支撑状态机与三探针水平扫掠第二切片.md",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/public/terrain-collision.js",
+            "gayax-web/src/jump-physics.js",
+            "gayax-web/scripts/qa-rf-w035-support-sweep.mjs",
+            "gayax-web/scripts/verify-rf-w035-support-sweep.mjs",
+            "gayax-web/test/rf-w035-support-sweep-contract.test.js",
+            "gayax-web/test/rf-w035-support-sweep-qa.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.8",
       "date": "2026-12-19",

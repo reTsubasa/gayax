@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.9] - 2026-12-19
+
+### 功能
+
+- **V049-01**：按 E76/E77/E81/E90/E91/RR-W003F/E143 与 RF-W034 落地支撑状态机与三探针水平扫掠第二切片：固定返回码 0..5、mode 3/4 降高、f/w 哨兵、100 采样/起点抬升/单侧侧滑与 float32 探针偏移次序，接入 base-only code 2 跳跃诊断并完成 Zone299 fresh Chromium 见证；专项 **28/28**、7 文件 exact-set `mismatches=0`、支撑 **10/10**、扫掠 **14/14**，保留 `RF-W035-R01..R08`，不宣称权威水平碰撞已接入。
+
 ## [0.4.8] - 2026-12-19
 
 ### 功能
