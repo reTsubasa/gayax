@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.14",
+  "current": "0.4.15",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.15",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 地图证据对齐与失败闭合影子合同",
+      "summary": "按 E144/E147/E148/RF-W036/RF-W038 冻结 17 Active Zone 地图变换、地形、别名、桥与资源证据，固定 13 区可用/4 区显式缺失、12,873 映射、4,558 mismatch 候选与 52 桥候选；交付未修改产品运行时的 shadow contract，保留 12 条开放残余，不宣称地图运行态或 1:1 已闭合。",
+      "changes": [
+        {
+          "id": "V055-01",
+          "kind": "governance",
+          "title": "落地 RF-W041 地图证据对齐与失败闭合合同",
+          "scope": ["world-map", "terrain", "scene-grounding", "nif", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-123-RF-W041-地图证据对齐与失败闭合合同.md",
+            "gayax-web/src/rf-w041-map-evidence-alignment-contract.js",
+            "gayax-web/scripts/qa-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/scripts/verify-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/test/rf-w041-map-evidence-alignment.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.14",
       "date": "2026-12-19",

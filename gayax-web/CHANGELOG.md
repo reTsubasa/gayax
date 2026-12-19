@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.15] - 2026-12-19
+
+### 治理
+
+- **V055-01**：按 E144/E147/E148 与 RF-W036/RF-W038 落地 RF-W041 地图证据对齐影子合同：固定 17 Active Zone 的 6 outdoor + 11 interior、13 区真实地形 / 4 区显式缺失、12,873 行映射、4,558 个 mismatch 候选、52 个桥候选与 5,426 个 classified shape；专项 **13/13**、QA 与 verifier 均 **22/22 / 0 mismatch**、4 文件 exact-set、双写字节一致。保留 `RF-W041-R01..R12`，本版本仅为未修改产品运行时的治理切片，**不宣称地图运行态、碰撞或 1:1 已闭合**。
+
 ## [0.4.14] - 2026-12-19
 
 ### 治理
