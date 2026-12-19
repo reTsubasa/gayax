@@ -6,6 +6,15 @@ import {
   getTerrainHeights,
   isTerrainForbidden,
 } from './terrain.js';
+import {
+  BASE_ONLY_CODE2_SUPPORT_AUTHORITY,
+  BASE_ONLY_CODE2_SUPPORT_MODE,
+  BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+  BASE_ONLY_CODE2_SUPPORT_SOURCE,
+} from '../public/terrain-collision.js';
+import {
+  applyBaseOnlyCode2SupportGate,
+} from '../public/predicted-movement.js';
 
 export const AUTHORITATIVE_TERRAIN_HEIGHT_SOURCE =
   'server-zoned-height-bilinear-v1';
@@ -88,6 +97,13 @@ export const ORIGINAL_SUPPORT_STATE_CAPABILITY = Object.freeze({
   queryModel: 'explicit-pure-callbacks',
   evidenceLevel:
     'A-branch-and-constants; B-business-field-names; D-dynamic-golden-trajectories',
+});
+export const BASE_ONLY_CODE2_SUPPORT_APPLIED_TO_MOVEMENT = true;
+export const BASE_ONLY_CODE2_SUPPORT_CAPABILITY = Object.freeze({
+  ...BASE_ONLY_CODE2_SUPPORT_AUTHORITY,
+  source: BASE_ONLY_CODE2_SUPPORT_SOURCE,
+  appliedToMovement: true,
+  historicalW035FlagRetained: true,
 });
 
 const samplerCache = new WeakMap();
@@ -895,6 +911,17 @@ export function resolveOriginalSupportState(input = {}) {
       distance: secondaryResult.distance,
       replaced: secondaryReplaced,
     });
+    const auxiliariesCalled =
+      typeof input.queryFirstAuxiliary === 'function'
+      || (
+        !firstValid
+        && typeof input.querySecondAuxiliary === 'function'
+      );
+    const collisionQueriesCalled =
+      preliminary.called
+      || primary.called
+      || spatial.called
+      || secondaryResult.called;
 
     const local44 = collisionLayerEnabled && !spatialQueryEnabled
       ? ORIGINAL_SUPPORT_LOCAL44_PADDING
@@ -1005,6 +1032,8 @@ export function resolveOriginalSupportState(input = {}) {
       sentinel,
       propagate,
       queryOrder: events.map((event) => event.type),
+      auxiliariesCalled,
+      collisionQueriesCalled,
     };
   } catch (error) {
     const reason = error?.code && [
@@ -1213,6 +1242,25 @@ export function resolveTerrainSupportState(input = {}) {
     radiusWorld: radius / ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
     state,
   };
+}
+
+export function resolveTerrainBaseOnlyCode2SupportState(input = {}) {
+  const resolved = resolveTerrainSupportState(input);
+  const fallbackGround = supportFiniteNumber(input?.fallbackGround);
+  return applyBaseOnlyCode2SupportGate({
+    terrainAvailable: resolved.terrainAvailable === true,
+    x: resolved.xWorld,
+    y: resolved.yWorld,
+    z: resolved.zWorld,
+    radiusClient: Number.isFinite(resolved.radius)
+      ? resolved.radius
+      : BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+    mode: Number.isFinite(resolved.mode)
+      ? resolved.mode
+      : BASE_ONLY_CODE2_SUPPORT_MODE,
+    baseHeight: resolved.baseHeightWorld,
+    fallbackGround: fallbackGround ?? 0,
+  }, resolved);
 }
 
 export function auditSpawnTerrainAlignment({

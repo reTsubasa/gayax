@@ -47,6 +47,76 @@ export const TERRAIN_MOVEMENT_AUTHORITY_EVIDENCE = Object.freeze({
   }),
 });
 
+export const BASE_ONLY_CODE2_SUPPORT_SCHEMA =
+  'gayax-base-only-code2-support-v1';
+export const BASE_ONLY_CODE2_SUPPORT_AUTHORITY_SCHEMA =
+  'gayax-base-only-code2-terrain-authority-v1';
+export const BASE_ONLY_CODE2_SUPPORT_SOURCE =
+  'original-client-FUN_004a41f0-base-only-code2';
+export const BASE_ONLY_CODE2_SUPPORT_FUNCTION_ADDRESS = '0x004a41f0';
+export const BASE_ONLY_CODE2_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
+export const BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT = 180;
+export const BASE_ONLY_CODE2_SUPPORT_MODE = 1;
+export const BASE_ONLY_CODE2_SUPPORT_DEFAULT_DISTANCE = 10000;
+export const BASE_ONLY_CODE2_SUPPORT_RESIDUAL_LEDGER = Object.freeze([
+  Object.freeze({
+    id: 'RF-W038-R01',
+    area: 'auxiliary-surfaces-f-w',
+    status: 'open',
+    requirement:
+      '第一/第二辅助面 f/w 未接入；base-only code 2 不读取辅助表面。',
+  }),
+  Object.freeze({
+    id: 'RF-W038-R02',
+    area: 'three-probe-sweep-and-side-slip',
+    status: 'open',
+    requirement:
+      'FUN_004a36e0 三探针水平扫掠、停靠余量与侧滑未接入本切片。',
+  }),
+  Object.freeze({
+    id: 'RF-W038-R03',
+    area: 'static-nif-proxy-0x85',
+    status: 'open',
+    requirement:
+      '静态 NIF 0x85 分派过滤、传播时序与运行态实例尚未接入。',
+  }),
+  Object.freeze({
+    id: 'RF-W038-R04',
+    area: 'dynamic-bridge-wall-step-golden',
+    status: 'open',
+    requirement:
+      '动态桥面、墙角、台阶与黄金轨迹未接入；不得用经验几何替代。',
+  }),
+  Object.freeze({
+    id: 'RF-W038-R05',
+    area: 'swimming-and-water-level',
+    status: 'open',
+    requirement:
+      '返回码 2 不代表水面、涉水或游泳；水位与游泳逻辑保持关闭。',
+  }),
+]);
+export const BASE_ONLY_CODE2_SUPPORT_AUTHORITY = Object.freeze({
+  schema: BASE_ONLY_CODE2_SUPPORT_AUTHORITY_SCHEMA,
+  source: BASE_ONLY_CODE2_SUPPORT_SOURCE,
+  functionAddress: BASE_ONLY_CODE2_SUPPORT_FUNCTION_ADDRESS,
+  scope: 'base-height-only-return-code-2',
+  applied: Object.freeze({
+    baseHeightOnly: true,
+    returnCode2Only: true,
+    otherReturnCodesFailClosed: true,
+    terrainUnavailableFailClosed: true,
+    invalidInputFailClosed: true,
+  }),
+  notApplied: Object.freeze({
+    auxiliarySurfacesFOrW: true,
+    threeProbeSweepAndSideSlip: true,
+    staticNifProxy0x85: true,
+    dynamicBridgeStepWallGoldenTrajectories: true,
+    swimmingOrWaterLevel: true,
+  }),
+  residualLedger: BASE_ONLY_CODE2_SUPPORT_RESIDUAL_LEDGER,
+});
+
 export const ORIGINAL_HORIZONTAL_SWEEP_SOURCE =
   'original-client-FUN_004a36e0-v1';
 export const ORIGINAL_HORIZONTAL_SWEEP_FUNCTION_ADDRESS = '0x004a36e0';
@@ -280,6 +350,20 @@ export function terrainMovementAuthorityCapability(snapshot) {
     evidenceLevel:
       'A-current-web-contract; A-original-client-vertical-predicate; '
       + 'B-original-client-heading-semantics',
+  };
+}
+
+export function baseOnlyCode2TerrainAuthorityCapability(snapshot = null) {
+  const summary = terrainCollisionSnapshotSummary(snapshot);
+  return {
+    schema: BASE_ONLY_CODE2_SUPPORT_AUTHORITY_SCHEMA,
+    source: BASE_ONLY_CODE2_SUPPORT_SOURCE,
+    ready: summary?.usable === true,
+    snapshot: summary,
+    scope: BASE_ONLY_CODE2_SUPPORT_AUTHORITY.scope,
+    applied: { ...BASE_ONLY_CODE2_SUPPORT_AUTHORITY.applied },
+    notApplied: { ...BASE_ONLY_CODE2_SUPPORT_AUTHORITY.notApplied },
+    residualLedger: BASE_ONLY_CODE2_SUPPORT_RESIDUAL_LEDGER,
   };
 }
 

@@ -45,9 +45,12 @@ import {
   canOccupyPrediction,
   createPredictionState,
   reconcilePrediction,
+  resolveBaseOnlyCode2Support,
   stepPrediction,
 } from './predicted-movement.js';
 import {
+  BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+  baseOnlyCode2TerrainAuthorityCapability,
   isTerrainCollisionSnapshotUsable,
   terrainCollisionSnapshotSummary,
 } from './terrain-collision.js';
@@ -3724,6 +3727,84 @@ function terrainHeightForActor(actor, position = null) {
   return finiteNumberOrNull(state.renderer.sampleTerrainHeight(x, y));
 }
 
+function resolveActorTerrainSupport(actor, position = null) {
+  const x = finiteNumberOrNull(position?.x)
+    ?? finiteNumberOrNull(actor?.prediction?.x)
+    ?? finiteNumberOrNull(actor?.rx)
+    ?? finiteNumberOrNull(actor?.x);
+  const y = finiteNumberOrNull(position?.y)
+    ?? finiteNumberOrNull(actor?.prediction?.y)
+    ?? finiteNumberOrNull(actor?.ry)
+    ?? finiteNumberOrNull(actor?.y);
+  const baseHeight = terrainHeightForActor(actor, position);
+  const z = finiteNumberOrNull(position?.z)
+    ?? finiteNumberOrNull(actor?.z)
+    ?? finiteNumberOrNull(actor?.jumpPrediction?.z)
+    ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+    ?? 0;
+  return resolveBaseOnlyCode2Support({
+    terrain: state.world?.terrain ?? null,
+    terrainAvailable: Boolean(
+      state.world?.terrain && state.renderer?.sampleTerrainHeight
+    ),
+    x,
+    y,
+    z,
+    baseHeight,
+    fallbackGround: baseHeight
+      ?? finiteNumberOrNull(position?.z)
+      ?? finiteNumberOrNull(actor?.z)
+      ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+      ?? 0,
+    radiusClient: BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+  });
+}
+
+function compactTerrainSupport(support) {
+  if (!support || typeof support !== 'object') return null;
+  const residuals = Array.isArray(support.residuals)
+    ? support.residuals
+    : [];
+  const blocker = support.blocker && typeof support.blocker === 'object'
+    ? {
+      code: support.blocker.code ?? null,
+      reason: support.blocker.reason ?? null,
+      returnCode: finiteNumberOrNull(support.blocker.returnCode),
+    }
+    : null;
+  return {
+    schema: support.schema ?? null,
+    source: support.source ?? null,
+    functionAddress: support.functionAddress ?? null,
+    scope: support.scope ?? null,
+    terrainAvailable: support.terrainAvailable === true,
+    coordinates: support.coordinates ?? null,
+    radiusClient: finiteNumberOrNull(support.radiusClient),
+    mode: finiteNumberOrNull(support.mode),
+    returnCode: finiteNumberOrNull(support.returnCode),
+    returnCodeMeaning: support.returnCodeMeaning ?? null,
+    supported: support.supported === true,
+    usedCode2: support.usedCode2 === true,
+    appliedToMovement: support.appliedToMovement === true,
+    appliedAuxiliaryOrCollision:
+      support.appliedAuxiliaryOrCollision === true,
+    baseGround: finiteNumberOrNull(support.baseGround),
+    baseHeightWorld: finiteNumberOrNull(support.baseHeightWorld),
+    appliedBaseHeightWorld: finiteNumberOrNull(
+      support.appliedBaseHeightWorld,
+    ),
+    fallbackGround: finiteNumberOrNull(support.fallbackGround),
+    ground: finiteNumberOrNull(support.ground),
+    reason: support.reason ?? blocker?.code ?? null,
+    blocker,
+    residualIds: residuals
+      .map((entry) => (
+        typeof entry === 'string' ? entry : entry?.id ?? null
+      ))
+      .filter(Boolean),
+  };
+}
+
 function jumpGroundForActor(actor, position = null) {
   const sampled = terrainHeightForActor(actor, position);
   if (sampled !== null) return sampled;
@@ -3825,6 +3906,7 @@ function resetSelfPrediction(
   actor.rx = actor.visual.x;
   actor.ry = actor.visual.y;
   resetSelfJumpPrediction(actor, at, position);
+  actor.terrainSupport = resolveActorTerrainSupport(actor, position);
 }
 
 function predictionClockTimestamp(fallback = performance.now()) {
@@ -3852,7 +3934,15 @@ function updateSelfPrediction(actor, timestamp) {
     speed: finiteNumberOrNull(actor.moveSpeed) ?? 100,
     world: state.world,
     radius: state.characterRadius,
+    z: finiteNumberOrNull(actor.z)
+      ?? finiteNumberOrNull(actor.jumpPrediction?.z),
+    groundSampler: (x, y) => terrainHeightForActor(actor, { x, y }),
+    terrainAvailable: Boolean(
+      state.world?.terrain && state.renderer?.sampleTerrainHeight
+    ),
+    supportRadiusClient: BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
   });
+  actor.terrainSupport = actor.prediction.supportState ?? null;
   if (!actor.visual) {
     actor.visual = createVisualMotionState({
       x: actor.prediction.x,
@@ -4907,6 +4997,12 @@ function publishCharacterAssetDiagnostics(timestamp) {
       terrainCollision: terrainCollisionSnapshotSummary(
         state.world?.terrainCollision,
       ),
+      terrainSupport: compactTerrainSupport(
+        self.terrainSupport ?? self.prediction?.supportState,
+      ),
+      terrainSupportAuthority: baseOnlyCode2TerrainAuthorityCapability(
+        state.world?.terrainCollision,
+      ),
     } : null,
   });
   state.lastAssetDiagnosticsAt = timestamp;
@@ -4958,6 +5054,12 @@ function startGameLoop() {
       dirX: selfActor.dirX ?? 0,
       dirY: selfActor.dirY ?? 0,
       terrainCollisionUsable: isTerrainCollisionSnapshotUsable(
+        state.world?.terrainCollision,
+      ),
+      terrainSupport: compactTerrainSupport(
+        selfActor.terrainSupport ?? selfActor.prediction?.supportState,
+      ),
+      terrainSupportAuthority: baseOnlyCode2TerrainAuthorityCapability(
         state.world?.terrainCollision,
       ),
       z: finiteNumberOrNull(selfActor.z),

@@ -1,7 +1,7 @@
 import {
   ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
   sampleAuthoritativeGroundElevation,
-  resolveTerrainSupportState,
+  resolveTerrainBaseOnlyCode2SupportState,
 } from './terrain-height.js';
 
 export const JUMP_PHYSICS_SOURCE = 'original-client-rr-w006d';
@@ -185,43 +185,27 @@ export function resolveBaseOnlySupportState(
   const xWorld = Number(x);
   const yWorld = Number(y);
   const zWorld = Number(z);
-  if (
-    !terrain
-    || !Number.isFinite(xWorld)
-    || !Number.isFinite(yWorld)
-    || !Number.isFinite(zWorld)
-  ) {
-    return {
-      source: BASE_ONLY_SUPPORT_STATE_SOURCE,
-      ground: resolvedBaseGround,
-      baseGround: resolvedBaseGround,
-      state: null,
-      returnCode: null,
-      usedCode2: false,
-      appliedAuxiliaryOrCollision: false,
-      reason: 'terrain-or-input-unavailable',
-    };
-  }
-  const state = resolveTerrainSupportState({
+  const support = resolveTerrainBaseOnlyCode2SupportState({
     terrain,
     xClient: xWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
     yClient: yWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
     zClient: zWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
     radius: radiusClient,
     mode,
+    fallbackGround: resolvedBaseGround,
   });
-  const usedCode2 = state.supported && state.returnCode === 2;
   return {
     source: BASE_ONLY_SUPPORT_STATE_SOURCE,
-    ground: usedCode2 ? state.baseHeightWorld : resolvedBaseGround,
+    ground: support.usedCode2 ? support.baseHeightWorld : resolvedBaseGround,
     baseGround: resolvedBaseGround,
-    state,
-    returnCode: state.supported ? state.returnCode : null,
-    usedCode2,
+    state: support.state,
+    returnCode: support.returnCode,
+    usedCode2: support.usedCode2,
+    appliedToMovement: support.appliedToMovement,
     appliedAuxiliaryOrCollision: false,
-    reason: usedCode2
-      ? null
-      : state.reason ?? 'base-only-code2-gate-fallback',
+    reason: support.reason,
+    blocker: support.blocker,
+    residuals: support.residuals,
   };
 }
 

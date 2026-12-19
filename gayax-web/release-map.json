@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.11",
+  "current": "0.4.12",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.12",
+      "date": "2026-12-19",
+      "title": "base-only code 2 权威移动接入与 17 Active Zone Chromium 闭环",
+      "summary": "按 E112 与 W035 已冻结支撑状态语义，仅将返回码 2 的基础地形高度接入服务端、客户端预测与跳跃权威链；13 个真实地形区三路一致，4 个缺失区及 33 类伪造/缺失状态严格 fail-closed，保持速度、重力、冷却与落地原值，并完成五场景 Chromium 与 10 文件 exact-set 证据。",
+      "changes": [
+        {
+          "id": "V052-01",
+          "kind": "feature",
+          "title": "落地 RF-W038 base-only code 2 权威移动接入与 Chromium 闭环",
+          "scope": ["world-map", "terrain", "movement", "prediction", "jump", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-119-RF-W038-base-only-code2权威移动接入17ActiveZone入口矩阵与Chromium闭环.md",
+            "gayax-web/public/predicted-movement.js",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/qa-rf-w038-base-only-code2-authority.mjs",
+            "gayax-web/scripts/verify-rf-w038-base-only-code2-authority.mjs",
+            "gayax-web/test/rf-w038-base-only-code2-authority.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.11",
       "date": "2026-12-19",

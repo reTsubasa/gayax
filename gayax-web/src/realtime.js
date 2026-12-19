@@ -65,11 +65,15 @@ import {
   canStartJump,
   initializeJumpState,
   resetJumpState,
+  resolveBaseOnlySupportState,
   resolveJumpPhysics,
   resolveJumpPhysicsForEntity,
   startJumpState,
   stepJumpState,
 } from './jump-physics.js';
+import {
+  baseOnlyCode2TerrainAuthorityCapability,
+} from '../public/terrain-collision.js';
 import { terrainCollisionSnapshot } from './terrain.js';
 import {
   evaluateTravelTicket,
@@ -254,6 +258,82 @@ function publicMovementState(entity) {
   };
 }
 
+function publicTerrainSupport(support) {
+  if (!support || typeof support !== 'object') return null;
+  const residuals = Array.isArray(support.residuals)
+    ? support.residuals
+    : [];
+  const blocker = support.blocker && typeof support.blocker === 'object'
+    ? {
+      code: support.blocker.code ?? null,
+      reason: support.blocker.reason ?? null,
+      returnCode: Number.isInteger(support.blocker.returnCode)
+        ? support.blocker.returnCode
+        : null,
+    }
+    : null;
+  const finiteOrNull = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+  return {
+    schema: support.schema ?? null,
+    source: support.source ?? null,
+    functionAddress: support.functionAddress ?? null,
+    scope: support.scope ?? null,
+    terrainAvailable:
+      support.terrainAvailable === true
+      || support.state?.terrainAvailable === true,
+    coordinates: support.coordinates ?? support.state?.coordinates ?? null,
+    radiusClient: finiteOrNull(
+      support.radiusClient ?? support.state?.radius,
+    ),
+    mode: finiteOrNull(support.mode ?? support.state?.mode),
+    returnCode: Number.isInteger(support.returnCode)
+      ? support.returnCode
+      : null,
+    returnCodeMeaning:
+      support.returnCodeMeaning
+      ?? support.state?.returnCodeMeaning
+      ?? null,
+    supported: support.supported === true || support.usedCode2 === true,
+    usedCode2: support.usedCode2 === true,
+    appliedToMovement: support.appliedToMovement === true,
+    appliedAuxiliaryOrCollision:
+      support.appliedAuxiliaryOrCollision === true,
+    baseGround: finiteOrNull(support.baseGround),
+    baseHeightWorld: finiteOrNull(
+      support.baseHeightWorld ?? support.baseGround,
+    ),
+    appliedBaseHeightWorld: finiteOrNull(
+      support.appliedBaseHeightWorld
+      ?? (support.usedCode2 === true ? support.baseGround : null)
+    ),
+    fallbackGround: finiteOrNull(
+      support.fallbackGround ?? support.baseGround,
+    ),
+    ground: finiteOrNull(support.ground),
+    reason: support.reason ?? blocker?.code ?? null,
+    blocker,
+    residualIds: residuals
+      .map((entry) => (
+        typeof entry === 'string' ? entry : entry?.id ?? null
+      ))
+      .filter(Boolean),
+  };
+}
+
+function resolveEntityTerrainSupport(entity, world, jumpPhysics) {
+  return resolveBaseOnlySupportState(
+    world,
+    entity.x,
+    entity.y,
+    entity.z,
+    jumpPhysics,
+  );
+}
+
 function publicEntity(entity) {
   const z = Number.isFinite(Number(entity.z)) ? Number(entity.z) : 0;
   const vz = Number.isFinite(Number(entity.vz)) ? Number(entity.vz) : 0;
@@ -308,6 +388,7 @@ function publicEntity(entity) {
     moveBlockedY: Boolean(entity.moveBlockedY),
     dead: Boolean(entity.dead),
     respawnAt: entity.respawnAt ?? null,
+    terrainSupport: publicTerrainSupport(entity.terrainSupport),
   };
 }
 
@@ -749,6 +830,9 @@ export class GameHub {
       entity,
       this.jumpPhysics,
     );
+    const terrainCollision = terrainCollisionSnapshot(
+      runtime.world.terrain,
+    );
     const mobs = this.visibleMobs(runtime, entity);
     connection.mobSnapshotCache = new Map(
       mobs.map((mob) => [mob.id, mob]),
@@ -781,7 +865,10 @@ export class GameHub {
         curSTR: round(movementProfile.curSTR),
         unitsPerSpeedPointPerSecond: WORLD_UNITS_PER_SPEED_POINT_PER_SECOND,
         characterRadius: this.config.characterRadius,
-        terrainCollision: terrainCollisionSnapshot(runtime.world.terrain),
+        terrainCollision,
+        baseOnlyCode2Support: baseOnlyCode2TerrainAuthorityCapability(
+          terrainCollision,
+        ),
         jump: {
           source: jumpPhysics.source,
           units: jumpPhysics.units,
@@ -1107,6 +1194,11 @@ export class GameHub {
       };
       this.moveSpeedForEntity(entity);
       initializeJumpState(entity, runtime.world, this.jumpPhysics);
+      entity.terrainSupport = resolveEntityTerrainSupport(
+        entity,
+        runtime.world,
+        this.jumpPhysics,
+      );
       connection.entity = entity;
       connection.inventory = inventory;
       connection.combatStats = combatStats;
@@ -2928,6 +3020,11 @@ export class GameHub {
       targetRuntime.world,
       this.jumpPhysics,
     );
+    connection.entity.terrainSupport = resolveEntityTerrainSupport(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
     connection.entity.dirX = 0;
     connection.entity.dirY = 0;
     connection.dirX = 0;
@@ -3130,6 +3227,11 @@ export class GameHub {
         destinationRuntime.world,
         this.jumpPhysics,
       );
+      connection.entity.terrainSupport = resolveEntityTerrainSupport(
+        connection.entity,
+        destinationRuntime.world,
+        this.jumpPhysics,
+      );
       connection.entity.dirX = 0;
       connection.entity.dirY = 0;
       connection.dirX = 0;
@@ -3256,6 +3358,11 @@ export class GameHub {
     entity.dirX = 0;
     entity.dirY = 0;
     resetJumpState(entity, runtime.world, this.jumpPhysics);
+    entity.terrainSupport = resolveEntityTerrainSupport(
+      entity,
+      runtime.world,
+      this.jumpPhysics,
+    );
     connection.character = {
       ...connection.character,
       hp: 0,
@@ -3298,6 +3405,11 @@ export class GameHub {
     entity.x = arrival.x;
     entity.y = arrival.y;
     resetJumpState(entity, runtime.world, this.jumpPhysics);
+    entity.terrainSupport = resolveEntityTerrainSupport(
+      entity,
+      runtime.world,
+      this.jumpPhysics,
+    );
     entity.hp = entity.maxHp;
     entity.mp = entity.maxMp;
     entity.sp = entity.maxSp;
@@ -3552,11 +3664,13 @@ export class GameHub {
           entity.moveBlockedX = false;
           entity.moveBlockedY = false;
         }
-        stepJumpState(entity, runtime.world, {
+        const jumpStep = stepJumpState(entity, runtime.world, {
           dt,
           physics: this.jumpPhysics,
           fixedStepMs: this.fixedStepMs,
+          includeSupportState: true,
         });
+        entity.terrainSupport = jumpStep.supportState ?? null;
       }
       for (const { connection, crossed } of automaticTransitions) {
         if (

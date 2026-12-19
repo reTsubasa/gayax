@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.12] - 2026-12-19
+
+### 功能
+
+- **V052-01**：按 E112/W035 与 RF-W034/RF-W035 已固定语义落地 RF-W038 base-only code 2 权威移动接入：服务端、客户端预测与跳跃链只消费返回码 2 的基础地形高度，13 个真实地形区三路一致、4 个缺失区显式 fail-closed；收紧坐标、高度、来源、地址、半径/mode、branch、reference/baseDelta、辅助面、碰撞、queryOrder 与 propagate 自洽门禁，33 类伪造/缺失状态及真实回调组合全部拒绝。专项 **13/13**、W034–W038 联合 **54/54**、realtime/multiplayer/reverse-jump **24/24**、五场景 Chromium **5/5**、10 文件 exact-set 与 verifier **208 checks / 0 mismatch**；保持速度、重力、冷却和落地原值，保留 `RF-W038-R01..R05`，不宣称辅助面、三探针扫掠、静态 0x85、动态桥/墙/台阶或游泳已闭合。
+
 ## [0.4.11] - 2026-12-19
 
 ### 功能
