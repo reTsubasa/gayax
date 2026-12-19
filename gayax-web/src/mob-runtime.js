@@ -1717,11 +1717,12 @@ export class ZoneMobRuntime {
       };
     }
     const totalDamage = Math.max(1, Math.round(amount));
-    const appliedDamage = Math.min(
-      Math.round(entity.hp),
-      totalDamage,
-    );
-    entity.hp = Math.max(0, entity.hp - appliedDamage);
+    const hpBefore = entity.hp;
+    const rawHpAfter = hpBefore - totalDamage;
+    const hpAfter = Math.max(0, rawHpAfter);
+    const appliedDamage = hpBefore - hpAfter;
+    const overkill = Math.max(0, hpAfter - rawHpAfter);
+    entity.hp = hpAfter;
     syncMobMoveSpeed(entity);
     entity.lastDamagedAt = atMs;
     entity.lastAttackerId = attackerId;
@@ -1764,8 +1765,13 @@ export class ZoneMobRuntime {
     return {
       ok: true,
       code: null,
+      damageRequested: totalDamage,
+      hpBefore,
+      hpAfter,
       appliedDamage,
+      overkill,
       killed,
+      lethal: killed,
       entity,
       hateAction,
       linkMobHelp,

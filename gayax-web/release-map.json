@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.7",
+  "current": "0.5.8",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.8",
+      "date": "2026-12-20",
+      "title": "E180 NPC 战斗数值、经验分账与技能成长对齐",
+      "summary": "按 E180 实表 Oracle 对齐 NPC 两段伤害、attackable 距离 f32、MET 范围缩放、Lv<20 默认主动门与 HP lethal/overkill；修正击杀经验 53/50 分账及 skill_exp uint32 回绕，并保留 live x87、RNG、武器绑定和包序残余。",
+      "changes": [
+        {
+          "id": "V081-01",
+          "kind": "bugfix",
+          "title": "按 E180 实表 Oracle 对齐 NPC 战斗数值、经验分账、技能成长与反馈边界",
+          "scope": ["combat", "mob-ai", "experience", "skills", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/model-ranges.js",
+            "gayax-web/src/mob-ai-exact.js",
+            "gayax-web/src/mob-ai.js",
+            "gayax-web/src/mob-runtime.js",
+            "gayax-web/test/rf-w062-combat-numeric-alignment.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-169-RF-W062-E180战斗数值EXP技能经验与可见反馈对齐.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.7",
       "date": "2026-12-20",

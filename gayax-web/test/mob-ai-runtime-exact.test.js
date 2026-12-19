@@ -374,16 +374,32 @@ test('LinkMob 受击唤来空闲成员，已战斗成员只补仇恨，NPC 成�
   assert.equal(runtime.stats.linkMobHelpHateOnly, 1);
 });
 
-test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常追击并进入攻击动作', () => {
-  const passiveRuntime = createRuntime({
+test('Lv.1 Mob 默认主动索敌并响应 LinkMob 求援，受击后正常追击并进入攻击动作', () => {
+  const activeRuntime = createRuntime({
     mobs: [makeMob(24, { level: { min: 1, max: 1 } })],
     groups: [spawnGroup(24, [spawnLink(241, 24)])],
   });
-  const passiveMob = passiveRuntime.entities[0];
-  const passivePlayer = makePlayer('player:passive-target', 120, 0);
-  assert.equal(passiveMob.selectedLevel, 1);
+  const activeMob = activeRuntime.entities[0];
+  const activePlayer = makePlayer('player:canonical-target', 120, 0);
+  assert.equal(activeMob.selectedLevel, 1);
 
-  assert.deepEqual(passiveRuntime.stepAi({
+  assert.deepEqual(activeRuntime.stepAi({
+    now: NOW_MS,
+    dt: 0.1,
+    players: [activePlayer],
+    canTarget: () => true,
+    move: directMove,
+  }), []);
+  assert.equal(activeMob.aggroTargetId, activePlayer.id);
+  assert.equal(activeMob.aiState, 'chase');
+
+  const hitRuntime = createRuntime({
+    mobs: [makeMob(24, { level: { min: 1, max: 1 } })],
+    groups: [spawnGroup(24, [spawnLink(242, 24)])],
+  });
+  const passiveMob = hitRuntime.entities[0];
+  const passivePlayer = makePlayer('player:passive-hit-target', 200, 0);
+  assert.deepEqual(hitRuntime.stepAi({
     now: NOW_MS,
     dt: 0.1,
     players: [passivePlayer],
@@ -392,20 +408,22 @@ test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常�
   }), []);
   assert.equal(passiveMob.aggroTargetId, null);
   assert.equal(passiveMob.aiState, 'idle');
-  assert.deepEqual(passiveMob.hates, []);
 
-  const hit = passiveRuntime.damageEntity(
+  const hit = hitRuntime.damageEntity(
     passiveMob.id,
     10,
     NOW_MS,
     passivePlayer.id,
   );
+  assert.equal(hit.hpBefore, 500);
+  assert.equal(hit.hpAfter, 490);
   assert.equal(hit.ok, true);
   assert.equal(passiveMob.aggroTargetId, passivePlayer.id);
   assert.equal(passiveMob.aiState, 'chase');
   assert.ok(passiveMob.hates.some((node) => node.targetId === passivePlayer.id));
 
-  const chaseActions = passiveRuntime.stepAi({
+  passivePlayer.x = 120;
+  const chaseActions = hitRuntime.stepAi({
     now: NOW_MS + 100,
     dt: 0.1,
     players: [passivePlayer],
@@ -416,7 +434,7 @@ test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常�
   assert.equal(passiveMob.aiState, 'chase');
 
   passivePlayer.x = 110;
-  const counterActions = passiveRuntime.stepAi({
+  const counterActions = hitRuntime.stepAi({
     now: NOW_MS + 100,
     dt: 0.1,
     players: [passivePlayer],
@@ -451,23 +469,23 @@ test('等级低于 20 不主动索敌或响应 LinkMob 求援，受击后正常�
     'player:linked-attacker',
   );
   assert.equal(helpResult.linkMobHelp.triggered, true);
-  assert.equal(helpResult.linkMobHelp.passiveSkipped, 1);
-  assert.equal(helpResult.linkMobHelp.switched, 1);
+  assert.equal(helpResult.linkMobHelp.passiveSkipped, 0);
+  assert.equal(helpResult.linkMobHelp.switched, 2);
   assert.deepEqual(
     helpResult.linkMobHelp.assignments.map(({ action }) => action),
     [
       'skip-self',
-      'skip-passive',
+      'record-hate-and-switch',
       'record-hate-and-switch',
     ],
   );
   assert.equal(attackedPassive.aggroTargetId, 'player:linked-attacker');
-  assert.equal(idlePassive.aggroTargetId, null);
-  assert.deepEqual(idlePassive.hates, []);
-  assert.equal(idlePassive.aiState, 'idle');
+  assert.equal(idlePassive.aggroTargetId, 'player:linked-attacker');
+  assert.ok(idlePassive.hates.some((node) => node.targetId === 'player:linked-attacker'));
+  assert.equal(idlePassive.aiState, 'chase');
   assert.equal(highLevelHelper.aggroTargetId, 'player:linked-attacker');
   assert.equal(highLevelHelper.aiState, 'chase');
-  assert.equal(linkedRuntime.stats.linkMobHelpPassiveSkipped, 1);
+  assert.equal(linkedRuntime.stats.linkMobHelpPassiveSkipped, 0);
 });
 
 test('每 60 次 AI tick 按 MET、真实目标字段与四因子修正衰减仇恨', () => {

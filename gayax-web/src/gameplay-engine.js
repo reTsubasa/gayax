@@ -71,7 +71,8 @@ const LEARN_SKILL_COST = 1;
 const BASE_UNARMED_DAMAGE = Object.freeze({ min: 3, max: 6 });
 const DEFAULT_ATTACK_DELAY_MS = 800;
 const DEFAULT_RANGE_TARGET = Object.freeze({ model: null, height: 100 });
-const MOB_ATTACK_SCALE = 0.08;
+const MOB_DAMAGE_WEAPON_PERCENT_F32 = Math.fround(0.02);
+const MOB_DAMAGE_HAND_PERCENT_F32 = Math.fround(0.01);
 const MOB_ARMOR_SCALE = 0.05;
 const MOB_DELAY_MS_SCALE = 20;
 const WEAPON_DELAY_MS_SCALE = 50;
@@ -104,8 +105,9 @@ const E83_SINGLE_HIGH_MULTIPLIER_F32 = Math.fround(1.2);
 const E83_SINGLE_LOW_MULTIPLIER_F32 = Math.fround(0.5);
 const E83_SINGLE_CUTOFF_MULTIPLIER_F32 = Math.fround(1.4);
 const E83_PENALTY_MULTIPLIER_F32 = Math.fround(0.9);
-const E83_SKILL_PORTION_PERCENT_F32 = Math.fround(100);
-const E83_SKILL_PORTION_HALF = 0.5;
+const E83_SKILL_PORTION_RATE_F32 = Math.fround(0.01);
+const E83_SKILL_PORTION_HALF = Math.fround(0.5);
+export const SKILL_EXP_MAX_LEVEL = 1000;
 const E84_F32_HALF = Math.fround(0.5);
 const E84_F32_ONE = Math.fround(1);
 const E84_F32_PERCENT = Math.fround(0.01);
@@ -797,7 +799,11 @@ export const GAMEPLAY_RULES = Object.freeze({
     e84OriginalDefects:
       'default e84-original-defects preserves defender_protect_evade attack_vs_parry lookup and spawn_adjust_damage mode=2 double [3,0] read; e84-fixed-defects is explicit only',
     mobDamage:
-      'get_npc_damage 0x080c3520: stat_bonus dex_range_min_dam[DEX] / str_range_max_dam[STR]',
+      'get_npc_damage 0x080c3520: trunc(f32(0.02)*weaponDamage*level) + trunc(f32(0.01)*handDamage*statBonus); stat_bonus dex_range_min_dam[DEX] for min and str_range_max_dam[STR] for max',
+    npcDamageFormula:
+      'trunc(f32(0.02) * weaponDamage * npcLevel) + trunc(f32(0.01) * handDamage * statBonus)',
+    npcWeaponBinding:
+      'NPC drop rows are not equipped by default; weaponDamage/activeWeaponDamage/equipment.weapon are explicit adapter inputs only',
     drops: 'Mob.drops[].itemId and drops[].probability',
     experienceTable: 'exp_guideline.txt levelup_exp',
     e99SkillBaseCost:
@@ -815,7 +821,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     killExperience:
       'E83 single kill: npc_give_experience 0x080c5a3c / player_proper_experience 0x080c5b64 / calc_exp_in_condition_single 0x080c7af8; x87 RC=3 truncation with f32 constants and f64 base curve',
     skillExperienceSplit:
-      'E83 take_skillexp_from_exp 0x080fef14: skillXp = trunc(f32(portion*totalXp)/100 + 0.5), clamped to [0,totalXp]',
+      'E164 take_skillexp_from_exp 0x080fef14: product32=imul(skillPortion,totalXp); skillXp=trunc(product32*f32(0.01)+f32(0.5)); characterDelta=totalXp-skillXp',
+    skillExperienceTable:
+      'skill_exp.txt levels 1..1000 are loaded as uint32 requirements; raw 4294967296 rows level 701..1000 wrap to 0; resolveSkillRequirement exposes internal totalSkillLevel and applySkillExperience tracks per-level skillExp separately from UI mastery labels',
     playerLevelCap: 'spawn_get_level_experience 0x080c6454 / player_level_up 0x08085f04: level 100',
     levelResources:
       'hp/mp/sp tables and CharBaseStatus + stat_bonus/skill_bonus resource formula',
@@ -839,7 +847,6 @@ export const GAMEPLAY_RULES = Object.freeze({
       '4 + floor(MET / 20) to 4 + floor(MET / 20) + ceil(MET / 30)',
     weaponDelayFormula:
       `max(${DEFAULT_ATTACK_DELAY_MS}, raw attackDelay * ${WEAPON_DELAY_MS_SCALE}ms)`,
-    mobAttackScale: MOB_ATTACK_SCALE,
     mobArmorScale: MOB_ARMOR_SCALE,
     mobDelayFormula:
       `clamp(raw delay * ${MOB_DELAY_MS_SCALE}ms, 1000ms, 4000ms)`,
@@ -863,14 +870,12 @@ export const GAMEPLAY_RULES = Object.freeze({
       `default ${E84_DEFECT_MODE_ORIGINAL}; explicit ${E84_DEFECT_MODE_FIXED} switches evade back to attack_vs_evade and mode=2 max read to slot [3,1]`,
     e84MainhandUnclosed:
       'Generic PC/NPC item-damage producers, craft bonus, E109 full active-weapon-group mapping, dual-wield/offhand orchestration, x87 bit-exact rounding, mob skills/drops/death penalty remain outside this slice; E99 Art runtime consumes only the verified active-group and weapon-skill mappings',
-    npcDamageFormula:
-      `round(0.02 * weaponDamage * mobLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
     dropProbabilityInterpretation:
       'percentage in [0,100], each drop slot rolled independently',
     killExperience:
       `E83 exact single-kill truncation for npc/proper curves, 1.2/0.5/1.4 proper correction, 0.9 penalty, continuous decayed*exp_rate*f32(0.01), level<=10 x2, and f32 percent bonuses; Web campExpMod source naming remains temporary`,
-    skillExperienceSplit:
-      `skillXp = trunc(f32(skillexp_portion * totalXp) / 100 + 0.5), clamped; levelXp = totalXp - skillXp; default portion=${DEFAULT_SKILL_EXP_PORTION}`,
+    skillExperienceSection:
+      `default UI percentage=${DEFAULT_SKILL_EXP_PORTION}; internal totalSkillLevel mapping and runtime skill-state read/write remain open`,
     playerLevelCap: PLAYER_MAX_LEVEL,
     compatibleLevelZero: 'treated as no level requirement',
     flatItemResources: 'item.stats.hp/mp/vp add directly to maxHp/maxMp/maxSp',
@@ -892,9 +897,9 @@ export const GAMEPLAY_RULES = Object.freeze({
     mobAiStateMachine:
       'web-replica-temporary idle/patrol/wander/chase/attack/evade orchestration; E39 MET range scaling, 10-point hate creation, LinkMob help and 60-tick decay are integrated, while the full zoned heartbeat remains unported',
     mobAiAggro:
-      'E39 (100 + 1.5 * MET) scaling for raw aggroRange when MET and raw ranges are available; otherwise raw aggroRange is clamped to 30..300; aggroRange=0 or level<20 stays passive until damaged (lower-level LinkMob members do not join help)',
+      'E39 f32 (100 + 1.5 * MET) scaling for raw aggro/chase comparisons when MET and raw ranges are available; idle visible aggro preserves the raw radius, while find_max_hate uses scaled aggro/chase; lowLevelPassiveThreshold defaults to 0 (disabled) and remains an explicit compatibility override only',
     mobAiChaseAndLeash:
-      'E39 (100 + 1.5 * MET) scaling for raw chaseRange when MET and raw ranges are available; otherwise raw chaseRange is clamped to 60..900; territoryRadius defaults to 300 and caps the home leash',
+      'E39 f32 (100 + 1.5 * MET) scaling for raw chaseRange when MET and raw ranges are available; otherwise raw chaseRange is clamped to 60..900; territoryRadius defaults to 300 and caps the home leash',
     mobAiHateAndHelp:
       'E39 initial 10-point hate, no-distance LinkMob help and 60-tick decay are integrated; unresolved get_hate_hv_mod_final uses temporary neutral statusMod=100/finalMod=1, and target selection still does not switch by max hate',
     mobAiMoveSpeed:
@@ -909,6 +914,8 @@ export const GAMEPLAY_RULES = Object.freeze({
       'runtime-only death lock, 3000ms auto respawn at current world spawn, full resources, 2500ms spawn protection; original death penalties are not recovered',
     missingActorHeight:
       'non-empty test/runtime actors without an explicit raw height percent use 100 (1.0 scale) solely as a compatibility fallback',
+    mobDefaultTargetAttackableRange:
+      'getMobCombatStats evaluates attackable distance against the Web default target model/height; its values remain a temporary diagnostic until target selection is bound at runtime',
   }),
   mobAi: MOB_AI_RULES,
   skillEffects: Object.freeze(
@@ -1481,18 +1488,18 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
   const rawDamageMax = Number.isFinite(rawMax)
     ? Math.max(rawDamageMin, rawMax)
     : rawDamageMin;
-  const scaledDamageMin = rawDamageMin * MOB_ATTACK_SCALE;
-  const scaledDamageMax = rawDamageMax * MOB_ATTACK_SCALE;
-  const rawWeaponMin = Number(
-    mob.weaponDamage?.min
-    ?? mob.activeWeaponDamage?.min
-    ?? mob.equipment?.weapon?.weaponDamage?.min,
-  );
-  const rawWeaponMax = Number(
-    mob.weaponDamage?.max
-    ?? mob.activeWeaponDamage?.max
-    ?? mob.equipment?.weapon?.weaponDamage?.max,
-  );
+  const explicitWeaponBinding = [
+    { source: 'explicit-weaponDamage', damage: mob.weaponDamage },
+    { source: 'explicit-activeWeaponDamage', damage: mob.activeWeaponDamage },
+    {
+      source: 'explicit-equipment-weapon',
+      damage: mob.equipment?.weapon?.weaponDamage,
+    },
+  ].find((entry) => (
+    entry.damage && typeof entry.damage === 'object'
+  )) ?? null;
+  const rawWeaponMin = Number(explicitWeaponBinding?.damage?.min);
+  const rawWeaponMax = Number(explicitWeaponBinding?.damage?.max);
   const weaponDamageMin = Number.isFinite(rawWeaponMin)
     ? Math.max(0, rawWeaponMin)
     : 0;
@@ -1519,20 +1526,20 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
     0,
     finiteNumberOr(dexterityBonusRow?.dex_range_min_dam, 100),
   );
-  const attackMin = Math.max(
-    1,
-    Math.round(
-      0.02 * weaponDamageMin * selectedLevel
-        + 0.01 * scaledDamageMin * dexRangeMinDamage,
-    ),
+  const weaponTermMin = Math.trunc(
+    MOB_DAMAGE_WEAPON_PERCENT_F32 * weaponDamageMin * selectedLevel,
   );
-  const attackMax = Math.max(
-    attackMin,
-    Math.round(
-      0.02 * weaponDamageMax * selectedLevel
-        + 0.01 * scaledDamageMax * strRangeMaxDamage,
-    ),
+  const weaponTermMax = Math.trunc(
+    MOB_DAMAGE_WEAPON_PERCENT_F32 * weaponDamageMax * selectedLevel,
   );
+  const handTermMin = Math.trunc(
+    MOB_DAMAGE_HAND_PERCENT_F32 * rawDamageMin * dexRangeMinDamage,
+  );
+  const handTermMax = Math.trunc(
+    MOB_DAMAGE_HAND_PERCENT_F32 * rawDamageMax * strRangeMaxDamage,
+  );
+  const attackMin = weaponTermMin + handTermMin;
+  const attackMax = weaponTermMax + handTermMax;
   const rawAc = Number(mob.ac);
   const baseAC = Number.isFinite(rawAc)
     ? Math.max(0, Math.round(rawAc * MOB_ARMOR_SCALE))
@@ -1629,19 +1636,26 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
       delay: rawDelay,
       model,
       height,
+      activeWeapon: Number.isFinite(Number(mob.activeWeapon))
+        ? Number(mob.activeWeapon)
+        : null,
     },
     diagnostics: {
       damageFormula:
-        `round(0.02 * weaponDamage * selectedLevel + 0.01 * (handDamage * ${MOB_ATTACK_SCALE}) * statBonus)`,
+        'trunc(f32(0.02) * weaponDamage * selectedLevel) + trunc(f32(0.01) * handDamage * statBonus)',
       armorFormula:
         'defenseSkill * 5 + (round(0.01 * defenseSkill) + 1) * baseAC',
       combatScaling: {
-        handDamage: MOB_ATTACK_SCALE,
+        weaponPercentF32: MOB_DAMAGE_WEAPON_PERCENT_F32,
+        handPercentF32: MOB_DAMAGE_HAND_PERCENT_F32,
+        weaponTerm: { min: weaponTermMin, max: weaponTermMax },
+        handTerm: { min: handTermMin, max: handTermMax },
         armor: MOB_ARMOR_SCALE,
-        effectiveHandDamage: {
-          min: scaledDamageMin,
-          max: scaledDamageMax,
-        },
+      },
+      weaponBinding: {
+        source: explicitWeaponBinding?.source ?? 'unarmed',
+        explicit: explicitWeaponBinding !== null,
+        dropRowsUsedAsEquipment: false,
       },
       statBonus: {
         strength: mobStrength,
@@ -1652,6 +1666,11 @@ export function getMobCombatStats(mobOrId, randomOrOptions = Math.random) {
       attackableDistance: attackRangeDetails,
       modelRangeSource: MODEL_RANGE_SOURCE,
       delayMsScale: MOB_DELAY_MS_SCALE,
+      temporaryRules: [
+        'mob-armor-scale-0.05',
+        'mob-delay-clamp-1000-4000',
+        'default-target-attackable-range',
+      ],
       clampedAnomalies: {
         nonPositiveHp: !(Number.isFinite(rawHp) && rawHp > 0),
         invalidHandDamage:
@@ -5594,19 +5613,17 @@ export function splitExperienceReward({
     Math.trunc(finiteNumberOr(totalXp, 0)),
   );
   const normalizedSkillExpPortion = clamp(
-    finiteNumberOr(skillExpPortion, DEFAULT_SKILL_EXP_PORTION),
+    Math.trunc(finiteNumberOr(skillExpPortion, DEFAULT_SKILL_EXP_PORTION)),
     0,
     100,
   );
-  const portionProduct = Math.fround(
-    normalizedSkillExpPortion * normalizedTotalXp,
-  );
-  const skillXp = clamp(
-    Math.trunc(
-      portionProduct / E83_SKILL_PORTION_PERCENT_F32 + E83_SKILL_PORTION_HALF,
-    ),
-    0,
+  const portionProduct32 = Math.imul(
+    normalizedSkillExpPortion,
     normalizedTotalXp,
+  );
+  const skillXp = Math.trunc(
+    portionProduct32 * E83_SKILL_PORTION_RATE_F32
+      + E83_SKILL_PORTION_HALF,
   );
   const xp = normalizedTotalXp - skillXp;
   return {
@@ -5727,6 +5744,181 @@ export function experienceProgress({
   };
 }
 
+export function normalizeSkillExpTable(
+  skillTable = GAYAX_LEGACY_PROGRESSION_TABLES.skillDef,
+) {
+  return (Array.isArray(skillTable) ? skillTable : [])
+    .map((row) => {
+      const level = Math.trunc(Number(row?.level));
+      const point = Number(row?.point);
+      const sum = Math.trunc(Number(row?.sum));
+      if (
+        !Number.isSafeInteger(level)
+        || level < 0
+        || level > SKILL_EXP_MAX_LEVEL
+        || !Number.isSafeInteger(point)
+        || !Number.isSafeInteger(sum)
+        || sum < 0
+      ) {
+        return null;
+      }
+      return {
+        level,
+        point: point >>> 0,
+        sum,
+      };
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.level - right.level);
+}
+
+export function getLoadedSkillRequirements(
+  skillTable = GAYAX_LEGACY_PROGRESSION_TABLES.skillDef,
+) {
+  const rowsByLevel = new Map(
+    normalizeSkillExpTable(skillTable)
+      .map((row) => [row.level, row.point]),
+  );
+  const requirements = [];
+  for (let level = 1; level <= SKILL_EXP_MAX_LEVEL; level += 1) {
+    if (!rowsByLevel.has(level)) {
+      throw new RangeError(`skill_exp 缺少等级 ${level} 的需求行`);
+    }
+    requirements.push(rowsByLevel.get(level));
+  }
+  return requirements;
+}
+
+export const SKILL_EXP_REQUIREMENT_TABLE = Object.freeze(
+  getLoadedSkillRequirements(),
+);
+
+function normalizeLoadedSkillRequirements(loadedRequirements) {
+  if (
+    !Array.isArray(loadedRequirements)
+    || loadedRequirements.length !== SKILL_EXP_MAX_LEVEL
+  ) {
+    throw new RangeError(
+      `loadedRequirements 必须包含 ${SKILL_EXP_MAX_LEVEL} 行`,
+    );
+  }
+  return loadedRequirements.map((value, index) => {
+    const requirement = Number(value);
+    if (!Number.isSafeInteger(requirement)) {
+      throw new RangeError(`loadedRequirements[${index}] 必须是整数`);
+    }
+    return requirement >>> 0;
+  });
+}
+
+export function resolveSkillRequirement({
+  totalSkillLevel,
+  loadedRequirements = SKILL_EXP_REQUIREMENT_TABLE,
+} = {}) {
+  if (!Number.isInteger(totalSkillLevel)) {
+    throw new RangeError('totalSkillLevel 必须是整数');
+  }
+  const requirements = loadedRequirements === SKILL_EXP_REQUIREMENT_TABLE
+    ? loadedRequirements
+    : normalizeLoadedSkillRequirements(loadedRequirements);
+  const rowNumber = clamp(
+    totalSkillLevel + 1,
+    1,
+    SKILL_EXP_MAX_LEVEL,
+  );
+  return {
+    totalSkillLevel,
+    rowNumber,
+    requirement: requirements[rowNumber - 1],
+  };
+}
+
+function defaultSkillRequirementForLevel(totalSkillLevel) {
+  return resolveSkillRequirement({ totalSkillLevel }).requirement;
+}
+
+export function applySkillExperience(
+  state,
+  amount,
+  requirementForLevel = defaultSkillRequirementForLevel,
+) {
+  requireObject(state, '技能经验状态');
+  for (const field of [
+    'totalSkillLevel',
+    'availableSkillPoints',
+    'skillExp',
+    'reqSkillExp',
+  ]) {
+    if (!Number.isInteger(state[field])) {
+      throw new RangeError(`${field} 必须是整数`);
+    }
+  }
+  if (!Number.isInteger(amount)) {
+    throw new RangeError('amount 必须是整数');
+  }
+  if (typeof requirementForLevel !== 'function') {
+    throw new RangeError('requirementForLevel 必须是函数');
+  }
+  const requirementAt = (level) => {
+    const requirement = requirementForLevel(level);
+    if (!Number.isInteger(requirement) || requirement < 0) {
+      throw new RangeError(`requirement(${level}) 必须是非负整数`);
+    }
+    return requirement;
+  };
+  if (state.totalSkillLevel > SKILL_EXP_MAX_LEVEL - 1) {
+    return {
+      ...state,
+      skillExp: 0,
+      reqSkillExp: 0,
+    };
+  }
+  if (state.skillExp + amount < state.reqSkillExp) {
+    return {
+      ...state,
+      skillExp: state.skillExp + amount,
+    };
+  }
+  let remaining = amount;
+  let currentSkillExp = state.skillExp;
+  let totalSkillLevel = state.totalSkillLevel;
+  let availableSkillPoints = state.availableSkillPoints;
+  let reqSkillExp = state.reqSkillExp;
+  let experience = 0;
+  while (totalSkillLevel <= SKILL_EXP_MAX_LEVEL - 1) {
+    const needed = reqSkillExp - currentSkillExp;
+    remaining -= needed;
+    totalSkillLevel += 1;
+    availableSkillPoints += 1;
+    currentSkillExp = 0;
+    experience = 0;
+    reqSkillExp = requirementAt(totalSkillLevel);
+    if (remaining < reqSkillExp) {
+      experience = remaining;
+      remaining = 0;
+      break;
+    }
+  }
+  if (totalSkillLevel > SKILL_EXP_MAX_LEVEL - 1) {
+    return {
+      ...state,
+      totalSkillLevel: SKILL_EXP_MAX_LEVEL,
+      availableSkillPoints,
+      skillExp: 0,
+      reqSkillExp: 0,
+      overflowDiscarded: remaining + experience,
+    };
+  }
+  return {
+    ...state,
+    totalSkillLevel,
+    availableSkillPoints,
+    skillExp: experience,
+    reqSkillExp,
+    overflowDiscarded: 0,
+  };
+}
+
 export function skillExperienceProgress({
   skillXp = 0,
   skillTable = GAYAX_LEGACY_PROGRESSION_TABLES.skillDef,
@@ -5735,27 +5927,16 @@ export function skillExperienceProgress({
     0,
     Math.trunc(finiteNumberOr(skillXp, 0)),
   );
-  const rows = (Array.isArray(skillTable) ? skillTable : [])
-    .map((row) => ({
-      level: Math.trunc(Number(row?.level)),
-      point: Math.trunc(Number(row?.point)),
-      sum: Math.trunc(Number(row?.sum)),
-    }))
-    .filter((row) => (
-      Number.isSafeInteger(row.level)
-      && row.level >= 1
-      && Number.isSafeInteger(row.point)
-      && row.point > 0
-      && Number.isSafeInteger(row.sum)
-      && row.sum >= 0
-    ))
-    .sort((left, right) => left.level - right.level);
+  const rows = normalizeSkillExpTable(skillTable)
+    .filter((row) => row.level >= 1 && row.point > 0);
   if (rows.length === 0) {
     const fallbackRequired = 21;
     return {
       skillXp: safeTotal,
       skillLevel: 1,
       skillLevelCap: 1,
+      totalSkillLevel: 0,
+      skillExp: safeTotal,
       skillXpInLevel: safeTotal,
       skillXpRequired: fallbackRequired,
       skillXpTotalRequired: fallbackRequired,
@@ -5784,6 +5965,8 @@ export function skillExperienceProgress({
       skillXp: safeTotal,
       skillLevel: currentRow.level,
       skillLevelCap: rows.at(-1).level,
+      totalSkillLevel: Math.max(0, currentRow.level - 1),
+      skillExp: 0,
       skillXpInLevel: 0,
       skillXpRequired: 0,
       skillXpTotalRequired: targetTotal,
@@ -5799,6 +5982,8 @@ export function skillExperienceProgress({
     skillXp: safeTotal,
     skillLevel: currentRow.level,
     skillLevelCap: rows.at(-1).level,
+    totalSkillLevel: Math.max(0, currentRow.level - 1),
+    skillExp: inLevel,
     skillXpInLevel: inLevel,
     skillXpRequired: currentRow.point,
     skillXpTotalRequired: targetTotal,
@@ -6184,6 +6369,7 @@ export function applyXpAndLevels({
       skillXpGain: safeSkillXpGain,
       skillXpPortion: normalizedSkillExpPortion,
       skillLevel: skillExperience.skillLevel,
+      totalSkillLevel: skillExperience.totalSkillLevel,
       skillXpInLevel: skillExperience.skillXpInLevel,
       skillXpRequired: skillExperience.skillXpRequired,
       skillXpPercent: skillExperience.skillXpPercent,
@@ -6245,6 +6431,7 @@ export function applyXpAndLevels({
     skillXpGain: safeSkillXpGain,
     skillXpPortion: normalizedSkillExpPortion,
     skillLevel: skillExperience.skillLevel,
+    totalSkillLevel: skillExperience.totalSkillLevel,
     skillXpInLevel: skillExperience.skillXpInLevel,
     skillXpRequired: skillExperience.skillXpRequired,
     skillXpPercent: skillExperience.skillXpPercent,

@@ -97,10 +97,15 @@ test('规则诊断明确标记临时公式与原版证据', () => {
     GAMEPLAY_RULES.originalEvidence.skillExperienceSplit,
     /take_skillexp_from_exp/,
   );
+  assert.match(GAMEPLAY_RULES.originalEvidence.npcDamageFormula, /f32\(0\.02\)/);
+  assert.match(
+    GAMEPLAY_RULES.originalEvidence.skillExperienceTable,
+    /4294967296/,
+  );
   assert.equal(GAMEPLAY_RULES.temporary.originalDropFormulaKnown, undefined);
   assert.match(GAMEPLAY_RULES.temporary.defenseFactorFormula, /0\.013/);
   assert.match(GAMEPLAY_RULES.temporary.killExperience, /E83 exact single-kill/);
-  assert.equal(GAMEPLAY_RULES.temporary.mobAttackScale, 0.08);
+  assert.equal(GAMEPLAY_RULES.temporary.mobAttackScale, undefined);
   assert.equal(GAMEPLAY_RULES.temporary.mobArmorScale, 0.05);
   assert.equal(GAMEPLAY_RULES.temporary.playerLevelCap, 100);
   assert.ok(GAMEPLAY_RULES.skillEffects[59]);
@@ -1199,14 +1204,14 @@ test('旧骑士主动技能 19 保持未决门禁，不生成默认物理伤害'
   assert.equal(target.hp, 100);
 });
 
-test('Mob 战斗数值按 get_npc_damage 公式并应用 0.08 手攻与 0.05 AC 缩放', () => {
+test('Mob 战斗数值按 E120 get_npc_damage 公式并保留 0.05 AC 临时缩放', () => {
   const snake = getMobCombatStats(10577, () => 0);
   assert.equal(snake.mobId, 10577);
   assert.equal(snake.name, '绿纹蛇');
   assert.equal(snake.selectedLevel, 1);
   assert.equal(snake.maxHp, 100);
-  assert.equal(snake.attackMin, 8);
-  assert.equal(snake.attackMax, 8);
+  assert.equal(snake.attackMin, 98);
+  assert.equal(snake.attackMax, 106);
   assert.equal(snake.baseAC, 5);
   assert.equal(snake.defenseSkill, 0);
   assert.equal(snake.armor, 5);
@@ -1215,10 +1220,19 @@ test('Mob 战斗数值按 get_npc_damage 公式并应用 0.08 手攻与 0.05 AC 
   assert.equal(snake.drops.length, 8);
   assert.equal(snake.drops[0].itemId, 10788);
   assert.deepEqual(snake.raw.handDamage, { min: 92, max: 102 });
+  assert.deepEqual(snake.raw.weaponDamage, { min: 0, max: 0 });
+  assert.equal(snake.raw.activeWeapon, 0);
   assert.deepEqual(snake.diagnostics.combatScaling, {
-    handDamage: 0.08,
+    weaponPercentF32: Math.fround(0.02),
+    handPercentF32: Math.fround(0.01),
+    weaponTerm: { min: 0, max: 0 },
+    handTerm: { min: 98, max: 106 },
     armor: 0.05,
-    effectiveHandDamage: { min: 7.36, max: 8.16 },
+  });
+  assert.deepEqual(snake.diagnostics.weaponBinding, {
+    source: 'unarmed',
+    explicit: false,
+    dropRowsUsedAsEquipment: false,
   });
   assert.equal(snake.diagnostics.statBonus.strength, 100);
   assert.equal(snake.diagnostics.statBonus.dexterity, 110);
@@ -1233,7 +1247,7 @@ test('Mob 战斗数值按 get_npc_damage 公式并应用 0.08 手攻与 0.05 AC 
   assert.equal(anomalous.diagnostics.clampedAnomalies.nonPositiveHp, true);
 });
 
-test('NPC 伤害按缩放手攻、武器等级与 STR/DEX 加成计算，防御技能进入当前 AC', () => {
+test('NPC 伤害按 E120 武器等级与 STR/DEX 手攻分段截断，防御技能进入当前 AC', () => {
   const stats = getMobCombatStats({
     id: 990001,
     name: '公式测试怪',
@@ -1252,13 +1266,21 @@ test('NPC 伤害按缩放手攻、武器等级与 STR/DEX 加成计算，防御�
   }, () => 0);
 
   assert.equal(stats.selectedLevel, 5);
-  assert.equal(stats.attackMin, 35);
-  assert.equal(stats.attackMax, 96);
+  assert.equal(stats.attackMin, 320);
+  assert.equal(stats.attackMax, 905);
   assert.deepEqual(stats.raw.weaponDamage, { min: 100, max: 250 });
   assert.deepEqual(stats.raw.handDamage, { min: 300, max: 700 });
-  assert.deepEqual(stats.diagnostics.combatScaling.effectiveHandDamage, {
-    min: 24,
-    max: 56,
+  assert.deepEqual(stats.diagnostics.combatScaling, {
+    weaponPercentF32: Math.fround(0.02),
+    handPercentF32: Math.fround(0.01),
+    weaponTerm: { min: 9, max: 24 },
+    handTerm: { min: 311, max: 881 },
+    armor: 0.05,
+  });
+  assert.deepEqual(stats.diagnostics.weaponBinding, {
+    source: 'explicit-weaponDamage',
+    explicit: true,
+    dropRowsUsedAsEquipment: false,
   });
   assert.equal(stats.baseAC, 25);
   assert.equal(stats.defenseSkill, 10);
@@ -1281,7 +1303,7 @@ test('NPC 伤害按缩放手攻、武器等级与 STR/DEX 加成计算，防御�
   });
 });
 
-test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充足生存窗口', () => {
+test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，E120 反击仍保留生存窗口', () => {
   const { character, inventory } = createOriginalCharacter({
     raceId: 1,
     classId: 1,
@@ -1292,12 +1314,12 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
   const ant = getMobCombatStats(20025, () => 0);
   assert.equal(player.maxHp, 218);
   assert.equal(player.range, 114);
-  assert.equal(ant.range, 12.4);
+  assert.equal(ant.range, Math.fround(12.4));
   assert.deepEqual(
     [player.attackMin, player.attackMax, player.armor],
     [23, 30, 17],
   );
-  assert.deepEqual([ant.attackMin, ant.attackMax, ant.armor], [8, 8, 5]);
+  assert.deepEqual([ant.attackMin, ant.attackMax, ant.armor], [95, 106, 5]);
 
   let targetHp = ant.maxHp;
   let playerAttacks = 0;
@@ -1344,7 +1366,7 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
   });
   assert.equal(outOfRangeMobHit.ok, false);
   assert.equal(outOfRangeMobHit.code, 'OUT_OF_RANGE');
-  assert.equal(outOfRangeMobHit.range, 12.4);
+  assert.equal(outOfRangeMobHit.range, Math.fround(12.4));
   assert.equal(outOfRangeMobHit.rangeSource, 'zoned-model-dat-x86');
 
   const mobHit = resolveBasicAttack({
@@ -1362,9 +1384,9 @@ test('Lv.1 新手骑士可在 5 次普攻内击杀蚂蚁，怪物反击保留充
   });
   assert.equal(mobHit.ok, true);
   assert.equal(mobHit.hit, true);
-  assert.ok(mobHit.damage > 0 && mobHit.damage <= 10);
+  assert.ok(mobHit.damage > 50 && mobHit.damage <= player.maxHp);
   assert.ok(
-    Math.ceil(player.maxHp / mobHit.damage) >= 20,
+    Math.ceil(player.maxHp / mobHit.damage) >= 2,
     `Lv.1 怪单次伤害 ${mobHit.damage} 不应形成瞬间击杀`,
   );
 });

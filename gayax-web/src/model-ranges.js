@@ -13,13 +13,13 @@ export const MODEL_RANGE_EVIDENCE = Object.freeze({
   modelDivisors:
     'get_model_attack_range/get_model_struck_range: trunc(model.dat attack/struck / 20); missing model_num2idx returns 7',
   attackableDistance:
-    'get_attackable_distance (0x0808f93b..0x0808f958): max(5.524271965, heightAttacker*(modelAttack+weaponRange)/100 + max(3, heightTarget*targetStruck/100)); null spawn returns 15',
+    'get_attackable_distance (0x0808f93b..0x0808f958): f32 stores at attackerPart, targetPart and total with floors 3 and 5.5242719650268555; null spawn returns 15',
 });
 
 export const MODEL_RANGE_DIVISOR = 20;
 export const MODEL_RANGE_LOOKUP_FALLBACK = 7;
 export const ATTACKABLE_DISTANCE_EMPTY_FALLBACK = 15;
-export const ATTACKABLE_DISTANCE_MIN = 5.524271965;
+export const ATTACKABLE_DISTANCE_MIN = Math.fround(5.524271965);
 export const ATTACKABLE_DISTANCE_TARGET_MIN = 3;
 export const DEFAULT_ACTOR_HEIGHT = 100;
 
@@ -247,13 +247,19 @@ export function describeAttackableDistance(attacker, target) {
   const attackerHeightInfo = actorHeight(attacker);
   const targetHeightInfo = actorHeight(target);
   const weaponAttackRange = actorWeaponRange(attacker);
-  const attackerPart =
-    attackerHeightInfo.value * (attackerModelRange + weaponAttackRange) / 100;
-  const targetPart = Math.max(
-    ATTACKABLE_DISTANCE_TARGET_MIN,
+  const attackerPart = Math.fround(
+    Math.fround(attackerModelRange + weaponAttackRange)
+      * attackerHeightInfo.value
+      / 100,
+  );
+  const targetRawPart = Math.fround(
     targetHeightInfo.value * targetStruckRange / 100,
   );
-  const rawTotal = attackerPart + targetPart;
+  const targetPart = Math.fround(Math.max(
+    ATTACKABLE_DISTANCE_TARGET_MIN,
+    targetRawPart,
+  ));
+  const rawTotal = Math.fround(attackerPart + targetPart);
   const value = Math.max(ATTACKABLE_DISTANCE_MIN, rawTotal);
   const fallbackReasons = [];
   if (lookupModelRow(attackerModel) === null) {
@@ -284,6 +290,7 @@ export function describeAttackableDistance(attacker, target) {
     attackerHeight: attackerHeightInfo.value,
     targetHeight: targetHeightInfo.value,
     attackerPart,
+    targetRawPart,
     targetPart,
     rawTotal,
     fallbackReasons,

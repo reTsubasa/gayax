@@ -42,7 +42,7 @@ export const MOB_AI_RULES = Object.freeze({
   wanderPauseMs: 2500,
   maxStepSeconds: 0.25,
   exactMetScaling: true,
-  lowLevelPassiveThreshold: 20,
+  lowLevelPassiveThreshold: 0,
   modelRangeSource: MODEL_RANGE_SOURCE,
 });
 
