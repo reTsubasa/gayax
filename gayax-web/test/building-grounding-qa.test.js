@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA,
   BUILDING_GROUNDING_DEFAULT_CANDIDATE_LIMIT,
   BUILDING_GROUNDING_DEFAULT_GAP_THRESHOLD_METERS,
   BUILDING_GROUNDING_DEFAULT_OVERLAP_TOLERANCE_METERS,
@@ -15,6 +16,10 @@ import {
   BUILDING_GROUNDING_FAILURE_FALLBACK,
   BUILDING_GROUNDING_QA_SCHEMA,
   BUILDING_GROUNDING_REQUIRED_ZONE_IDS,
+  BUILDING_GROUNDING_TRIAGE_BOUNDARY,
+  BUILDING_GROUNDING_TRIAGE_DEFAULT_THRESHOLDS,
+  BUILDING_GROUNDING_TRIAGE_FALLBACK,
+  BUILDING_GROUNDING_TRIAGE_SCHEMA,
   buildBuildingGroundingReport,
   normalizeBuildingGroundingOptions,
   validateBuildingGroundingReport,
@@ -279,6 +284,34 @@ test('building grounding report defaults and grounded fixture pass', () => {
   assert.equal(report.checks.coverage.status, 'PASS');
   assert.equal(report.checks.terrainGrounding.status, 'PASS');
   assert.equal(report.checks.instanceOverlaps.status, 'PASS');
+  assert.equal(report.triage.schema, BUILDING_GROUNDING_TRIAGE_SCHEMA);
+  assert.equal(report.triage.boundary, BUILDING_GROUNDING_TRIAGE_BOUNDARY);
+  assert.equal(report.triage.fallback, BUILDING_GROUNDING_TRIAGE_FALLBACK);
+  assert.deepEqual(
+    report.triage.thresholds,
+    BUILDING_GROUNDING_TRIAGE_DEFAULT_THRESHOLDS,
+  );
+  assert.equal(report.triage.boundary.visiblePenetrationConfirmed, false);
+  assert.equal(report.triage.boundary.triangleIntersectionPerformed, false);
+  assert.equal(
+    report.priorityChecklist.schema,
+    BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA,
+  );
+  assert.equal(report.priorityChecklist.totalItems, 0);
+  assert.deepEqual(report.priorityChecklist.items, []);
+  assert.equal(report.evidenceLedger.placementPolicy, 'source-elevation-authoritative');
+  assert.deepEqual(report.evidenceLedger.assets, []);
+  assert.deepEqual(report.summary.triageGroundingCandidateCounts, {
+    'must-review': 0,
+    unresolved: 0,
+    'likely-legitimate': 0,
+  });
+  assert.deepEqual(report.summary.triageOverlapCandidateCounts, {
+    'must-review': 0,
+    unresolved: 0,
+    'likely-legitimate': 0,
+  });
+  assert.equal(report.summary.priorityChecklistItemCount, 0);
   assert.deepEqual(validateBuildingGroundingReport(report), {
     valid: true,
     failures: [],
@@ -351,6 +384,56 @@ test('building grounding report merges trigger arrays and fails on penetration a
   );
   assert.equal(instanceStatus['199:overlap-a'].overlapCandidate, true);
   assert.equal(instanceStatus['199:overlap-b'].status, 'candidate');
+  assert.equal(candidate.triage.bucket, 'must-review');
+  assert.equal(candidate.triage.priority, 'P2');
+  assert.equal(candidate.triage.visiblePenetrationConfirmed, false);
+  assert.equal(report.overlaps[0].triage.bucket, 'unresolved');
+  assert.equal(report.overlaps[0].triage.priority, 'P1');
+  assert.equal(
+    report.overlaps[0].triage.geometryEvidence.decompositionStatus,
+    'unavailable',
+  );
+  assert.equal(
+    report.overlaps[0].triage.reasonCodes.includes(
+      'detail-decomposition-unavailable',
+    ),
+    true,
+  );
+  assert.equal(
+    report.overlaps[0].triage.reasonCodes.includes(
+      'fallback-fail-closed-unresolved',
+    ),
+    true,
+  );
+  assert.deepEqual(report.summary.triageGroundingCandidateCounts, {
+    'must-review': 1,
+    unresolved: 0,
+    'likely-legitimate': 0,
+  });
+  assert.deepEqual(report.summary.triageOverlapCandidateCounts, {
+    'must-review': 0,
+    unresolved: 1,
+    'likely-legitimate': 0,
+  });
+  assert.deepEqual(
+    report.priorityChecklist.items.map((item) => ({
+      id: item.id,
+      bucket: item.bucket,
+      priority: item.priority,
+    })),
+    [
+      {
+        id: '199:penetrating',
+        bucket: 'must-review',
+        priority: 'P2',
+      },
+      {
+        id: '199:overlap-a|199:overlap-b',
+        bucket: 'unresolved',
+        priority: 'P1',
+      },
+    ],
+  );
   assert.deepEqual(
     structuredClone(report),
     structuredClone(
@@ -536,6 +619,33 @@ test('report validator rejects forged summaries, statuses and evidence grades', 
   assert.equal(
     validateBuildingGroundingReport(failing).failures.includes(
       'evidence-grade-mismatch',
+    ),
+    true,
+  );
+  const wrongTriageSummary = structuredClone(report);
+  wrongTriageSummary.summary.triageGroundingCandidateCounts['must-review'] = 1;
+  assert.equal(
+    validateBuildingGroundingReport(wrongTriageSummary).failures.includes(
+      'triage-summary-count-mismatch:triageGroundingCandidateCounts',
+    ),
+    true,
+  );
+  const forgedLikelyOverlap = structuredClone(failing);
+  forgedLikelyOverlap.overlaps[0].triage.bucket = 'likely-legitimate';
+  forgedLikelyOverlap.overlaps[0].triage.priority = 'P3';
+  assert.equal(
+    validateBuildingGroundingReport(forgedLikelyOverlap).failures.includes(
+      'overlap-likely-legitimate-not-supported:199:overlap-a|199:overlap-b',
+    ),
+    true,
+  );
+  const forgedBridgeCandidate = structuredClone(failing);
+  forgedBridgeCandidate.candidates[0].assetClass = 'bridge';
+  forgedBridgeCandidate.candidates[0].triage.bucket = 'likely-legitimate';
+  forgedBridgeCandidate.candidates[0].triage.priority = 'P3';
+  assert.equal(
+    validateBuildingGroundingReport(forgedBridgeCandidate).failures.includes(
+      'bridge-cannot-be-likely-legitimate:199:penetrating',
     ),
     true,
   );
@@ -866,4 +976,342 @@ test('current six-zone baseline gate catches all E162 environment candidates and
     false,
   );
   assert.equal(liveReport.evidenceBoundary.productChangesApplied, false);
+  assert.equal(liveReport.triage.schema, BUILDING_GROUNDING_TRIAGE_SCHEMA);
+  assert.equal(liveReport.triage.boundary, BUILDING_GROUNDING_TRIAGE_BOUNDARY);
+  assert.equal(liveReport.triage.fallback, BUILDING_GROUNDING_TRIAGE_FALLBACK);
+  assert.equal(liveReport.triage.boundary.visiblePenetrationConfirmed, false);
+  assert.equal(
+    liveReport.triage.boundary.triangleIntersectionPerformed,
+    false,
+  );
+  assert.deepEqual(liveReport.summary.triageGroundingCandidateCounts, {
+    'must-review': 786,
+    unresolved: 97,
+    'likely-legitimate': 0,
+  });
+  assert.deepEqual(liveReport.summary.triageOverlapCandidateCounts, {
+    'must-review': 0,
+    unresolved: 575,
+    'likely-legitimate': 34,
+  });
+  assert.deepEqual(liveReport.summary.triageCombinedCandidateCounts, {
+    'must-review': 786,
+    unresolved: 672,
+    'likely-legitimate': 34,
+  });
+  assert.deepEqual(liveReport.summary.triagePriorityCounts, {
+    P0: 314,
+    P1: 479,
+    P2: 665,
+    P3: 34,
+  });
+  assert.equal(liveReport.summary.coarseCompositeAabbArtifactCount, 34);
+  assert.equal(liveReport.summary.triageDecompositionFallbackCount, 1);
+  assert.equal(liveReport.summary.priorityChecklistItemCount, 1492);
+  assert.equal(
+    liveReport.priorityChecklist.schema,
+    BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA,
+  );
+  assert.equal(liveReport.priorityChecklist.totalItems, 1492);
+  assert.deepEqual(liveReport.priorityChecklist.buckets, {
+    'must-review': {
+      count: 786,
+      priorityCounts: { P0: 314, P1: 193, P2: 279, P3: 0 },
+    },
+    unresolved: {
+      count: 672,
+      priorityCounts: { P0: 0, P1: 286, P2: 386, P3: 0 },
+    },
+    'likely-legitimate': {
+      count: 34,
+      priorityCounts: { P0: 0, P1: 0, P2: 0, P3: 34 },
+    },
+  });
+  assert.equal(
+    liveReport.priorityChecklist.items.slice(0, 786).every(
+      (item) => item.bucket === 'must-review',
+    ),
+    true,
+  );
+  assert.equal(
+    liveReport.priorityChecklist.items.slice(786, 1458).every(
+      (item) => item.bucket === 'unresolved',
+    ),
+    true,
+  );
+  assert.equal(
+    liveReport.priorityChecklist.items.slice(1458).every(
+      (item, index) => (
+        item.bucket === 'likely-legitimate'
+        && item.priority === 'P3'
+        && item.order === 1459 + index
+      ),
+    ),
+    true,
+  );
+  assert.equal(
+    liveReport.priorityChecklist.items.every(
+      (item, index) => (
+        item.order === index + 1
+        && item.evidenceGrade === 'C'
+        && item.visiblePenetrationConfirmed === false
+      ),
+    ),
+    true,
+  );
+  assert.equal(liveReport.priorityChecklist.items[0].id, '399:z301:574');
+  assert.equal(liveReport.priorityChecklist.items[0].priority, 'P0');
+
+  assert.equal(liveReport.evidenceLedger.assets.length, 141);
+  const buildingArchive = liveReport.evidenceLedger.assets.find(
+    (asset) => asset.assetId === 'building-ge-tru-ston02',
+  );
+  assert.equal(buildingArchive.sourceArchive.containerKind, 'grs-entry');
+  assert.equal(
+    buildingArchive.sourceArchive.entrySha256,
+    '8890d24eae690517332f734789d4e05db594609c727fe39f5dccc5e516afb3dd',
+  );
+  const groupArchive = liveReport.evidenceLedger.assets.find(
+    (asset) => asset.assetId === 'group-fge-fence03',
+  );
+  assert.equal(groupArchive.sourceArchive.containerKind, 'gob-container');
+  assert.equal(groupArchive.sourceArchive.componentNifEntryCount, 5);
+  assert.equal(
+    groupArchive.sourceArchive.gobSha256,
+    '6d2857c82f2a2d0c29a27f94bc3b9d2b5167915941214dc299421097ef1fa388',
+  );
+  assert.equal(groupArchive.sourceArchive.componentNifHashMatchedCount, 5);
+  assert.equal(
+    groupArchive.sourceArchive.componentNifEvidence.every(
+      (entry) => (
+        /^\/fge_fence0[1-5]\.NIF$/u.test(entry.componentEntryName)
+        && /^[0-9a-f]{64}$/u.test(entry.entrySha256)
+        && entry.packagePath === 'Resource/TObjects/objects.grs'
+      ),
+    ),
+    true,
+  );
+  const gobArchives = liveReport.evidenceLedger.assets.filter(
+    (asset) => asset.sourceArchive?.containerKind === 'gob-container',
+  );
+  assert.equal(gobArchives.length, 40);
+  assert.equal(
+    gobArchives.every((asset) => (
+      asset.sourceArchive.componentNifHashMatchedCount
+        === asset.sourceArchive.componentNifEntryCount
+      && asset.sourceArchive.componentNifEvidence.every(
+        (entry) => (
+          entry.matchStatus === 'matched'
+          && /^[0-9a-f]{64}$/u.test(entry.entrySha256)
+        ),
+      )
+    )),
+    true,
+  );
+  const bridgeArchive = liveReport.evidenceLedger.assets.find(
+    (asset) => asset.assetId === 'building-ge-bridge07',
+  );
+  assert.deepEqual(bridgeArchive.bridgeStructuralSemantics, {
+    status: 'open',
+    deck: null,
+    pier: null,
+    approachSlab: null,
+    evidenceRef: 'E148:bridge-semantics-matrix',
+  });
+
+  assert.equal(knownBuilding.triage.bucket, 'must-review');
+  assert.equal(knownBuilding.triage.priority, 'P2');
+  const floatingBuilding = liveReport.candidates.find(
+    (candidate) => candidate.instanceId === '199:z101:152',
+  );
+  assert.equal(floatingBuilding.triage.bucket, 'must-review');
+  assert.equal(floatingBuilding.triage.priority, 'P0');
+  assert.equal(
+    floatingBuilding.triage.reasonCodes.includes('critical-grounding-gap'),
+    true,
+  );
+  assert.match(
+    floatingBuilding.triage.originalEvidence.evidenceRefs.join('\n'),
+    /NIF:Resource\/TObjects\/building\.grs:\/ge_tru_ston02\.NIF:sha256:/u,
+  );
+
+  const majorGroup = liveReport.candidates.find(
+    (candidate) => candidate.instanceId === '199:z104:896',
+  );
+  assert.equal(majorGroup.triage.bucket, 'must-review');
+  assert.equal(majorGroup.triage.priority, 'P0');
+  assert.equal(majorGroup.triage.geometryEvidence.decompositionStatus, 'complete');
+  const majorGroupAnalysis =
+    majorGroup.triage.geometryEvidence.componentAnalysis;
+  assert.equal(majorGroupAnalysis.componentCount, 27);
+  assert.equal(majorGroupAnalysis.triggeredComponentCount, 13);
+  assert.equal(majorGroupAnalysis.triggeredComponentRatio, 0.4815);
+  assert.equal(majorGroupAnalysis.maxTriggeredComponentGapMagnitudeMeters, 250.0293);
+  assert.match(
+    majorGroup.triage.originalEvidence.evidenceRefs.join('\n'),
+    /GOB:imports\/gayax-tobjects\/gob\/group0\/fge_fence03\.gob:sha256:/u,
+  );
+
+  const minorityGroup = liveReport.candidates.find(
+    (candidate) => candidate.instanceId === '299:z201:992',
+  );
+  assert.equal(minorityGroup.triage.bucket, 'unresolved');
+  assert.equal(minorityGroup.triage.priority, 'P2');
+  assert.equal(
+    minorityGroup.triage.reasonCodes.includes(
+      'minority-gob-components-triggered',
+    ),
+    true,
+  );
+  assert.equal(
+    minorityGroup.triage.geometryEvidence.componentAnalysis.triggeredComponentCount,
+    1,
+  );
+  assert.equal(
+    minorityGroup.triage.geometryEvidence.componentAnalysis.componentCount,
+    10,
+  );
+
+  const partialGroup = liveReport.candidates.find(
+    (candidate) => candidate.instanceId === '299:z201:1003',
+  );
+  assert.equal(partialGroup.triage.bucket, 'must-review');
+  assert.equal(partialGroup.triage.priority, 'P0');
+  assert.equal(partialGroup.triage.geometryEvidence.decompositionStatus, 'partial');
+  assert.equal(
+    partialGroup.triage.reasonCodes.includes('fallback-candidate-preserved'),
+    true,
+  );
+  assert.equal(
+    partialGroup.triage.reasonCodes.includes(
+      'majority-assessed-gob-components-triggered',
+    ),
+    true,
+  );
+  assert.equal(
+    partialGroup.triage.geometryEvidence.componentAnalysis.assessedComponentCount,
+    10,
+  );
+  assert.equal(
+    partialGroup.triage.geometryEvidence.componentAnalysis.unavailableComponentCount,
+    14,
+  );
+
+  const bridgeCandidate = liveReport.candidates.find(
+    (candidate) => candidate.instanceId === '199:z104:446',
+  );
+  assert.equal(bridgeCandidate.triage.bucket, 'unresolved');
+  assert.equal(bridgeCandidate.triage.priority, 'P1');
+  assert.deepEqual(
+    bridgeCandidate.triage.geometryEvidence.structuralSemanticLabels,
+    { deck: null, pier: null, approachSlab: null },
+  );
+  assert.equal(
+    bridgeCandidate.triage.reasonCodes.includes(
+      'bridge-structural-semantics-open',
+    ),
+    true,
+  );
+
+  const likelyOverlap = liveReport.overlaps.find(
+    (overlap) => overlap.pairId === '199:z102:216|199:z102:210',
+  );
+  assert.equal(likelyOverlap.triage.bucket, 'likely-legitimate');
+  assert.equal(likelyOverlap.triage.priority, 'P3');
+  assert.equal(likelyOverlap.triage.geometryEvidence.decompositionStatus, 'complete');
+  assert.equal(
+    likelyOverlap.triage.geometryEvidence.detailAnalysis.hitCount,
+    0,
+  );
+  assert.equal(likelyOverlap.triage.visiblePenetrationConfirmed, false);
+  const likelyBridgeOverlap = liveReport.overlaps.find(
+    (overlap) => overlap.pairId === '299:z202:336|299:z202:168',
+  );
+  assert.equal(likelyBridgeOverlap.triage.bucket, 'likely-legitimate');
+  assert.equal(
+    likelyBridgeOverlap.triage.geometryEvidence.detailAnalysis.maxMinAxisOverlapMeters,
+    -0.5801,
+  );
+  const retainedBuildingOverlap = liveReport.overlaps.find(
+    (overlap) => overlap.pairId === '299:z202:335|299:z202:168',
+  );
+  assert.equal(retainedBuildingOverlap.triage.bucket, 'unresolved');
+  assert.equal(retainedBuildingOverlap.triage.priority, 'P1');
+  assert.equal(
+    retainedBuildingOverlap.triage.geometryEvidence.detailAnalysis.hitCount,
+    99,
+  );
+  assert.equal(
+    retainedBuildingOverlap.triage.geometryEvidence.detailAnalysis.maxHitExtentMeters,
+    87.3078,
+  );
+  assert.equal(
+    retainedBuildingOverlap.triage.reasonCodes.includes(
+      'high-priority-building-overlap',
+    ),
+    true,
+  );
+  const retainedGroupOverlap = liveReport.overlaps.find(
+    (overlap) => overlap.pairId === '499:z402:313|499:z402:312',
+  );
+  assert.equal(retainedGroupOverlap.triage.bucket, 'unresolved');
+  assert.equal(retainedGroupOverlap.triage.priority, 'P2');
+  assert.equal(
+    retainedGroupOverlap.triage.geometryEvidence.detailAnalysis.hitCount,
+    68,
+  );
+  assert.equal(
+    retainedGroupOverlap.triage.geometryEvidence.detailAnalysis.maxHitExtentMeters,
+    149.3436,
+  );
+  const largestBuildingOverlap = liveReport.overlaps.find(
+    (overlap) => overlap.pairId === '199:z101:152|199:z101:147',
+  );
+  assert.equal(largestBuildingOverlap.triage.bucket, 'unresolved');
+  assert.equal(largestBuildingOverlap.triage.priority, 'P1');
+  assert.equal(
+    largestBuildingOverlap.triage.geometryEvidence.detailAnalysis.hitCount,
+    1,
+  );
+  assert.equal(
+    largestBuildingOverlap.triage.geometryEvidence.detailAnalysis.maxHitExtentMeters,
+    104.5767,
+  );
+  assert.deepEqual(
+    liveReport.overlaps.filter(
+      (overlap) => overlap.triage.bucket === 'likely-legitimate',
+    ).reduce((counts, overlap) => {
+      counts[overlap.pairType] = (counts[overlap.pairType] ?? 0) + 1;
+      return counts;
+    }, {}),
+    {
+      'environment-group|environment-group': 14,
+      'building|building': 12,
+      'building|bridge': 3,
+      'building|environment-group': 4,
+      'bridge|environment-group': 1,
+    },
+  );
+  assert.equal(
+    liveReport.overlaps.every(
+      (overlap) => (
+        overlap.triage.visiblePenetrationConfirmed === false
+        && overlap.triage.evidenceGrade === 'C'
+      ),
+    ),
+    true,
+  );
+  assert.equal(
+    liveReport.overlaps
+      .filter((overlap) => overlap.triage.bucket === 'likely-legitimate')
+      .every(
+        (overlap) => (
+          overlap.triage.geometryEvidence.decompositionStatus === 'complete'
+          && overlap.triage.geometryEvidence.detailAnalysis.hitCount === 0
+          && overlap.triage.geometryEvidence.detailAnalysis.maxMinAxisOverlapMeters
+            <= 0.5 + 1e-6
+        ),
+      ),
+    true,
+  );
 });

@@ -11,11 +11,14 @@ import {
   BUILDING_GROUNDING_DEFAULT_OVERLAP_TOLERANCE_METERS,
   BUILDING_GROUNDING_DEFAULT_SUPPORT_BAND_FRACTION,
   BUILDING_GROUNDING_FAILURE_FALLBACK,
+  BUILDING_GROUNDING_QA_SCHEMA,
   BUILDING_GROUNDING_REQUIRED_ZONE_IDS,
   buildBuildingGroundingReport,
   normalizeBuildingGroundingOptions,
   validateBuildingGroundingReport,
 } from '../src/building-grounding-qa.js';
+
+export { BUILDING_GROUNDING_QA_SCHEMA };
 
 const scriptPath = fileURLToPath(import.meta.url);
 const scriptDirectory = path.dirname(scriptPath);
@@ -28,12 +31,9 @@ export const BUILDING_GROUNDING_DEFAULT_OUTPUT_PATH = path.join(
   'report.json',
 );
 
-export const BUILDING_GROUNDING_QA_SCHEMA =
-  'gayax-building-grounding-qa-v1';
-
 function helpText() {
   return [
-    '建筑/桥/环境组接地与穿模筛查门禁（C 级静态候选）',
+    '建筑/桥/环境组接地与穿模筛查门禁（C 级静态候选与优先级分层）',
     '',
     '用法：node scripts/qa-building-grounding.mjs [选项]',
     '',
@@ -235,6 +235,20 @@ export function formatBuildingGroundingSummary(
     `overlapCandidates=${report.summary.overlapCandidateCount}`,
     `pairTypes=${JSON.stringify(report.summary.pairTypeCounts)}`,
     `triggers=${JSON.stringify(report.summary.triggerCounts)}`,
+    'triageGrounding='
+      + `${JSON.stringify(report.summary.triageGroundingCandidateCounts)}`,
+    'triageOverlaps='
+      + `${JSON.stringify(report.summary.triageOverlapCandidateCounts)}`,
+    'triageCombined='
+      + `${JSON.stringify(report.summary.triageCombinedCandidateCounts)}`,
+    'triagePriorities='
+      + `${JSON.stringify(report.summary.triagePriorityCounts)}`,
+    `coarseCompositeAabbArtifacts=`
+      + `${report.summary.coarseCompositeAabbArtifactCount}`,
+    `triageDecompositionFallbacks=`
+      + `${report.summary.triageDecompositionFallbackCount}`,
+    `priorityChecklistItems=`
+      + `${report.summary.priorityChecklistItemCount}`,
     `checks=coverage:${report.checks.coverage.status},`
       + `terrainGrounding:${report.checks.terrainGrounding.status},`
       + `instanceOverlaps:${report.checks.instanceOverlaps.status}`,

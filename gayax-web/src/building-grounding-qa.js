@@ -3,9 +3,31 @@ import {
   classifySceneAsset,
 } from './scene-grounding-qa.js';
 import { getEnvironmentSceneLayout } from './environment-assets.js';
+import {
+  BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA,
+  BUILDING_GROUNDING_TRIAGE_BOUNDARY,
+  BUILDING_GROUNDING_TRIAGE_BUCKETS,
+  BUILDING_GROUNDING_TRIAGE_DEFAULT_THRESHOLDS,
+  BUILDING_GROUNDING_TRIAGE_FALLBACK,
+  BUILDING_GROUNDING_TRIAGE_PRIORITIES,
+  BUILDING_GROUNDING_TRIAGE_RULES,
+  BUILDING_GROUNDING_TRIAGE_SCHEMA,
+  triageBuildingGroundingEvidence,
+} from './building-grounding-triage.js';
+
+export {
+  BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA,
+  BUILDING_GROUNDING_TRIAGE_BOUNDARY,
+  BUILDING_GROUNDING_TRIAGE_BUCKETS,
+  BUILDING_GROUNDING_TRIAGE_DEFAULT_THRESHOLDS,
+  BUILDING_GROUNDING_TRIAGE_FALLBACK,
+  BUILDING_GROUNDING_TRIAGE_PRIORITIES,
+  BUILDING_GROUNDING_TRIAGE_RULES,
+  BUILDING_GROUNDING_TRIAGE_SCHEMA,
+};
 
 export const BUILDING_GROUNDING_QA_SCHEMA =
-  'gayax-building-grounding-qa-v1';
+  'gayax-building-grounding-qa-v2';
 
 export const BUILDING_GROUNDING_REQUIRED_ZONE_IDS = Object.freeze([
   '199',
@@ -70,6 +92,10 @@ export const BUILDING_GROUNDING_FAILURE_FALLBACK = Object.freeze({
   onCandidates:
     'FAIL; preserve source placement, pivot and elevation; no automatic '
     + 'relocation without original-render or collision adjudication',
+  onTriageDecompositionUnavailable:
+    'mark unresolved and preserve the candidate; never downgrade to '
+    + 'likely-legitimate without complete GOB-component/primitive '
+    + 'decomposition',
   productMutationAllowed: false,
 });
 
@@ -610,8 +636,8 @@ export function buildBuildingGroundingReport({
   const coverageFailures = [];
   const zones = [];
   const instances = [];
-  const candidates = [];
-  const overlaps = [];
+  let candidates = [];
+  let overlaps = [];
 
   if (
     !sameStringSet(
@@ -781,6 +807,16 @@ export function buildBuildingGroundingReport({
   candidates.sort(compareCandidates);
   overlaps.sort(compareOverlaps);
   instances.sort(compareInstances);
+  const triageResult = triageBuildingGroundingEvidence({
+    candidates,
+    overlaps,
+    zoneAuditsByZone: audits,
+    gapThresholdMeters: options.gapThresholdMeters,
+    supportBandFraction: options.supportBandFraction,
+    overlapToleranceMeters: options.overlapToleranceMeters,
+  });
+  candidates = triageResult.candidates;
+  overlaps = triageResult.overlaps;
 
   const triggerCounts = {
     supportFloating: candidates.filter(
@@ -889,6 +925,20 @@ export function buildBuildingGroundingReport({
     zoneOverlapCandidateCounts: Object.fromEntries(
       zones.map((zone) => [zone.zoneId, zone.overlapCandidateCount]),
     ),
+    triageGroundingCandidateCounts:
+      triageResult.summary.groundingCandidateCounts,
+    triageOverlapCandidateCounts:
+      triageResult.summary.overlapCandidateCounts,
+    triageCombinedCandidateCounts:
+      triageResult.summary.combinedCandidateCounts,
+    triagePriorityCounts: triageResult.summary.priorityCounts,
+    coarseCompositeAabbArtifactCount:
+      triageResult.summary.coarseCompositeAabbArtifactCount,
+    triageDecompositionFallbackCount:
+      triageResult.summary.groundingDecompositionFallbackCount
+      + triageResult.summary.overlapDecompositionFallbackCount,
+    priorityChecklistItemCount:
+      triageResult.summary.priorityChecklistItemCount,
   };
 
   return {
@@ -910,10 +960,13 @@ export function buildBuildingGroundingReport({
       evaluatedZoneIds: [...normalizedZoneIds],
     },
     thresholds: toThresholdReport(options),
+    triage: triageResult.triage,
     checks,
     failureCodes,
     summary,
     zones,
+    priorityChecklist: triageResult.checklist,
+    evidenceLedger: triageResult.evidenceLedger,
     candidates,
     overlaps,
     instances,
@@ -945,6 +998,24 @@ export function validateBuildingGroundingReport(report) {
   ) {
     failures.push('instance-count-mismatch');
   }
+  if (report.triage?.schema !== BUILDING_GROUNDING_TRIAGE_SCHEMA) {
+    failures.push('triage-schema-mismatch');
+  }
+  if (
+    report.triage?.boundary?.visiblePenetrationConfirmed !== false
+    || report.triage?.boundary?.triangleIntersectionPerformed !== false
+  ) {
+    failures.push('triage-boundary-invalid');
+  }
+  if (
+    report.priorityChecklist?.schema
+    !== BUILDING_GROUNDING_PRIORITY_CHECKLIST_SCHEMA
+  ) {
+    failures.push('priority-checklist-schema-mismatch');
+  }
+  if (!report.evidenceLedger || !Array.isArray(report.evidenceLedger.assets)) {
+    failures.push('evidence-ledger-missing');
+  }
   const uniqueInstances = new Set(
     instances.map((instance) => instance.instanceId),
   );
@@ -960,6 +1031,185 @@ export function validateBuildingGroundingReport(report) {
     )
   ) {
     failures.push('evidence-grade-mismatch');
+  }
+  const validBuckets = new Set(BUILDING_GROUNDING_TRIAGE_BUCKETS);
+  const validPriorities = new Set(BUILDING_GROUNDING_TRIAGE_PRIORITIES);
+  for (const candidate of candidates) {
+    const triage = candidate.triage;
+    if (!triage) {
+      failures.push(`candidate-triage-missing:${candidate.instanceId}`);
+      continue;
+    }
+    if (!validBuckets.has(triage.bucket)) {
+      failures.push(`candidate-triage-bucket-invalid:${candidate.instanceId}`);
+    }
+    if (!validPriorities.has(triage.priority)) {
+      failures.push(
+        `candidate-triage-priority-invalid:${candidate.instanceId}`,
+      );
+    }
+    if (
+      triage.evidenceGrade !== 'C'
+      || triage.visiblePenetrationConfirmed !== false
+    ) {
+      failures.push(
+        `candidate-triage-evidence-invalid:${candidate.instanceId}`,
+      );
+    }
+    if (
+      candidate.assetClass === 'bridge'
+      && triage.bucket === 'likely-legitimate'
+    ) {
+      failures.push(`bridge-cannot-be-likely-legitimate:${candidate.instanceId}`);
+    }
+    if (triage.bucket === 'likely-legitimate') {
+      const geometry = triage.geometryEvidence ?? {};
+      if (
+        candidate.assetClass !== 'environment-group'
+        || geometry.decompositionStatus !== 'complete'
+        || geometry.componentAnalysis?.triggeredComponentCount !== 0
+      ) {
+        failures.push(
+          `candidate-likely-legitimate-not-supported:${candidate.instanceId}`,
+        );
+      }
+    }
+  }
+  const overlapTolerance =
+    finiteNumber(report.thresholds?.overlapToleranceMeters) ?? 0.5;
+  for (const overlap of overlaps) {
+    const triage = overlap.triage;
+    if (!triage) {
+      failures.push(`overlap-triage-missing:${overlap.pairId}`);
+      continue;
+    }
+    if (!validBuckets.has(triage.bucket)) {
+      failures.push(`overlap-triage-bucket-invalid:${overlap.pairId}`);
+    }
+    if (!validPriorities.has(triage.priority)) {
+      failures.push(`overlap-triage-priority-invalid:${overlap.pairId}`);
+    }
+    if (
+      triage.evidenceGrade !== 'C'
+      || triage.visiblePenetrationConfirmed !== false
+    ) {
+      failures.push(`overlap-triage-evidence-invalid:${overlap.pairId}`);
+    }
+    if (triage.bucket === 'likely-legitimate') {
+      const geometry = triage.geometryEvidence ?? {};
+      const detail = geometry.detailAnalysis ?? {};
+      if (
+        geometry.decompositionStatus !== 'complete'
+        || detail.status !== 'complete'
+        || detail.hitCount !== 0
+        || (
+          !Number.isFinite(detail.maxMinAxisOverlapMeters)
+          || detail.maxMinAxisOverlapMeters > overlapTolerance + 1e-6
+        )
+      ) {
+        failures.push(
+          `overlap-likely-legitimate-not-supported:${overlap.pairId}`,
+        );
+      }
+    }
+  }
+  const countsByBucket = (items) => Object.fromEntries(
+    BUILDING_GROUNDING_TRIAGE_BUCKETS.map((bucket) => [
+      bucket,
+      items.filter((item) => item.triage?.bucket === bucket).length,
+    ]),
+  );
+  const prioritiesOf = (items) => Object.fromEntries(
+    BUILDING_GROUNDING_TRIAGE_PRIORITIES.map((priority) => [
+      priority,
+      items.filter((item) => item.triage?.priority === priority).length,
+    ]),
+  );
+  const expectedSummaryCounts = {
+    triageGroundingCandidateCounts: countsByBucket(candidates),
+    triageOverlapCandidateCounts: countsByBucket(overlaps),
+    triageCombinedCandidateCounts: countsByBucket([
+      ...candidates,
+      ...overlaps,
+    ]),
+    triagePriorityCounts: prioritiesOf([...candidates, ...overlaps]),
+  };
+  for (const [key, expected] of Object.entries(expectedSummaryCounts)) {
+    if (JSON.stringify(report.summary?.[key]) !== JSON.stringify(expected)) {
+      failures.push(`triage-summary-count-mismatch:${key}`);
+    }
+  }
+  const checklist = report.priorityChecklist;
+  const checklistItems = Array.isArray(checklist?.items)
+    ? checklist.items
+    : [];
+  if (
+    checklist?.totalItems !== checklistItems.length
+    || checklistItems.length !== candidates.length + overlaps.length
+  ) {
+    failures.push('priority-checklist-count-mismatch');
+  }
+  if (
+    report.summary?.priorityChecklistItemCount
+    !== checklistItems.length
+  ) {
+    failures.push('priority-checklist-summary-mismatch');
+  }
+  if (
+    report.summary?.coarseCompositeAabbArtifactCount
+    !== overlaps.filter(
+      (overlap) => overlap.triage?.bucket === 'likely-legitimate',
+    ).length
+  ) {
+    failures.push('triage-coarse-artifact-count-mismatch');
+  }
+  for (const bucket of BUILDING_GROUNDING_TRIAGE_BUCKETS) {
+    const bucketItems = checklistItems.filter(
+      (item) => item.bucket === bucket,
+    );
+    if (checklist?.buckets?.[bucket]?.count !== bucketItems.length) {
+      failures.push(`priority-checklist-bucket-count-mismatch:${bucket}`);
+    }
+    for (const priority of BUILDING_GROUNDING_TRIAGE_PRIORITIES) {
+      const count = bucketItems.filter(
+        (item) => item.priority === priority,
+      ).length;
+      if (
+        checklist?.buckets?.[bucket]?.priorityCounts?.[priority] !== count
+      ) {
+        failures.push(
+          `priority-checklist-priority-count-mismatch:${bucket}:${priority}`,
+        );
+      }
+    }
+  }
+  const checkedKeys = new Set();
+  for (const item of checklistItems) {
+    const key = `${item.itemType}:${item.zoneId}:${item.id}`;
+    if (checkedKeys.has(key)) {
+      failures.push(`priority-checklist-item-duplicate:${key}`);
+    }
+    checkedKeys.add(key);
+    if (
+      !validBuckets.has(item.bucket)
+      || !validPriorities.has(item.priority)
+      || item.evidenceGrade !== 'C'
+      || item.visiblePenetrationConfirmed !== false
+    ) {
+      failures.push(`priority-checklist-item-invalid:${key}`);
+    }
+  }
+  for (const candidate of candidates) {
+    const key = `grounding-candidate:${candidate.zoneId}:${candidate.instanceId}`;
+    if (!checkedKeys.has(key)) {
+      failures.push(`priority-checklist-candidate-missing:${key}`);
+    }
+  }
+  for (const overlap of overlaps) {
+    const key = `overlap-candidate:${overlap.zoneId}:${overlap.pairId}`;
+    if (!checkedKeys.has(key)) {
+      failures.push(`priority-checklist-overlap-missing:${key}`);
+    }
   }
   const failureCodes = Array.isArray(report.failureCodes)
     ? report.failureCodes
@@ -991,6 +1241,13 @@ export default {
   BUILDING_GROUNDING_DEFAULT_CANDIDATE_LIMIT,
   BUILDING_GROUNDING_EVIDENCE_BOUNDARY,
   BUILDING_GROUNDING_FAILURE_FALLBACK,
+  BUILDING_GROUNDING_TRIAGE_SCHEMA,
+  BUILDING_GROUNDING_TRIAGE_BUCKETS,
+  BUILDING_GROUNDING_TRIAGE_PRIORITIES,
+  BUILDING_GROUNDING_TRIAGE_DEFAULT_THRESHOLDS,
+  BUILDING_GROUNDING_TRIAGE_RULES,
+  BUILDING_GROUNDING_TRIAGE_BOUNDARY,
+  BUILDING_GROUNDING_TRIAGE_FALLBACK,
   normalizeBuildingGroundingOptions,
   collectBuildingGroundingAudits,
   buildBuildingGroundingReport,
