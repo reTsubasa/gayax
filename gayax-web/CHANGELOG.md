@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.14] - 2026-12-19
+
+### 治理
+
+- **V054-01**：按 E145 与 `portal_1` 原始 NIF/PNG/TOB 字节落地 RF-W040 原版粒子与 GrowFade 影子合同：固定 24 blocks / 2 shapes / 0 renderable、8060 slots / 1279 active、1315 连续候选记录前缀与 GrowFade f32 `1/3`，并纠正 `blockerCodes` 与 14 条残余逐项一致；专项 **9/9**、QA 与 verifier 均 **20/20 / 0 mismatch**、4 文件 exact-set、E145 与 W039 冻结回归通过。保留 `RF-W040-R01..R14`，本版本仅为未接线治理切片，**不宣称 Portal 粒子、GrowFade、可见渲染或运行态已接入产品**。
+
 ## [0.4.13] - 2026-12-19
 
 ### 治理

@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.13",
+  "current": "0.4.14",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.14",
+      "date": "2026-12-19",
+      "title": "portal_1 粒子与 GrowFade 原版语义影子合同",
+      "summary": "按 E145 与 portal_1 原始 NIF/PNG/TOB 字节冻结 24 blocks、2 shapes、0 renderable 静态事实、8060 slots/1279 active 粒子记录与 GrowFade f32 1/3；交付未接线的 shadow contract，14 条残余保持 runtime-open，不宣称 Portal 粒子、GrowFade、可见性或产品运行态已实现。",
+      "changes": [
+        {
+          "id": "V054-01",
+          "kind": "governance",
+          "title": "落地 RF-W040 portal_1 粒子与 GrowFade 原版语义首切片",
+          "scope": ["world-map", "portal", "particles", "growfade", "nif", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-122-RF-W040-portal1粒子与GrowFade原版语义首切片.md",
+            "gayax-web/src/portal1-particle-contract.js",
+            "gayax-web/scripts/qa-rf-w040-portal1-particle-growfade-semantics.mjs",
+            "gayax-web/scripts/verify-rf-w040-portal1-particle-growfade-semantics.mjs",
+            "gayax-web/test/rf-w040-portal1-particle-growfade-semantics.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.13",
       "date": "2026-12-19",
