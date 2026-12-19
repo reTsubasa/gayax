@@ -92,6 +92,9 @@ import {
   moveWithCollision,
   publicWorld,
 } from './worlds.js';
+import {
+  getZoneAnnouncementAuthority,
+} from './zone-announcement-authority.js';
 
 function round(value) {
   return Math.round(value * 100) / 100;
@@ -847,6 +850,8 @@ export class GameHub {
         neighbors: getTravelNeighbors(runtime.world.id),
         starterVillages: getStarterVillages(),
       },
+      zoneAnnouncementAuthority:
+        getZoneAnnouncementAuthority(runtime.world.id),
       quests: this.questSummaries(connection),
       gameplayRules: getGameplayRules(),
       movementRules: {
