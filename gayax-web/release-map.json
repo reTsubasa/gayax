@@ -1,8 +1,30 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.16",
+  "current": "0.4.17",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.17",
+      "date": "2026-12-19",
+      "title": "RF-W041 历史工作区源码快照与漂移诊断解耦",
+      "summary": "将 RF-W041 时点 7 个地图核心 workspace source 冻结为不可变 byte-exact fixture，默认 verifier/QA 只回读历史快照，并以独立 --source-drift 报告当前工作树差异；原 7 pins、22 项断言、12 条残余和 shadow-only 边界不变。",
+      "changes": [
+        {
+          "id": "V057-01",
+          "kind": "governance",
+          "title": "落地 RF-W041B 不可变工作区快照与源码漂移诊断",
+          "scope": ["world-map", "evidence-fixture", "source-drift", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-125-RF-W041B-历史工作区快照与源码漂移解耦.md",
+            "gayax-web/fixtures/rf-w041-map-evidence-alignment/source-observation-v1/snapshot-index.json",
+            "gayax-web/src/rf-w041-map-evidence-alignment-contract.js",
+            "gayax-web/scripts/verify-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/scripts/qa-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/test/rf-w041-map-evidence-alignment.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.16",
       "date": "2026-12-19",

@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.17] - 2026-12-19
+
+### 治理
+
+- **V057-01**：落地 RF-W041B 历史工作区快照与源码漂移解耦：将 W041 时点 7 个地图核心源码冻结为 8 文件 exact-set immutable fixture，默认 verifier/QA 只回读历史快照，并以独立 `--source-drift` 报告当前工作树差异；专项 **16/16**、QA/verifier **22/22 / 0 mismatch**、双写字节一致。保留原 7 pins 与 `RF-W041-R01..R12`，不宣称历史快照等于当前产品实现或运行态 1:1。
+
 ## [0.4.16] - 2026-12-19
 
 ### 功能
