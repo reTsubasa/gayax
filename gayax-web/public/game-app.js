@@ -45,9 +45,12 @@ import {
   canOccupyPrediction,
   createPredictionState,
   reconcilePrediction,
+  resolveBaseOnlyCode2Support,
   stepPrediction,
 } from './predicted-movement.js';
 import {
+  BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+  baseOnlyCode2TerrainAuthorityCapability,
   isTerrainCollisionSnapshotUsable,
   terrainCollisionSnapshotSummary,
 } from './terrain-collision.js';
@@ -78,6 +81,16 @@ import {
   worldRectToZoneMapCanvasRect,
   worldToZoneMapCanvasPoint,
 } from './zone-map-ux.js';
+import {
+  resolveZoneMapPointerTelemetry,
+} from './rf-w042-zone-map-hud-contract.js';
+import {
+  createZoneAnnouncementState,
+  resolveZoneRefresh,
+} from './rf-w043-zone-announcement-contract.js';
+import {
+  createClassicTitleAnimationDomController,
+} from './rf-w044-classic-title-animation.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -228,6 +241,7 @@ const state = {
   worlds: [],
   characters: [],
   characterOptions: null,
+  travelOverview: null,
   characterOptionsPromise: null,
   characterAllocation: Object.fromEntries(
     characterStatDefinitions.map(({ key }) => [key, 0]),
@@ -314,6 +328,7 @@ const state = {
   zoneMap: null,
   zoneMapGeneration: 0,
   lastZoneAnnouncementKey: null,
+  zoneAnnouncementState: createZoneAnnouncementState(),
   zoneAnnouncementTimer: null,
   pendingZoneEntryMode: null,
   nameplates: new Map(),
@@ -696,6 +711,10 @@ const views = {
   create: $('#characterCreateView'),
   game: $('#gameView'),
 };
+const classicTitleController = createClassicTitleAnimationDomController({
+  root: $('#classicZoneTitle'),
+  textElement: $('#classicZoneTitleText'),
+});
 
 let toastTimer = null;
 
@@ -1026,6 +1045,7 @@ async function logout() {
   state.worlds = [];
   state.characters = [];
   state.characterOptions = null;
+  state.travelOverview = null;
   state.characterOptionsPromise = null;
   state.characterPreview = null;
   state.characterPreviewSeq += 1;
@@ -1060,12 +1080,14 @@ async function enterLobby() {
   $('#characterCreateAccountName').textContent = displayName;
   $('#rosterStatus').textContent = '正在读取角色…';
   try {
-    const [worldsResult, charactersResult] = await Promise.all([
+    const [worldsResult, charactersResult, travelOverview] = await Promise.all([
       api('/api/worlds'),
       api('/api/characters'),
+      api('/api/travel-network'),
     ]);
     state.worlds = worldsResult.worlds;
     state.characters = charactersResult.characters;
+    state.travelOverview = travelOverview;
     const retainedCharacter = state.characters.find(
       (character) => character.id === state.selectedCharacterId,
     );
@@ -2092,6 +2114,8 @@ function connectGameSocket(ticket) {
   state.jumpSeq = 0;
   state.lastMoveVector = '0,0';
   state.lastZoneAnnouncementKey = null;
+  state.zoneAnnouncementState = createZoneAnnouncementState();
+  classicTitleController.cancel('session-reconnect');
   const socket = new WebSocket(websocketUrl());
   state.ws = socket;
   socket.addEventListener('open', () => {
@@ -3720,6 +3744,84 @@ function terrainHeightForActor(actor, position = null) {
   return finiteNumberOrNull(state.renderer.sampleTerrainHeight(x, y));
 }
 
+function resolveActorTerrainSupport(actor, position = null) {
+  const x = finiteNumberOrNull(position?.x)
+    ?? finiteNumberOrNull(actor?.prediction?.x)
+    ?? finiteNumberOrNull(actor?.rx)
+    ?? finiteNumberOrNull(actor?.x);
+  const y = finiteNumberOrNull(position?.y)
+    ?? finiteNumberOrNull(actor?.prediction?.y)
+    ?? finiteNumberOrNull(actor?.ry)
+    ?? finiteNumberOrNull(actor?.y);
+  const baseHeight = terrainHeightForActor(actor, position);
+  const z = finiteNumberOrNull(position?.z)
+    ?? finiteNumberOrNull(actor?.z)
+    ?? finiteNumberOrNull(actor?.jumpPrediction?.z)
+    ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+    ?? 0;
+  return resolveBaseOnlyCode2Support({
+    terrain: state.world?.terrain ?? null,
+    terrainAvailable: Boolean(
+      state.world?.terrain && state.renderer?.sampleTerrainHeight
+    ),
+    x,
+    y,
+    z,
+    baseHeight,
+    fallbackGround: baseHeight
+      ?? finiteNumberOrNull(position?.z)
+      ?? finiteNumberOrNull(actor?.z)
+      ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+      ?? 0,
+    radiusClient: BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+  });
+}
+
+function compactTerrainSupport(support) {
+  if (!support || typeof support !== 'object') return null;
+  const residuals = Array.isArray(support.residuals)
+    ? support.residuals
+    : [];
+  const blocker = support.blocker && typeof support.blocker === 'object'
+    ? {
+      code: support.blocker.code ?? null,
+      reason: support.blocker.reason ?? null,
+      returnCode: finiteNumberOrNull(support.blocker.returnCode),
+    }
+    : null;
+  return {
+    schema: support.schema ?? null,
+    source: support.source ?? null,
+    functionAddress: support.functionAddress ?? null,
+    scope: support.scope ?? null,
+    terrainAvailable: support.terrainAvailable === true,
+    coordinates: support.coordinates ?? null,
+    radiusClient: finiteNumberOrNull(support.radiusClient),
+    mode: finiteNumberOrNull(support.mode),
+    returnCode: finiteNumberOrNull(support.returnCode),
+    returnCodeMeaning: support.returnCodeMeaning ?? null,
+    supported: support.supported === true,
+    usedCode2: support.usedCode2 === true,
+    appliedToMovement: support.appliedToMovement === true,
+    appliedAuxiliaryOrCollision:
+      support.appliedAuxiliaryOrCollision === true,
+    baseGround: finiteNumberOrNull(support.baseGround),
+    baseHeightWorld: finiteNumberOrNull(support.baseHeightWorld),
+    appliedBaseHeightWorld: finiteNumberOrNull(
+      support.appliedBaseHeightWorld,
+    ),
+    fallbackGround: finiteNumberOrNull(support.fallbackGround),
+    ground: finiteNumberOrNull(support.ground),
+    reason: support.reason ?? blocker?.code ?? null,
+    blocker,
+    residualIds: residuals
+      .map((entry) => (
+        typeof entry === 'string' ? entry : entry?.id ?? null
+      ))
+      .filter(Boolean),
+  };
+}
+
 function jumpGroundForActor(actor, position = null) {
   const sampled = terrainHeightForActor(actor, position);
   if (sampled !== null) return sampled;
@@ -3821,6 +3923,7 @@ function resetSelfPrediction(
   actor.rx = actor.visual.x;
   actor.ry = actor.visual.y;
   resetSelfJumpPrediction(actor, at, position);
+  actor.terrainSupport = resolveActorTerrainSupport(actor, position);
 }
 
 function predictionClockTimestamp(fallback = performance.now()) {
@@ -3848,7 +3951,15 @@ function updateSelfPrediction(actor, timestamp) {
     speed: finiteNumberOrNull(actor.moveSpeed) ?? 100,
     world: state.world,
     radius: state.characterRadius,
+    z: finiteNumberOrNull(actor.z)
+      ?? finiteNumberOrNull(actor.jumpPrediction?.z),
+    groundSampler: (x, y) => terrainHeightForActor(actor, { x, y }),
+    terrainAvailable: Boolean(
+      state.world?.terrain && state.renderer?.sampleTerrainHeight
+    ),
+    supportRadiusClient: BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
   });
+  actor.terrainSupport = actor.prediction.supportState ?? null;
   if (!actor.visual) {
     actor.visual = createVisualMotionState({
       x: actor.prediction.x,
@@ -4102,6 +4213,9 @@ function terrainPatchFetcher(worldId, onProgress) {
 async function startGameSession(payload) {
   state.sessionGeneration += 1;
   const sessionGeneration = state.sessionGeneration;
+  classicTitleController.cancel(
+    resolveZoneTitleTransitionCancelReason(payload),
+  );
   const zoneEntryMode = state.pendingZoneEntryMode === 'travel'
     ? 'travel'
     : 'initial';
@@ -4245,7 +4359,6 @@ async function startGameSession(payload) {
     ? `当前坐标 ${Math.round(self.x)}, ${Math.round(self.y)} · 走入区域通道自动换图或打开地图规划路线`
     : '查看周围环境';
   $('#chatMessages').replaceChildren();
-  announceZoneEntry(payload, { mode: zoneEntryMode });
   renderActionBar();
   refreshActionBarState();
   state.lastZoneMapAt = 0;
@@ -4301,6 +4414,7 @@ async function startGameSession(payload) {
     measureOverlayViewport();
     state.lastFrameAt = performance.now();
     $('#gameLoading').hidden = true;
+    announceZoneEntry(payload, { mode: zoneEntryMode });
     updateTravelRouteResume();
     updatePortalPrompt();
     updatePortalLabels();
@@ -4314,6 +4428,7 @@ async function startGameSession(payload) {
     sendEnvelope('ping', { clientTime: state.pingSentAt });
   } catch (error) {
     if (state.sessionGeneration === sessionGeneration) {
+      classicTitleController.cancel('session-transition');
       showGameError(error);
     }
   }
@@ -4768,6 +4883,10 @@ function publishCharacterAssetDiagnostics(timestamp) {
       {
         status: model.status,
         zoneId: model.zoneId,
+        assetZoneId: model.assetZoneId,
+        logicalZoneId: model.logicalZoneId,
+        logicalZoneIds: model.logicalZoneIds,
+        aliasIdentity: model.aliasIdentity,
         requestUrl: model.requestUrl,
         primitives: model.primitiveCount,
         batches: model.batchCount,
@@ -4899,6 +5018,12 @@ function publishCharacterAssetDiagnostics(timestamp) {
       terrainCollision: terrainCollisionSnapshotSummary(
         state.world?.terrainCollision,
       ),
+      terrainSupport: compactTerrainSupport(
+        self.terrainSupport ?? self.prediction?.supportState,
+      ),
+      terrainSupportAuthority: baseOnlyCode2TerrainAuthorityCapability(
+        state.world?.terrainCollision,
+      ),
     } : null,
   });
   state.lastAssetDiagnosticsAt = timestamp;
@@ -4950,6 +5075,12 @@ function startGameLoop() {
       dirX: selfActor.dirX ?? 0,
       dirY: selfActor.dirY ?? 0,
       terrainCollisionUsable: isTerrainCollisionSnapshotUsable(
+        state.world?.terrainCollision,
+      ),
+      terrainSupport: compactTerrainSupport(
+        selfActor.terrainSupport ?? selfActor.prediction?.supportState,
+      ),
+      terrainSupportAuthority: baseOnlyCode2TerrainAuthorityCapability(
         state.world?.terrainCollision,
       ),
       z: finiteNumberOrNull(selfActor.z),
@@ -5017,29 +5148,118 @@ function startGameLoop() {
 }
 
 function announceZoneEntry(payload, { mode = 'initial' } = {}) {
-  const announcement = resolveZoneEntryAnnouncement(payload, {
+  const legacyAnnouncement = resolveZoneEntryAnnouncement(payload, {
     mode,
     previousKey: state.lastZoneAnnouncementKey,
   });
-  if (!announcement.shouldAnnounce) return announcement;
-  state.lastZoneAnnouncementKey = announcement.key;
+  if (legacyAnnouncement.duplicate) return legacyAnnouncement;
+  state.lastZoneAnnouncementKey = legacyAnnouncement.key;
+
+  const authority = payload.zoneAnnouncementAuthority ?? null;
+  if (!authority) {
+    if (!legacyAnnouncement.shouldAnnounce) return legacyAnnouncement;
+    classicTitleController.cancel('session-transition');
+    classicTitleController.play(legacyAnnouncement.placeName);
+    const liveRegion = $('#zoneAnnouncement');
+    if (liveRegion) {
+      liveRegion.dataset.zoneId = legacyAnnouncement.worldId;
+      liveRegion.dataset.mode = mode;
+      liveRegion.textContent = legacyAnnouncement.text;
+      liveRegion.classList.add('is-visible');
+    }
+    clearTimeout(state.zoneAnnouncementTimer);
+    state.zoneAnnouncementTimer = window.setTimeout(() => {
+      liveRegion?.classList.remove('is-visible');
+    }, ZONE_ENTRY_ANNOUNCEMENT_MS);
+    appendChatMessage(
+      { system: true, text: legacyAnnouncement.text },
+      true,
+      { announce: false },
+    );
+    return legacyAnnouncement;
+  }
+
+  const self = payload.self
+    ?? state.players.get(payload.selfId)
+    ?? payload.players?.find((player) => (
+      sameActorId(player.id, payload.selfId)
+    ))
+    ?? null;
+  const resolution = resolveZoneRefresh(
+    state.zoneAnnouncementState,
+    authority,
+    {
+      zoneId: payload.world?.id ?? authority.currentZone?.id ?? null,
+      x: self?.x,
+      y: self?.y,
+      acp: authority.source?.acp ?? 936,
+    },
+  );
+  state.zoneAnnouncementState = resolution.state;
   const liveRegion = $('#zoneAnnouncement');
   if (liveRegion) {
-    liveRegion.dataset.zoneId = announcement.worldId;
+    liveRegion.dataset.zoneId = String(
+      authority.currentZone?.id
+      ?? authority.currentZoneId
+      ?? legacyAnnouncement.worldId,
+    );
     liveRegion.dataset.mode = mode;
-    liveRegion.textContent = announcement.text;
-    liveRegion.classList.add('is-visible');
+    liveRegion.dataset.zoneAnnouncementBranch = resolution.branch ?? '';
+    liveRegion.dataset.zoneAnnouncementChanged = String(
+      Boolean(resolution.changed),
+    );
+    liveRegion.dataset.zoneAnnouncementSuppressed = String(
+      !resolution.shouldAnnounce,
+    );
+    liveRegion.dataset.zoneAnnouncementName = resolution.name ?? '';
   }
   clearTimeout(state.zoneAnnouncementTimer);
+  state.zoneAnnouncementTimer = null;
+  if (!resolution.shouldAnnounce) {
+    classicTitleController.cancel('zone-suppressed');
+    if (liveRegion) {
+      liveRegion.textContent = '';
+      liveRegion.classList.remove('is-visible');
+    }
+    return resolution;
+  }
+  classicTitleController.cancel('session-transition');
+  classicTitleController.play(resolution.name);
+  if (liveRegion) {
+    liveRegion.textContent = resolution.text;
+    liveRegion.classList.add('is-visible');
+  }
   state.zoneAnnouncementTimer = window.setTimeout(() => {
     liveRegion?.classList.remove('is-visible');
   }, ZONE_ENTRY_ANNOUNCEMENT_MS);
   appendChatMessage(
-    { system: true, text: announcement.text },
+    { system: true, text: resolution.text },
     true,
     { announce: false },
   );
-  return announcement;
+  return resolution;
+}
+
+function resolveZoneTitleTransitionCancelReason(payload) {
+  const authority = payload.zoneAnnouncementAuthority ?? null;
+  if (!authority) return 'session-transition';
+  const self = payload.self
+    ?? state.players.get(payload.selfId)
+    ?? payload.players?.find((player) => (
+      sameActorId(player.id, payload.selfId)
+    ))
+    ?? null;
+  const resolution = resolveZoneRefresh(
+    state.zoneAnnouncementState,
+    authority,
+    {
+      zoneId: payload.world?.id ?? authority.currentZone?.id ?? null,
+      x: self?.x,
+      y: self?.y,
+      acp: authority.source?.acp ?? 936,
+    },
+  );
+  return resolution.shouldAnnounce ? 'session-transition' : 'zone-suppressed';
 }
 
 function appendChatMessage(message, system, options = {}) {
@@ -6640,7 +6860,27 @@ function drawZoneMap() {
       moving: Boolean(self.isMoving),
     });
     if (arrow.hasDirection) zoneMap.selfRotation = arrow.rotation;
-    drawZoneMapPlayerArrow(ctx, toMap(self), arrow);
+    const point = toMap(self);
+    const telemetry = resolveZoneMapPointerTelemetry({
+      zoneId: zoneMap.worldId,
+      generation: zoneMap.generation,
+      actor: self,
+      point,
+      arrow,
+      fallbackRotation: zoneMap.selfRotation,
+    });
+    canvas.dataset.mapKind = telemetry.mapKind;
+    canvas.dataset.zoneId = telemetry.zoneId;
+    canvas.dataset.zoneMapGeneration = String(telemetry.generation);
+    canvas.dataset.pointerProjection = telemetry.projectionKind;
+    canvas.dataset.pointerX = String(telemetry.point.x);
+    canvas.dataset.pointerY = String(telemetry.point.y);
+    canvas.dataset.pointerWorldX = String(telemetry.world.x);
+    canvas.dataset.pointerWorldY = String(telemetry.world.y);
+    canvas.dataset.pointerRotation = String(telemetry.rotation);
+    canvas.dataset.pointerState = telemetry.state;
+    canvas.dataset.pointerRotationSource = telemetry.rotationSource;
+    drawZoneMapPlayerArrow(ctx, point, arrow);
   }
 }
 
@@ -7445,15 +7685,19 @@ function ticketRequirementLabel(ticket) {
   return `需票券${itemName}`;
 }
 
+function currentTravelOverview() {
+  return state.travelOverview ?? state.characterOptions?.travel ?? null;
+}
+
 function currentTravelNode() {
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   return state.travel?.node
     ?? overview?.nodes?.find((node) => node.id === state.world?.id)
     ?? null;
 }
 
 function activeTravelRoute() {
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   const targetId = String(state.travelRouteTargetId ?? '');
   if (!overview || !targetId) return null;
   const currentNode = currentTravelNode();
@@ -7705,7 +7949,7 @@ function renderWorldDrawer() {
   $('#utilityDrawerKicker').textContent = 'WORLD MAP';
   const body = $('#utilityDrawerBody');
   body.replaceChildren();
-  const overview = state.characterOptions?.travel ?? null;
+  const overview = currentTravelOverview();
   const currentNode = currentTravelNode();
   const neighbors = state.travel?.neighbors ?? [];
   const starterVillages = state.travel?.starterVillages
@@ -8089,7 +8333,23 @@ function cleanupGame() {
   state.zoneMap = null;
   state.lastZoneMapAt = 0;
   state.lastZoneAnnouncementKey = null;
+  state.zoneAnnouncementState = createZoneAnnouncementState();
   state.pendingZoneEntryMode = null;
+  classicTitleController.cancel('cleanup-game');
+  const canvas = $('#zoneMapCanvas');
+  if (canvas) {
+    delete canvas.dataset.mapKind;
+    delete canvas.dataset.zoneId;
+    delete canvas.dataset.zoneMapGeneration;
+    delete canvas.dataset.pointerProjection;
+    delete canvas.dataset.pointerX;
+    delete canvas.dataset.pointerY;
+    delete canvas.dataset.pointerWorldX;
+    delete canvas.dataset.pointerWorldY;
+    delete canvas.dataset.pointerRotation;
+    delete canvas.dataset.pointerState;
+    delete canvas.dataset.pointerRotationSource;
+  }
   clearTimeout(state.zoneAnnouncementTimer);
   state.zoneAnnouncementTimer = null;
   const zoneAnnouncement = $('#zoneAnnouncement');
@@ -8098,6 +8358,10 @@ function cleanupGame() {
     zoneAnnouncement.classList.remove('is-visible');
     delete zoneAnnouncement.dataset.zoneId;
     delete zoneAnnouncement.dataset.mode;
+    delete zoneAnnouncement.dataset.zoneAnnouncementBranch;
+    delete zoneAnnouncement.dataset.zoneAnnouncementChanged;
+    delete zoneAnnouncement.dataset.zoneAnnouncementSuppressed;
+    delete zoneAnnouncement.dataset.zoneAnnouncementName;
   }
   state.selfId = null;
   state.playerInfo = null;
@@ -8164,6 +8428,7 @@ window.addEventListener('resize', () => {
 });
 
 window.addEventListener('pagehide', () => {
+  classicTitleController.cancel('pagehide');
   combatFeedback.clear();
 });
 

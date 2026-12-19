@@ -9,6 +9,7 @@ import { getItem } from '../src/game-data.js';
 import { isMobHostile } from '../src/gameplay-engine.js';
 import { createApplication } from '../src/server.js';
 import {
+  TICKET_RUNTIME_POLICY,
   getStarterVillages,
   getTravelNetwork,
   getTravelNeighbors,
@@ -228,6 +229,26 @@ function buildCoverageTravelSteps(startZoneId) {
   return { steps, visited };
 }
 
+function ticketRows(app, characterId, itemKey) {
+  return app.database
+    .getInventory(characterId)
+    .filter((row) => row.item_key === String(itemKey));
+}
+
+function addTickets(app, characterId, entries) {
+  return app.database.addInventoryItems(
+    characterId,
+    entries.map(([itemKey, quantity]) => ({ itemKey, quantity })),
+    Object.fromEntries(
+      entries.map(([itemKey]) => [
+        itemKey,
+        { stackable: true, maxStack: 999 },
+      ]),
+    ),
+    app.hub.config.inventorySlots,
+  );
+}
+
 async function closeSockets(sockets) {
   for (const socket of sockets.reverse()) {
     await socket?.close();
@@ -338,16 +359,20 @@ test('三国新手村建角、非法出生地与友好 NPC 攻击拒绝均端到
   }
 });
 
-test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校验与重连持久化形成闭环', async () => {
+test('真实敌对 Mob 普攻、掉落、升级、技能学习与未决施法门禁、装备校验及重连持久化形成闭环', async () => {
   let currentNow = 1_800_100_000_000;
   let randomValue = 0.5;
+  let randomCalls = 0;
   const app = createApplication({
     dbPath: ':memory:',
     host: '127.0.0.1',
     port: 0,
     logger: { error() {} },
     now: () => currentNow,
-    random: () => randomValue,
+    random: () => {
+      randomCalls += 1;
+      return randomValue;
+    },
     mobAiEnabled: false,
   });
   const address = await app.listen(0, '127.0.0.1');
@@ -415,9 +440,13 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
           && message.payload.at === currentNow,
       );
       lastCombatMessage = event;
-      assert.equal(event.payload.hit, true);
-      assert.ok(event.payload.damage > 0);
-      assert.ok(event.payload.targetHp < event.payload.targetMaxHp);
+      if (event.payload.hit) {
+        assert.ok(event.payload.damage > 0);
+        assert.ok(event.payload.targetHp < event.payload.targetMaxHp);
+      } else {
+        assert.equal(event.payload.damage, 0);
+        assert.equal(event.payload.defeated, false);
+      }
       targetDefeated = event.payload.defeated;
 
       if (attempt === 0) {
@@ -436,19 +465,19 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     );
     assert.ok(lastCombatMessage.payload.targetHp <= 0);
     assert.equal(rewardMessage.payload.mobName, hostile.name);
-    assert.equal(rewardMessage.payload.xp, 7);
-    assert.equal(rewardMessage.payload.skillXp, 5);
-    assert.equal(rewardMessage.payload.totalXp, 12);
+    assert.equal(rewardMessage.payload.xp, 6);
+    assert.equal(rewardMessage.payload.skillXp, 4);
+    assert.equal(rewardMessage.payload.totalXp, 10);
     assert.equal(rewardMessage.payload.xpRequired, 12);
-    assert.equal(rewardMessage.payload.xpPercent, 58.33);
-    assert.equal(rewardMessage.payload.skillXpTotal, 5);
+    assert.equal(rewardMessage.payload.xpPercent, 50);
+    assert.equal(rewardMessage.payload.skillXpTotal, 4);
     assert.equal(rewardMessage.payload.skillLevel, 1);
-    assert.equal(rewardMessage.payload.skillXpInLevel, 5);
+    assert.equal(rewardMessage.payload.skillXpInLevel, 4);
     assert.equal(rewardMessage.payload.skillXpRequired, 21);
-    assert.equal(rewardMessage.payload.skillXpPercent, 23.81);
+    assert.equal(rewardMessage.payload.skillXpPercent, 19.05);
     assert.ok(rewardMessage.payload.gold > 0);
     assert.equal(rewardMessage.payload.level, 1);
-    assert.equal(rewardMessage.payload.xpTotal, 7);
+    assert.equal(rewardMessage.payload.xpTotal, 6);
     assert.equal(rewardMessage.payload.leveledUp, false);
     assert.equal(rewardMessage.payload.levelUps.length, 0);
     assert.equal(rewardMessage.payload.skillPointsAwarded, 0);
@@ -469,7 +498,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     const rewardUpdate = await socket.waitFor(
       'player.updated',
       (message) => message.payload.player.level === 1
-        && message.payload.player.xp === 7
+        && message.payload.player.xp === 6
         && message.payload.player.skillPoints === initialSkillPoints
         && message.payload.player.learnedSkills.length >= 2,
     );
@@ -504,7 +533,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     assert.equal(persistedAfterKill.xp, rewardMessage.payload.xpTotal);
     assert.equal(persistedAfterKill.gold, rewardMessage.payload.goldTotal);
     assert.equal(persistedAfterKill.skillPoints, rewardMessage.payload.skillPoints);
-    assert.equal(persistedAfterKill.skillXp, 5);
+    assert.equal(persistedAfterKill.skillXp, 4);
     assert.equal(persistedAfterKill.skillXpPortion, 40);
 
     await socket.close();
@@ -523,7 +552,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     assert.equal(readyAfterKill.payload.player.xp, rewardMessage.payload.xpTotal);
     assert.equal(readyAfterKill.payload.player.gold, rewardMessage.payload.goldTotal);
     assert.equal(readyAfterKill.payload.player.skillPoints, rewardMessage.payload.skillPoints);
-    assert.equal(readyAfterKill.payload.player.skillXp, 5);
+    assert.equal(readyAfterKill.payload.player.skillXp, 4);
     assert.equal(readyAfterKill.payload.player.skillLevel, 1);
     assert.equal(readyAfterKill.payload.world.id, persistedAfterKill.worldId);
     assert.ok(
@@ -591,15 +620,15 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
       (message) => message.payload.mobId === levelingTarget.mobId
         && message.payload.at === currentNow,
     );
-    assert.equal(levelUpReward.payload.xp, 7);
-    assert.equal(levelUpReward.payload.skillXp, 5);
-    assert.equal(levelUpReward.payload.totalXp, 12);
+    assert.equal(levelUpReward.payload.xp, 6);
+    assert.equal(levelUpReward.payload.skillXp, 4);
+    assert.equal(levelUpReward.payload.totalXp, 10);
     assert.equal(levelUpReward.payload.level, 2);
-    assert.equal(levelUpReward.payload.xpTotal, 2);
+    assert.equal(levelUpReward.payload.xpTotal, 0);
     assert.equal(levelUpReward.payload.xpRequired, 20);
-    assert.equal(levelUpReward.payload.xpPercent, 10);
-    assert.equal(levelUpReward.payload.skillXpTotal, 10);
-    assert.equal(levelUpReward.payload.skillXpInLevel, 10);
+    assert.equal(levelUpReward.payload.xpPercent, 0);
+    assert.equal(levelUpReward.payload.skillXpTotal, 8);
+    assert.equal(levelUpReward.payload.skillXpInLevel, 8);
     assert.equal(levelUpReward.payload.skillXpRequired, 21);
     assert.equal(levelUpReward.payload.leveledUp, true);
     assert.equal(levelUpReward.payload.levelUps.length, 1);
@@ -616,7 +645,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
         to: 2,
         xpRequired: 12,
         xpSpent: 12,
-        xpRemainder: 2,
+        xpRemainder: 0,
       },
     );
     assert.equal(levelUpReward.payload.skillPointsAwarded, 0);
@@ -626,64 +655,70 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
     const levelUpUpdate = await reconnected.waitFor(
       'player.updated',
       (message) => message.payload.player.level === 2
-        && message.payload.player.xp === 2
+        && message.payload.player.xp === 0
         && message.payload.player.skillPoints === 0,
     );
     assert.equal(levelUpUpdate.payload.player.skillPoints, 0);
     const persistedAfterLevelUp = app.database.getCharacter(character.id);
     assert.equal(persistedAfterLevelUp.level, 2);
-    assert.equal(persistedAfterLevelUp.xp, 2);
-    assert.equal(persistedAfterLevelUp.skillXp, 10);
+    assert.equal(persistedAfterLevelUp.xp, 0);
+    assert.equal(persistedAfterLevelUp.skillXp, 8);
     assert.equal(persistedAfterLevelUp.skillPoints, 0);
 
     const nextTarget = nearestHostileTarget(app, character.id);
-    placeConnectionNear(app, character.id, nextTarget.id);
+    const nextTargetEntity = placeConnectionNear(app, character.id, nextTarget.id);
     const beforeSkillConnection = activeConnection(app, character.id);
-    const mpBeforeBasicSkill = beforeSkillConnection.entity.mp;
+    const skillStateBefore = {
+      mp: beforeSkillConnection.entity.mp,
+      sp: beforeSkillConnection.entity.sp,
+      cooldowns: structuredClone(beforeSkillConnection.entity.skillCooldowns),
+      targetHp: nextTargetEntity.hp,
+      randomCalls,
+    };
     currentNow += 2_000;
     reconnected.discard('combat.event');
-    reconnected.send('combat.skill', {
-      targetId: nextTarget.id,
-      skillId: 19,
-    });
-    const basicSkillEvent = await reconnected.waitFor(
-      'combat.event',
-      (message) => message.payload.kind === 'skill'
-        && message.payload.skillId === 19
-        && message.payload.at === currentNow,
-    );
-    assert.equal(basicSkillEvent.payload.effectKind, 'damage');
-    assert.equal(basicSkillEvent.payload.hit, true);
-    assert.ok(basicSkillEvent.payload.damage > 0);
-    assert.equal(basicSkillEvent.payload.mpAfter, mpBeforeBasicSkill - 4);
-    await reconnected.waitFor(
-      'player.updated',
-      (message) => message.payload.player.mp === mpBeforeBasicSkill - 4,
-    );
-
     reconnected.discard('error');
     reconnected.send('combat.skill', {
       targetId: nextTarget.id,
       skillId: 19,
     });
-    const skillCooldown = await reconnected.waitFor('error');
-    assert.equal(skillCooldown.payload.code, 'ON_COOLDOWN');
+    const unresolvedBasicSkill = await reconnected.waitFor(
+      'error',
+      (message) => message.payload.code === 'SKILL_EFFECT_UNRESOLVED',
+    );
+    assert.equal(unresolvedBasicSkill.payload.code, 'SKILL_EFFECT_UNRESOLVED');
+    assert.equal(
+      reconnected.queue.some((message) => message.type === 'combat.event'),
+      false,
+    );
 
-    const mpBeforeLearnedSkill = activeConnection(app, character.id).entity.mp;
-    currentNow += 1_500;
+    reconnected.discard('error');
     reconnected.discard('combat.event');
     reconnected.send('combat.skill', {
       targetId: nextTarget.id,
       skillId: 39,
     });
-    const learnedSkillEvent = await reconnected.waitFor(
-      'combat.event',
-      (message) => message.payload.kind === 'skill'
-        && message.payload.skillId === 39
-        && message.payload.at === currentNow,
+    const unresolvedLearnedSkill = await reconnected.waitFor(
+      'error',
+      (message) => message.payload.code === 'SKILL_EFFECT_UNRESOLVED',
     );
-    assert.ok(learnedSkillEvent.payload.damage > 0);
-    assert.equal(learnedSkillEvent.payload.mpAfter, mpBeforeLearnedSkill - 7);
+    assert.equal(
+      unresolvedLearnedSkill.payload.code,
+      'SKILL_EFFECT_UNRESOLVED',
+    );
+    assert.equal(
+      reconnected.queue.some((message) => message.type === 'combat.event'),
+      false,
+    );
+    const afterSkillConnection = activeConnection(app, character.id);
+    assert.equal(afterSkillConnection.entity.mp, skillStateBefore.mp);
+    assert.equal(afterSkillConnection.entity.sp, skillStateBefore.sp);
+    assert.deepEqual(
+      afterSkillConnection.entity.skillCooldowns,
+      skillStateBefore.cooldowns,
+    );
+    assert.equal(nextTargetEntity.hp, skillStateBefore.targetHp);
+    assert.equal(randomCalls, skillStateBefore.randomCalls);
 
     reconnected.discard('player.updated');
     reconnected.send('player.refresh');
@@ -844,9 +879,9 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
       secondReward.payload.goldTotal,
       beforeSecondKill.gold + secondReward.payload.gold,
     );
-    assert.equal(secondReward.payload.xp, 9);
+    assert.equal(secondReward.payload.xp, 8);
     assert.equal(secondReward.payload.level, 2);
-    assert.equal(secondReward.payload.xpTotal, 11);
+    assert.equal(secondReward.payload.xpTotal, 8);
     assert.equal(secondReward.payload.leveledUp, false);
     assert.equal(secondReward.payload.levelUps.length, 0);
     assert.equal(secondReward.payload.skillPointsAwarded, 0);
@@ -921,7 +956,7 @@ test('真实敌对 Mob 普攻、掉落、升级、技能学习施放、装备校
   }
 });
 
-test('跨图传送执行邻接与冷却校验、多跳换图，并在重连后保留目标 Zone 与落点', async () => {
+test('跨图传送执行邻接、票券消费与在途锁校验，多跳无计时冷却并在重连后保留目标 Zone 与落点', async () => {
   let currentNow = 1_800_200_000_000;
   const app = createApplication({
     dbPath: ':memory:',
@@ -973,31 +1008,112 @@ test('跨图传送执行邻接与冷却校验、多跳换图，并在重连后�
     const travelSequence = ['499', '199', '599', '199', '499', '299'];
     let previousArrival = { x: character.x, y: character.y };
     for (const [index, destination] of travelSequence.entries()) {
-      socket.discard('travel.arrived');
-      socket.send('world.travel', { worldId: destination });
-      const arrived = await socket.waitFor(
-        'travel.arrived',
-        (message) => message.payload.world.id === destination,
-      );
-      assert.equal(arrived.payload.selfId, character.id);
-      assert.equal(arrived.payload.world.id, destination);
-      assert.equal(arrived.payload.travel.node.id, destination);
-      assert.deepEqual(
-        arrived.payload.travel.neighbors.map((node) => node.id),
-        getTravelNeighbors(destination).map((node) => node.id),
-      );
-      assert.equal(arrived.payload.player.level, ready.payload.player.level);
-      assert.ok(Array.isArray(arrived.payload.mobs));
-      if (destination === '599') {
-        const islandNeighbor = arrived.payload.travel.neighbors.find(
-          (neighbor) => neighbor.id === '199',
+      if (index === 2) {
+        const persistedBeforeMissingTicket = app.database.getCharacter(
+          character.id,
         );
-        assert.equal(islandNeighbor.direction.ticket.required, true);
-        assert.equal(islandNeighbor.direction.ticket.needItemId, 2030);
+        const inventoryBeforeMissingTicket = app.database.getInventory(
+          character.id,
+        );
+        assert.equal(persistedBeforeMissingTicket.worldId, '199');
+        assert.equal(ticketRows(app, character.id, 2031).length, 0);
+        socket.discard('error');
+        socket.discard('travel.arrived');
+        socket.send('world.travel', { worldId: '599' });
+        const missingTicket = await socket.waitFor('error');
+        assert.equal(missingTicket.payload.code, 'TRAVEL_TICKET_MISSING');
+        const persistedAfterMissingTicket = app.database.getCharacter(
+          character.id,
+        );
+        assert.equal(persistedAfterMissingTicket.worldId, '199');
+        assert.ok(
+          Math.abs(
+            persistedAfterMissingTicket.x - persistedBeforeMissingTicket.x,
+          ) <= 0.01,
+        );
+        assert.ok(
+          Math.abs(
+            persistedAfterMissingTicket.y - persistedBeforeMissingTicket.y,
+          ) <= 0.01,
+        );
+        assert.deepEqual(
+          app.database.getInventory(character.id),
+          inventoryBeforeMissingTicket,
+        );
         assert.equal(
-          islandNeighbor.direction.ticket.runtimePolicy,
-          'web-replica-temporary-allow-without-enforcing-or-consuming',
+          activeConnection(app, character.id).runtime.world.id,
+          '199',
         );
+        assert.equal(activeConnection(app, character.id).translocate, null);
+        addTickets(app, character.id, [['2031', 2], ['2030', 1]]);
+        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 2);
+        assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
+      }
+
+      let restoreTeleport = null;
+      let nestedAttempted = false;
+      if (index === 2) {
+        const connection = activeConnection(app, character.id);
+        assert.ok(connection);
+        const originalTeleport = app.database.teleportCharacter;
+        const boundTeleport = originalTeleport.bind(app.database);
+        app.database.teleportCharacter = (...args) => {
+          if (!nestedAttempted) {
+            nestedAttempted = true;
+            app.hub.handleTravel(connection, { worldId: '599' });
+          }
+          return boundTeleport(...args);
+        };
+        restoreTeleport = () => {
+          app.database.teleportCharacter = originalTeleport;
+        };
+      }
+
+      try {
+        socket.discard('error');
+        socket.discard('travel.arrived');
+        socket.send('world.travel', { worldId: destination });
+        const arrived = await socket.waitFor(
+          'travel.arrived',
+          (message) => message.payload.world.id === destination,
+        );
+        assert.equal(arrived.payload.selfId, character.id);
+        assert.equal(arrived.payload.world.id, destination);
+        assert.equal(arrived.payload.travel.node.id, destination);
+        assert.deepEqual(
+          arrived.payload.travel.neighbors.map((node) => node.id),
+          getTravelNeighbors(destination).map((node) => node.id),
+        );
+        assert.equal(arrived.payload.player.level, ready.payload.player.level);
+        assert.ok(Array.isArray(arrived.payload.mobs));
+        if (destination === '599') {
+          const islandNeighbor = arrived.payload.travel.neighbors.find(
+            (neighbor) => neighbor.id === '199',
+          );
+          assert.equal(islandNeighbor.direction.ticket.required, true);
+          assert.equal(islandNeighbor.direction.ticket.needItemId, 2030);
+          assert.equal(
+            islandNeighbor.direction.ticket.runtimePolicy,
+            TICKET_RUNTIME_POLICY,
+          );
+        }
+      } finally {
+        restoreTeleport?.();
+      }
+
+      if (index === 2) {
+        const inFlight = await socket.waitFor(
+          'error',
+          (message) => message.payload.code === 'TRAVEL_IN_FLIGHT',
+        );
+        assert.equal(inFlight.payload.code, 'TRAVEL_IN_FLIGHT');
+        assert.equal(nestedAttempted, true);
+        assert.equal(activeConnection(app, character.id).translocate, null);
+        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+        assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
+      } else if (index === 3) {
+        assert.equal(ticketRows(app, character.id, 2030).length, 0);
+        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
       }
 
       const persisted = app.database.getCharacter(character.id);
@@ -1014,16 +1130,6 @@ test('跨图传送执行邻接与冷却校验、多跳换图，并在重连后�
       assert.equal(listed.status, 200);
       assert.ok(listed.data.characters.some((item) => item.id === character.id));
       previousArrival = { x: persisted.x, y: persisted.y };
-      if (index === 0) {
-        const notYetReady = currentNow;
-        socket.discard('error');
-        socket.send('world.travel', { worldId: '199' });
-        const cooldown = await socket.waitFor('error');
-        assert.equal(cooldown.payload.code, 'TRAVEL_COOLDOWN');
-        assert.equal(currentNow, notYetReady);
-        assert.equal(app.database.getCharacter(character.id).worldId, destination);
-      }
-      currentNow += 1_600;
     }
 
     const dbAfterTravel = app.database.getCharacter(character.id);
@@ -1084,6 +1190,7 @@ test('从新手村沿相邻传送阵可逐站抵达全部 17 张地图，并在�
     const ready = await socket.ready;
     assert.equal(ready.payload.world.id, village.zoneId);
     assert.equal(ready.payload.travel.node.starterVillage, true);
+    addTickets(app, character.id, [['2031', 1], ['2030', 1]]);
 
     const network = getTravelNetwork();
     const { steps, visited } = buildCoverageTravelSteps(village.zoneId);
@@ -1122,6 +1229,8 @@ test('从新手村沿相邻传送阵可逐站抵达全部 17 张地图，并在�
     }
     assert.equal(arrivedZones.size, network.nodes.length);
     assert.equal(currentZoneId, village.zoneId);
+    assert.equal(ticketRows(app, character.id, 2031).length, 0);
+    assert.equal(ticketRows(app, character.id, 2030).length, 0);
 
     socket.discard('travel.arrived');
     socket.send('world.travel', { worldId: '499' });

@@ -1,0 +1,208 @@
+{
+  "aggregateSourceManifestSha256": "6f6d78c04006c8619a2704b79214f6977b607fb9a9ddb6c164c1830852116354",
+  "claimedGloballyFrozen": true,
+  "exactFileSet": [
+    "snapshot-index.json",
+    "source/gayax-web/public/predicted-movement.js",
+    "source/gayax-web/public/terrain-collision.js",
+    "source/gayax-web/public/world-renderer.js",
+    "source/gayax-web/src/environment-layout.js",
+    "source/gayax-web/src/jump-physics.js",
+    "source/gayax-web/src/scene-grounding-attribution-qa.js",
+    "source/gayax-web/src/terrain-height.js"
+  ],
+  "fixedTimestamp": "2026-12-19T00:00:00.000Z",
+  "fixtureIdentifier": "rf-w041-map-evidence-alignment/source-observation-v1",
+  "observedIssue": 124,
+  "observedRound": 123,
+  "observedWorkItem": "RF-W041",
+  "schema": "gayax-rf-w041-source-observation-fixture-v1",
+  "schemaVersion": 1,
+  "snapshotScope": "observed-w041-working-tree",
+  "sourceCount": 7,
+  "sources": [
+    {
+      "anchors": [
+        {
+          "anchor": "function environmentWebglRotation(",
+          "firstLine": 4797,
+          "occurrences": 1
+        },
+        {
+          "anchor": "const quarterTurn = (flags & 0xff) % 4;",
+          "firstLine": 4807,
+          "occurrences": 1
+        },
+        {
+          "anchor": "function environmentGroundOffset(",
+          "firstLine": 4866,
+          "occurrences": 1
+        },
+        {
+          "anchor": "function sampleTerrainHeight(",
+          "firstLine": 13282,
+          "occurrences": 1
+        },
+        {
+          "anchor": "if (!layout.available) {",
+          "firstLine": 13289,
+          "occurrences": 2
+        }
+      ],
+      "bytes": 561013,
+      "fixturePath": "source/gayax-web/public/world-renderer.js",
+      "key": "worldRenderer",
+      "lines": 17718,
+      "logicalPath": "gayax-web/public/world-renderer.js",
+      "role": "shipped-rotation-ground-offset-and-missing-terrain-fallback",
+      "sha256": "1f6fb8c03a24afb35e70c5ee78b76020dc9d2ccb0d6dcaa1d404ff2450b15fb0"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "currentWebPolicy",
+          "firstLine": 135,
+          "occurrences": 13
+        },
+        {
+          "anchor": "elevationWorld: 'elevation / 20'",
+          "firstLine": 1652,
+          "occurrences": 2
+        },
+        {
+          "anchor": "appliedYawSource: 'transformA'",
+          "firstLine": 1411,
+          "occurrences": 1
+        },
+        {
+          "anchor": "tob-transformA-yaw-transformB-absolute-scale-boundExtent-radius-decoded",
+          "firstLine": 1476,
+          "occurrences": 2
+        }
+      ],
+      "bytes": 82187,
+      "fixturePath": "source/gayax-web/src/environment-layout.js",
+      "key": "environmentLayout",
+      "lines": 2430,
+      "logicalPath": "gayax-web/src/environment-layout.js",
+      "role": "shipped-source-coordinate-and-grounding-policy",
+      "sha256": "63a9f4409df17dfd3ca050f4bf927351337ecd1b247a0f97da6c361a160771a0"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "return 'terrain-anchored-origin';",
+          "firstLine": 196,
+          "occurrences": 2
+        },
+        {
+          "anchor": "return 'source-elevation-authoritative';",
+          "firstLine": 199,
+          "occurrences": 2
+        },
+        {
+          "anchor": "Buildings/groups preserve source pivot and elevationWorld",
+          "firstLine": 63,
+          "occurrences": 1
+        }
+      ],
+      "bytes": 102849,
+      "fixturePath": "source/gayax-web/src/scene-grounding-attribution-qa.js",
+      "key": "sceneGroundingAttribution",
+      "lines": 2810,
+      "logicalPath": "gayax-web/src/scene-grounding-attribution-qa.js",
+      "role": "shipped-grounding-policy-split-and-mismatch-attribution",
+      "sha256": "137d6ed402e803dc7b92668a8a4c708b395c6eb3aeba9589984be17407466888"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "BASE_ONLY_CODE2_SUPPORT_SOURCE",
+          "firstLine": 54,
+          "occurrences": 3
+        },
+        {
+          "anchor": "terrainUnavailableFailClosed: true",
+          "firstLine": 107,
+          "occurrences": 1
+        },
+        {
+          "anchor": "auxiliarySurfacesFOrW: true",
+          "firstLine": 41,
+          "occurrences": 2
+        },
+        {
+          "anchor": "swimmingOrWaterLevel: true",
+          "firstLine": 115,
+          "occurrences": 1
+        }
+      ],
+      "bytes": 39598,
+      "fixturePath": "source/gayax-web/public/terrain-collision.js",
+      "key": "terrainCollision",
+      "lines": 1277,
+      "logicalPath": "gayax-web/public/terrain-collision.js",
+      "role": "w038-base-only-code-two-capability-and-residual-boundary",
+      "sha256": "1f9af57cb7e0de7920a5d1f08a3f85c0d7b22fbf620fa8df79fc29d1edbede57"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "BASE_ONLY_CODE2_SUPPORT_APPLIED_TO_MOVEMENT = true",
+          "firstLine": 101,
+          "occurrences": 1
+        },
+        {
+          "anchor": "BASE_ONLY_CODE2_SUPPORT_CAPABILITY",
+          "firstLine": 102,
+          "occurrences": 1
+        }
+      ],
+      "bytes": 42004,
+      "fixturePath": "source/gayax-web/src/terrain-height.js",
+      "key": "terrainHeight",
+      "lines": 1390,
+      "logicalPath": "gayax-web/src/terrain-height.js",
+      "role": "w038-server-terrain-authority-resolver",
+      "sha256": "fa5052eadbcc4f2469896e318e1179d54034562971a7a607bd1cc78b9c0bc1a3"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "BASE_ONLY_CODE2_SUPPORT_SCOPE",
+          "firstLine": 19,
+          "occurrences": 2
+        },
+        {
+          "anchor": "BASE_ONLY_CODE2_SUPPORT_RESIDUAL_LEDGER",
+          "firstLine": 7,
+          "occurrences": 3
+        }
+      ],
+      "bytes": 40311,
+      "fixturePath": "source/gayax-web/public/predicted-movement.js",
+      "key": "predictedMovement",
+      "lines": 1410,
+      "logicalPath": "gayax-web/public/predicted-movement.js",
+      "role": "w038-client-prediction-authority-validation",
+      "sha256": "8176f3fc9be8eda315977bb5cc6c24e0b4fd5130e6922e8c5973404952795ef7"
+    },
+    {
+      "anchors": [
+        {
+          "anchor": "original-client-FUN_004a41f0-base-only-code2",
+          "firstLine": 23,
+          "occurrences": 1
+        }
+      ],
+      "bytes": 10026,
+      "fixturePath": "source/gayax-web/src/jump-physics.js",
+      "key": "jumpPhysics",
+      "lines": 366,
+      "logicalPath": "gayax-web/src/jump-physics.js",
+      "role": "w038-jump-authority-wiring",
+      "sha256": "9039ff021c7872ceac036ff523da023540c1d52096fc4e91ccf1127026b836d6"
+    }
+  ],
+  "totalBytes": 877988
+}

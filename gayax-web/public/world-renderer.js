@@ -67,6 +67,7 @@ import {
   buildClientDetailDataTextures,
   buildClientDetailRectData as buildClientDetailRuntimeRectData,
   buildCompressedTextureArrayPayload,
+  inspectClientDetailDds,
   mapClientDetailTextureLayers,
   resolveClientDetailRuntimeLayers,
 } from './client-detail-runtime.js';
@@ -76,6 +77,11 @@ import {
   createNifRuntimeAnimationIndex,
   evaluateNifPrimitiveRuntime,
 } from './nif-controller-runtime.js';
+import {
+  ETC_ZONE_TEXTURE_NAME_PATTERN,
+  getEtcZoneSceneIdentity,
+  resolveEtcZoneSceneAssetId,
+} from './etc-zone-identity.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -130,6 +136,2139 @@ export const WORLD_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const WORLD_CLIENT_UNIT_SCALE = 1 / WORLD_CLIENT_UNITS_PER_WORLD_UNIT;
 export const ENVIRONMENT_CLIENT_UNITS_PER_WORLD_UNIT = 20;
 export const CLIENT_MAP_LAYER_BLEND_WIDTH = 220;
+export const WATER_RUNTIME_SCHEMA =
+  'gayax-rf-w031-water-runtime-renderer-v1';
+export const WATER_RUNTIME_MANIFEST_URL = '/api/water-assets/manifest';
+export const WATER_RUNTIME_MANIFEST_SCHEMA =
+  'gayax-rf-w025-water-runtime-assets-v1-manifest';
+export const WATER_RUNTIME_ZONE_SCHEMA =
+  'gayax-rf-w025-water-runtime-assets-v1-zone';
+export const WATER_RUNTIME_COORDINATE_CONVERSION =
+  'nif(x,y,z) -> webgl(x/20,z/20,+y/20)';
+const WATER_RUNTIME_NIF_ID_PATTERN = /^w\d{3}$/u;
+const WATER_RUNTIME_TEXTURE_FILE_PATTERN = /^w\d{3}_\d{2}\.png$/u;
+const WATER_RUNTIME_SCENE_URL_PATTERN =
+  /^\/api\/water-assets\/scenes\/(w\d{3})\.json$/u;
+const WATER_RUNTIME_NIF_URL_PATTERN =
+  /^\/api\/water-assets\/nifs\/(w\d{3})\.nif$/u;
+const WATER_RUNTIME_TEXTURE_URL_PATTERN =
+  /^\/api\/water-assets\/textures\/(w\d{3}_\d{2})\.png$/u;
+const WATER_RUNTIME_ZONE_URL_PATTERN =
+  /^\/api\/water-assets\/zones\/(\d{3})$/u;
+
+function waterRuntimeError(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  Object.assign(error, details);
+  return error;
+}
+
+function serializeWaterRuntimeError(error) {
+  return {
+    code: error?.code ?? 'WATER_RUNTIME_ERROR',
+    message: String(error?.message ?? error ?? 'unknown-water-runtime-error'),
+    status: Number.isFinite(Number(error?.status)) ? Number(error.status) : null,
+  };
+}
+
+function finiteNullable(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function buildWaterRuntimePlacementMetrics({
+  placement,
+  eligible,
+  clippingPolicy,
+}) {
+  return {
+    overlapWidth: finiteNullable(placement?.overlapWidth),
+    overlapHeight: finiteNullable(placement?.overlapHeight),
+    overlapArea: finiteNullable(placement?.overlapArea),
+    outsideArea: finiteNullable(placement?.outsideArea),
+    outsideRatio: finiteNullable(placement?.outsideRatio),
+    outsideWidth: finiteNullable(placement?.outsideWidth),
+    outsideHeight: finiteNullable(placement?.outsideHeight),
+    boundaryContactOnly: Boolean(placement?.boundaryContactOnly),
+    boundaryToleranceApplied: Boolean(placement?.boundaryToleranceApplied),
+    requestEligible: Boolean(eligible),
+    geometryClipped: false,
+    clippingPolicy:
+      clippingPolicy ?? 'unresolved-runtime-not-implemented',
+  };
+}
+
+function normalizeWaterRuntimeBounds(bounds) {
+  if (!bounds || typeof bounds !== 'object') {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_ZONE_BOUNDS_INVALID',
+      '水体区域缺少 modern zone bounds',
+    );
+  }
+  const normalized = {
+    minX: finiteNullable(bounds.minX),
+    minY: finiteNullable(bounds.minY),
+    maxX: finiteNullable(bounds.maxX),
+    maxY: finiteNullable(bounds.maxY),
+    width: finiteNullable(bounds.width),
+    height: finiteNullable(bounds.height),
+  };
+  if (
+    Object.values(normalized).some((value) => value === null)
+    || normalized.maxX <= normalized.minX
+    || normalized.maxY <= normalized.minY
+    || normalized.width !== normalized.maxX - normalized.minX
+    || normalized.height !== normalized.maxY - normalized.minY
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_ZONE_BOUNDS_INVALID',
+      '水体区域 modern zone bounds 无效',
+    );
+  }
+  return normalized;
+}
+
+function sameWaterRuntimeBounds(left, right) {
+  return Boolean(
+    left
+    && right
+    && ['minX', 'minY', 'maxX', 'maxY', 'width', 'height'].every(
+      (key) => Math.abs(Number(left[key]) - Number(right[key])) <= 1e-6,
+    ),
+  );
+}
+
+export function isWaterRuntimeAssetUrlAllowed(
+  url,
+  kind,
+  expectedId = null,
+) {
+  if (
+    typeof url !== 'string'
+    || !url.startsWith('/api/water-assets/')
+    || url.includes('?')
+    || url.includes('#')
+    || url.includes('%')
+    || url.includes('..')
+  ) {
+    return false;
+  }
+  if (kind === 'manifest') {
+    return url === WATER_RUNTIME_MANIFEST_URL
+      && (expectedId === null || String(expectedId) === 'manifest');
+  }
+  const pattern = kind === 'zone'
+    ? WATER_RUNTIME_ZONE_URL_PATTERN
+    : kind === 'scene'
+      ? WATER_RUNTIME_SCENE_URL_PATTERN
+      : kind === 'nif'
+        ? WATER_RUNTIME_NIF_URL_PATTERN
+        : kind === 'texture'
+          ? WATER_RUNTIME_TEXTURE_URL_PATTERN
+          : null;
+  if (!pattern) return false;
+  const match = pattern.exec(url);
+  if (!match) return false;
+  if (expectedId === null) return true;
+  if (kind !== 'texture') return String(expectedId) === match[1];
+  const expectedTexture = String(expectedId);
+  const matchedTexture = `${match[1]}.png`;
+  return expectedTexture === matchedTexture || expectedTexture === match[1];
+}
+
+export function resolveWaterRuntimeZonePlan(world) {
+  const placement = world?.waterPlacement;
+  if (!placement || placement.status === 'not-applicable') {
+    return {
+      schema: WATER_RUNTIME_SCHEMA,
+      applicable: false,
+      reason: placement?.reason ?? 'zone-not-in-modern-water-catalog',
+      worldId: String(world?.id ?? ''),
+      modernZoneId: null,
+      entries: [],
+      eligibleEntries: [],
+      blockedEntries: [],
+      bounds: null,
+      placementDiagnostics: null,
+      warnings: [],
+    };
+  }
+  if (placement.status !== 'wired-manifest-only') {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_PLACEMENT_STATUS_INVALID',
+      `Zone ${world?.id} 水体 placement 状态无效：${placement.status ?? 'missing'}`,
+    );
+  }
+  const worldId = String(world?.id ?? '');
+  const modernZoneId = Number(placement.modernZoneId);
+  if (!Number.isInteger(modernZoneId) || modernZoneId !== Number(worldId)) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_ZONE_ID_MISMATCH',
+      `水体 Zone ID 不匹配：${placement.modernZoneId} != ${worldId}`,
+    );
+  }
+  const manifestUrl = String(placement.manifestUrl ?? '');
+  const zoneUrl = String(placement.zoneUrl ?? '');
+  if (!isWaterRuntimeAssetUrlAllowed(manifestUrl, 'manifest')) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_URL_NOT_WHITELISTED',
+      `水体 manifest URL 不在白名单：${manifestUrl}`,
+    );
+  }
+  if (!isWaterRuntimeAssetUrlAllowed(zoneUrl, 'zone', worldId)) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_URL_NOT_WHITELISTED',
+      `水体 zone URL 不在白名单：${zoneUrl}`,
+    );
+  }
+  const bounds = normalizeWaterRuntimeBounds(placement.bounds);
+  const coordinateSystem = placement.coordinateSystem ?? {};
+  if (
+    coordinateSystem.conversion !== WATER_RUNTIME_COORDINATE_CONVERSION
+    || Number(coordinateSystem.clientUnitsPerWorldUnit) !== 20
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_TRANSFORM_CONTRACT_INVALID',
+      `Zone ${worldId} 水体坐标合同无效`,
+    );
+  }
+  const assets = Array.isArray(placement.assets) ? placement.assets : [];
+  if (
+    assets.length === 0
+    || assets.length !== Number(placement.nifCount)
+    || assets.length !== new Set(assets.map((asset) => asset?.nifId)).size
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_PLACEMENT_ASSETS_INVALID',
+      `Zone ${worldId} 水体 assets 数量无效`,
+    );
+  }
+  const assetByNifId = new Map();
+  for (const asset of assets) {
+    const nifId = String(asset?.nifId ?? '');
+    if (
+      !WATER_RUNTIME_NIF_ID_PATTERN.test(nifId)
+      || !isWaterRuntimeAssetUrlAllowed(asset.sceneUrl, 'scene', nifId)
+      || !isWaterRuntimeAssetUrlAllowed(asset.nifUrl, 'nif', nifId)
+    ) {
+      throw waterRuntimeError(
+        'WATER_RUNTIME_URL_NOT_WHITELISTED',
+        `Zone ${worldId} 水体资产 URL 不在白名单：${nifId}`,
+      );
+    }
+    assetByNifId.set(nifId, asset);
+  }
+  const sceneEntries = Array.isArray(world?.waterScene?.scenes)
+    ? world.waterScene.scenes
+    : [];
+  if (
+    sceneEntries.length === 0
+    || sceneEntries.length !== assets.length
+    || Number(world?.waterScene?.sceneCount) !== sceneEntries.length
+    || Number(world?.waterScene?.uniqueNifCount) !== sceneEntries.length
+    || sceneEntries.length !== new Set(
+      sceneEntries.map((entry) => entry?.nifId),
+    ).size
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_SCENE_PAYLOAD_INVALID',
+      `Zone ${worldId} 水体场景载荷数量无效`,
+    );
+  }
+  const entries = sceneEntries.map((sceneEntry) => {
+    const nifId = String(sceneEntry?.nifId ?? '');
+    const asset = assetByNifId.get(nifId);
+    if (
+      !asset
+      || !WATER_RUNTIME_NIF_ID_PATTERN.test(nifId)
+      || sceneEntry.sceneUrl !== asset.sceneUrl
+      || sceneEntry.nifUrl !== asset.nifUrl
+      || !isWaterRuntimeAssetUrlAllowed(sceneEntry.sceneUrl, 'scene', nifId)
+      || !isWaterRuntimeAssetUrlAllowed(sceneEntry.nifUrl, 'nif', nifId)
+    ) {
+      throw waterRuntimeError(
+        'WATER_RUNTIME_URL_NOT_WHITELISTED',
+        `Zone ${worldId} 场景条目不在白名单：${nifId}`,
+      );
+    }
+    const blockReason = (
+      Boolean(
+        placement.requiresDynamicVerification
+        || asset.requiresDynamicVerification
+        || sceneEntry.requiresDynamicVerification
+      )
+    )
+      ? 'placement-requires-dynamic-verification'
+      : asset.placement?.status !== 'within-modern-zone'
+        ? `placement-${asset.placement?.status ?? 'unverified'}`
+        : null;
+    const eligible = blockReason === null;
+    return {
+      nifId,
+      family: Number(asset.family),
+      sceneUrl: asset.sceneUrl,
+      nifUrl: asset.nifUrl,
+      placementStatus: asset.placement?.status ?? null,
+      placementEvidenceGrade: asset.placement?.evidenceGrade ?? null,
+      boundaryToleranceApplied: Boolean(
+        asset.placement?.boundaryToleranceApplied,
+      ),
+      localBounds: asset.placement?.localBounds ?? null,
+      sourceBounds: asset.bounds ?? null,
+      eligible,
+      blockReason,
+      placementMetrics: buildWaterRuntimePlacementMetrics({
+        placement: asset.placement,
+        eligible,
+        clippingPolicy: placement.clippingPolicy,
+      }),
+    };
+  });
+  const eligibleEntries = entries.filter((entry) => entry.eligible);
+  const blockedEntries = entries.filter((entry) => !entry.eligible);
+  const placementDiagnostics = {
+    policy: 'whole-family-fail-closed',
+    clippingPolicy:
+      placement.clippingPolicy ?? 'unresolved-runtime-not-implemented',
+    geometryClipped: false,
+    modernZoneGeometryClippingImplemented: false,
+    eligibleEntryCount: eligibleEntries.length,
+    blockedEntryCount: blockedEntries.length,
+    blockedNifIds: blockedEntries.map((entry) => entry.nifId),
+    blockReasons: [
+      ...new Set(blockedEntries.map((entry) => entry.blockReason)),
+    ],
+    entries: entries.map((entry) => ({
+      nifId: entry.nifId,
+      eligible: entry.eligible,
+      blockReason: entry.blockReason,
+      placementStatus: entry.placementStatus,
+      boundaryToleranceApplied: entry.boundaryToleranceApplied,
+      ...entry.placementMetrics,
+    })),
+  };
+  return {
+    schema: WATER_RUNTIME_SCHEMA,
+    applicable: true,
+    worldId,
+    modernZoneId,
+    modernZoneName: placement.modernZoneName ?? world?.name ?? null,
+    loaderFamily: Number(placement.loaderFamily),
+    bounds,
+    coordinateSystem: {
+      conversion: coordinateSystem.conversion,
+      clientUnitsPerWorldUnit: 20,
+      originalClientRuntimeSign:
+        coordinateSystem.originalClientRuntimeSign ?? 'C-not-dynamically-verified',
+      evidenceGrade: coordinateSystem.evidenceGrade ?? 'B',
+    },
+    manifestUrl,
+    zoneUrl,
+    entries,
+    eligibleEntries,
+    blockedEntries,
+    placementDiagnostics,
+    warnings: Array.isArray(placement.warnings) ? placement.warnings : [],
+  };
+}
+
+function waterBytesView(input) {
+  if (input instanceof ArrayBuffer) {
+    return new Uint8Array(input);
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(
+      input.buffer,
+      input.byteOffset,
+      input.byteLength,
+    );
+  }
+  throw waterRuntimeError(
+    'WATER_NIF_INPUT_INVALID',
+    '水体 NIF 输入必须是 ArrayBuffer 或 TypedArray',
+  );
+}
+
+function asciiString(bytes, start, length) {
+  let result = '';
+  for (let index = 0; index < length; index += 1) {
+    result += String.fromCharCode(bytes[start + index]);
+  }
+  return result;
+}
+
+function decodeWaterNifBlockTable(bytesView) {
+  if (bytesView.byteLength < 48) {
+    throw waterRuntimeError(
+      'WATER_NIF_TRUNCATED',
+      `水体 NIF 过短：${bytesView.byteLength} B`,
+    );
+  }
+  let lineEnd = -1;
+  const maximumHeader = Math.min(80, bytesView.byteLength);
+  for (let index = 0; index < maximumHeader; index += 1) {
+    if (bytesView[index] === 0x0a) {
+      lineEnd = index;
+      break;
+    }
+  }
+  if (lineEnd < 0) {
+    throw waterRuntimeError(
+      'WATER_NIF_HEADER_INVALID',
+      '水体 NIF 缺少版本换行符',
+    );
+  }
+  const headerLine = asciiString(bytesView, 0, lineEnd);
+  if (headerLine !== 'NetImmerse File Format, Version 4.2.1.0') {
+    throw waterRuntimeError(
+      'WATER_NIF_HEADER_INVALID',
+      `不支持的水体 NIF 头：${headerLine.slice(0, 48)}`,
+    );
+  }
+  const magic = [
+    bytesView[lineEnd + 1],
+    bytesView[lineEnd + 2],
+    bytesView[lineEnd + 3],
+    bytesView[lineEnd + 4],
+  ];
+  if (
+    magic[0] !== 0x00
+    || magic[1] !== 0x01
+    || magic[2] !== 0x02
+    || magic[3] !== 0x04
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_HEADER_INVALID',
+      '水体 NIF 魔数不匹配',
+    );
+  }
+  const view = new DataView(
+    bytesView.buffer,
+    bytesView.byteOffset,
+    bytesView.byteLength,
+  );
+  const countOffset = lineEnd + 5;
+  const declaredBlockCount = view.getUint32(countOffset, true);
+  if (declaredBlockCount < 1 || declaredBlockCount > 1_000_000) {
+    throw waterRuntimeError(
+      'WATER_NIF_HEADER_INVALID',
+      `水体 NIF 块数量无效：${declaredBlockCount}`,
+    );
+  }
+  const dataOffset = countOffset + 4;
+  const hits = [];
+  const seen = new Set();
+  let searchFrom = dataOffset;
+  while (searchFrom < bytesView.byteLength - 1) {
+    const niIndex = bytesView.indexOf(0x4e, searchFrom);
+    if (niIndex < 0 || niIndex + 1 >= bytesView.byteLength) break;
+    searchFrom = niIndex + 2;
+    if (bytesView[niIndex + 1] !== 0x69) continue;
+    const blockOffset = niIndex - 4;
+    if (blockOffset < dataOffset || seen.has(blockOffset)) continue;
+    const typeLength = view.getUint32(blockOffset, true);
+    if (
+      typeLength < 3
+      || typeLength > 64
+      || blockOffset + 4 + typeLength > bytesView.byteLength
+    ) {
+      continue;
+    }
+    const type = asciiString(bytesView, niIndex, typeLength);
+    if (!/^Ni[A-Za-z0-9_]+$/u.test(type)) continue;
+    seen.add(blockOffset);
+    hits.push({ offset: blockOffset, type, typeLength });
+  }
+  if (hits.length < declaredBlockCount) {
+    throw waterRuntimeError(
+      'WATER_NIF_TRUNCATED',
+      `水体 NIF 块表截断：声明 ${declaredBlockCount}，扫描 ${hits.length}`,
+    );
+  }
+  if (
+    hits.length !== declaredBlockCount
+    || hits[0]?.offset !== dataOffset
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_BLOCK_TABLE_INVALID',
+      `水体 NIF 块表无效：声明 ${declaredBlockCount}，扫描 ${hits.length}`,
+    );
+  }
+  const blocks = hits.map((hit, index) => {
+    const endOffset = hits[index + 1]?.offset ?? bytesView.byteLength;
+    return {
+      index,
+      type: hit.type,
+      offset: hit.offset,
+      endOffset,
+      bodyOffset: hit.offset + 4 + hit.typeLength,
+      byteLength: endOffset - hit.offset,
+    };
+  });
+  return {
+    headerLine,
+    declaredBlockCount,
+    dataOffset,
+    blocks,
+  };
+}
+
+function createWaterNifReader(view, start, end, blockIndex) {
+  let offset = start;
+  const need = (length, label) => {
+    if (
+      !Number.isInteger(length)
+      || length < 0
+      || offset + length > end
+    ) {
+      throw waterRuntimeError(
+        'WATER_NIF_TRUNCATED',
+        `水体 NIF 块 #${blockIndex} 在 ${label} 处截断`,
+      );
+    }
+  };
+  return {
+    get offset() {
+      return offset;
+    },
+    u8(label) {
+      need(1, label);
+      return view.getUint8(offset++);
+    },
+    bool(label) {
+      const value = this.u8(label);
+      if (value !== 0 && value !== 1) {
+        throw waterRuntimeError(
+          'WATER_NIF_INVALID_GEOMETRY',
+          `水体 NIF 块 #${blockIndex} ${label} 不是布尔值`,
+        );
+      }
+      return value === 1;
+    },
+    u16(label) {
+      need(2, label);
+      const value = view.getUint16(offset, true);
+      offset += 2;
+      return value;
+    },
+    u32(label) {
+      need(4, label);
+      const value = view.getUint32(offset, true);
+      offset += 4;
+      return value;
+    },
+    i32(label) {
+      need(4, label);
+      const value = view.getInt32(offset, true);
+      offset += 4;
+      return value;
+    },
+    f32(label) {
+      need(4, label);
+      const value = view.getFloat32(offset, true);
+      offset += 4;
+      return value;
+    },
+    floats(count, label) {
+      need(count * 4, label);
+      const values = new Float32Array(count);
+      for (let index = 0; index < count; index += 1) {
+        values[index] = view.getFloat32(offset, true);
+        offset += 4;
+      }
+      return values;
+    },
+    skip(length, label) {
+      need(length, label);
+      offset += length;
+    },
+  };
+}
+
+function parseWaterTriGeometryHead(
+  bytesView,
+  block,
+  expectedVertexCount,
+  supportedTypes,
+) {
+  if (!supportedTypes.includes(block.type)) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_TYPE_UNSUPPORTED',
+      `水体几何块类型不支持：${block.type}`,
+    );
+  }
+  const view = new DataView(
+    bytesView.buffer,
+    bytesView.byteOffset,
+    bytesView.byteLength,
+  );
+  const reader = createWaterNifReader(
+    view,
+    block.bodyOffset,
+    block.endOffset,
+    block.index,
+  );
+  const vertexCount = reader.u16('vertexCount');
+  if (
+    expectedVertexCount !== null
+    && Number(expectedVertexCount) !== vertexCount
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_MISMATCH',
+      `水体顶点数不匹配：${vertexCount} != ${expectedVertexCount}`,
+    );
+  }
+  const hasVertices = reader.bool('hasVertices');
+  if (!hasVertices) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体块 #${block.index} 缺少顶点`,
+    );
+  }
+  const positions = reader.floats(vertexCount * 3, 'vertices');
+  if (!positions.every(Number.isFinite)) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体块 #${block.index} 顶点含非有限值`,
+    );
+  }
+  const hasNormals = reader.bool('hasNormals');
+  if (!hasNormals) {
+    throw waterRuntimeError(
+      'WATER_NIF_NORMALS_MISSING',
+      `水体块 #${block.index} 缺少法线`,
+    );
+  }
+  const normals = reader.floats(vertexCount * 3, 'normals');
+  if (!normals.every(Number.isFinite)) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体块 #${block.index} 法线含非有限值`,
+    );
+  }
+  reader.f32('boundingSphere.center.x');
+  reader.f32('boundingSphere.center.y');
+  reader.f32('boundingSphere.center.z');
+  reader.f32('boundingSphere.radius');
+  const hasVertexColors = reader.bool('hasVertexColors');
+  if (hasVertexColors) {
+    reader.floats(vertexCount * 4, 'vertexColors');
+  }
+  const dataFlags = reader.u16('dataFlags');
+  const uvSetCount = dataFlags & 0x003f;
+  const uvSets = [];
+  for (let uvSetIndex = 0; uvSetIndex < uvSetCount; uvSetIndex += 1) {
+    const uvs = reader.floats(vertexCount * 2, `uvSets[${uvSetIndex}]`);
+    if (!uvs.every(Number.isFinite)) {
+      throw waterRuntimeError(
+        'WATER_NIF_INVALID_GEOMETRY',
+        `水体块 #${block.index} UV 含非有限值`,
+      );
+    }
+    uvSets.push(uvs);
+  }
+  return {
+    reader,
+    geometry: {
+      vertexCount,
+      positions,
+      normals,
+      uvSetCount,
+      uvSets,
+    },
+  };
+}
+
+function parseWaterTriShapeData(bytesView, block, expectedVertexCount = null) {
+  const { reader, geometry } = parseWaterTriGeometryHead(
+    bytesView,
+    block,
+    expectedVertexCount,
+    ['NiTriShapeData'],
+  );
+  const { vertexCount } = geometry;
+  const triangleCount = reader.u16('triangleCount');
+  const trianglePointCount = reader.u32('trianglePointCount');
+  if (trianglePointCount !== triangleCount * 3) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体三角索引数不匹配：${trianglePointCount} != ${triangleCount * 3}`,
+    );
+  }
+  const indices = new Uint16Array(trianglePointCount);
+  for (let index = 0; index < trianglePointCount; index += 1) {
+    const vertexIndex = reader.u16(`triangles[${index}]`);
+    if (vertexIndex >= vertexCount) {
+      throw waterRuntimeError(
+        'WATER_NIF_INVALID_GEOMETRY',
+        `水体三角索引越界：${vertexIndex} >= ${vertexCount}`,
+      );
+    }
+    indices[index] = vertexIndex;
+  }
+  return {
+    ...geometry,
+    triangleCount,
+    trianglePointCount,
+    indices,
+  };
+}
+
+function parseWaterTriStripsData(
+  bytesView,
+  block,
+  expectedVertexCount = null,
+  expectedStripCount = null,
+  expectedStripPointCount = null,
+) {
+  const { reader, geometry } = parseWaterTriGeometryHead(
+    bytesView,
+    block,
+    expectedVertexCount,
+    ['NiTriStripsData'],
+  );
+  const { vertexCount } = geometry;
+  const triangleCount = reader.u16('triangleCount');
+  const stripCount = reader.u16('stripCount');
+  if (
+    expectedStripCount !== null
+    && Number(expectedStripCount) !== stripCount
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_MISMATCH',
+      `水体条带数不匹配：${stripCount} != ${expectedStripCount}`,
+    );
+  }
+  const stripLengths = [];
+  let stripPointCount = 0;
+  let expectedTriangleCount = 0;
+  for (let stripIndex = 0; stripIndex < stripCount; stripIndex += 1) {
+    const stripLength = reader.u16(`stripLengths[${stripIndex}]`);
+    stripLengths.push(stripLength);
+    stripPointCount += stripLength;
+    expectedTriangleCount += Math.max(0, stripLength - 2);
+  }
+  if (
+    expectedStripPointCount !== null
+    && Number(expectedStripPointCount) !== stripPointCount
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_MISMATCH',
+      `水体条带索引数不匹配：${stripPointCount} != ${expectedStripPointCount}`,
+    );
+  }
+  if (expectedTriangleCount !== triangleCount) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体条带展开三角数不匹配：${triangleCount} != ${expectedTriangleCount}`,
+    );
+  }
+  const stripIndices = new Uint16Array(stripPointCount);
+  for (let index = 0; index < stripPointCount; index += 1) {
+    const vertexIndex = reader.u16(`stripIndices[${index}]`);
+    if (vertexIndex >= vertexCount) {
+      throw waterRuntimeError(
+        'WATER_NIF_INVALID_GEOMETRY',
+        `水体条带索引越界：${vertexIndex} >= ${vertexCount}`,
+      );
+    }
+    stripIndices[index] = vertexIndex;
+  }
+  const trianglePointCount = triangleCount * 3;
+  const indices = new Uint16Array(trianglePointCount);
+  let outputOffset = 0;
+  let stripOffset = 0;
+  for (const stripLength of stripLengths) {
+    for (let index = 0; index + 2 < stripLength; index += 1) {
+      const first = stripIndices[stripOffset + index];
+      const second = stripIndices[stripOffset + index + 1];
+      const third = stripIndices[stripOffset + index + 2];
+      if ((index & 1) === 0) {
+        indices[outputOffset] = first;
+        indices[outputOffset + 1] = second;
+        indices[outputOffset + 2] = third;
+      } else {
+        indices[outputOffset] = first;
+        indices[outputOffset + 1] = third;
+        indices[outputOffset + 2] = second;
+      }
+      outputOffset += 3;
+    }
+    stripOffset += stripLength;
+  }
+  return {
+    ...geometry,
+    triangleCount,
+    trianglePointCount,
+    indices,
+    stripCount,
+    stripLengths,
+    stripPointCount,
+  };
+}
+
+function parseWaterZBufferProperty(bytesView, block) {
+  if (!block || block.type !== 'NiZBufferProperty') {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_MISSING',
+      `水体 ZBuffer 块缺失：${block?.index ?? 'missing'}`,
+    );
+  }
+  const view = new DataView(
+    bytesView.buffer,
+    bytesView.byteOffset,
+    bytesView.byteLength,
+  );
+  const reader = createWaterNifReader(
+    view,
+    block.bodyOffset,
+    block.endOffset,
+    block.index,
+  );
+  const nameLength = reader.u32('name.length');
+  reader.skip(nameLength, 'name');
+  reader.i32('extraDataRef');
+  reader.i32('controllerRef');
+  const flags = reader.u16('flags');
+  const functionCode = reader.u32('function');
+  if (flags !== 1 && flags !== 3) {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_FLAGS_UNSUPPORTED',
+      `水体 ZBuffer flags 不支持：${flags}`,
+    );
+  }
+  if (functionCode !== 3) {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_FUNCTION_UNSUPPORTED',
+      `水体 ZBuffer function 不支持：${functionCode}`,
+    );
+  }
+  return {
+    blockIndex: block.index,
+    flags,
+    test: (flags & 0x0001) !== 0,
+    write: (flags & 0x0002) !== 0,
+    functionCode,
+    functionName: 'LEQUAL',
+    functionEnumEvidence: 'inferred-B',
+  };
+}
+
+function transformWaterGeometryToZoneLocal(geometry, worldMatrix, bounds) {
+  if (
+    !Array.isArray(worldMatrix)
+    || worldMatrix.length !== 16
+    || !worldMatrix.every(Number.isFinite)
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_TRANSFORM_INVALID',
+      '水体 shape worldMatrix 无效',
+    );
+  }
+  const positions = new Float32Array(geometry.vertexCount * 3);
+  const normals = new Float32Array(geometry.vertexCount * 3);
+  const minimum = [
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+  ];
+  const maximum = [
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
+  for (let vertexIndex = 0; vertexIndex < geometry.vertexCount; vertexIndex += 1) {
+    const offset = vertexIndex * 3;
+    const sourceX = geometry.positions[offset];
+    const sourceY = geometry.positions[offset + 1];
+    const sourceZ = geometry.positions[offset + 2];
+    const nifWorldX =
+      worldMatrix[0] * sourceX
+      + worldMatrix[1] * sourceY
+      + worldMatrix[2] * sourceZ
+      + worldMatrix[3];
+    const nifWorldY =
+      worldMatrix[4] * sourceX
+      + worldMatrix[5] * sourceY
+      + worldMatrix[6] * sourceZ
+      + worldMatrix[7];
+    const nifWorldZ =
+      worldMatrix[8] * sourceX
+      + worldMatrix[9] * sourceY
+      + worldMatrix[10] * sourceZ
+      + worldMatrix[11];
+    const x = nifWorldX / 20 - bounds.minX;
+    const y = nifWorldZ / 20;
+    const z = nifWorldY / 20 - bounds.minY;
+    positions[offset] = x;
+    positions[offset + 1] = y;
+    positions[offset + 2] = z;
+    minimum[0] = Math.min(minimum[0], x);
+    minimum[1] = Math.min(minimum[1], y);
+    minimum[2] = Math.min(minimum[2], z);
+    maximum[0] = Math.max(maximum[0], x);
+    maximum[1] = Math.max(maximum[1], y);
+    maximum[2] = Math.max(maximum[2], z);
+
+    const sourceNormalX = geometry.normals[offset];
+    const sourceNormalY = geometry.normals[offset + 1];
+    const sourceNormalZ = geometry.normals[offset + 2];
+    const nifNormalX =
+      worldMatrix[0] * sourceNormalX
+      + worldMatrix[1] * sourceNormalY
+      + worldMatrix[2] * sourceNormalZ;
+    const nifNormalY =
+      worldMatrix[4] * sourceNormalX
+      + worldMatrix[5] * sourceNormalY
+      + worldMatrix[6] * sourceNormalZ;
+    const nifNormalZ =
+      worldMatrix[8] * sourceNormalX
+      + worldMatrix[9] * sourceNormalY
+      + worldMatrix[10] * sourceNormalZ;
+    const normalX = nifNormalX;
+    const normalY = nifNormalZ;
+    const normalZ = nifNormalY;
+    const normalLength = Math.hypot(normalX, normalY, normalZ);
+    if (normalLength > 1e-12) {
+      normals[offset] = normalX / normalLength;
+      normals[offset + 1] = normalY / normalLength;
+      normals[offset + 2] = normalZ / normalLength;
+    }
+  }
+  return {
+    positions,
+    normals,
+    bounds: { min: minimum, max: maximum },
+  };
+}
+
+function resolveWaterRuntimeBaseTexture({
+  shape,
+  textureWhitelist,
+}) {
+  const slots = Array.isArray(shape?.texturing?.slots)
+    ? shape.texturing.slots
+    : [];
+  const baseSlot = slots.find((slot) => slot?.slot === 'base');
+  if (!baseSlot) {
+    throw waterRuntimeError(
+      'WATER_BASE_TEXTURE_MISSING',
+      `水体 shape #${shape?.blockIndex} 缺少 base 纹理槽`,
+    );
+  }
+  const fileName = String(baseSlot.pngFileName ?? '');
+  if (
+    !WATER_RUNTIME_TEXTURE_FILE_PATTERN.test(fileName)
+    || !textureWhitelist.has(fileName)
+  ) {
+    throw waterRuntimeError(
+      'WATER_TEXTURE_NOT_WHITELISTED',
+      `水体纹理不在白名单：${fileName}`,
+    );
+  }
+  const uvSet = Number.isInteger(baseSlot.uvSet) ? baseSlot.uvSet : 0;
+  const clampMode = Number.isInteger(baseSlot.clampMode)
+    ? baseSlot.clampMode
+    : 3;
+  const filterMode = Number.isInteger(baseSlot.filterMode)
+    ? baseSlot.filterMode
+    : 2;
+  const wrapS = wrapModeToGlName(clampMode);
+  const filter = filterModeToGlNames(filterMode);
+  const url = `/api/water-assets/textures/${fileName}`;
+  if (!isWaterRuntimeAssetUrlAllowed(url, 'texture', fileName)) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_URL_NOT_WHITELISTED',
+      `水体纹理 URL 不在白名单：${url}`,
+    );
+  }
+  return {
+    key: [
+      fileName,
+      wrapS,
+      filter.min,
+      filter.mag,
+      filter.mipmap ? 'mipmap' : 'flat',
+    ].join(':'),
+    id: String(baseSlot.textureId ?? fileName.replace(/\.png$/u, '')),
+    fileName,
+    url,
+    uvSet,
+    clampMode,
+    filterMode,
+    wrapS,
+    wrapT: wrapS,
+    filter,
+  };
+}
+
+export function buildWaterRuntimeRenderData({
+  scene,
+  nifBuffer,
+  zoneBounds,
+  textureWhitelist,
+} = {}) {
+  if (!scene || typeof scene !== 'object' || Array.isArray(scene)) {
+    throw waterRuntimeError(
+      'WATER_SCENE_METADATA_INVALID',
+      '水体场景元数据缺失',
+    );
+  }
+  const nifId = String(scene.id ?? '');
+  if (
+    !WATER_RUNTIME_NIF_ID_PATTERN.test(nifId)
+    || scene.fileName !== `${nifId}.nif`
+    || scene.category !== 'water-scene'
+  ) {
+    throw waterRuntimeError(
+      'WATER_SCENE_METADATA_INVALID',
+      `水体场景身份无效：${scene.id ?? 'missing'}`,
+    );
+  }
+  if (
+    !textureWhitelist
+    || typeof textureWhitelist[Symbol.iterator] !== 'function'
+  ) {
+    throw waterRuntimeError(
+      'WATER_TEXTURE_WHITELIST_REQUIRED',
+      '水体渲染数据构建需要 canonical PNG 白名单',
+    );
+  }
+  const allowedTextures = textureWhitelist instanceof Set
+    ? textureWhitelist
+    : new Set([...textureWhitelist].map(String));
+  const bounds = normalizeWaterRuntimeBounds(zoneBounds);
+  const bytesView = waterBytesView(nifBuffer);
+  const nif = decodeWaterNifBlockTable(bytesView);
+  if (
+    Number(scene.summary?.blockCount) !== nif.declaredBlockCount
+    || Number(scene.summary?.shapeCount) !== scene.shapes?.length
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_SCENE_MISMATCH',
+      `水体 NIF 与场景元数据不一致：${nifId}`,
+    );
+  }
+  const shapes = [];
+  const skippedShapes = [];
+  const texturesByKey = new Map();
+  const residuals = new Set();
+  const zBufferCache = new Map();
+  let hasTransparentRawWrite = false;
+  const unionMinimum = [
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+  ];
+  const unionMaximum = [
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
+  const sceneShapes = Array.isArray(scene.shapes) ? scene.shapes : [];
+  const skipShape = (shapeIndex, shape, reason, extra = {}) => {
+    skippedShapes.push({
+      shapeIndex,
+      blockIndex: shape.blockIndex ?? null,
+      geometryType: shape.geometryType ?? null,
+      primitiveKind: shape.primitiveKind ?? null,
+      reason,
+      ...extra,
+    });
+    residuals.add(reason);
+  };
+  for (let shapeIndex = 0; shapeIndex < sceneShapes.length; shapeIndex += 1) {
+    const shape = sceneShapes[shapeIndex];
+    const isTriShape = shape.geometryType === 'NiTriShapeData';
+    const isTriStrips = shape.geometryType === 'NiTriStripsData';
+    if ((!isTriShape && !isTriStrips) || shape.primitiveKind !== 'mesh') {
+      const reason = shape.geometryType === 'NiRotatingParticlesData'
+        ? 'particle-evaluation-deferred'
+        : 'unsupported-geometry-type';
+      skipShape(shapeIndex, shape, reason, {
+        sourceVertexCount: finiteNullable(shape.sourceVertexCount),
+        sourceTriangleCount: finiteNullable(shape.sourceTriangleCount),
+        geometryBlockIndex: finiteNullable(shape.geometryBlockIndex),
+        controllerBlockIndexCount: Array.isArray(shape.controllerBlockIndices)
+          ? shape.controllerBlockIndices.length
+          : 0,
+      });
+      continue;
+    }
+    const geometryBlockIndex = Number(shape.geometryBlockIndex);
+    const block = nif.blocks[geometryBlockIndex];
+    if (!block) {
+      throw waterRuntimeError(
+        'WATER_NIF_GEOMETRY_MISSING',
+        `水体几何块越界：${geometryBlockIndex}`,
+      );
+    }
+    const geometry = isTriStrips
+      ? parseWaterTriStripsData(
+        bytesView,
+        block,
+        shape.sourceVertexCount,
+        shape.stripCount,
+        shape.stripPointCount,
+      )
+      : parseWaterTriShapeData(
+        bytesView,
+        block,
+        shape.sourceVertexCount,
+      );
+    if (
+      Number(shape.sourceTriangleCount) !== geometry.triangleCount
+      || Number(shape.uvSetCount) !== geometry.uvSetCount
+    ) {
+      throw waterRuntimeError(
+        'WATER_NIF_GEOMETRY_MISMATCH',
+        `水体几何合同不匹配：${nifId}#${shape.blockIndex}`,
+      );
+    }
+    const material = shape.material;
+    const alpha = shape.alpha;
+    const materialOpacity = Number(material?.alpha);
+    if (
+      !material
+      || !Array.isArray(material.diffuse)
+      || material.diffuse.length < 3
+      || !material.diffuse.slice(0, 3).every(Number.isFinite)
+      || !Number.isFinite(materialOpacity)
+      || materialOpacity < 0
+      || materialOpacity > 1
+    ) {
+      skipShape(shapeIndex, shape, 'material-contract-unverified');
+      continue;
+    }
+    const sourceBlendName =
+      alpha?.sourceBlendName ?? alpha?.blendSourceName ?? null;
+    const destinationBlendName =
+      alpha?.destinationBlendName ?? alpha?.blendDestinationName ?? null;
+    const isTransparent = Boolean(alpha);
+    if (isTransparent) {
+      if (
+        alpha.blend !== true
+        || sourceBlendName !== 'SRC_ALPHA'
+        || destinationBlendName !== 'ONE_MINUS_SRC_ALPHA'
+        || alpha.test !== false
+      ) {
+        skipShape(shapeIndex, shape, 'alpha-contract-unverified');
+        continue;
+      }
+    } else if (materialOpacity !== 1) {
+      skipShape(
+        shapeIndex,
+        shape,
+        'opaque-material-contract-unverified',
+      );
+      continue;
+    }
+    const zBufferMetadata = shape.zBuffer;
+    const zBufferBlockIndex = Number(zBufferMetadata?.blockIndex);
+    const zBufferFlags = Number(zBufferMetadata?.flags);
+    if (
+      !zBufferMetadata
+      || !Number.isInteger(zBufferBlockIndex)
+      || ![1, 3].includes(zBufferFlags)
+    ) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    let zBuffer = zBufferCache.get(zBufferBlockIndex);
+    if (!zBuffer) {
+      zBuffer = parseWaterZBufferProperty(
+        bytesView,
+        nif.blocks[zBufferBlockIndex],
+      );
+      zBufferCache.set(zBufferBlockIndex, zBuffer);
+    }
+    if (zBuffer.flags !== zBufferFlags || zBuffer.test !== true) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    if (!isTransparent && zBuffer.write !== true) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    const transformed = transformWaterGeometryToZoneLocal(
+      geometry,
+      shape.worldMatrix,
+      bounds,
+    );
+    const textureSpec = resolveWaterRuntimeBaseTexture({
+      shape,
+      textureWhitelist: allowedTextures,
+    });
+    if (textureSpec.uvSet >= geometry.uvSets.length) {
+      throw waterRuntimeError(
+        'WATER_UV_SET_MISSING',
+        `水体 shape #${shape.blockIndex} 缺少 UV${textureSpec.uvSet}`,
+      );
+    }
+    const texture = texturesByKey.get(textureSpec.key) ?? {
+      ...textureSpec,
+      shapeCount: 0,
+    };
+    texture.shapeCount += 1;
+    texturesByKey.set(texture.key, texture);
+    if (
+      Array.isArray(shape.uvControllerBlockIndices)
+      && shape.uvControllerBlockIndices.length > 0
+    ) {
+      residuals.add('uv-controller-runtime-deferred');
+    }
+    const slots = Array.isArray(shape.texturing?.slots)
+      ? shape.texturing.slots
+      : [];
+    if (slots.some((slot) => slot?.slot === 'detail' || slot?.slot === 'dark')) {
+      residuals.add('detail-and-dark-texture-stages-deferred');
+    }
+    const materialKind = isTransparent ? 'alpha-blended' : 'opaque';
+    const depthWrite = !isTransparent;
+    if (isTransparent && zBuffer.write) hasTransparentRawWrite = true;
+    for (let axis = 0; axis < 3; axis += 1) {
+      unionMinimum[axis] = Math.min(
+        unionMinimum[axis],
+        transformed.bounds.min[axis],
+      );
+      unionMaximum[axis] = Math.max(
+        unionMaximum[axis],
+        transformed.bounds.max[axis],
+      );
+    }
+    shapes.push({
+      shapeIndex,
+      blockIndex: shape.blockIndex,
+      geometryBlockIndex,
+      geometryType: shape.geometryType,
+      name: shape.name ?? null,
+      primitiveKind: shape.primitiveKind,
+      vertexCount: geometry.vertexCount,
+      triangleCount: geometry.triangleCount,
+      trianglePointCount: geometry.trianglePointCount,
+      stripCount: geometry.stripCount ?? null,
+      stripPointCount: geometry.stripPointCount ?? null,
+      positions: transformed.positions,
+      normals: transformed.normals,
+      uvs: geometry.uvSets[textureSpec.uvSet],
+      indices: geometry.indices,
+      bounds: transformed.bounds,
+      material: {
+        name: material.name ?? null,
+        diffuse: material.diffuse.slice(0, 3),
+        ambient: Array.isArray(material.ambient)
+          ? material.ambient.slice(0, 3)
+          : [0, 0, 0],
+        specular: Array.isArray(material.specular)
+          ? material.specular.slice(0, 3)
+          : [0, 0, 0],
+        emissive: Array.isArray(material.emissive)
+          ? material.emissive.slice(0, 3)
+          : [0, 0, 0],
+        glossiness: finiteNullable(material.glossiness),
+        opacity: materialOpacity,
+      },
+      alpha: {
+        flags: isTransparent ? Number(alpha.flags) : 0,
+        blend: isTransparent,
+        sourceBlendName: isTransparent ? sourceBlendName : null,
+        destinationBlendName: isTransparent ? destinationBlendName : null,
+        test: false,
+        threshold: isTransparent ? Number(alpha.threshold ?? 0) : 0,
+        noSorter: isTransparent ? Boolean(alpha.noSorter) : true,
+      },
+      materialState: {
+        kind: materialKind,
+        blend: isTransparent,
+        alphaTest: false,
+        opacity: materialOpacity,
+        depthTest: true,
+        depthWrite,
+        rawDepthWrite: zBuffer.write,
+        depthWritePolicy: isTransparent
+          ? 'w031-transparent-compat'
+          : 'opaque-raw-zbuffer',
+        depthFunctionCode: zBuffer.functionCode,
+        depthFunctionName: zBuffer.functionName,
+      },
+      zBuffer: {
+        ...zBuffer,
+      },
+      texture: textureSpec,
+    });
+  }
+  if (
+    (scene.morphControllers?.length ?? 0) > 0
+    || (scene.shapes ?? []).some(
+      (shape) => (shape.morphControllerBlockIndices?.length ?? 0) > 0,
+    )
+  ) {
+    residuals.add('morph-runtime-deferred');
+  }
+  if (
+    (scene.keyframeData ?? []).some(
+      (entry) => entry?.animated === true,
+    )
+  ) {
+    residuals.add('keyframe-runtime-deferred');
+  }
+  if (shapes.length > 0) {
+    residuals.add('original-lighting-fog-reflection-refraction-deferred');
+    residuals.add('transparent-sorting-deferred');
+    residuals.add('depth-function-enum-label-inferred');
+  }
+  if (hasTransparentRawWrite) {
+    residuals.add('transparent-depth-write-policy-deferred');
+  }
+  const hasBounds = shapes.length > 0;
+  const vertexCount = shapes.reduce((sum, shape) => sum + shape.vertexCount, 0);
+  const triangleCount = shapes.reduce(
+    (sum, shape) => sum + shape.triangleCount,
+    0,
+  );
+  const opaqueShapeCount = shapes.filter(
+    (shape) => shape.materialState.kind === 'opaque',
+  ).length;
+  const alphaBlendedShapeCount = shapes.length - opaqueShapeCount;
+  const depthWriteShapeCount = shapes.filter(
+    (shape) => shape.materialState.depthWrite,
+  ).length;
+  const rawDepthWriteShapeCount = shapes.filter(
+    (shape) => shape.materialState.rawDepthWrite,
+  ).length;
+  const tristripsShapeCount = shapes.filter(
+    (shape) => shape.geometryType === 'NiTriStripsData',
+  ).length;
+  const deferredParticleShapeCount = skippedShapes.filter(
+    (shape) => shape.reason === 'particle-evaluation-deferred',
+  ).length;
+  return {
+    schema: WATER_RUNTIME_SCHEMA,
+    nifId,
+    family: Number(scene.placement?.loaderFamily ?? 0) || null,
+    shapes,
+    skippedShapes,
+    textures: [...texturesByKey.values()],
+    residuals: [...residuals],
+    stats: {
+      sourceShapeCount: sceneShapes.length,
+      renderedShapeCount: shapes.length,
+      skippedShapeCount: skippedShapes.length,
+      vertexCount,
+      triangleCount,
+      materialInstanceCount: shapes.length,
+      textureCount: texturesByKey.size,
+      opaqueShapeCount,
+      alphaBlendedShapeCount,
+      depthWriteShapeCount,
+      rawDepthWriteShapeCount,
+      tristripsShapeCount,
+      deferredParticleShapeCount,
+      materialStateCounts: {
+        opaque: opaqueShapeCount,
+        alphaBlended: alphaBlendedShapeCount,
+      },
+      depthStateCounts: {
+        tested: shapes.length,
+        writeEnabled: depthWriteShapeCount,
+        writeDisabled: shapes.length - depthWriteShapeCount,
+        rawWriteRequested: rawDepthWriteShapeCount,
+      },
+      bounds: hasBounds
+        ? { min: unionMinimum, max: unionMaximum }
+        : null,
+    },
+  };
+}
+
+async function sha256WaterRuntimeBytes(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function') {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_CRYPTO_UNAVAILABLE',
+      '当前运行环境缺少 SHA-256 校验能力',
+    );
+  }
+  const digest = await subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)]
+    .map((value) => value.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function decodeWaterRuntimeJson(bytes, label) {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch (error) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_JSON_INVALID',
+      `${label} JSON 解码失败`,
+      { cause: error },
+    );
+  }
+}
+
+function validateWaterRuntimeManifest(manifest) {
+  if (
+    manifest?.schema !== WATER_RUNTIME_MANIFEST_SCHEMA
+    || Number(manifest?.schemaVersion) !== 1
+    || manifest?.status !== 'ready'
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_MANIFEST_INVALID',
+      '水体 manifest schema 或状态无效',
+    );
+  }
+  const nifIds = manifest?.whitelist?.nifIds;
+  const pngFileNames = manifest?.whitelist?.pngFileNames;
+  if (
+    !Array.isArray(nifIds)
+    || !Array.isArray(pngFileNames)
+    || nifIds.length !== 27
+    || pngFileNames.length !== 38
+    || new Set(nifIds).size !== 27
+    || new Set(pngFileNames).size !== 38
+    || manifest.nifs?.length !== 27
+    || manifest.textures?.length !== 38
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_MANIFEST_INVALID',
+      '水体 manifest 27 NIF / 38 PNG 白名单数量无效',
+    );
+  }
+  const coordinateSystem = manifest.coordinateSystem ?? {};
+  if (
+    coordinateSystem.conversion !== WATER_RUNTIME_COORDINATE_CONVERSION
+    || Number(coordinateSystem.clientUnitsPerWorldUnit) !== 20
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_TRANSFORM_CONTRACT_INVALID',
+      '水体 manifest 坐标合同无效',
+    );
+  }
+  const whitelistNifSet = new Set(nifIds);
+  const whitelistPngSet = new Set(pngFileNames);
+  for (const nif of manifest.nifs) {
+    if (
+      !whitelistNifSet.has(nif?.id)
+      || nif.fileName !== `${nif.id}.nif`
+      || !isWaterRuntimeAssetUrlAllowed(nif.nifUrl, 'nif', nif.id)
+      || !isWaterRuntimeAssetUrlAllowed(nif.sceneUrl, 'scene', nif.id)
+      || !Number.isInteger(Number(nif.bytes))
+      || !/^[0-9a-f]{64}$/u.test(String(nif.sha256 ?? ''))
+      || !/^[0-9a-f]{64}$/u.test(String(nif.sceneSha256 ?? ''))
+    ) {
+      throw waterRuntimeError(
+        'WATER_RUNTIME_MANIFEST_INVALID',
+        `水体 manifest NIF 条目无效：${nif?.id ?? 'missing'}`,
+      );
+    }
+  }
+  for (const texture of manifest.textures) {
+    if (
+      !whitelistPngSet.has(texture?.fileName)
+      || !WATER_RUNTIME_TEXTURE_FILE_PATTERN.test(texture.fileName)
+      || !isWaterRuntimeAssetUrlAllowed(
+        texture.url,
+        'texture',
+        texture.fileName,
+      )
+      || !Number.isInteger(Number(texture.bytes))
+      || !Number.isInteger(Number(texture.width))
+      || !Number.isInteger(Number(texture.height))
+      || !/^[0-9a-f]{64}$/u.test(String(texture.sha256 ?? ''))
+    ) {
+      throw waterRuntimeError(
+        'WATER_RUNTIME_MANIFEST_INVALID',
+        `水体 manifest 纹理条目无效：${texture?.fileName ?? 'missing'}`,
+      );
+    }
+  }
+}
+
+function validateWaterRuntimeZone(zone, plan) {
+  if (
+    zone?.schema !== WATER_RUNTIME_ZONE_SCHEMA
+    || Number(zone?.schemaVersion) !== 1
+    || zone?.status !== 'ready'
+    || Number(zone?.modernZoneId) !== plan.modernZoneId
+    || !sameWaterRuntimeBounds(zone?.bounds, plan.bounds)
+    || !Array.isArray(zone?.assets)
+    || zone.assets.length !== plan.entries.length
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_ZONE_INVALID',
+      `Zone ${plan.worldId} 水体 catalog 无效`,
+    );
+  }
+  const assetsByNifId = new Map(
+    zone.assets.map((asset) => [asset?.nifId, asset]),
+  );
+  for (const entry of plan.entries) {
+    const zoneAsset = assetsByNifId.get(entry.nifId);
+    if (
+      !zoneAsset
+      || zoneAsset.sceneUrl !== entry.sceneUrl
+      || zoneAsset.nifUrl !== entry.nifUrl
+    ) {
+      throw waterRuntimeError(
+        'WATER_RUNTIME_ZONE_ASSET_MISMATCH',
+        `Zone ${plan.worldId} 水体 catalog 与 payload 不一致：${entry.nifId}`,
+      );
+    }
+  }
+}
+
+function readWaterRuntimePngSize(bytes) {
+  if (
+    bytes.byteLength < 24
+    || bytes[0] !== 0x89
+    || bytes[1] !== 0x50
+    || bytes[2] !== 0x4e
+    || bytes[3] !== 0x47
+    || bytes[4] !== 0x0d
+    || bytes[5] !== 0x0a
+    || bytes[6] !== 0x1a
+    || bytes[7] !== 0x0a
+    || asciiString(bytes, 12, 4) !== 'IHDR'
+  ) {
+    throw waterRuntimeError(
+      'WATER_TEXTURE_PNG_INVALID',
+      '水体纹理不是有效 PNG',
+    );
+  }
+  const view = new DataView(
+    bytes.buffer,
+    bytes.byteOffset,
+    bytes.byteLength,
+  );
+  return {
+    width: view.getUint32(16, false),
+    height: view.getUint32(20, false),
+  };
+}
+
+async function fetchWaterRuntimeAsset({
+  url,
+  kind,
+  expectedId,
+  fetchImpl,
+}) {
+  if (!isWaterRuntimeAssetUrlAllowed(url, kind, expectedId)) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_URL_NOT_WHITELISTED',
+      `水体资源 URL 不在白名单：${url}`,
+    );
+  }
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: kind === 'texture' ? 'image/png' : '*/*' },
+    });
+  } catch (error) {
+    throw waterRuntimeError(
+      kind === 'texture'
+        ? 'WATER_TEXTURE_FETCH_FAILED'
+        : 'WATER_RUNTIME_FETCH_FAILED',
+      `水体资源请求失败：${url}`,
+      { cause: error },
+    );
+  }
+  if (!response?.ok) {
+    throw waterRuntimeError(
+      kind === 'texture'
+        ? 'WATER_TEXTURE_FETCH_FAILED'
+        : 'WATER_RUNTIME_FETCH_FAILED',
+      `水体资源响应失败：${url} (${response?.status ?? 'unknown'})`,
+      { status: Number(response?.status ?? 0) || null },
+    );
+  }
+  let buffer;
+  try {
+    buffer = await response.arrayBuffer();
+  } catch (error) {
+    throw waterRuntimeError(
+      kind === 'texture'
+        ? 'WATER_TEXTURE_FETCH_FAILED'
+        : 'WATER_RUNTIME_FETCH_FAILED',
+      `水体资源读取失败：${url}`,
+      { cause: error },
+    );
+  }
+  return new Uint8Array(buffer);
+}
+
+async function verifyWaterRuntimeIdentity({
+  bytes,
+  expectedBytes,
+  expectedSha256,
+  label,
+}) {
+  if (
+    Number.isInteger(Number(expectedBytes))
+    && bytes.byteLength !== Number(expectedBytes)
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_SIZE_MISMATCH',
+      `${label} 字节数不匹配：${bytes.byteLength} != ${expectedBytes}`,
+    );
+  }
+  const actualSha256 = await sha256WaterRuntimeBytes(bytes);
+  if (
+    /^[0-9a-f]{64}$/u.test(String(expectedSha256 ?? ''))
+    && actualSha256 !== expectedSha256
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_HASH_MISMATCH',
+      `${label} SHA-256 不匹配`,
+    );
+  }
+  return actualSha256;
+}
+
+async function loadWaterRuntimeEntry({
+  entry,
+  plan,
+  manifest,
+  zone,
+  manifestNifById,
+  manifestTextureByFileName,
+  fetchImpl,
+}) {
+  const manifestNif = manifestNifById.get(entry.nifId);
+  const zoneAsset = zone.assets.find((asset) => asset?.nifId === entry.nifId);
+  if (
+    !manifestNif
+    || !zoneAsset
+    || manifestNif.nifUrl !== entry.nifUrl
+    || manifestNif.sceneUrl !== entry.sceneUrl
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_CATALOG_MISMATCH',
+      `水体资产不在 canonical catalog：${entry.nifId}`,
+    );
+  }
+  const [sceneBytes, nifBytes] = await Promise.all([
+    fetchWaterRuntimeAsset({
+      url: entry.sceneUrl,
+      kind: 'scene',
+      expectedId: entry.nifId,
+      fetchImpl,
+    }),
+    fetchWaterRuntimeAsset({
+      url: entry.nifUrl,
+      kind: 'nif',
+      expectedId: entry.nifId,
+      fetchImpl,
+    }),
+  ]);
+  const [sceneSha256, nifSha256] = await Promise.all([
+    verifyWaterRuntimeIdentity({
+      bytes: sceneBytes,
+      expectedBytes: manifestNif.sceneBytes,
+      expectedSha256: manifestNif.sceneSha256,
+      label: `水体场景 ${entry.nifId}`,
+    }),
+    verifyWaterRuntimeIdentity({
+      bytes: nifBytes,
+      expectedBytes: manifestNif.bytes,
+      expectedSha256: manifestNif.sha256,
+      label: `水体 NIF ${entry.nifId}`,
+    }),
+  ]);
+  const scene = decodeWaterRuntimeJson(sceneBytes, `水体场景 ${entry.nifId}`);
+  if (
+    scene.source?.sha256 !== nifSha256
+    || Number(scene.source?.bufferBytes) !== nifBytes.byteLength
+  ) {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_SCENE_NIF_MISMATCH',
+      `水体 scene 与 NIF 身份不一致：${entry.nifId}`,
+    );
+  }
+  const renderData = buildWaterRuntimeRenderData({
+    scene,
+    nifBuffer: nifBytes,
+    zoneBounds: plan.bounds,
+    textureWhitelist: new Set(manifest.whitelist.pngFileNames),
+  });
+  const textures = [];
+  for (const textureSpec of renderData.textures) {
+    const manifestTexture = manifestTextureByFileName.get(
+      textureSpec.fileName,
+    );
+    if (
+      !manifestTexture
+      || manifestTexture.url !== textureSpec.url
+    ) {
+      throw waterRuntimeError(
+        'WATER_TEXTURE_NOT_WHITELISTED',
+        `水体纹理不在 canonical manifest：${textureSpec.fileName}`,
+      );
+    }
+    const textureBytes = await fetchWaterRuntimeAsset({
+      url: manifestTexture.url,
+      kind: 'texture',
+      expectedId: manifestTexture.fileName,
+      fetchImpl,
+    });
+    const textureSha256 = await verifyWaterRuntimeIdentity({
+      bytes: textureBytes,
+      expectedBytes: manifestTexture.bytes,
+      expectedSha256: manifestTexture.sha256,
+      label: `水体纹理 ${manifestTexture.fileName}`,
+    });
+    const dimensions = readWaterRuntimePngSize(textureBytes);
+    if (
+      dimensions.width !== Number(manifestTexture.width)
+      || dimensions.height !== Number(manifestTexture.height)
+    ) {
+      throw waterRuntimeError(
+        'WATER_TEXTURE_DIMENSIONS_MISMATCH',
+        `水体纹理尺寸不匹配：${manifestTexture.fileName}`,
+      );
+    }
+    textures.push({
+      ...textureSpec,
+      width: dimensions.width,
+      height: dimensions.height,
+      bytes: textureBytes,
+      sha256: textureSha256,
+      expectedBytes: Number(manifestTexture.bytes),
+    });
+  }
+  return {
+    nifId: entry.nifId,
+    family: entry.family,
+    status: renderData.shapes.length > 0 ? 'ready' : 'unsupported',
+    entry,
+    sceneSha256,
+    nifSha256,
+    sceneSize: sceneBytes.byteLength,
+    nifSize: nifBytes.byteLength,
+    renderData,
+    textures,
+    residuals: renderData.residuals,
+    error: null,
+  };
+}
+
+export async function loadWaterRuntimeZoneAssets({
+  world,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  if (typeof fetchImpl !== 'function') {
+    throw waterRuntimeError(
+      'WATER_RUNTIME_FETCH_UNAVAILABLE',
+      '当前运行环境缺少 fetch',
+    );
+  }
+  const plan = resolveWaterRuntimeZonePlan(world);
+  if (!plan.applicable) {
+    return {
+      schema: WATER_RUNTIME_SCHEMA,
+      status: 'not-applicable',
+      plan,
+      manifestFetched: false,
+      zoneFetched: false,
+      manifest: null,
+      zone: null,
+      entries: [],
+      residuals: [],
+      stats: {
+        sceneCount: 0,
+        readyEntryCount: 0,
+        errorEntryCount: 0,
+        unsupportedEntryCount: 0,
+        renderedShapeCount: 0,
+        skippedShapeCount: 0,
+        vertexCount: 0,
+        triangleCount: 0,
+        materialInstanceCount: 0,
+        textureCount: 0,
+        opaqueShapeCount: 0,
+        alphaBlendedShapeCount: 0,
+        depthWriteShapeCount: 0,
+        rawDepthWriteShapeCount: 0,
+        tristripsShapeCount: 0,
+        deferredParticleShapeCount: 0,
+      },
+    };
+  }
+  if (plan.eligibleEntries.length === 0) {
+    return {
+      schema: WATER_RUNTIME_SCHEMA,
+      status: 'blocked-placement',
+      plan,
+      manifestFetched: false,
+      zoneFetched: false,
+      manifest: null,
+      zone: null,
+      entries: [],
+      residuals: [
+        ...new Set(
+          plan.blockedEntries.map((entry) => entry.blockReason),
+        ),
+      ],
+      stats: {
+        sceneCount: 0,
+        readyEntryCount: 0,
+        errorEntryCount: 0,
+        unsupportedEntryCount: 0,
+        renderedShapeCount: 0,
+        skippedShapeCount: 0,
+        vertexCount: 0,
+        triangleCount: 0,
+        materialInstanceCount: 0,
+        textureCount: 0,
+        opaqueShapeCount: 0,
+        alphaBlendedShapeCount: 0,
+        depthWriteShapeCount: 0,
+        rawDepthWriteShapeCount: 0,
+        tristripsShapeCount: 0,
+        deferredParticleShapeCount: 0,
+      },
+    };
+  }
+  const manifestBytes = await fetchWaterRuntimeAsset({
+    url: plan.manifestUrl,
+    kind: 'manifest',
+    expectedId: 'manifest',
+    fetchImpl,
+  });
+  const zoneBytes = await fetchWaterRuntimeAsset({
+    url: plan.zoneUrl,
+    kind: 'zone',
+    expectedId: plan.worldId,
+    fetchImpl,
+  });
+  const manifest = decodeWaterRuntimeJson(manifestBytes, '水体 manifest');
+  validateWaterRuntimeManifest(manifest);
+  const zone = decodeWaterRuntimeJson(zoneBytes, `水体 zone ${plan.worldId}`);
+  validateWaterRuntimeZone(zone, plan);
+  const manifestNifById = new Map(
+    manifest.nifs.map((nif) => [nif.id, nif]),
+  );
+  const manifestTextureByFileName = new Map(
+    manifest.textures.map((texture) => [texture.fileName, texture]),
+  );
+  const entries = await Promise.all(
+    plan.eligibleEntries.map(async (entry) => {
+      try {
+        return await loadWaterRuntimeEntry({
+          entry,
+          plan,
+          manifest,
+          zone,
+          manifestNifById,
+          manifestTextureByFileName,
+          fetchImpl,
+        });
+      } catch (error) {
+        return {
+          nifId: entry.nifId,
+          family: entry.family,
+          status: 'error',
+          entry,
+          sceneSha256: null,
+          nifSha256: null,
+          sceneSize: 0,
+          nifSize: 0,
+          renderData: null,
+          textures: [],
+          residuals: [],
+          error: serializeWaterRuntimeError(error),
+        };
+      }
+    }),
+  );
+  const readyEntries = entries.filter((entry) => entry.status === 'ready');
+  const unsupportedEntries = entries.filter(
+    (entry) => entry.status === 'unsupported',
+  );
+  const errorEntries = entries.filter((entry) => entry.status === 'error');
+  const renderedShapeCount = readyEntries.reduce(
+    (sum, entry) => sum + entry.renderData.stats.renderedShapeCount,
+    0,
+  );
+  const skippedShapeCount = entries.reduce(
+    (sum, entry) => sum + (entry.renderData?.stats.skippedShapeCount ?? 0),
+    0,
+  );
+  const textureKeys = new Set(
+    entries.flatMap(
+      (entry) => (entry.textures ?? []).map((texture) => texture.key),
+    ),
+  );
+  const status = errorEntries.length > 0
+    ? renderedShapeCount > 0 ? 'partial' : 'error'
+    : renderedShapeCount > 0
+      ? 'ready'
+      : 'unsupported';
+  return {
+    schema: WATER_RUNTIME_SCHEMA,
+    status,
+    plan,
+    manifestFetched: true,
+    zoneFetched: true,
+    manifest,
+    zone,
+    entries,
+    residuals: [
+      ...new Set(entries.flatMap((entry) => entry.residuals ?? [])),
+    ],
+    stats: {
+      sceneCount: entries.length,
+      readyEntryCount: readyEntries.length,
+      errorEntryCount: errorEntries.length,
+      unsupportedEntryCount: unsupportedEntries.length,
+      renderedShapeCount,
+      skippedShapeCount,
+      vertexCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.vertexCount,
+        0,
+      ),
+      triangleCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.triangleCount,
+        0,
+      ),
+      materialInstanceCount: renderedShapeCount,
+      textureCount: textureKeys.size,
+      opaqueShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.opaqueShapeCount,
+        0,
+      ),
+      alphaBlendedShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.alphaBlendedShapeCount,
+        0,
+      ),
+      depthWriteShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.depthWriteShapeCount,
+        0,
+      ),
+      rawDepthWriteShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.rawDepthWriteShapeCount,
+        0,
+      ),
+      tristripsShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.tristripsShapeCount,
+        0,
+      ),
+      deferredParticleShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.deferredParticleShapeCount,
+        0,
+      ),
+    },
+  };
+}
+
+export function buildWaterRuntimeDiagnostics({
+  worldId = null,
+  plan = null,
+  status = 'idle',
+  manifestFetched = false,
+  zoneFetched = false,
+  manifestSummary = null,
+  entries = [],
+  drawStats = null,
+  residuals = [],
+  errors = [],
+} = {}) {
+  const normalizedEntries = Array.isArray(entries) ? entries : [];
+  const draw = drawStats && typeof drawStats === 'object' ? drawStats : {};
+  const allResiduals = new Set([
+    ...(Array.isArray(residuals) ? residuals : []),
+    ...normalizedEntries.flatMap(
+      (entry) => entry?.residuals ?? entry?.renderData?.residuals ?? [],
+    ),
+  ]);
+  const allErrors = [
+    ...(Array.isArray(errors) ? errors : []),
+    ...normalizedEntries
+      .map((entry) => entry?.error)
+      .filter(Boolean)
+      .map((error) => (
+        typeof error?.code === 'string'
+          ? serializeWaterRuntimeError(error)
+          : error
+      )),
+  ];
+  const renderedShapeCount = normalizedEntries.reduce(
+    (sum, entry) => (
+      sum
+      + Number(
+        entry?.renderData?.stats?.renderedShapeCount
+        ?? entry?.renderData?.shapes?.length
+        ?? 0,
+      )
+    ),
+    0,
+  );
+  const skippedShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(entry?.renderData?.stats?.skippedShapeCount ?? 0),
+    0,
+  );
+  const gpuUploadedShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(entry?.gpuShapeCount ?? 0),
+    0,
+  );
+  const textureUploadedCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(entry?.textureUploadCount ?? 0),
+    0,
+  );
+  const materialInstanceCount = normalizedEntries.reduce(
+    (sum, entry) => (
+      sum + Number(entry?.renderData?.stats?.materialInstanceCount ?? 0)
+    ),
+    0,
+  );
+  const drawnNifIds = Array.isArray(draw.drawnNifIds)
+    ? draw.drawnNifIds
+    : normalizedEntries
+      .filter((entry) => Number(entry?.drawCalls ?? 0) > 0)
+      .map((entry) => entry.nifId);
+  const drawCalls = Number(
+    draw.drawCalls
+    ?? normalizedEntries.reduce((sum, entry) => sum + Number(entry?.drawCalls ?? 0), 0),
+  ) || 0;
+  const drawnShapeCount = Number(draw.drawnShapeCount ?? drawCalls) || 0;
+  const entryOpaqueShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.opaqueShapeCount ?? 0,
+    ),
+    0,
+  );
+  const entryAlphaBlendedShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.alphaBlendedShapeCount ?? 0,
+    ),
+    0,
+  );
+  const materialStateCounts = {
+    opaque: Number(draw.opaqueShapeCount ?? entryOpaqueShapeCount) || 0,
+    alphaBlended: Number(
+      draw.alphaBlendedShapeCount ?? entryAlphaBlendedShapeCount,
+    ) || 0,
+  };
+  const testedDepthShapeCount =
+    materialStateCounts.opaque + materialStateCounts.alphaBlended;
+  const depthWriteShapeCount = Number(
+    draw.depthWriteShapeCount ?? materialStateCounts.opaque,
+  ) || 0;
+  const rawDepthWriteShapeCount = Number(
+    draw.rawDepthWriteShapeCount
+    ?? normalizedEntries.reduce(
+      (sum, entry) => sum + Number(
+        entry?.renderData?.stats?.rawDepthWriteShapeCount ?? 0,
+      ),
+      0,
+    ),
+  ) || 0;
+  const deferredParticleShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.deferredParticleShapeCount ?? 0,
+    ),
+    0,
+  );
+  const tristripsShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.tristripsShapeCount ?? 0,
+    ),
+    0,
+  );
+  const placementDiagnostics = plan?.placementDiagnostics ?? null;
+  const rendererWired = Boolean(
+    (status === 'ready' || status === 'partial')
+    && gpuUploadedShapeCount > 0
+    && !allErrors.length
+  );
+  const runtimeVisible = Boolean(
+    rendererWired
+    && drawCalls > 0
+    && drawnShapeCount > 0
+    && drawnNifIds.length > 0,
+  );
+  return {
+    schema: WATER_RUNTIME_SCHEMA,
+    status,
+    worldId: worldId === null ? plan?.worldId ?? null : String(worldId),
+    modernZoneId: plan?.modernZoneId ?? null,
+    loaderFamily: plan?.loaderFamily ?? null,
+    coordinates: plan?.coordinateSystem ?? null,
+    manifestFetched: Boolean(manifestFetched),
+    zoneFetched: Boolean(zoneFetched),
+    manifestNifCount: Number(manifestSummary?.nifs ?? 0) || 0,
+    manifestPngCount: Number(manifestSummary?.sourcePngs ?? 0) || 0,
+    sceneCount: normalizedEntries.length,
+    sceneLoadedCount: normalizedEntries.filter(
+      (entry) => entry?.status === 'ready' || entry?.status === 'unsupported',
+    ).length,
+    decodedShapeCount: renderedShapeCount,
+    skippedShapeCount,
+    gpuUploadedShapeCount,
+    textureUploadedCount,
+    materialInstanceCount,
+    drawCalls,
+    drawnShapeCount,
+    drawnNifCount: drawnNifIds.length,
+    drawnNifIds: [...drawnNifIds],
+    triangles: Number(draw.triangles ?? 0) || 0,
+    vertices: Number(draw.vertices ?? 0) || 0,
+    materialStateCounts,
+    depthStateCounts: {
+      tested: testedDepthShapeCount,
+      writeEnabled: depthWriteShapeCount,
+      writeDisabled: Math.max(0, testedDepthShapeCount - depthWriteShapeCount),
+      rawWriteRequested: rawDepthWriteShapeCount,
+    },
+    deferredParticleShapeCount,
+    tristripsShapeCount,
+    placementDiagnostics,
+    geometryClipped: placementDiagnostics?.geometryClipped ?? false,
+    rendererWired,
+    runtimeVisible,
+    runtimeVisibleCount: runtimeVisible ? drawnNifIds.length : 0,
+    realtimeWaterWired: false,
+    collisionWired: false,
+    swimmingWired: false,
+    serverWaterEntities: false,
+    blockers: rendererWired
+      ? ['realtime-water-state']
+      : ['renderer-fetch-and-draw', 'realtime-water-state'],
+    residuals: [...allResiduals],
+    errors: allErrors,
+    records: normalizedEntries.map((entry) => ({
+      nifId: entry?.nifId ?? null,
+      status: entry?.status ?? null,
+      gpuReady: Boolean(entry?.gpuReady),
+      gpuShapeCount: Number(entry?.gpuShapeCount ?? 0),
+      textureUploadCount: Number(entry?.textureUploadCount ?? 0),
+      drawCalls: Number(entry?.drawCalls ?? 0),
+      renderedShapeCount: Number(
+        entry?.renderData?.stats?.renderedShapeCount ?? 0,
+      ),
+      skippedShapeCount: Number(
+        entry?.renderData?.stats?.skippedShapeCount ?? 0,
+      ),
+      opaqueShapeCount: Number(
+        entry?.renderData?.stats?.opaqueShapeCount ?? 0,
+      ),
+      alphaBlendedShapeCount: Number(
+        entry?.renderData?.stats?.alphaBlendedShapeCount ?? 0,
+      ),
+      depthWriteShapeCount: Number(
+        entry?.renderData?.stats?.depthWriteShapeCount ?? 0,
+      ),
+      tristripsShapeCount: Number(
+        entry?.renderData?.stats?.tristripsShapeCount ?? 0,
+      ),
+      deferredParticleShapeCount: Number(
+        entry?.renderData?.stats?.deferredParticleShapeCount ?? 0,
+      ),
+      error: entry?.error ?? null,
+    })),
+  };
+}
 
 export function resolveModelGpuUploadState({
   gpuAvailable = false,
@@ -329,6 +2468,10 @@ export const SCATTER_ON_DEMAND_LIMIT = 4;
 export const CLIENT_BASE_MAP_ATLAS_MAX_LAYERS = 12;
 export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
+export const CLIENT_BASE_MAP_DDS_ASSET_PATTERN =
+  /^\/api\/client-map\/assets\/base\d{3}\.dds$/;
+export const CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED = true;
+export const CLIENT_BASE_MAP_TEXTURE_POLICY_SCHEMA = 1;
 const CLIENT_DETAIL_EMPTY_DECAL_LAYERS = new Int32Array(
   CLIENT_DETAIL_DECAL_LAYER_COUNT,
 ).fill(-1);
@@ -1327,23 +3470,79 @@ export function terrainLayout(world) {
   };
 }
 
+function compactClientMapRuntimeIdentity(identity) {
+  if (!identity) return null;
+  return {
+    zoneId: identity.zoneId ?? null,
+    parentZoneId: identity.parentZoneId ?? null,
+    regionZoneId: identity.regionZoneId ?? null,
+    runtimeZoneId: identity.runtimeZoneId ?? null,
+    parentDisplayName: identity.parentDisplayName ?? null,
+    regionDisplayName: identity.regionDisplayName ?? null,
+    displayName: identity.displayName ?? null,
+  };
+}
+
+export function resolveClientBaseMapRuntimeSelection(world) {
+  const runtime = world?.clientMap?.baseMapRuntime;
+  const usesRuntime = Boolean(runtime && Array.isArray(runtime.layers));
+  return {
+    sourceField: usesRuntime
+      ? runtime.sourceField ?? 'baseMapRuntime.layers'
+      : 'baseMapLayers',
+    composition: usesRuntime
+      ? runtime.composition ?? 'canonical'
+      : 'legacy-fallback',
+    activationState: usesRuntime
+      ? runtime.activationState ?? 'runtime-active'
+      : 'legacy-fallback',
+    rendererActivated: usesRuntime && runtime.rendererActivated === true,
+    identity: compactClientMapRuntimeIdentity(
+      runtime?.identity ?? world?.clientMap?.authority,
+    ),
+  };
+}
+
 export function resolveClientBaseMapLayers(world) {
-  const rawLayers = Array.isArray(world?.clientMap?.baseMapLayers)
-    ? world.clientMap.baseMapLayers
-    : [];
+  const runtimeLayers = world?.clientMap?.baseMapRuntime?.layers;
+  const rawLayers = Array.isArray(runtimeLayers)
+    ? runtimeLayers
+    : Array.isArray(world?.clientMap?.baseMapLayers)
+      ? world.clientMap.baseMapLayers
+      : [];
   const layers = [];
   for (const raw of rawLayers) {
     if (layers.length >= CLIENT_BASE_MAP_ATLAS_MAX_LAYERS) break;
     const rect = raw?.worldRect;
     const sourceZoneId = String(raw?.sourceZoneId ?? '').trim();
-    const fallbackUrl = /^\d{3}$/.test(sourceZoneId)
+    const fallbackPngUrl = /^\d{3}$/.test(sourceZoneId)
       ? `/api/client-map/assets/base${sourceZoneId}.png`
       : null;
-    const assetUrl = typeof raw?.assetUrl === 'string'
+    const fallbackDdsUrl = /^\d{3}$/.test(sourceZoneId)
+      ? `/api/client-map/assets/base${sourceZoneId}.dds`
+      : null;
+    const rawAssetUrl = typeof raw?.assetUrl === 'string'
       && CLIENT_BASE_MAP_ASSET_PATTERN.test(raw.assetUrl)
       ? raw.assetUrl
-      : fallbackUrl;
-    if (!assetUrl || !rect || !/^\d{3}$/.test(sourceZoneId)) continue;
+      : null;
+    const rawPngAssetUrl = typeof raw?.pngAssetUrl === 'string'
+      && CLIENT_BASE_MAP_ASSET_PATTERN.test(raw.pngAssetUrl)
+      ? raw.pngAssetUrl
+      : null;
+    const pngAssetUrl = rawAssetUrl ?? rawPngAssetUrl ?? fallbackPngUrl;
+    const rawDdsAssetUrl = typeof raw?.ddsAssetUrl === 'string'
+      && CLIENT_BASE_MAP_DDS_ASSET_PATTERN.test(raw.ddsAssetUrl)
+      ? raw.ddsAssetUrl
+      : null;
+    const ddsAssetUrl = rawDdsAssetUrl ?? fallbackDdsUrl;
+    if (
+      !pngAssetUrl
+      || !ddsAssetUrl
+      || !rect
+      || !/^\d{3}$/.test(sourceZoneId)
+    ) {
+      continue;
+    }
     const bounds = [
       Number(rect.minX),
       Number(rect.minY),
@@ -1360,7 +3559,9 @@ export function resolveClientBaseMapLayers(world) {
     layers.push({
       layerIndex: layers.length,
       sourceZoneId,
-      assetUrl,
+      assetUrl: pngAssetUrl,
+      pngAssetUrl,
+      ddsAssetUrl,
       rect: {
         minX: bounds[0],
         minY: bounds[1],
@@ -1373,6 +3574,45 @@ export function resolveClientBaseMapLayers(world) {
     });
   }
   return layers;
+}
+
+export function resolveClientBaseMapTexturePolicy({
+  textureCompressionEnabled = CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED,
+  s3tcSupported = false,
+  compressedTextureArraySupported = false,
+  useResource = true,
+} = {}) {
+  const compressionEnabled = Boolean(textureCompressionEnabled);
+  const s3tcReady = Boolean(s3tcSupported);
+  const compressedArrayReady = Boolean(compressedTextureArraySupported);
+  const reasons = [];
+  if (!compressionEnabled) reasons.push('texture-compression-disabled');
+  if (!s3tcReady) reasons.push('s3tc-extension-unavailable');
+  if (!compressedArrayReady) {
+    reasons.push('compressed-texture-array-unavailable');
+  }
+  const ddsGateEnabled =
+    compressionEnabled && s3tcReady && compressedArrayReady;
+  if (ddsGateEnabled) {
+    reasons.push('texture-compression-and-dxt1-capability-enabled');
+  }
+  const selectedEncoding = ddsGateEnabled ? 'dds' : 'png';
+  return {
+    schema: CLIENT_BASE_MAP_TEXTURE_POLICY_SCHEMA,
+    policy: 'original-device-gated-codec',
+    textureCompressionEnabled: compressionEnabled,
+    s3tcSupported: s3tcReady,
+    compressedTextureArraySupported: compressedArrayReady,
+    selectedEncoding,
+    selectedAssetExtension: selectedEncoding,
+    ddsGateEnabled,
+    ddsFailureFallback: 'none',
+    capabilityFallbackToPng: selectedEncoding === 'png',
+    useResource: Boolean(useResource),
+    useResourceControlsCodec: false,
+    reason: reasons[0] ?? null,
+    reasons,
+  };
 }
 
 export function buildClientBaseMapRectData(layers) {
@@ -2167,10 +4407,6 @@ export function buildPortalGeometry() {
   };
 }
 
-const ETC_ZONE_SCENE_ID_PATTERN = /^(?:z)?(120|220|320|520)(?:\.json)?$/i;
-const ETC_ZONE_TEXTURE_FILE_PATTERN =
-  /^z(?:120|220|320|520)_\d{2}\.png$/;
-
 function emptyInteriorSceneRenderStats() {
   return {
     total: 0,
@@ -2195,12 +4431,28 @@ function emptyClientBaseMapState() {
   return {
     worldId: null,
     layers: [],
+    runtimeSelection: {
+      sourceField: 'baseMapLayers',
+      composition: 'legacy-fallback',
+      activationState: 'legacy-fallback',
+      rendererActivated: false,
+      identity: null,
+    },
     rects: [],
     activeLayerScratch: new Int32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS),
     rectData: new Float32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS * 4),
     texture: null,
     textureWidth: 0,
     textureHeight: 0,
+    textureEncoding: null,
+    textureFormat: null,
+    mipMapCount: 0,
+    texturePolicy: null,
+    textureCapability: null,
+    failureFallbackAttempted: false,
+    blockers: [],
+    requestLog: [],
+    lastUploadError: null,
     uploadedLayerCount: 0,
     failedLayerCount: 0,
     errors: {},
@@ -2317,13 +4569,11 @@ export function etcZoneSceneModelUrl(
   zoneId,
   basePath = ETC_ZONE_MODEL_BASE_PATH,
 ) {
-  const match = ETC_ZONE_SCENE_ID_PATTERN.exec(
-    String(zoneId ?? '').trim(),
-  );
-  if (!match) {
+  const assetZoneId = resolveEtcZoneSceneAssetId(zoneId);
+  if (!assetZoneId) {
     throw new TypeError(`无效的室内场景 Zone ID：${zoneId}`);
   }
-  return `${String(basePath).replace(/\/+$/, '')}/z${match[1]}.json`;
+  return `${String(basePath).replace(/\/+$/, '')}/z${assetZoneId}.json`;
 }
 
 export function etcZoneSceneTextureUrl(
@@ -2331,18 +4581,36 @@ export function etcZoneSceneTextureUrl(
   basePath = ETC_ZONE_TEXTURE_BASE_PATH,
 ) {
   const name = String(fileName ?? '').trim().toLowerCase();
-  if (!ETC_ZONE_TEXTURE_FILE_PATTERN.test(name)) {
+  if (!ETC_ZONE_TEXTURE_NAME_PATTERN.test(name)) {
     throw new TypeError(`无效的室内场景纹理文件名：${fileName}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${name}`;
 }
 
 export function resolveInteriorSceneModelId(interiorScene) {
-  const raw = String(
-    interiorScene?.zoneId ?? interiorScene?.id ?? '',
-  ).trim();
-  const match = ETC_ZONE_SCENE_ID_PATTERN.exec(raw);
-  return match?.[1] ?? null;
+  const raw = typeof interiorScene === 'string'
+    ? interiorScene
+    : (
+      interiorScene?.assetZoneId
+      ?? interiorScene?.modelId
+      ?? interiorScene?.zoneId
+      ?? interiorScene?.id
+      ?? ''
+    );
+  return resolveEtcZoneSceneAssetId(raw);
+}
+
+export function resolveInteriorSceneLogicalZoneId(interiorScene) {
+  const raw = typeof interiorScene === 'string'
+    ? interiorScene
+    : (
+      interiorScene?.logicalZoneId
+      ?? interiorScene?.zoneId
+      ?? interiorScene?.modelId
+      ?? interiorScene?.id
+      ?? ''
+    );
+  return getEtcZoneSceneIdentity(raw)?.logicalZoneId ?? null;
 }
 
 export function resolveInteriorSceneRenderState(interiorScene, record) {
@@ -2404,6 +4672,8 @@ export function resolveInteriorSceneRenderState(interiorScene, record) {
 
 export function resolveInteriorScenePlacement(interiorScene) {
   const zoneId = resolveInteriorSceneModelId(interiorScene);
+  const logicalZoneId =
+    resolveInteriorSceneLogicalZoneId(interiorScene) ?? zoneId;
   const transform = interiorScene?.transform;
   const scale = Number(transform?.scale);
   const axisSigns = Array.isArray(transform?.axisSigns)
@@ -2431,6 +4701,8 @@ export function resolveInteriorScenePlacement(interiorScene) {
   }
   return {
     zoneId,
+    logicalZoneId,
+    assetZoneId: zoneId,
     modelId: `z${zoneId}`,
     scale,
     axisSigns,
@@ -4457,95 +6729,123 @@ export function buildCharacterModelRenderData(
 
   const batches = [];
   for (const group of primitiveGroups.values()) {
-    const vertexCount = group.primitives.reduce(
-      (total, primitive) => total + primitive.geometry.positions.length / 3,
-      0,
-    );
-    if (vertexCount > 65535) {
-      throw new RangeError(`${decoded.id} 批次顶点数超过 Uint16 索引上限`);
-    }
-    const indexCount = group.primitives.reduce(
-      (total, primitive) => total + primitive.geometry.indices.length,
-      0,
-    );
-    const interleaved = new Float32Array(vertexCount * 8);
-    const indices = new Uint16Array(indexCount);
-    let vertexOffset = 0;
-    let indexOffset = 0;
-    const subPrimitives = [];
+    const chunks = [];
+    let chunk = [];
+    let chunkVertexCount = 0;
     for (const primitive of group.primitives) {
-      const { positions, normals, uvs, indices: sourceIndices } = primitive.geometry;
-      const primitiveVertexCount = positions.length / 3;
-      const isFaceMaterial = isCharacterFacePrimitive(primitive);
-      const runtime = normalizePrimitiveRuntime(primitive.runtime);
-      subPrimitives.push({
-        primitiveId: primitive.id ?? null,
-        shapeBlockIndex: primitive.shapeBlockIndex ?? null,
-        group: primitive.group ?? primitive.name ?? null,
-        name: primitive.name ?? primitive.group ?? null,
-        sourceMaterialName: primitive.sourceMaterialName
-          ?? primitive.material?.sourceMaterialName
-          ?? primitive.material?.name
-          ?? null,
-        isFaceMaterial,
-        materialColor: group.materialOnly
-          ? [...group.materialColor]
-          : [1, 1, 1],
-        vertexOffset,
-        vertexCount: primitiveVertexCount,
-        indexOffset,
-        indexCount: sourceIndices.length,
-        runtime,
+      const primitiveVertexCount =
+        primitive.geometry.positions.length / 3;
+      if (primitiveVertexCount > 65535) {
+        throw new RangeError(
+          `${decoded.id} primitive ${primitive.id ?? primitive.name ?? '?'} 顶点数超过 Uint16 索引上限`,
+        );
+      }
+      if (
+        chunk.length > 0
+        && chunkVertexCount + primitiveVertexCount > 65535
+      ) {
+        chunks.push(chunk);
+        chunk = [];
+        chunkVertexCount = 0;
+      }
+      chunk.push(primitive);
+      chunkVertexCount += primitiveVertexCount;
+    }
+    if (chunk.length > 0) chunks.push(chunk);
+
+    for (const chunkPrimitives of chunks) {
+      const vertexCount = chunkPrimitives.reduce(
+        (total, primitive) => total + primitive.geometry.positions.length / 3,
+        0,
+      );
+      const indexCount = chunkPrimitives.reduce(
+        (total, primitive) => total + primitive.geometry.indices.length,
+        0,
+      );
+      const interleaved = new Float32Array(vertexCount * 8);
+      const indices = new Uint16Array(indexCount);
+      let vertexOffset = 0;
+      let indexOffset = 0;
+      const subPrimitives = [];
+      for (const primitive of chunkPrimitives) {
+        const {
+          positions,
+          normals,
+          uvs,
+          indices: sourceIndices,
+        } = primitive.geometry;
+        const primitiveVertexCount = positions.length / 3;
+        const isFaceMaterial = isCharacterFacePrimitive(primitive);
+        const runtime = normalizePrimitiveRuntime(primitive.runtime);
+        subPrimitives.push({
+          primitiveId: primitive.id ?? null,
+          shapeBlockIndex: primitive.shapeBlockIndex ?? null,
+          group: primitive.group ?? primitive.name ?? null,
+          name: primitive.name ?? primitive.group ?? null,
+          sourceMaterialName: primitive.sourceMaterialName
+            ?? primitive.material?.sourceMaterialName
+            ?? primitive.material?.name
+            ?? null,
+          isFaceMaterial,
+          materialColor: group.materialOnly
+            ? [...group.materialColor]
+            : [1, 1, 1],
+          vertexOffset,
+          vertexCount: primitiveVertexCount,
+          indexOffset,
+          indexCount: sourceIndices.length,
+          runtime,
+          materialOpacity: group.materialOpacity,
+          blendSource: group.blendSource,
+          blendDestination: group.blendDestination,
+        });
+        for (
+          let vertex = 0;
+          vertex < primitiveVertexCount;
+          vertex += 1
+        ) {
+          const target = (vertexOffset + vertex) * 8;
+          interleaved[target] = positions[vertex * 3];
+          interleaved[target + 1] = positions[vertex * 3 + 1];
+          interleaved[target + 2] = positions[vertex * 3 + 2];
+          interleaved[target + 3] = normals[vertex * 3];
+          interleaved[target + 4] = normals[vertex * 3 + 1];
+          interleaved[target + 5] = normals[vertex * 3 + 2];
+          interleaved[target + 6] = uvs[vertex * 2];
+          interleaved[target + 7] = uvs[vertex * 2 + 1];
+        }
+        for (let index = 0; index < sourceIndices.length; index += 1) {
+          indices[indexOffset + index] = sourceIndices[index] + vertexOffset;
+        }
+        vertexOffset += primitiveVertexCount;
+        indexOffset += sourceIndices.length;
+      }
+      batches.push({
+        key: group.key,
+        texture: group.texture,
+        materialOnly: group.materialOnly,
+        materialColor: group.materialColor,
         materialOpacity: group.materialOpacity,
+        alphaMask: group.alphaMask,
+        alphaCutoff: group.alphaCutoff,
+        alphaBlend: group.alphaBlend,
         blendSource: group.blendSource,
         blendDestination: group.blendDestination,
+        clampMode: group.clampMode,
+        filterMode: group.filterMode,
+        wrapS: group.wrapS,
+        wrapT: group.wrapT,
+        filter: group.filter,
+        doubleSided: group.doubleSided,
+        primitiveCount: chunkPrimitives.length,
+        vertexCount,
+        indexCount,
+        triangleCount: indexCount / 3,
+        subPrimitives,
+        interleaved,
+        indices,
       });
-      for (
-        let vertex = 0;
-        vertex < primitiveVertexCount;
-        vertex += 1
-      ) {
-        const target = (vertexOffset + vertex) * 8;
-        interleaved[target] = positions[vertex * 3];
-        interleaved[target + 1] = positions[vertex * 3 + 1];
-        interleaved[target + 2] = positions[vertex * 3 + 2];
-        interleaved[target + 3] = normals[vertex * 3];
-        interleaved[target + 4] = normals[vertex * 3 + 1];
-        interleaved[target + 5] = normals[vertex * 3 + 2];
-        interleaved[target + 6] = uvs[vertex * 2];
-        interleaved[target + 7] = uvs[vertex * 2 + 1];
-      }
-      for (let index = 0; index < sourceIndices.length; index += 1) {
-        indices[indexOffset + index] = sourceIndices[index] + vertexOffset;
-      }
-      vertexOffset += primitiveVertexCount;
-      indexOffset += sourceIndices.length;
     }
-    batches.push({
-      key: group.key,
-      texture: group.texture,
-      materialOnly: group.materialOnly,
-      materialColor: group.materialColor,
-      materialOpacity: group.materialOpacity,
-      alphaMask: group.alphaMask,
-      alphaCutoff: group.alphaCutoff,
-      alphaBlend: group.alphaBlend,
-      blendSource: group.blendSource,
-      blendDestination: group.blendDestination,
-      clampMode: group.clampMode,
-      filterMode: group.filterMode,
-      wrapS: group.wrapS,
-      wrapT: group.wrapT,
-      filter: group.filter,
-      doubleSided: group.doubleSided,
-      primitiveCount: group.primitives.length,
-      vertexCount,
-      indexCount,
-      triangleCount: indexCount / 3,
-      subPrimitives,
-      interleaved,
-      indices,
-    });
   }
   batches.sort((left, right) => (
     Number(left.alphaBlend) - Number(right.alphaBlend)
@@ -5220,6 +7520,33 @@ void main() {
 }
 `;
 
+const WATER_VERTEX_SHADER = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uViewProjection;
+out vec2 vUv;
+
+void main() {
+  vUv = aUv;
+  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+}
+`;
+
+const WATER_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTexture;
+uniform vec3 uDiffuse;
+uniform float uOpacity;
+out vec4 outColor;
+
+void main() {
+  vec4 texel = texture(uTexture, vUv);
+  outColor = vec4(texel.rgb * uDiffuse, texel.a * uOpacity);
+}
+`;
+
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
   if (!shader) {
@@ -5536,6 +7863,272 @@ function createCharacterTextureGpu(gl, image, batch) {
   return texture;
 }
 
+function createWaterRuntimeTextureGpu(gl, image, spec) {
+  let texture = null;
+  try {
+    texture = gl.createTexture();
+    if (!texture) {
+      throw waterRuntimeError(
+        'WATER_TEXTURE_GPU_CREATE_FAILED',
+        `水体纹理 GPU 对象创建失败：${spec.fileName}`,
+      );
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      image,
+    );
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_WRAP_S,
+      gl[spec.wrapS] ?? gl.REPEAT,
+    );
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_WRAP_T,
+      gl[spec.wrapT] ?? gl.REPEAT,
+    );
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MAG_FILTER,
+      gl[spec.filter.mag] ?? gl.LINEAR,
+    );
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl[spec.filter.min] ?? gl.LINEAR,
+    );
+    if (spec.filter.mipmap) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    return texture;
+  } catch (error) {
+    if (texture) gl.deleteTexture?.(texture);
+    throw error;
+  } finally {
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+}
+
+function deleteWaterRuntimeShapeGpu(gl, shapeGpu) {
+  if (gl && shapeGpu) {
+    if (shapeGpu.indexBuffer) gl.deleteBuffer(shapeGpu.indexBuffer);
+    if (shapeGpu.uvBuffer) gl.deleteBuffer(shapeGpu.uvBuffer);
+    if (shapeGpu.positionBuffer) gl.deleteBuffer(shapeGpu.positionBuffer);
+    if (shapeGpu.vao) gl.deleteVertexArray(shapeGpu.vao);
+  }
+}
+
+export function deleteWaterRuntimeEntryGpu(gl, entryGpu) {
+  if (!gl || !entryGpu) return;
+  gl.bindVertexArray?.(null);
+  for (const shapeGpu of entryGpu.shapes ?? []) {
+    deleteWaterRuntimeShapeGpu(gl, shapeGpu);
+  }
+  for (const texture of entryGpu.textures?.values?.() ?? []) {
+    if (texture) gl.deleteTexture(texture);
+  }
+}
+
+function createWaterRuntimeShapeGpu(gl, shape) {
+  let vao = null;
+  let positionBuffer = null;
+  let uvBuffer = null;
+  let indexBuffer = null;
+  try {
+    vao = gl.createVertexArray();
+    positionBuffer = gl.createBuffer();
+    uvBuffer = gl.createBuffer();
+    indexBuffer = gl.createBuffer();
+    if (!vao || !positionBuffer || !uvBuffer || !indexBuffer) {
+      throw waterRuntimeError(
+        'WATER_GEOMETRY_GPU_CREATE_FAILED',
+        `水体几何 GPU 对象创建失败：shape #${shape.shapeIndex}`,
+      );
+    }
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, shape.positions, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, uvBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, shape.uvs, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, shape.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    return {
+      vao,
+      positionBuffer,
+      uvBuffer,
+      indexBuffer,
+      vertexCount: shape.vertexCount,
+      indexCount: shape.indices.length,
+      triangleCount: shape.triangleCount,
+      shapeIndex: shape.shapeIndex,
+      blockIndex: shape.blockIndex,
+      geometryType: shape.geometryType,
+      textureKey: shape.texture.key,
+      diffuse: [...shape.material.diffuse],
+      opacity: shape.material.opacity,
+      materialState: { ...shape.materialState },
+      name: shape.name,
+    };
+  } catch (error) {
+    deleteWaterRuntimeShapeGpu(gl, {
+      vao,
+      positionBuffer,
+      uvBuffer,
+      indexBuffer,
+    });
+    gl.bindVertexArray?.(null);
+    gl.bindBuffer?.(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer?.(gl.ELEMENT_ARRAY_BUFFER, null);
+    throw error;
+  }
+}
+
+export function createWaterRuntimeEntryGpu(gl, entry, imagesByKey) {
+  if (!gl) {
+    throw waterRuntimeError(
+      'WATER_GEOMETRY_GPU_UNAVAILABLE',
+      '水体 GPU 上传缺少 WebGL2 上下文',
+    );
+  }
+  const textures = new Map();
+  const shapes = [];
+  try {
+    for (const spec of entry.renderData?.textures ?? []) {
+      const image = imagesByKey?.get?.(spec.key);
+      if (!image) {
+        throw waterRuntimeError(
+          'WATER_TEXTURE_IMAGE_MISSING',
+          `水体纹理图像缺失：${spec.fileName}`,
+        );
+      }
+      textures.set(
+        spec.key,
+        createWaterRuntimeTextureGpu(gl, image, spec),
+      );
+    }
+    for (const shape of entry.renderData?.shapes ?? []) {
+      if (!textures.has(shape.texture.key)) {
+        throw waterRuntimeError(
+          'WATER_SHAPE_TEXTURE_UNBOUND',
+          `水体 shape #${shape.shapeIndex} 纹理未上传`,
+        );
+      }
+      shapes.push(createWaterRuntimeShapeGpu(gl, shape));
+    }
+    return {
+      textures,
+      shapes,
+      textureCount: textures.size,
+      shapeCount: shapes.length,
+    };
+  } catch (error) {
+    deleteWaterRuntimeEntryGpu(gl, { textures, shapes });
+    throw error;
+  }
+}
+
+export function drawWaterRuntimeGpu(
+  gl,
+  resources,
+  entries,
+  viewProjection,
+) {
+  const stats = {
+    drawCalls: 0,
+    triangles: 0,
+    vertices: 0,
+    drawnNifIds: [],
+    drawnShapeCount: 0,
+    materialCount: 0,
+    opaqueShapeCount: 0,
+    alphaBlendedShapeCount: 0,
+    depthWriteShapeCount: 0,
+    rawDepthWriteShapeCount: 0,
+  };
+  if (!gl || !resources?.waterProgram || !viewProjection) return stats;
+  gl.useProgram(resources.waterProgram);
+  gl.uniformMatrix4fv(
+    resources.waterUniforms.uViewProjection,
+    false,
+    viewProjection,
+  );
+  gl.uniform1i(resources.waterUniforms.uTexture, 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.disable(gl.CULL_FACE);
+  try {
+    for (const entry of entries ?? []) {
+      entry.drawCalls = 0;
+      if (!entry.gpuReady || !entry.gpu) continue;
+      for (const shapeGpu of entry.gpu.shapes) {
+        const texture = entry.gpu.textures.get(shapeGpu.textureKey);
+        if (!texture) continue;
+        const opaque = shapeGpu.materialState?.kind === 'opaque';
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.uniform3fv(resources.waterUniforms.uDiffuse, shapeGpu.diffuse);
+        gl.uniform1f(resources.waterUniforms.uOpacity, shapeGpu.opacity);
+        if (opaque) {
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+        }
+        gl.bindVertexArray(shapeGpu.vao);
+        gl.drawElements(
+          gl.TRIANGLES,
+          shapeGpu.indexCount,
+          gl.UNSIGNED_SHORT,
+          0,
+        );
+        if (opaque) {
+          gl.depthMask(false);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        }
+        entry.drawCalls += 1;
+        stats.drawCalls += 1;
+        stats.drawnShapeCount += 1;
+        stats.materialCount += 1;
+        if (opaque) {
+          stats.opaqueShapeCount += 1;
+          stats.depthWriteShapeCount += 1;
+        } else {
+          stats.alphaBlendedShapeCount += 1;
+        }
+        if (shapeGpu.materialState?.rawDepthWrite) {
+          stats.rawDepthWriteShapeCount += 1;
+        }
+        stats.triangles += shapeGpu.triangleCount;
+        stats.vertices += shapeGpu.vertexCount;
+      }
+      if (entry.drawCalls > 0) stats.drawnNifIds.push(entry.nifId);
+    }
+  } finally {
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+  }
+  return stats;
+}
+
 function createGlResources(gl) {
   const skyProgram = createProgram(gl, SKY_VERTEX_SHADER, SKY_FRAGMENT_SHADER);
   const terrainProgram = createProgram(
@@ -5553,6 +8146,11 @@ function createGlResources(gl) {
     gl,
     PORTAL_VERTEX_SHADER,
     PORTAL_FRAGMENT_SHADER,
+  );
+  const waterProgram = createProgram(
+    gl,
+    WATER_VERTEX_SHADER,
+    WATER_FRAGMENT_SHADER,
   );
   const skyVao = gl.createVertexArray();
   const skyUniforms = uniformLocations(gl, skyProgram, [
@@ -5633,6 +8231,12 @@ function createGlResources(gl) {
     'uTime',
     'uHighlight',
   ]);
+  const waterUniforms = uniformLocations(gl, waterProgram, [
+    'uViewProjection',
+    'uTexture',
+    'uDiffuse',
+    'uOpacity',
+  ]);
   const materialWhiteTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, materialWhiteTexture);
   gl.texImage2D(
@@ -5708,12 +8312,14 @@ function createGlResources(gl) {
     actorProgram,
     characterModelProgram,
     portalProgram,
+    waterProgram,
     skyVao,
     skyUniforms,
     terrainUniforms,
     actorUniforms,
     characterModelUniforms,
     portalUniforms,
+    waterUniforms,
     materialWhiteTexture,
     actorVao,
     actorPositionBuffer,
@@ -5742,6 +8348,7 @@ function deleteGlResources(gl, resources) {
   gl.deleteVertexArray(resources.skyVao);
   gl.deleteVertexArray(resources.portalVao);
   gl.deleteProgram(resources.portalProgram);
+  gl.deleteProgram(resources.waterProgram);
   gl.deleteProgram(resources.characterModelProgram);
   gl.deleteProgram(resources.actorProgram);
   gl.deleteProgram(resources.terrainProgram);
@@ -5843,6 +8450,7 @@ export function createWorldRenderer({
   fetchVillagePropMesh = null,
   fetchEnvironmentMesh = null,
   fetchEtcZoneScene = null,
+  fetchWaterAsset = null,
   characterModelBasePath = CHARACTER_MODEL_BASE_PATH,
   characterTextureBasePath = CHARACTER_TEXTURE_BASE_PATH,
   characterFaceBasePath = CHARACTER_FACE_TEXTURE_BASE_PATH,
@@ -5987,6 +8595,7 @@ export function createWorldRenderer({
   const environmentModelCache = new Map();
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
+  const clientBaseMapDdsCache = new Map();
   let clientBaseMapState = emptyClientBaseMapState();
   const clientMapActiveLayersByEntry = new WeakMap();
   const clientDetailDdsCache = new Map();
@@ -6147,6 +8756,7 @@ export function createWorldRenderer({
   let scatterPreloadDiagnostics = emptyScenePreloadDiagnostics();
   let lastInteriorSceneRenderStats = emptyInteriorSceneRenderStats();
   let pendingInteriorSceneBlendedEntries = [];
+  let waterRuntimeState = createEmptyWaterRuntimeState(null);
 
   function monotonicNow() {
     return (
@@ -6155,6 +8765,426 @@ export function createWorldRenderer({
         ? performance.now()
         : Date.now()
     );
+  }
+
+  function emptyWaterRuntimeDrawStats() {
+    return {
+      drawCalls: 0,
+      triangles: 0,
+      vertices: 0,
+      drawnNifIds: [],
+      drawnShapeCount: 0,
+      materialCount: 0,
+      opaqueShapeCount: 0,
+      alphaBlendedShapeCount: 0,
+      depthWriteShapeCount: 0,
+      rawDepthWriteShapeCount: 0,
+    };
+  }
+
+  function createEmptyWaterRuntimeState(worldId = null) {
+    return {
+      worldId,
+      status: 'idle',
+      plan: null,
+      loaded: null,
+      entries: [],
+      drawStats: emptyWaterRuntimeDrawStats(),
+      residuals: [],
+      errors: [],
+      uploadSession: 0,
+      lastPublishedSignature: '',
+      lastPublishedDiagnostics: null,
+    };
+  }
+
+  function waterRuntimeFetchImpl() {
+    if (typeof fetchWaterAsset === 'function') {
+      return (url, options) => fetchWaterAsset(url, options);
+    }
+    if (typeof globalThis.fetch !== 'function') return undefined;
+    return globalThis.fetch.bind(globalThis);
+  }
+
+  function closeWaterRuntimeEntryImages(entry) {
+    for (const image of entry?.textureImages?.values?.() ?? []) {
+      image?.close?.();
+    }
+    if (entry) entry.textureImages = null;
+  }
+
+  function releaseWaterRuntimeEntry(
+    entry,
+    { deleteGpu = true, closeImages = false } = {},
+  ) {
+    if (!entry) return;
+    if (deleteGpu && entry.gpu) {
+      deleteWaterRuntimeEntryGpu(gl, entry.gpu);
+    }
+    entry.gpu = null;
+    entry.gpuReady = false;
+    entry.gpuShapeCount = 0;
+    entry.textureUploadCount = 0;
+    entry.drawCalls = 0;
+    if (closeImages) closeWaterRuntimeEntryImages(entry);
+  }
+
+  function releaseWaterRuntimeStateResources(
+    state,
+    { deleteGpu = true, closeImages = true } = {},
+  ) {
+    if (!state) return;
+    state.uploadSession += 1;
+    for (const entry of state.entries) {
+      releaseWaterRuntimeEntry(entry, { deleteGpu, closeImages });
+    }
+  }
+
+  function initializeWaterRuntimeState(worldInput) {
+    releaseWaterRuntimeStateResources(waterRuntimeState, {
+      deleteGpu: !contextLost,
+      closeImages: true,
+    });
+    waterRuntimeState = createEmptyWaterRuntimeState(
+      worldInput?.id === undefined ? null : String(worldInput.id),
+    );
+    publishWaterRuntimeDiagnostics({ force: true });
+    return waterRuntimeState;
+  }
+
+  function computeWaterRuntimeStatus(state) {
+    if (state.loaded?.status === 'not-applicable') return 'not-applicable';
+    if (state.loaded?.status === 'blocked-placement') return 'blocked-placement';
+    const hasReady = state.entries.some(
+      (entry) => entry.status === 'ready' && entry.gpuReady,
+    );
+    const hasError = state.errors.length > 0
+      || state.entries.some((entry) => entry.status === 'error');
+    if (hasError) return hasReady ? 'partial' : 'error';
+    if (hasReady) return 'ready';
+    return state.loaded?.status === 'unsupported' ? 'unsupported' : 'idle';
+  }
+
+  function buildCurrentWaterRuntimeDiagnostics(state = waterRuntimeState) {
+    return buildWaterRuntimeDiagnostics({
+      worldId: state.worldId,
+      plan: state.plan,
+      status: state.status,
+      manifestFetched: Boolean(state.loaded?.manifestFetched),
+      zoneFetched: Boolean(state.loaded?.zoneFetched),
+      manifestSummary: state.loaded?.manifest?.summary ?? null,
+      entries: state.entries,
+      drawStats: state.drawStats,
+      residuals: state.residuals,
+      errors: state.errors,
+    });
+  }
+
+  function waterRuntimeDiagnosticsSignature(state) {
+    return [
+      state.status,
+      state.loaded?.manifestFetched ? 1 : 0,
+      state.loaded?.zoneFetched ? 1 : 0,
+      state.entries.map((entry) => [
+        entry.nifId,
+        entry.status,
+        entry.gpuReady ? 1 : 0,
+        entry.gpuShapeCount,
+        entry.textureUploadCount,
+        entry.drawCalls,
+        entry.error?.code ?? '',
+      ].join(':')).join(','),
+      state.drawStats.drawCalls,
+      state.drawStats.triangles,
+      state.drawStats.vertices,
+      state.drawStats.drawnNifIds.join(','),
+      state.drawStats.materialCount,
+      state.drawStats.opaqueShapeCount,
+      state.drawStats.alphaBlendedShapeCount,
+      state.drawStats.depthWriteShapeCount,
+      state.drawStats.rawDepthWriteShapeCount,
+      state.errors.map((error) => error?.code ?? '').join(','),
+      state.residuals.join(','),
+    ].join('|');
+  }
+
+  function publishWaterRuntimeDiagnostics({ force = false } = {}) {
+    const state = waterRuntimeState;
+    const signature = waterRuntimeDiagnosticsSignature(state);
+    if (!force && signature === state.lastPublishedSignature) {
+      return state.lastPublishedDiagnostics;
+    }
+    const diagnostics = buildCurrentWaterRuntimeDiagnostics(state);
+    state.lastPublishedSignature = signature;
+    state.lastPublishedDiagnostics = diagnostics;
+    try {
+      canvas.dataset.waterAssets = JSON.stringify(diagnostics);
+    } catch {}
+    return diagnostics;
+  }
+
+  function snapshotWaterRuntimeDiagnostics() {
+    const diagnostics = waterRuntimeState.lastPublishedDiagnostics
+      ?? buildCurrentWaterRuntimeDiagnostics(waterRuntimeState);
+    return {
+      ...diagnostics,
+      blockers: [...diagnostics.blockers],
+      residuals: [...diagnostics.residuals],
+      errors: diagnostics.errors.map((entry) => ({ ...entry })),
+      records: diagnostics.records.map((entry) => ({ ...entry })),
+    };
+  }
+
+  async function decodeWaterRuntimeTextureImage(textureSpec, loadedTexture) {
+    if (
+      typeof globalThis.createImageBitmap !== 'function'
+      || typeof globalThis.Blob !== 'function'
+    ) {
+      throw waterRuntimeError(
+        'WATER_TEXTURE_DECODE_UNAVAILABLE',
+        `当前环境缺少 PNG 解码能力：${textureSpec.fileName}`,
+      );
+    }
+    try {
+      const blob = new globalThis.Blob(
+        [loadedTexture.bytes],
+        { type: 'image/png' },
+      );
+      const image = await globalThis.createImageBitmap(blob);
+      if (
+        Number(image?.width) !== Number(textureSpec.width ?? image?.width)
+        || Number(image?.height) !== Number(textureSpec.height ?? image?.height)
+      ) {
+        image?.close?.();
+        throw waterRuntimeError(
+          'WATER_TEXTURE_DECODE_DIMENSIONS_MISMATCH',
+          `水体纹理解码尺寸不匹配：${textureSpec.fileName}`,
+        );
+      }
+      return image;
+    } catch (error) {
+      if (error?.code) throw error;
+      throw waterRuntimeError(
+        'WATER_TEXTURE_DECODE_FAILED',
+        `水体纹理 PNG 解码失败：${textureSpec.fileName}`,
+        { cause: error },
+      );
+    }
+  }
+
+  async function ensureWaterRuntimeEntryImages(
+    state,
+    entry,
+    requestGeneration,
+  ) {
+    const images = entry.textureImages ?? new Map();
+    entry.textureImages = images;
+    for (const spec of entry.renderData?.textures ?? []) {
+      if (images.has(spec.key)) continue;
+      const loadedTexture = entry.textures.find(
+        (texture) => texture.key === spec.key,
+      );
+      if (!loadedTexture) {
+        throw waterRuntimeError(
+          'WATER_TEXTURE_GPU_SOURCE_MISSING',
+          `水体纹理载荷缺失：${spec.fileName}`,
+        );
+      }
+      const image = await decodeWaterRuntimeTextureImage(
+        { ...spec, width: loadedTexture.width, height: loadedTexture.height },
+        loadedTexture,
+      );
+      if (
+        state !== waterRuntimeState
+        || generation !== requestGeneration
+        || disposed
+      ) {
+        image?.close?.();
+        return null;
+      }
+      images.set(spec.key, image);
+    }
+    return images;
+  }
+
+  async function uploadWaterRuntimeLoadedState(state, requestGeneration) {
+    const uploadSession = state.uploadSession + 1;
+    state.uploadSession = uploadSession;
+    state.drawStats = emptyWaterRuntimeDrawStats();
+    const uploadCandidates = state.entries.filter(
+      (entry) => entry.loadStatus === 'ready',
+    );
+    for (const entry of uploadCandidates) {
+      if (entry.gpu) releaseWaterRuntimeEntry(entry, { closeImages: false });
+      entry.status = 'ready';
+      entry.error = null;
+      entry.gpuReady = false;
+      entry.gpuShapeCount = 0;
+      entry.textureUploadCount = 0;
+      entry.drawCalls = 0;
+    }
+    await Promise.all(uploadCandidates.map(async (entry) => {
+      try {
+        const images = await ensureWaterRuntimeEntryImages(
+          state,
+          entry,
+          requestGeneration,
+        );
+        if (!images) return;
+        if (
+          state !== waterRuntimeState
+          || generation !== requestGeneration
+          || disposed
+          || contextLost
+          || state.uploadSession !== uploadSession
+        ) {
+          return;
+        }
+        const gpu = createWaterRuntimeEntryGpu(gl, entry, images);
+        if (
+          state !== waterRuntimeState
+          || generation !== requestGeneration
+          || disposed
+          || contextLost
+          || state.uploadSession !== uploadSession
+        ) {
+          deleteWaterRuntimeEntryGpu(gl, gpu);
+          return;
+        }
+        entry.gpu = gpu;
+        entry.gpuReady = true;
+        entry.gpuShapeCount = gpu.shapeCount;
+        entry.textureUploadCount = gpu.textureCount;
+        entry.status = 'ready';
+        entry.error = null;
+      } catch (error) {
+        if (
+          state !== waterRuntimeState
+          || generation !== requestGeneration
+          || disposed
+        ) {
+          return;
+        }
+        if (entry.gpu) releaseWaterRuntimeEntry(entry, { closeImages: false });
+        closeWaterRuntimeEntryImages(entry);
+        entry.status = 'error';
+        entry.error = serializeWaterRuntimeError(error);
+        entry.gpuReady = false;
+        entry.gpuShapeCount = 0;
+        entry.textureUploadCount = 0;
+        entry.drawCalls = 0;
+      }
+    }));
+    if (
+      state !== waterRuntimeState
+      || generation !== requestGeneration
+      || disposed
+      || state.uploadSession !== uploadSession
+    ) {
+      return false;
+    }
+    if (contextLost) {
+      state.status = 'context-lost';
+      publishWaterRuntimeDiagnostics({ force: true });
+      return false;
+    }
+    state.status = computeWaterRuntimeStatus(state);
+    publishWaterRuntimeDiagnostics({ force: true });
+    return state.entries.some((entry) => entry.status === 'ready' && entry.gpuReady);
+  }
+
+  async function preloadWaterRuntime(worldInput, requestGeneration) {
+    const state = waterRuntimeState;
+    try {
+      const loaded = await loadWaterRuntimeZoneAssets({
+        world: worldInput,
+        fetchImpl: waterRuntimeFetchImpl(),
+      });
+      if (
+        state !== waterRuntimeState
+        || generation !== requestGeneration
+        || disposed
+      ) {
+        return false;
+      }
+      state.loaded = loaded;
+      state.plan = loaded.plan ?? null;
+      state.status = loaded.status;
+      const residuals = new Set(loaded.residuals ?? []);
+      if (
+        loaded.plan?.eligibleEntries?.some((entry) => (
+          String(entry.placementStatus ?? '').startsWith('partial')
+          || entry.boundaryToleranceApplied === true
+        ))
+      ) {
+        residuals.add('modern-zone-clipping-deferred');
+      }
+      if ((loaded.plan?.blockedEntries?.length ?? 0) > 0) {
+        residuals.add('placement-blocked-assets-deferred');
+      }
+      state.residuals = [...residuals];
+      state.errors = [];
+      state.entries = (loaded.entries ?? []).map((entry) => ({
+        nifId: entry.nifId,
+        family: entry.family,
+        status: entry.status,
+        loadStatus: entry.status,
+        entry: entry.entry ?? null,
+        sceneSha256: entry.sceneSha256 ?? null,
+        nifSha256: entry.nifSha256 ?? null,
+        sceneSize: entry.sceneSize ?? 0,
+        nifSize: entry.nifSize ?? 0,
+        renderData: entry.renderData ?? null,
+        textures: entry.textures ?? [],
+        residuals: entry.residuals ?? [],
+        error: entry.error ?? null,
+        gpu: null,
+        gpuReady: false,
+        gpuShapeCount: 0,
+        textureUploadCount: 0,
+        drawCalls: 0,
+        textureImages: null,
+      }));
+      state.drawStats = emptyWaterRuntimeDrawStats();
+      publishWaterRuntimeDiagnostics({ force: true });
+      if (!state.entries.some((entry) => entry.loadStatus === 'ready')) {
+        return false;
+      }
+      if (contextLost) {
+        state.status = 'context-lost';
+        publishWaterRuntimeDiagnostics({ force: true });
+        return false;
+      }
+      return await uploadWaterRuntimeLoadedState(state, requestGeneration);
+    } catch (error) {
+      if (
+        state !== waterRuntimeState
+        || generation !== requestGeneration
+        || disposed
+      ) {
+        return false;
+      }
+      try {
+        state.plan = resolveWaterRuntimeZonePlan(worldInput);
+      } catch {}
+      state.status = 'error';
+      state.errors = [serializeWaterRuntimeError(error)];
+      state.drawStats = emptyWaterRuntimeDrawStats();
+      publishWaterRuntimeDiagnostics({ force: true });
+      return false;
+    }
+  }
+
+  function drawWaterRuntimePass(viewProjection) {
+    const state = waterRuntimeState;
+    if (!state || state.entries.length === 0) return;
+    state.drawStats = drawWaterRuntimeGpu(
+      gl,
+      resources,
+      state.entries,
+      viewProjection,
+    );
+    publishWaterRuntimeDiagnostics();
   }
 
   function scheduleModelDecodePump() {
@@ -6711,6 +9741,57 @@ export function createWorldRenderer({
     return record.promise;
   }
 
+  function recordClientBaseMapError(code) {
+    clientBaseMapState.errors[code] =
+      (clientBaseMapState.errors[code] ?? 0) + 1;
+  }
+
+  function recordClientBaseMapBlocker(code, message, { layer = null } = {}) {
+    const encoding = clientBaseMapState.textureEncoding === 'dds'
+      ? 'dds'
+      : 'png';
+    clientBaseMapState.blockers.push({
+      code,
+      message: String(message ?? code),
+      sourceZoneId: layer?.sourceZoneId ?? null,
+      encoding,
+      assetUrl: layer
+        ? (encoding === 'dds' ? layer.ddsAssetUrl : layer.pngAssetUrl)
+        : null,
+    });
+  }
+
+  function clientBaseMapTextureCapability() {
+    let s3tcSupported = false;
+    try {
+      s3tcSupported = Boolean(
+        gl.getExtension('WEBGL_compressed_texture_s3tc'),
+      );
+    } catch {
+      s3tcSupported = false;
+    }
+    const compressedTextureArraySupported =
+      typeof gl.compressedTexImage3D === 'function';
+    let maxArrayTextureLayers = null;
+    let maxTextureSize = null;
+    try {
+      const value = Number(gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
+      if (Number.isFinite(value)) maxArrayTextureLayers = value;
+    } catch {}
+    try {
+      const value = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      if (Number.isFinite(value)) maxTextureSize = value;
+    } catch {}
+    return {
+      webgl2: true,
+      extensionName: 'WEBGL_compressed_texture_s3tc',
+      s3tcSupported,
+      compressedTextureArraySupported,
+      maxArrayTextureLayers,
+      maxTextureSize,
+    };
+  }
+
   function releaseClientBaseMapTexture() {
     if (clientBaseMapState.texture) {
       gl.deleteTexture(clientBaseMapState.texture);
@@ -6718,11 +9799,14 @@ export function createWorldRenderer({
     clientBaseMapState.texture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.textureFormat = null;
+    clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
+    clientBaseMapState.lastUploadError = null;
   }
 
   function requestClientBaseMapImage(layer) {
-    const key = layer.assetUrl;
+    const key = layer.pngAssetUrl ?? layer.assetUrl;
     const existing = clientBaseMapImageCache.get(key);
     if (existing?.status === 'ready') {
       return Promise.resolve(existing);
@@ -6763,11 +9847,270 @@ export function createWorldRenderer({
     return record.promise;
   }
 
+  function requestClientBaseMapDds(layer) {
+    const key = layer.ddsAssetUrl;
+    const existing = clientBaseMapDdsCache.get(key);
+    if (existing?.status === 'ready') {
+      return Promise.resolve(existing);
+    }
+    if (existing?.status === 'loading') {
+      return existing.promise;
+    }
+    if (
+      existing?.status === 'error'
+      && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
+    ) {
+      return Promise.resolve(existing);
+    }
+    const record = {
+      status: 'loading',
+      fileName: `base${layer.sourceZoneId}.dds`,
+      url: key,
+      buffer: null,
+      inspection: null,
+      error: null,
+      failedAt: 0,
+      promise: null,
+    };
+    record.promise = (async () => {
+      try {
+        if (typeof globalThis.fetch !== 'function') {
+          const error = new Error('当前环境无法读取区域地图 DDS');
+          error.code = 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+          throw error;
+        }
+        const response = await globalThis.fetch(key);
+        if (!response.ok) {
+          const error = new Error(
+            `区域地图 ${record.fileName} 读取失败 (${response.status})`,
+          );
+          error.code = response.status === 404
+            ? 'CLIENT_BASE_MAP_DDS_TEXTURE_NOT_FOUND'
+            : 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+          error.status = response.status;
+          throw error;
+        }
+        record.buffer = await response.arrayBuffer();
+        let inspection;
+        try {
+          inspection = inspectClientDetailDds(record.buffer);
+        } catch (inspectionError) {
+          const error = inspectionError instanceof Error
+            ? inspectionError
+            : new Error(String(inspectionError));
+          error.code = /格式不受支持/.test(error.message)
+            ? 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED'
+            : 'CLIENT_BASE_MAP_DDS_INVALID';
+          throw error;
+        }
+        if (!['DXT1', 'DXT5'].includes(inspection.fourCC)) {
+          const error = new Error(
+            `区域地图 ${record.fileName} DDS 格式不受支持：${inspection.fourCC}`,
+          );
+          error.code = 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED';
+          throw error;
+        }
+        record.inspection = {
+          bytes: record.buffer.byteLength,
+          width: inspection.width,
+          height: inspection.height,
+          mipMapCount: inspection.mipMapCount,
+          fourCC: inspection.fourCC,
+        };
+        record.status = 'ready';
+      } catch (caught) {
+        const error = caught instanceof Error
+          ? caught
+          : new Error(String(caught));
+        if (!error.code) {
+          error.code = 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED';
+        }
+        record.status = 'error';
+        record.error = error;
+        record.failedAt = Date.now();
+      }
+      return record;
+    })();
+    clientBaseMapDdsCache.set(key, record);
+    return record.promise;
+  }
+
+  function rebuildClientBaseMapDdsTexture(layers) {
+    const state = clientBaseMapState;
+    const s3tc = (() => {
+      try {
+        return gl.getExtension('WEBGL_compressed_texture_s3tc');
+      } catch {
+        return null;
+      }
+    })();
+    if (!s3tc || typeof gl.compressedTexImage3D !== 'function') {
+      state.textureCapability = {
+        ...(state.textureCapability ?? {}),
+        s3tcSupported: Boolean(s3tc),
+        compressedTextureArraySupported:
+          typeof gl.compressedTexImage3D === 'function',
+      };
+      recordClientBaseMapError('CLIENT_BASE_MAP_S3TC_UNSUPPORTED');
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_S3TC_UNSUPPORTED',
+        'WebGL2 缺少 S3TC 或 compressedTexImage3D，DDS 底图不上传且不降级 PNG',
+      );
+      return false;
+    }
+    const records = layers.map((layer) => (
+      clientBaseMapDdsCache.get(layer.ddsAssetUrl)
+    ));
+    state.failedLayerCount = records.filter((record) => (
+      record?.status === 'error'
+    )).length;
+    const ready = records.filter((record) => (
+      record?.status === 'ready'
+      && record.buffer
+      && record.inspection
+    ));
+    if (ready.length !== layers.length) {
+      if (ready.length > 0) {
+        recordClientBaseMapError('CLIENT_BASE_MAP_DDS_LAYER_SET_INCOMPLETE');
+        recordClientBaseMapBlocker(
+          'CLIENT_BASE_MAP_DDS_LAYER_SET_INCOMPLETE',
+          `DDS 图层集不完整：${ready.length}/${layers.length}，拒绝部分上传`,
+        );
+      }
+      return false;
+    }
+    let payload;
+    try {
+      payload = buildCompressedTextureArrayPayload(
+        ready.map((record) => record.buffer),
+      );
+    } catch (error) {
+      const code = /格式不受支持/.test(error?.message ?? '')
+        ? 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED'
+        : 'CLIENT_BASE_MAP_DDS_INVALID';
+      recordClientBaseMapError(code);
+      recordClientBaseMapBlocker(
+        code,
+        error?.message ?? String(error),
+      );
+      state.lastUploadError = error?.message ?? String(error);
+      return false;
+    }
+    const internalFormat = payload.fourCC === 'DXT1'
+      ? s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT
+      : payload.fourCC === 'DXT5'
+        ? s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT
+        : null;
+    if (!internalFormat) {
+      const code = 'CLIENT_BASE_MAP_DDS_FORMAT_UNSUPPORTED';
+      recordClientBaseMapError(code);
+      recordClientBaseMapBlocker(
+        code,
+        `S3TC 不支持 DDS 格式：${payload.fourCC}`,
+      );
+      return false;
+    }
+    if (typeof gl.createTexture !== 'function') {
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED');
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED',
+        'WebGL2 无法创建纹理数组',
+      );
+      return false;
+    }
+    const texture = gl.createTexture();
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (typeof gl.getError === 'function') {
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          if (gl.getError() === gl.NO_ERROR) break;
+        }
+      }
+      for (const level of payload.levels) {
+        gl.compressedTexImage3D(
+          gl.TEXTURE_2D_ARRAY,
+          level.level,
+          internalFormat,
+          level.width,
+          level.height,
+          payload.layerCount,
+          0,
+          level.data,
+        );
+      }
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_WRAP_S,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_WRAP_T,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MAG_FILTER,
+        gl.LINEAR,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D_ARRAY,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      if (gl.TEXTURE_MAX_LEVEL !== undefined) {
+        gl.texParameteri(
+          gl.TEXTURE_2D_ARRAY,
+          gl.TEXTURE_MAX_LEVEL,
+          payload.mipMapCount - 1,
+        );
+      }
+      const uploadGlError = typeof gl.getError === 'function'
+        ? gl.getError()
+        : gl.NO_ERROR;
+      if (uploadGlError !== gl.NO_ERROR) {
+        throw new Error(
+          `compressedTexImage3D 失败：0x${Number(uploadGlError).toString(16)}`,
+        );
+      }
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+      state.texture = texture;
+      state.textureWidth = payload.width;
+      state.textureHeight = payload.height;
+      state.textureEncoding = 'dds';
+      state.textureFormat = payload.fourCC;
+      state.mipMapCount = payload.mipMapCount;
+      state.uploadedLayerCount = payload.layerCount;
+      state.failedLayerCount = 0;
+      state.lastUploadError = null;
+      return true;
+    } catch (error) {
+      gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
+      gl.deleteTexture?.(texture);
+      recordClientBaseMapError(
+        'CLIENT_BASE_MAP_DDS_TEXTURE_UPLOAD_FAILED',
+      );
+      recordClientBaseMapBlocker(
+        'CLIENT_BASE_MAP_DDS_TEXTURE_UPLOAD_FAILED',
+        error?.message ?? String(error),
+      );
+      state.lastUploadError = error?.message ?? String(error);
+      return false;
+    }
+  }
+
   function rebuildClientBaseMapTexture() {
     releaseClientBaseMapTexture();
     const layers = clientBaseMapState.layers;
     if (layers.length === 0) return false;
-    const records = layers.map((layer) => clientBaseMapImageCache.get(layer.assetUrl));
+    if (clientBaseMapState.textureEncoding === 'dds') {
+      return rebuildClientBaseMapDdsTexture(layers);
+    }
+    const records = layers.map((layer) => (
+      clientBaseMapImageCache.get(layer.pngAssetUrl ?? layer.assetUrl)
+    ));
     const ready = records.filter((record) => (
       record?.status === 'ready' && record.image
     ));
@@ -6784,7 +10127,7 @@ export function createWorldRenderer({
       || width < 1
       || height < 1
     ) {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_INVALID_IMAGE_SIZE = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_INVALID_IMAGE_SIZE');
       return false;
     }
     if (
@@ -6793,11 +10136,11 @@ export function createWorldRenderer({
         || Number(record.image.height ?? record.image.naturalHeight ?? 0) !== height
       ))
     ) {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_SIZE_MISMATCH = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_SIZE_MISMATCH');
       return false;
     }
     if (typeof gl.createTexture !== 'function' || typeof gl.texImage3D !== 'function') {
-      clientBaseMapState.errors.CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED');
       return false;
     }
     const texture = gl.createTexture();
@@ -6866,12 +10209,17 @@ export function createWorldRenderer({
       clientBaseMapState.texture = texture;
       clientBaseMapState.textureWidth = width;
       clientBaseMapState.textureHeight = height;
+      clientBaseMapState.textureEncoding = 'png';
+      clientBaseMapState.textureFormat = 'RGBA8';
+      clientBaseMapState.mipMapCount =
+        Math.floor(Math.log2(Math.max(width, height))) + 1;
       clientBaseMapState.uploadedLayerCount = uploadedLayerCount;
+      clientBaseMapState.lastUploadError = null;
       return true;
     } catch (error) {
       gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
       gl.deleteTexture?.(texture);
-      clientBaseMapState.errors.CLIENT_BASE_MAP_TEXTURE_UPLOAD_FAILED = 1;
+      recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_UPLOAD_FAILED');
       clientBaseMapState.lastUploadError = error?.message ?? String(error);
       return false;
     }
@@ -6883,7 +10231,25 @@ export function createWorldRenderer({
     clientBaseMapState.worldId = worldInput?.id === undefined
       ? null
       : String(worldInput.id);
+    clientBaseMapState.runtimeSelection =
+      resolveClientBaseMapRuntimeSelection(worldInput);
     clientBaseMapState.layers = resolveClientBaseMapLayers(worldInput);
+    clientBaseMapState.textureCapability = clientBaseMapTextureCapability();
+    clientBaseMapState.texturePolicy = resolveClientBaseMapTexturePolicy({
+      textureCompressionEnabled: CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED,
+      s3tcSupported: clientBaseMapState.textureCapability.s3tcSupported,
+      compressedTextureArraySupported:
+        clientBaseMapState.textureCapability.compressedTextureArraySupported,
+      useResource: true,
+    });
+    clientBaseMapState.textureEncoding =
+      clientBaseMapState.texturePolicy.selectedEncoding;
+    for (const layer of clientBaseMapState.layers) {
+      layer.encoding = clientBaseMapState.textureEncoding;
+      layer.requestedAssetUrl = clientBaseMapState.textureEncoding === 'dds'
+        ? layer.ddsAssetUrl
+        : layer.pngAssetUrl;
+    }
     clientBaseMapState.rects = clientBaseMapState.layers.map(
       (layer) => layer.rect,
     );
@@ -6898,15 +10264,42 @@ export function createWorldRenderer({
       return awaitLoads ? Promise.resolve(false) : null;
     }
     const loadPromise = Promise.all(
-      state.layers.map(async (layer, layerIndex) => {
-        const record = await requestClientBaseMapImage(layer);
+      state.layers.map(async (layer) => {
+        const encoding = state.textureEncoding === 'dds' ? 'dds' : 'png';
+        const requestedAssetUrl = encoding === 'dds'
+          ? layer.ddsAssetUrl
+          : layer.pngAssetUrl;
+        const requestEntry = {
+          layerIndex: layer.layerIndex,
+          sourceZoneId: layer.sourceZoneId,
+          encoding,
+          assetUrl: requestedAssetUrl,
+          status: 'pending',
+          errorCode: null,
+        };
+        state.requestLog.push(requestEntry);
+        const record = encoding === 'dds'
+          ? await requestClientBaseMapDds(layer)
+          : await requestClientBaseMapImage(layer);
         if (state !== clientBaseMapState) return;
         if (record.status === 'error') {
-          const code = record.error?.code ?? 'CLIENT_BASE_MAP_IMAGE_ERROR';
-          state.errors[code] = (state.errors[code] ?? 0) + 1;
+          const code = record.error?.code ?? (
+            encoding === 'dds'
+              ? 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED'
+              : 'CLIENT_BASE_MAP_IMAGE_ERROR'
+          );
+          requestEntry.status = 'error';
+          requestEntry.errorCode = code;
+          recordClientBaseMapError(code);
           state.failedLayerCount += 1;
+          recordClientBaseMapBlocker(
+            code,
+            record.error?.message ?? `${requestedAssetUrl} 读取失败`,
+            { layer },
+          );
         } else if (record.status === 'ready') {
           layer.loaded = true;
+          requestEntry.status = 'ready';
         }
       }),
     ).then(() => {
@@ -6918,32 +10311,103 @@ export function createWorldRenderer({
   }
 
   function clientBaseMapAssetState() {
+    const encoding = clientBaseMapState.textureEncoding === 'dds'
+      ? 'dds'
+      : 'png';
+    const cache = encoding === 'dds'
+      ? clientBaseMapDdsCache
+      : clientBaseMapImageCache;
     const layers = clientBaseMapState.layers.map((layer) => {
-      const record = clientBaseMapImageCache.get(layer.assetUrl);
+      const requestedAssetUrl = encoding === 'dds'
+        ? layer.ddsAssetUrl
+        : layer.pngAssetUrl;
+      const record = cache.get(requestedAssetUrl);
+      const inspection = encoding === 'dds'
+        ? record?.inspection ?? null
+        : null;
+      const imageWidth = encoding === 'png'
+        ? Number(record?.image?.width ?? record?.image?.naturalWidth ?? 0)
+        : 0;
+      const imageHeight = encoding === 'png'
+        ? Number(record?.image?.height ?? record?.image?.naturalHeight ?? 0)
+        : 0;
       return {
         layerIndex: layer.layerIndex,
         sourceZoneId: layer.sourceZoneId,
         assetUrl: layer.assetUrl,
+        pngAssetUrl: layer.pngAssetUrl,
+        ddsAssetUrl: layer.ddsAssetUrl,
+        requestedAssetUrl,
+        encoding,
         status: record?.status ?? 'idle',
+        loaded: record?.status === 'ready',
         mappingBasis: layer.mappingBasis,
         rect: { ...layer.rect },
+        bytes: encoding === 'dds'
+          ? record?.buffer?.byteLength ?? null
+          : null,
+        width: encoding === 'dds'
+          ? inspection?.width ?? null
+          : imageWidth || null,
+        height: encoding === 'dds'
+          ? inspection?.height ?? null
+          : imageHeight || null,
+        mipMapCount: inspection?.mipMapCount ?? null,
+        fourCC: inspection?.fourCC ?? null,
         error: record?.error
           ? {
-            code: record.error.code ?? 'CLIENT_BASE_MAP_IMAGE_ERROR',
+            code: record.error.code ?? (
+              encoding === 'dds'
+                ? 'CLIENT_BASE_MAP_DDS_TEXTURE_FETCH_FAILED'
+                : 'CLIENT_BASE_MAP_IMAGE_ERROR'
+            ),
             message: record.error.message,
           }
           : null,
       };
     });
+    const errors = { ...clientBaseMapState.errors };
+    const texturePolicy = clientBaseMapState.texturePolicy
+      ? {
+          ...clientBaseMapState.texturePolicy,
+          reasons: [...(clientBaseMapState.texturePolicy.reasons ?? [])],
+        }
+      : null;
     return {
       worldId: clientBaseMapState.worldId,
       layerCount: layers.length,
+      runtimeSelection: {
+        ...clientBaseMapState.runtimeSelection,
+        identity: clientBaseMapState.runtimeSelection.identity
+          ? { ...clientBaseMapState.runtimeSelection.identity }
+          : null,
+      },
+      texturePolicy,
+      textureCapability: clientBaseMapState.textureCapability
+        ? { ...clientBaseMapState.textureCapability }
+        : null,
+      textureEncoding: encoding,
+      textureFormat: clientBaseMapState.textureFormat,
+      mipMapCount: clientBaseMapState.mipMapCount,
+      selectedAssetUrls: layers.map((layer) => layer.requestedAssetUrl),
       uploadedLayerCount: clientBaseMapState.uploadedLayerCount,
       failedLayerCount: clientBaseMapState.failedLayerCount,
       textureReady: Boolean(clientBaseMapState.texture),
       textureWidth: clientBaseMapState.textureWidth,
       textureHeight: clientBaseMapState.textureHeight,
-      errors: { ...clientBaseMapState.errors },
+      failureFallbackAttempted: clientBaseMapState.failureFallbackAttempted,
+      errorCount: Object.values(errors).reduce(
+        (sum, count) => sum + Number(count || 0),
+        0,
+      ),
+      errors,
+      blockers: clientBaseMapState.blockers.map((blocker) => ({
+        ...blocker,
+      })),
+      requestLog: clientBaseMapState.requestLog.map((entry) => ({
+        ...entry,
+      })),
+      lastUploadError: clientBaseMapState.lastUploadError,
       layers,
     };
   }
@@ -7390,6 +10854,11 @@ export function createWorldRenderer({
       renderReady: dataTextureReady && detailTextureReady,
       texturesReady: dataTextureReady && detailTextureReady && decalComplete,
       errors: { ...state.errors },
+      layers: state.layers.map((layer) => ({
+        layerIndex: layer.layerIndex,
+        sourceZoneId: layer.sourceZoneId,
+        rect: { ...layer.rect },
+      })),
       detailAssets,
       decalAssets,
       lightingAssets,
@@ -8333,6 +11802,8 @@ export function createWorldRenderer({
 
   function requestInteriorSceneModel(interiorScene) {
     const zoneId = resolveInteriorSceneModelId(interiorScene);
+    const logicalZoneId =
+      resolveInteriorSceneLogicalZoneId(interiorScene) ?? zoneId;
     const key = zoneId ? `z${zoneId}` : '';
     if (!zoneId) {
       const error = new TypeError('无效的室内场景描述');
@@ -8349,8 +11820,20 @@ export function createWorldRenderer({
         failedAt: Date.now(),
       };
     }
+    const identity = getEtcZoneSceneIdentity(logicalZoneId)
+      ?? getEtcZoneSceneIdentity(zoneId);
+    const attachLogicalIdentity = (record) => {
+      record.logicalZoneId = logicalZoneId;
+      record.assetZoneId = zoneId;
+      record.aliasIdentity = { ...identity };
+      if (!record.logicalZoneIds.includes(logicalZoneId)) {
+        record.logicalZoneIds.push(logicalZoneId);
+      }
+      return record;
+    };
     const existing = interiorSceneModelCache.get(key);
     if (existing?.status === 'ready') {
+      attachLogicalIdentity(existing);
       queueCharacterModelGpuUpload(existing, {
         kind: 'interior',
         priority: 15,
@@ -8359,9 +11842,10 @@ export function createWorldRenderer({
       return existing;
     }
     if (existing?.status === 'loading') {
-      return existing;
+      return attachLogicalIdentity(existing);
     }
     if (existing?.status === 'partial') {
+      attachLogicalIdentity(existing);
       if (Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS) {
         queueCharacterModelGpuUpload(existing, {
           kind: 'interior',
@@ -8376,12 +11860,16 @@ export function createWorldRenderer({
       existing?.status === 'error'
       && Date.now() - existing.failedAt < CHARACTER_ASSET_RETRY_MS
     ) {
-      return existing;
+      return attachLogicalIdentity(existing);
     }
     const requestUrl = interiorSceneRequestUrl(interiorScene, zoneId);
     const record = {
       status: 'loading',
       zoneId,
+      assetZoneId: zoneId,
+      logicalZoneId,
+      logicalZoneIds: [logicalZoneId],
+      aliasIdentity: { ...identity },
       modelId: key,
       requestUrl,
       placementSource:
@@ -9499,6 +12987,12 @@ export function createWorldRenderer({
       (record) => ({
         id: record.modelId ?? (record.zoneId ? `z${record.zoneId}` : null),
         zoneId: record.zoneId,
+        assetZoneId: record.assetZoneId ?? record.zoneId,
+        logicalZoneId: record.logicalZoneId ?? record.zoneId,
+        logicalZoneIds: [...(record.logicalZoneIds ?? [])],
+        aliasIdentity: record.aliasIdentity
+          ? { ...record.aliasIdentity }
+          : null,
         status: record.status,
         requestUrl: record.requestUrl,
         error: record.error
@@ -10352,6 +13846,7 @@ export function createWorldRenderer({
     const requestGeneration = generation;
     ready = false;
     clearTerrainEntries();
+    initializeWaterRuntimeState(worldInput);
     clearActorAnimationCache({ resetStats: true });
     frameMaintenance.reset();
     gpuUploadQueue.length = 0;
@@ -10494,6 +13989,7 @@ export function createWorldRenderer({
         preloadInteriorScene({ awaitLoads: true }),
         preloadClientBaseMap({ awaitLoads: true }),
         preloadClientDetail({ awaitLoads: true }),
+        preloadWaterRuntime(worldInput, requestGeneration),
       ]);
       if (requestGeneration !== generation || disposed) {
         return {
@@ -10564,6 +14060,7 @@ export function createWorldRenderer({
       preloadInteriorScene({ awaitLoads: true }),
       preloadClientBaseMap({ awaitLoads: true }),
       preloadClientDetail({ awaitLoads: true }),
+      preloadWaterRuntime(worldInput, requestGeneration),
     ]);
     if (requestGeneration !== generation || disposed) {
       return { terrainAvailable: true, fallback: false, stale: true };
@@ -13877,6 +17374,7 @@ export function createWorldRenderer({
     measure('props', () => drawVillageProps(frame.eye, frame.viewProjection));
     measure('portals', () => drawPortals(frame.eye, frame.viewProjection, timestamp));
     measure('actors', () => drawActors(frame.eye, frame.viewProjection, timestamp));
+    measure('water', () => drawWaterRuntimePass(frame.viewProjection));
     measure('interiorBlended', () => drawInteriorSceneBlendedPass(frame.eye, frame.viewProjection));
     measure('environmentBlended', () => drawEnvironmentBlendedPass(frame.eye, frame.viewProjection));
     measure('vegetationBlended', () => drawVegetationBlendedPass(frame.eye, frame.viewProjection));
@@ -13909,6 +17407,13 @@ export function createWorldRenderer({
     event.preventDefault();
     contextLost = true;
     ready = false;
+    releaseWaterRuntimeStateResources(waterRuntimeState, {
+      deleteGpu: false,
+      closeImages: false,
+    });
+    waterRuntimeState.status = 'context-lost';
+    waterRuntimeState.drawStats = emptyWaterRuntimeDrawStats();
+    publishWaterRuntimeDiagnostics({ force: true });
     gpuUploadQueue.length = 0;
     gpuUploadQueuedRecords = new WeakSet();
     gpuUploadStats.queueLength = 0;
@@ -13964,6 +17469,8 @@ export function createWorldRenderer({
     clientBaseMapState.texture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.textureFormat = null;
+    clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
     clientDetailState.detailTexture = null;
     clientDetailState.decalTexture = null;
@@ -14059,6 +17566,11 @@ export function createWorldRenderer({
       ready = true;
       scheduleStreaming(true);
     }
+    if (waterRuntimeState.entries.some((entry) => entry.loadStatus === 'ready')) {
+      waterRuntimeState.status = 'loading';
+      publishWaterRuntimeDiagnostics({ force: true });
+      void uploadWaterRuntimeLoadedState(waterRuntimeState, generation);
+    }
   }
 
   function onWindowResize() {
@@ -14083,6 +17595,14 @@ export function createWorldRenderer({
     canvas.removeEventListener?.('webglcontextlost', onContextLost);
     canvas.removeEventListener?.('webglcontextrestored', onContextRestored);
     clearTerrainEntries();
+    releaseWaterRuntimeStateResources(waterRuntimeState, {
+      deleteGpu: !contextLost,
+      closeImages: true,
+    });
+    waterRuntimeState = createEmptyWaterRuntimeState(null);
+    try {
+      delete canvas.dataset.waterAssets;
+    } catch {}
     for (const record of characterModelCache.values()) {
       deleteCharacterModelGpu(gl, record.gpu);
     }
@@ -14120,6 +17640,7 @@ export function createWorldRenderer({
     characterTextureImageCache.clear();
     characterTextureGpuCache.clear();
     clientBaseMapImageCache.clear();
+    clientBaseMapDdsCache.clear();
     clientBaseMapState = emptyClientBaseMapState();
     clientDetailDdsCache.clear();
     clientDetailState = emptyClientDetailState();
@@ -14182,6 +17703,7 @@ export function createWorldRenderer({
     getInteriorSceneAssetState: interiorSceneAssetState,
     getClientBaseMapAssetState: clientBaseMapAssetState,
     getClientDetailAssetState: clientDetailAssetState,
+    getWaterAssetState: snapshotWaterRuntimeDiagnostics,
     getRenderSurfaceState: () => ({ ...renderSurfaceState }),
     getRenderStats: () => ({ ...lastCharacterRenderStats }),
     getFrameTimings: () => (

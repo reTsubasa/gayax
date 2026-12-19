@@ -30,6 +30,49 @@ function finiteOptionalNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function compactZoneIdentity(authority) {
+  if (!authority) return null;
+  return {
+    zoneId: authority.zoneId ?? null,
+    parentZoneId: authority.parentZoneId ?? null,
+    regionZoneId: authority.regionZoneId ?? null,
+    runtimeZoneId: authority.runtimeZoneId ?? null,
+    parentDisplayName: authority.parentDisplayName ?? null,
+    regionDisplayName: authority.regionDisplayName ?? null,
+    displayName: authority.displayName ?? null,
+  };
+}
+
+function resolveBaseMapRuntimeSource(clientMap) {
+  const runtime = clientMap?.baseMapRuntime;
+  if (!runtime || !Array.isArray(runtime.layers)) {
+    return {
+      runtime: null,
+      layers: Array.isArray(clientMap?.baseMapLayers)
+        ? clientMap.baseMapLayers
+        : [],
+      coverage: clientMap?.baseMapCoverage ?? null,
+      mappingBasis:
+        clientMap?.baseMapPresentation?.mappingBasis
+        ?? clientMap?.presentation?.pixelMappingStatus
+        ?? null,
+      identity: compactZoneIdentity(clientMap?.authority),
+    };
+  }
+  return {
+    runtime,
+    layers: runtime.layers,
+    coverage: runtime.coverage ?? null,
+    mappingBasis:
+      runtime.mappingBasis
+      ?? runtime.layers.find((layer) => layer?.mappingBasis)?.mappingBasis
+      ?? clientMap?.baseMapPresentation?.mappingBasis
+      ?? clientMap?.presentation?.pixelMappingStatus
+      ?? null,
+    identity: compactZoneIdentity(runtime.identity ?? clientMap?.authority),
+  };
+}
+
 function normalizeLayerRect(rect, worldWidth, worldHeight) {
   const minX = finiteNumber(rect?.minX, finiteNumber(rect?.x, 0));
   const minY = finiteNumber(rect?.minY, finiteNumber(rect?.y, 0));
@@ -58,9 +101,8 @@ export function resolveZoneMapSource(clientMap, world = {}) {
     1,
     finiteNumber(world?.height, finiteNumber(world?.terrain?.mapHeight, 1)),
   );
-  const rawLayers = Array.isArray(clientMap?.baseMapLayers)
-    ? clientMap.baseMapLayers
-    : [];
+  const runtimeSource = resolveBaseMapRuntimeSource(clientMap);
+  const rawLayers = runtimeSource.layers;
   const seen = new Set();
   const layers = [];
   for (const rawLayer of rawLayers) {
@@ -110,7 +152,7 @@ export function resolveZoneMapSource(clientMap, world = {}) {
     }
   }
 
-  const declaredCoverage = Number(clientMap?.baseMapCoverage?.coverageRatio);
+  const declaredCoverage = Number(runtimeSource.coverage?.coverageRatio);
   const computedArea = layers.reduce(
     (sum, layer) => (
       sum
@@ -128,10 +170,7 @@ export function resolveZoneMapSource(clientMap, world = {}) {
     : Number.isFinite(declaredCoverage)
       ? clamp(declaredCoverage, 0, 1)
       : fallbackCoverage;
-  const mappingBasis = clientMap?.baseMapPresentation?.mappingBasis
-    ?? clientMap?.presentation?.pixelMappingStatus
-    ?? clientMap?.baseMapLayers?.find((layer) => layer?.mappingBasis)?.mappingBasis
-    ?? null;
+  const mappingBasis = runtimeSource.mappingBasis;
   const hasTerrainFallback = layers.length === 0
     || coverageRatio < 1 - FULL_COVERAGE_EPSILON;
   const coveragePercent = readablePercent(coverageRatio);
@@ -141,8 +180,18 @@ export function resolveZoneMapSource(clientMap, world = {}) {
       ? `区域地图 · 已绘制 ${coveragePercent}%`
       : '完整区域地图';
   const uncoveredPresentation =
-    clientMap?.baseMapCoverage?.uncoveredPresentation
+    runtimeSource.coverage?.uncoveredPresentation
     ?? 'terrain-fallback';
+  const runtime = runtimeSource.runtime
+    ? {
+        schema: runtimeSource.runtime.schema ?? null,
+        sourceField: runtimeSource.runtime.sourceField ?? null,
+        composition: runtimeSource.runtime.composition ?? null,
+        activationState: runtimeSource.runtime.activationState ?? null,
+        rendererActivated:
+          runtimeSource.runtime.rendererActivated === true,
+      }
+    : null;
 
   return {
     status: layers.length === 0
@@ -157,6 +206,10 @@ export function resolveZoneMapSource(clientMap, world = {}) {
     hasTerrainFallback,
     uncoveredPresentation,
     label,
+    runtime,
+    identity: runtimeSource.identity
+      ? { ...runtimeSource.identity }
+      : null,
   };
 }
 
@@ -304,6 +357,10 @@ export function resolveZoneEntryAnnouncement(
   const world = payload?.world ?? null;
   const travel = payload?.travel ?? null;
   const placeName = resolveZonePlaceName(world, travel);
+  const identity = compactZoneIdentity(
+    world?.clientMap?.baseMapRuntime?.identity
+    ?? world?.clientMap?.authority,
+  );
   const worldId = String(world?.id ?? 'unknown');
   const explicitSequence = payload?.entrySequence
     ?? payload?.travelSequence
@@ -329,6 +386,7 @@ export function resolveZoneEntryAnnouncement(
     worldId,
     placeName,
     text: `进入${placeName}地区。`,
+    identity,
     duplicate,
     shouldAnnounce: !duplicate,
   };

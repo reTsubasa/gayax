@@ -1466,8 +1466,10 @@ export function auditNpcGrounding({
         + `candidate; terrainZ - tableZ > ${safeGapThreshold} is an embedded `
         + 'candidate',
       runtimeWarning:
-        'src/mob-runtime.js defaultResolveSpawnZ returns group.z directly; '
-        + 'table deltas are not automatically corrected at runtime',
+        'createZoneMobRuntime resolves radius-zero, water, out-of-bounds and '
+        + 'missing-heightmap spawns to group.z and sampled land to bilinear '
+        + 'terrain height; a bare ZoneMobRuntime default still uses group.z; '
+        + 'table deltas are diagnostic, not proof of runtime placement',
     },
     compared,
     activeCompared,

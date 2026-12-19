@@ -26,6 +26,15 @@ import {
   decodeGrsResource,
   readGrsFile,
 } from './grs.js';
+import {
+  ETC_ZONE_ACTIVE_INTERIOR_IDS,
+  ETC_ZONE_ALIAS_SCENE_ID_BY_INTERIOR_ID,
+  ETC_ZONE_ALIAS_SOURCE_RULE,
+  ETC_ZONE_AUXILIARY_NIF_NAMES,
+  ETC_ZONE_CANONICAL_SCENE_IDS,
+  ETC_ZONE_RAW_NAMES,
+  ETC_ZONE_SERVER_ONLY_SHADOW_IDS,
+} from '../public/etc-zone-identity.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultClient = path.resolve(
@@ -35,7 +44,7 @@ const defaultClient = path.resolve(
   'Gayax辉煌客户端',
 );
 
-export const ETC_ZONE_ZONE_IDS = Object.freeze(['120', '220', '320', '520']);
+export const ETC_ZONE_ZONE_IDS = ETC_ZONE_CANONICAL_SCENE_IDS;
 export const ETC_ZONE_EXTRA_BLOCK_TYPES = Object.freeze([
   'NiTriStrips',
   'NiTriStripsData',
@@ -68,37 +77,18 @@ const packageSpecs = [
     sourceDir: 'dds',
   },
 ];
-const zoneSpecs = [
-  {
-    id: '120',
-    label: '120 区室内场景',
-    nifEntryName: '/z120.NIF',
-    rawEntryName: '/v120.raw',
-  },
-  {
-    id: '220',
-    label: '220 区室内场景',
-    nifEntryName: '/z220.NIF',
-    rawEntryName: '/v220.raw',
-  },
-  {
-    id: '320',
-    label: '320 区室内场景',
-    nifEntryName: '/z320.NIF',
-    rawEntryName: '/v320.raw',
-  },
-  {
-    id: '520',
-    label: '520 区室内场景',
-    nifEntryName: '/z520.NIF',
-    rawEntryName: '/v520.raw',
-  },
-];
-const auxiliaryNifSpecs = [
-  { fileName: 'v220.nif', entryName: '/v220.NIF' },
-  { fileName: 'v520.nif', entryName: '/v520.NIF' },
-];
-const RAW_SAMPLE_COUNT = 641 * 641;
+const zoneSpecs = ETC_ZONE_CANONICAL_SCENE_IDS.map((id) => ({
+  id,
+  label: `${id} 区室内场景`,
+  nifEntryName: `/z${id}.NIF`,
+  rawEntryName: `/v${id}.raw`,
+}));
+const auxiliaryNifSpecs = ETC_ZONE_AUXILIARY_NIF_NAMES.map((fileName) => ({
+  fileName,
+  entryName: `/${fileName.replace(/\.nif$/i, '.NIF')}`,
+}));
+const RAW_SAMPLE_GRID_SIZES = Object.freeze([641, 1281]);
+const RAW_SAMPLE_GRID_SIZE_SET = new Set(RAW_SAMPLE_GRID_SIZES);
 
 function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
@@ -448,9 +438,16 @@ function texturePayload(texture) {
 }
 
 function analyzeRawHeight(buffer, label) {
-  if (!Buffer.isBuffer(buffer) || buffer.length !== RAW_SAMPLE_COUNT * 2) {
+  const sampleCount = Buffer.isBuffer(buffer) ? buffer.length / 2 : NaN;
+  const gridSize = Math.sqrt(sampleCount);
+  if (
+    !Buffer.isBuffer(buffer)
+    || !Number.isInteger(sampleCount)
+    || !Number.isInteger(gridSize)
+    || !RAW_SAMPLE_GRID_SIZE_SET.has(gridSize)
+  ) {
     throw new Error(
-      `${label} 长度 ${buffer?.length}，预期 ${RAW_SAMPLE_COUNT * 2}`,
+      `${label} 长度 ${buffer?.length}，不是已验证的 ${RAW_SAMPLE_GRID_SIZES.join('/')} 方形 uint16le 网格`,
     );
   }
   let min = Infinity;
@@ -458,7 +455,7 @@ function analyzeRawHeight(buffer, label) {
   let sum = 0;
   let nonZero = 0;
   const unique = new Set();
-  for (let index = 0; index < RAW_SAMPLE_COUNT; index += 1) {
+  for (let index = 0; index < sampleCount; index += 1) {
     const value = buffer.readUInt16LE(index * 2);
     min = Math.min(min, value);
     max = Math.max(max, value);
@@ -467,15 +464,15 @@ function analyzeRawHeight(buffer, label) {
     unique.add(value);
   }
   return {
-    width: 641,
-    height: 641,
+    width: gridSize,
+    height: gridSize,
     sampleFormat: 'uint16le',
-    sampleCount: RAW_SAMPLE_COUNT,
+    sampleCount,
     nonZeroSamples: nonZero,
     uniqueValueCount: unique.size,
     minRawValue: min,
     maxRawValue: max,
-    meanRawValue: sum / RAW_SAMPLE_COUNT,
+    meanRawValue: sum / sampleCount,
     coordinateAlignment: 'unverified',
     authoritativeCollision: false,
   };
@@ -1301,6 +1298,15 @@ export function importEtcZoneAssets(options = {}) {
     },
     evidence: {
       sourceClientPath: path.relative(projectRoot, clientDir).replaceAll('\\', '/'),
+      zoneIdentity: {
+        canonicalSceneIds: [...ETC_ZONE_CANONICAL_SCENE_IDS],
+        activeInteriorIds: [...ETC_ZONE_ACTIVE_INTERIOR_IDS],
+        aliasSceneIds: { ...ETC_ZONE_ALIAS_SCENE_ID_BY_INTERIOR_ID },
+        aliasSourceRule: ETC_ZONE_ALIAS_SOURCE_RULE,
+        excludedServerOnlyShadowIds: [...ETC_ZONE_SERVER_ONLY_SHADOW_IDS],
+        rawEntryNames: [...ETC_ZONE_RAW_NAMES],
+        auxiliaryNifNames: [...ETC_ZONE_AUXILIARY_NIF_NAMES],
+      },
       blockLayout: {
         niTriStrips: '与 NiTriShape 同布局；引用 NiTriStripsData。',
         niTriStripsData:
@@ -1315,7 +1321,7 @@ export function importEtcZoneAssets(options = {}) {
       missingSourceBoundary:
         '缺失项逐条列于 missing；原 etc_png.grs 缺少的 z520 PNG 若 etc_dds.grs 有同 ID DXT5，则派生 PNG 并保留原 DDS 哈希，不声称原 PNG 存在。',
       animationBoundary:
-        'NiUVController/NiUVData 仅作为证据归档；未应用 UV 动画，z520 的粒子/关键帧块保持 unresolved。',
+        'NiUVController/NiUVData 仅作为证据归档；未应用 UV 动画，z222/z520 的粒子/关键帧块保持 unresolved。',
       joinBoundary:
         '当前只完成客户端 etc.grs 室内场景资源归档，尚未映射到服务器 zone/传送点/实体坐标。',
     },
@@ -1342,9 +1348,9 @@ export function importEtcZoneAssets(options = {}) {
       || left.entryName.toLowerCase().localeCompare(right.entryName.toLowerCase())
     )),
     limitations: [
-      '四个 zone 均已产出真实 NIF 静态 WebGL 场景包；无 base 纹理的 dummy 辅助 shape 不进入渲染包，原始 NIF 完整归档。',
+      '九个 canonical 主场景均已产出真实 NIF 静态 WebGL 场景包；122/322 仅按原版 loader 规则复用 z222，420 不进入场景资产；无 base 纹理的 dummy 辅助 shape 不进入渲染包，原始 NIF 完整归档。',
       'z520 缺失的 7 张原版 PNG 已由真实 DDS 派生；所有派生关系与源缺失项均显式保留。',
-      'NiUVController/NiUVData 与 z520 动态控制器尚未烘焙为浏览器动画。',
+      'NiUVController/NiUVData 与 z222/z520 动态控制器尚未烘焙为浏览器动画。',
       'v*.raw 与服务器地形、zone 坐标及可通行碰撞的映射尚未证实。',
     ],
   };

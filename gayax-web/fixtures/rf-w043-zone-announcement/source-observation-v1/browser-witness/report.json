@@ -1,0 +1,1126 @@
+{
+  "schema": "gayax-rf-w043-zone-announcement-browser-report-v1",
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "startedAt": "2026-12-19T06:45:48.347Z",
+  "finishedAt": "2026-12-19T06:46:15.270Z",
+  "status": "passed",
+  "workItem": "RF-W043",
+  "issue": "#130",
+  "issueNumber": 130,
+  "round": 126,
+  "account": "w043_browser_player",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "node": "v24.24.0",
+  "originalLocator": [
+    "E123：0x0047bca1..0x0047bdcf 先检查 zones.txt bit0；bit0=0 走 location 解析器，名称变化发送消息 0x1a（进入%s地区。），bit0=1 仅七个 ID 白名单直接刷新名称且不播报。",
+    "E126：0x00587b70 以严格最近点、严格半径、flag 清除与半开 zone 回退实现 location 解析；现代本地坐标映射为 (local + serverBounds.min) * 20。",
+    "E123：Zone 321 为 type=3、runtimeFlags=5，branch=zone-direct-name，changed=true、shouldAnnounce=false、text=null。"
+  ],
+  "requirements": [
+    "199/299/399 三国新手村必须由公开 API 建角，初始进入分别命中图本萨/维奥瓦/兰蒂 location 记录并播报一次。",
+    "普通 bit0=0 Zone 的旅行到达必须按 W043 状态机正常播报一次，且到达 toast 保留。",
+    "Zone 321 旅行必须保留 HUD、主地图、generation 与“已传送至 水牢”到达反馈，但不得把“进入水牢地区。”写入公告区或聊天。",
+    "浏览器必须消费 session/travel payload 的 zoneAnnouncementAuthority，并输出可回读的 branch/changed/suppressed/name dataset；离场必须对称清理。",
+    "不得凭猜测硬编码 Zone 321 文案；运行时必须调用 W043 纯状态机。"
+  ],
+  "acceptance": [
+    "三村公开 API 建角、初始播报、dataset 与聊天各一次全部通过。",
+    "299→399 普通旅行播报“进入兰蒂地区。”一次，dataset 为 location-resolver/changed=true/suppressed=false。",
+    "399→321 清除旧兰蒂公告，dataset 为 zone-direct-name/changed=true/suppressed=true/name=水牢，聊天不含“进入水牢地区。”，HUD/主图/到达 toast 保留。",
+    "session.ready 与 travel.arrived 载荷均携带 47/49 条 authority 且 currentZoneId 与目标世界一致。",
+    "离场后六个公告 dataset、文本与可见态全部清理；浏览器/服务端诊断计数均为 0。"
+  ],
+  "contractProof": {
+    "starters": [
+      {
+        "key": "zone199Initial",
+        "zoneId": "199",
+        "branch": "location-resolver",
+        "changed": true,
+        "shouldAnnounce": true,
+        "suppressed": false,
+        "name": "图本萨",
+        "text": "进入图本萨地区。",
+        "nearestRecordId": 1101
+      },
+      {
+        "key": "zone299Initial",
+        "zoneId": "299",
+        "branch": "location-resolver",
+        "changed": true,
+        "shouldAnnounce": true,
+        "suppressed": false,
+        "name": "维奥瓦",
+        "text": "进入维奥瓦地区。",
+        "nearestRecordId": 1201
+      },
+      {
+        "key": "zone399Initial",
+        "zoneId": "399",
+        "branch": "location-resolver",
+        "changed": true,
+        "shouldAnnounce": true,
+        "suppressed": false,
+        "name": "兰蒂",
+        "text": "进入兰蒂地区。",
+        "nearestRecordId": 1301
+      }
+    ],
+    "ordinary": {
+      "key": "zone399Travel",
+      "zoneId": "399",
+      "branch": "location-resolver",
+      "changed": true,
+      "shouldAnnounce": true,
+      "suppressed": false,
+      "name": "兰蒂",
+      "text": "进入兰蒂地区。",
+      "nearestRecordId": 1301
+    },
+    "zone321": {
+      "key": "zone321Travel",
+      "zoneId": "321",
+      "branch": "zone-direct-name",
+      "changed": true,
+      "shouldAnnounce": false,
+      "suppressed": true,
+      "name": "水牢",
+      "text": null,
+      "nearestRecordId": null
+    }
+  },
+  "steps": {
+    "seededCharacters": [
+      {
+        "id": "1",
+        "name": "W043图本萨",
+        "zoneId": "199",
+        "world": "北海之国",
+        "originVillageId": "gerania-图本萨",
+        "x": 1038,
+        "y": 13035.6015625
+      },
+      {
+        "id": "2",
+        "name": "W043维奥瓦",
+        "zoneId": "299",
+        "world": "辽野之国",
+        "originVillageId": "esfargo-维奥瓦",
+        "x": 18611.5,
+        "y": 8133.400390625
+      },
+      {
+        "id": "3",
+        "name": "W043兰蒂",
+        "zoneId": "399",
+        "world": "日出之国",
+        "originVillageId": "elrunie-兰蒂",
+        "x": 3830,
+        "y": 1375
+      }
+    ],
+    "scenarios": {
+      "zone199Initial": {
+        "observation": {
+          "worldName": "北海之国",
+          "zoneMapTitle": "图本萨",
+          "coords": "1038, 13036",
+          "canvas": {
+            "zoneId": "199",
+            "generation": 1,
+            "coverage": "0.625",
+            "baseMapLayers": 5,
+            "terrainFallback": "true"
+          },
+          "announcement": {
+            "text": "进入图本萨地区。",
+            "isVisible": true,
+            "dataset": {
+              "zoneId": "199",
+              "mode": "initial",
+              "zoneAnnouncementBranch": "location-resolver",
+              "zoneAnnouncementChanged": "true",
+              "zoneAnnouncementSuppressed": "false",
+              "zoneAnnouncementName": "图本萨"
+            },
+            "datasetPresence": {
+              "zoneId": true,
+              "mode": true,
+              "zoneAnnouncementBranch": true,
+              "zoneAnnouncementChanged": true,
+              "zoneAnnouncementSuppressed": true,
+              "zoneAnnouncementName": true
+            }
+          },
+          "chatText": "进入图本萨地区。",
+          "toast": {
+            "text": "",
+            "isVisible": false,
+            "history": []
+          },
+          "announcementHistory": [
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 126.8
+            },
+            {
+              "text": "进入图本萨地区。",
+              "visible": true,
+              "zoneId": "199",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "图本萨",
+              "at": 3602.9
+            }
+          ]
+        },
+        "expected": {
+          "key": "zone199Initial",
+          "zoneId": "199",
+          "branch": "location-resolver",
+          "changed": true,
+          "shouldAnnounce": true,
+          "suppressed": false,
+          "name": "图本萨",
+          "text": "进入图本萨地区。",
+          "nearestRecordId": 1101
+        }
+      },
+      "zone299Initial": {
+        "observation": {
+          "worldName": "辽野之国",
+          "zoneMapTitle": "维奥瓦",
+          "coords": "18612, 8133",
+          "canvas": {
+            "zoneId": "299",
+            "generation": 5,
+            "coverage": "0.521",
+            "baseMapLayers": 5,
+            "terrainFallback": "true"
+          },
+          "announcement": {
+            "text": "进入维奥瓦地区。",
+            "isVisible": true,
+            "dataset": {
+              "zoneId": "299",
+              "mode": "initial",
+              "zoneAnnouncementBranch": "location-resolver",
+              "zoneAnnouncementChanged": "true",
+              "zoneAnnouncementSuppressed": "false",
+              "zoneAnnouncementName": "维奥瓦"
+            },
+            "datasetPresence": {
+              "zoneId": true,
+              "mode": true,
+              "zoneAnnouncementBranch": true,
+              "zoneAnnouncementChanged": true,
+              "zoneAnnouncementSuppressed": true,
+              "zoneAnnouncementName": true
+            }
+          },
+          "chatText": "进入维奥瓦地区。",
+          "toast": {
+            "text": "",
+            "isVisible": false,
+            "history": []
+          },
+          "announcementHistory": [
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 126.8
+            },
+            {
+              "text": "进入图本萨地区。",
+              "visible": true,
+              "zoneId": "199",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "图本萨",
+              "at": 3602.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 7947.4
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 9371.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 12925
+            },
+            {
+              "text": "进入维奥瓦地区。",
+              "visible": true,
+              "zoneId": "299",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "维奥瓦",
+              "at": 15328.6
+            }
+          ]
+        },
+        "expected": {
+          "key": "zone299Initial",
+          "zoneId": "299",
+          "branch": "location-resolver",
+          "changed": true,
+          "shouldAnnounce": true,
+          "suppressed": false,
+          "name": "维奥瓦",
+          "text": "进入维奥瓦地区。",
+          "nearestRecordId": 1201
+        }
+      },
+      "zone399Initial": {
+        "observation": {
+          "worldName": "日出之国",
+          "zoneMapTitle": "兰蒂",
+          "coords": "3830, 1375",
+          "canvas": {
+            "zoneId": "399",
+            "generation": 3,
+            "coverage": "0.625",
+            "baseMapLayers": 5,
+            "terrainFallback": "true"
+          },
+          "announcement": {
+            "text": "进入兰蒂地区。",
+            "isVisible": true,
+            "dataset": {
+              "zoneId": "399",
+              "mode": "initial",
+              "zoneAnnouncementBranch": "location-resolver",
+              "zoneAnnouncementChanged": "true",
+              "zoneAnnouncementSuppressed": "false",
+              "zoneAnnouncementName": "兰蒂"
+            },
+            "datasetPresence": {
+              "zoneId": true,
+              "mode": true,
+              "zoneAnnouncementBranch": true,
+              "zoneAnnouncementChanged": true,
+              "zoneAnnouncementSuppressed": true,
+              "zoneAnnouncementName": true
+            }
+          },
+          "chatText": "进入兰蒂地区。",
+          "toast": {
+            "text": "",
+            "isVisible": false,
+            "history": []
+          },
+          "announcementHistory": [
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 126.8
+            },
+            {
+              "text": "进入图本萨地区。",
+              "visible": true,
+              "zoneId": "199",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "图本萨",
+              "at": 3602.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 7947.4
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 9371.9
+            }
+          ]
+        },
+        "expected": {
+          "key": "zone399Initial",
+          "zoneId": "399",
+          "branch": "location-resolver",
+          "changed": true,
+          "shouldAnnounce": true,
+          "suppressed": false,
+          "name": "兰蒂",
+          "text": "进入兰蒂地区。",
+          "nearestRecordId": 1301
+        }
+      },
+      "zone399Travel": {
+        "observation": {
+          "worldName": "日出之国",
+          "zoneMapTitle": "兰蒂",
+          "coords": "3830, 1375",
+          "canvas": {
+            "zoneId": "399",
+            "generation": 6,
+            "coverage": "0.625",
+            "baseMapLayers": 5,
+            "terrainFallback": "true"
+          },
+          "announcement": {
+            "text": "进入兰蒂地区。",
+            "isVisible": true,
+            "dataset": {
+              "zoneId": "399",
+              "mode": "travel",
+              "zoneAnnouncementBranch": "location-resolver",
+              "zoneAnnouncementChanged": "true",
+              "zoneAnnouncementSuppressed": "false",
+              "zoneAnnouncementName": "兰蒂"
+            },
+            "datasetPresence": {
+              "zoneId": true,
+              "mode": true,
+              "zoneAnnouncementBranch": true,
+              "zoneAnnouncementChanged": true,
+              "zoneAnnouncementSuppressed": true,
+              "zoneAnnouncementName": true
+            }
+          },
+          "chatText": "进入兰蒂地区。",
+          "toast": {
+            "text": "已传送至 日出之国",
+            "isVisible": true,
+            "history": [
+              {
+                "text": "已传送至 日出之国",
+                "visible": true,
+                "at": 20382.1
+              }
+            ]
+          },
+          "announcementHistory": [
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 126.8
+            },
+            {
+              "text": "进入图本萨地区。",
+              "visible": true,
+              "zoneId": "199",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "图本萨",
+              "at": 3602.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 7947.4
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 9371.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 12925
+            },
+            {
+              "text": "进入维奥瓦地区。",
+              "visible": true,
+              "zoneId": "299",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "维奥瓦",
+              "at": 15328.6
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "travel",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 18548.2
+            }
+          ]
+        },
+        "toastSlice": [
+          {
+            "text": "已传送至 日出之国",
+            "visible": true,
+            "at": 20382.1
+          }
+        ],
+        "announcementSlice": [
+          {
+            "text": "进入兰蒂地区。",
+            "visible": true,
+            "zoneId": "399",
+            "mode": "travel",
+            "branch": "location-resolver",
+            "changed": "true",
+            "suppressed": "false",
+            "name": "兰蒂",
+            "at": 18548.2
+          }
+        ],
+        "expected": {
+          "key": "zone399Travel",
+          "zoneId": "399",
+          "branch": "location-resolver",
+          "changed": true,
+          "shouldAnnounce": true,
+          "suppressed": false,
+          "name": "兰蒂",
+          "text": "进入兰蒂地区。",
+          "nearestRecordId": 1301
+        }
+      },
+      "zone321Travel": {
+        "observation": {
+          "worldName": "水牢",
+          "zoneMapTitle": "水牢",
+          "coords": "4612, 1814",
+          "canvas": {
+            "zoneId": "321",
+            "generation": 7,
+            "coverage": "0.000",
+            "baseMapLayers": 0,
+            "terrainFallback": "true"
+          },
+          "announcement": {
+            "text": "",
+            "isVisible": false,
+            "dataset": {
+              "zoneId": "321",
+              "mode": "travel",
+              "zoneAnnouncementBranch": "zone-direct-name",
+              "zoneAnnouncementChanged": "true",
+              "zoneAnnouncementSuppressed": "true",
+              "zoneAnnouncementName": "水牢"
+            },
+            "datasetPresence": {
+              "zoneId": true,
+              "mode": true,
+              "zoneAnnouncementBranch": true,
+              "zoneAnnouncementChanged": true,
+              "zoneAnnouncementSuppressed": true,
+              "zoneAnnouncementName": true
+            }
+          },
+          "chatText": "",
+          "toast": {
+            "text": "已传送至 水牢",
+            "isVisible": true,
+            "history": [
+              {
+                "text": "已传送至 日出之国",
+                "visible": true,
+                "at": 20382.1
+              },
+              {
+                "text": "已传送至 水牢",
+                "visible": true,
+                "at": 23152.4
+              }
+            ]
+          },
+          "announcementHistory": [
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 126.8
+            },
+            {
+              "text": "进入图本萨地区。",
+              "visible": true,
+              "zoneId": "199",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "图本萨",
+              "at": 3602.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 7947.4
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 9371.9
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": null,
+              "mode": null,
+              "branch": null,
+              "changed": null,
+              "suppressed": null,
+              "name": null,
+              "at": 12925
+            },
+            {
+              "text": "进入维奥瓦地区。",
+              "visible": true,
+              "zoneId": "299",
+              "mode": "initial",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "维奥瓦",
+              "at": 15328.6
+            },
+            {
+              "text": "进入兰蒂地区。",
+              "visible": true,
+              "zoneId": "399",
+              "mode": "travel",
+              "branch": "location-resolver",
+              "changed": "true",
+              "suppressed": "false",
+              "name": "兰蒂",
+              "at": 18548.2
+            },
+            {
+              "text": "",
+              "visible": false,
+              "zoneId": "321",
+              "mode": "travel",
+              "branch": "zone-direct-name",
+              "changed": "true",
+              "suppressed": "true",
+              "name": "水牢",
+              "at": 22750.8
+            }
+          ]
+        },
+        "toastSlice": [
+          {
+            "text": "已传送至 水牢",
+            "visible": true,
+            "at": 23152.4
+          }
+        ],
+        "announcementSlice": [
+          {
+            "text": "",
+            "visible": false,
+            "zoneId": "321",
+            "mode": "travel",
+            "branch": "zone-direct-name",
+            "changed": "true",
+            "suppressed": "true",
+            "name": "水牢",
+            "at": 22750.8
+          }
+        ],
+        "expected": {
+          "key": "zone321Travel",
+          "zoneId": "321",
+          "branch": "zone-direct-name",
+          "changed": true,
+          "shouldAnnounce": false,
+          "suppressed": true,
+          "name": "水牢",
+          "text": null,
+          "nearestRecordId": null
+        }
+      }
+    },
+    "cleanup": {
+      "worldName": "水牢",
+      "zoneMapTitle": "水牢",
+      "coords": "4612, 1814",
+      "canvas": {
+        "zoneId": null,
+        "generation": 0,
+        "coverage": "0.000",
+        "baseMapLayers": 0,
+        "terrainFallback": "true"
+      },
+      "announcement": {
+        "text": "",
+        "isVisible": false,
+        "dataset": {},
+        "datasetPresence": {
+          "zoneId": false,
+          "mode": false,
+          "zoneAnnouncementBranch": false,
+          "zoneAnnouncementChanged": false,
+          "zoneAnnouncementSuppressed": false,
+          "zoneAnnouncementName": false
+        }
+      },
+      "chatText": "",
+      "toast": {
+        "text": "已传送至 水牢",
+        "isVisible": true,
+        "history": [
+          {
+            "text": "已传送至 日出之国",
+            "visible": true,
+            "at": 20382.1
+          },
+          {
+            "text": "已传送至 水牢",
+            "visible": true,
+            "at": 23152.4
+          }
+        ]
+      },
+      "announcementHistory": [
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 126.8
+        },
+        {
+          "text": "进入图本萨地区。",
+          "visible": true,
+          "zoneId": "199",
+          "mode": "initial",
+          "branch": "location-resolver",
+          "changed": "true",
+          "suppressed": "false",
+          "name": "图本萨",
+          "at": 3602.9
+        },
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 7947.4
+        },
+        {
+          "text": "进入兰蒂地区。",
+          "visible": true,
+          "zoneId": "399",
+          "mode": "initial",
+          "branch": "location-resolver",
+          "changed": "true",
+          "suppressed": "false",
+          "name": "兰蒂",
+          "at": 9371.9
+        },
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 12925
+        },
+        {
+          "text": "进入维奥瓦地区。",
+          "visible": true,
+          "zoneId": "299",
+          "mode": "initial",
+          "branch": "location-resolver",
+          "changed": "true",
+          "suppressed": "false",
+          "name": "维奥瓦",
+          "at": 15328.6
+        },
+        {
+          "text": "进入兰蒂地区。",
+          "visible": true,
+          "zoneId": "399",
+          "mode": "travel",
+          "branch": "location-resolver",
+          "changed": "true",
+          "suppressed": "false",
+          "name": "兰蒂",
+          "at": 18548.2
+        },
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": "321",
+          "mode": "travel",
+          "branch": "zone-direct-name",
+          "changed": "true",
+          "suppressed": "true",
+          "name": "水牢",
+          "at": 22750.8
+        },
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 24325.2
+        }
+      ]
+    },
+    "websocketMessages": [
+      {
+        "sequence": 0,
+        "type": "session.ready",
+        "worldId": "199",
+        "worldName": "北海之国",
+        "selfId": "1",
+        "self": {
+          "x": 1038,
+          "y": 13035.6
+        },
+        "authority": {
+          "schema": "gayax-rf-w043-zone-announcement-authority-v1",
+          "locationRecordCount": 47,
+          "zoneRecordCount": 49,
+          "currentZoneId": "199"
+        }
+      },
+      {
+        "sequence": 1,
+        "type": "session.ready",
+        "worldId": "399",
+        "worldName": "日出之国",
+        "selfId": "3",
+        "self": {
+          "x": 3830,
+          "y": 1375
+        },
+        "authority": {
+          "schema": "gayax-rf-w043-zone-announcement-authority-v1",
+          "locationRecordCount": 47,
+          "zoneRecordCount": 49,
+          "currentZoneId": "399"
+        }
+      },
+      {
+        "sequence": 2,
+        "type": "session.ready",
+        "worldId": "299",
+        "worldName": "辽野之国",
+        "selfId": "2",
+        "self": {
+          "x": 18611.5,
+          "y": 8133.4
+        },
+        "authority": {
+          "schema": "gayax-rf-w043-zone-announcement-authority-v1",
+          "locationRecordCount": 47,
+          "zoneRecordCount": 49,
+          "currentZoneId": "299"
+        }
+      },
+      {
+        "sequence": 3,
+        "type": "travel.arrived",
+        "worldId": "399",
+        "worldName": "日出之国",
+        "selfId": "2",
+        "self": {
+          "x": 3830,
+          "y": 1375
+        },
+        "authority": {
+          "schema": "gayax-rf-w043-zone-announcement-authority-v1",
+          "locationRecordCount": 47,
+          "zoneRecordCount": 49,
+          "currentZoneId": "399"
+        }
+      },
+      {
+        "sequence": 4,
+        "type": "travel.arrived",
+        "worldId": "321",
+        "worldName": "水牢",
+        "selfId": "2",
+        "self": {
+          "x": 4611.5,
+          "y": 1814.3
+        },
+        "authority": {
+          "schema": "gayax-rf-w043-zone-announcement-authority-v1",
+          "locationRecordCount": 47,
+          "zoneRecordCount": 49,
+          "currentZoneId": "321"
+        }
+      }
+    ],
+    "cleanupAfter199": {
+      "worldName": "北海之国",
+      "zoneMapTitle": "图本萨",
+      "coords": "1038, 13036",
+      "canvas": {
+        "zoneId": null,
+        "generation": 0,
+        "coverage": "0.625",
+        "baseMapLayers": 5,
+        "terrainFallback": "true"
+      },
+      "announcement": {
+        "text": "",
+        "isVisible": false,
+        "dataset": {},
+        "datasetPresence": {
+          "zoneId": false,
+          "mode": false,
+          "zoneAnnouncementBranch": false,
+          "zoneAnnouncementChanged": false,
+          "zoneAnnouncementSuppressed": false,
+          "zoneAnnouncementName": false
+        }
+      },
+      "chatText": "进入图本萨地区。",
+      "toast": {
+        "text": "",
+        "isVisible": false,
+        "history": []
+      },
+      "announcementHistory": [
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 126.8
+        },
+        {
+          "text": "进入图本萨地区。",
+          "visible": true,
+          "zoneId": "199",
+          "mode": "initial",
+          "branch": "location-resolver",
+          "changed": "true",
+          "suppressed": "false",
+          "name": "图本萨",
+          "at": 3602.9
+        },
+        {
+          "text": "",
+          "visible": false,
+          "zoneId": null,
+          "mode": null,
+          "branch": null,
+          "changed": null,
+          "suppressed": null,
+          "name": null,
+          "at": 7947.4
+        }
+      ]
+    }
+  },
+  "assertions": {
+    "threeStarterVillagesSeededFromPublicApi": true,
+    "websocketSessionPayloadsCarryZoneAnnouncementAuthority": true,
+    "zone199InitialMatchesW043Contract": true,
+    "zone299InitialMatchesW043Contract": true,
+    "zone399InitialMatchesW043Contract": true,
+    "ordinaryTravelToZone399AnnouncesOnce": true,
+    "zone321ArrivesWithFeedbackPreserved": true,
+    "zone321DirectNameSuppressesClassicAnnouncement": true,
+    "cleanupClearsAllAnnouncementTelemetry": true,
+    "browserNetworkAndServerDiagnosticsClean": true
+  },
+  "assertionErrors": {},
+  "diagnostics": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "requestFailures": [],
+    "failedResponses": []
+  },
+  "serverErrors": [],
+  "screenshots": [
+    {
+      "name": "rf-w043-zone-199-initial",
+      "path": "rf-w043-zone-199-initial.png",
+      "bytes": 1358487,
+      "width": 1440,
+      "height": 900,
+      "sha256": "88448f21546b47adf45744b52143a35b494f790f5ee661d2b799c3a8bc56c20f"
+    },
+    {
+      "name": "rf-w043-zone-399-initial",
+      "path": "rf-w043-zone-399-initial.png",
+      "bytes": 1284908,
+      "width": 1440,
+      "height": 900,
+      "sha256": "d14d7741de4f4e65a5040d7e95e03b473b1ea57de6fb219bd3065a45e3c9d5e2"
+    },
+    {
+      "name": "rf-w043-zone-399-travel",
+      "path": "rf-w043-zone-399-travel.png",
+      "bytes": 1283765,
+      "width": 1440,
+      "height": 900,
+      "sha256": "9034ee09fece76bdc75d88aaa2b3bfa7b14d0893ca8ee49df9926fb1de6f9d3b"
+    },
+    {
+      "name": "rf-w043-zone-321-suppressed",
+      "path": "rf-w043-zone-321-suppressed.png",
+      "bytes": 420081,
+      "width": 1440,
+      "height": 900,
+      "sha256": "45843e9a81f023aeace59ac3b0b41918b5d26db504b1bf39c9267bae030277e6"
+    }
+  ],
+  "residuals": [
+    "RF-W043-R01/R02：浏览器 authority 消费、三村/普通旅行播报与 Zone321 抑制已由本脚本见证；动态证据不替代 W043 确定性合同证明。",
+    "RF-W043-R03：原版 14 步标题动画仍不在本切片；本脚本只验收文案、状态机分流、到达反馈与清理。",
+    "location 解析器随连续移动坐标触发的 live 行为由 W043 纯状态机单测覆盖，本浏览器脚本只驱动入场与相邻旅行。"
+  ],
+  "boundaries": [
+    "本脚本只读驱动既有浏览器产物，不修改 game-app.js、W042/W042B、E151-E153、共享索引、版本、数据库或 Git。",
+    "Zone 321 的到达反馈由 HUD、主地图和 toast 保留；#zoneAnnouncement 与聊天不得出现“进入水牢地区。”。",
+    "浏览器截图与报告不是确定性字节产物；manifest 负责记录 exact-set 与 SHA-256。"
+  ],
+  "baseUrl": "http://127.0.0.1:55080",
+  "diagnosticsSummary": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "requestFailures": [],
+    "failedResponses": [],
+    "unexpectedResponses": [],
+    "serverErrors": [],
+    "clean": true
+  },
+  "failedAssertions": [],
+  "summary": {
+    "assertionsPassed": 10,
+    "assertionsTotal": 10,
+    "screenshots": 4,
+    "browserConsoleErrors": 0,
+    "browserPageErrors": 0,
+    "requestFailures": 0,
+    "failedResponses": 0,
+    "serverErrors": 0,
+    "websocketMessages": 5
+  }
+}

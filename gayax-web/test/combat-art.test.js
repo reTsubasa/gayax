@@ -24,7 +24,10 @@ import {
   combatArtSummary,
   getCombatArtSound,
 } from '../src/combat-art-assets.js';
-import { isMobHostile } from '../src/gameplay-engine.js';
+import {
+  isMobHostile,
+  resolveE99DirectionCheck,
+} from '../src/gameplay-engine.js';
 import { createApplication } from '../src/server.js';
 import { getStarterVillages } from '../src/travel-network.js';
 import { canOccupy } from '../src/worlds.js';
@@ -1080,6 +1083,12 @@ function placeConnectionNear(app, characterId, targetId) {
   connection.entity.dirY = 0;
   connection.dirX = 0;
   connection.dirY = 0;
+  connection.entity.heading = resolveE99DirectionCheck({
+    attacker: { x: placement.x, y: placement.y, heading: 0 },
+    target: { x: target.x, y: target.y },
+    heading: 0,
+    myDir: 1,
+  }).rawDirection;
   app.database.saveCharacterPosition(characterId, placement.x, placement.y);
   return mobRuntime;
 }
@@ -1099,7 +1108,7 @@ function nearestHostileTarget(app, characterId, maxDistance = 650) {
   return target;
 }
 
-test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄写闭环', async () => {
+test('实时技能事件附带 E99 Art 计划，显式 Art 校验与法术书抄写闭环', async () => {
   let currentNow = 1_800_300_000_000;
   let randomCalls = 0;
   const app = createApplication({
@@ -1122,8 +1131,8 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
     const registration = await jsonRequest(baseUrl, '/api/register', {
       method: 'POST',
       body: {
-        username: 'combat_art_wizard',
-        displayName: 'combat_art_wizard',
+        username: 'combat_art_warlock',
+        displayName: 'combat_art_warlock',
         password: 'test-password-123',
       },
     });
@@ -1134,10 +1143,10 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: {
-        name: '星火法师',
+        name: '天赐术士',
         color: '#65d6c4',
         raceId: 1,
-        classId: 6,
+        classId: 2,
         genderId: 1,
         statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
         starterVillageId: village.id,
@@ -1154,24 +1163,36 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
     const socket = new SocketClient(websocketUrl, ticket.data.ticket);
     sockets.push(socket);
     const ready = await socket.ready;
-    const learnedFire = ready.payload.player.learnedSkills.find(
-      (entry) => entry.skillId === 20,
-    );
-    assert.ok(learnedFire, '法师初始应学会技能 20');
-    assert.equal(learnedFire.level, 1);
     const connection = activeConnection(app, character.id);
     assert.ok(connection);
-    assert.ok(connection.entity.mp >= 20, '法师初始法力应可连续施放两次技能');
+    assert.ok(
+      ready.payload.player.learnableSkills.some((entry) => entry.skillId === 59),
+      '术士应可学习 E99 Skill59',
+    );
+    assert.ok(
+      connection.combatStats.equipped.some(
+        (entry) => entry.slot === 'weapon_R' && entry.itemId === 1206,
+      ),
+      '施法者应装备真实 weapon_R 1hblade',
+    );
+    socket.discard('skill.learned');
+    socket.discard('player.updated');
+    socket.send('skill.learn', { skillId: 59 });
+    const learnedSkill = await socket.waitFor('skill.learned');
+    assert.equal(learnedSkill.payload.skill.id, 59);
+    assert.equal(learnedSkill.payload.skill.runtime.castable, true);
+    assert.ok(learnedSkill.payload.skillPoints >= 0);
     const spellbookSlots = connection.character.initialState.spellbook.slots;
     assert.ok(
-      spellbookSlots.some((slot) => slot.spellIds.includes(31)),
-      '法师默认法术书应包含 Art 31',
+      spellbookSlots.some((slot) => slot.spellIds.includes(5841)),
+      '学习 Skill59 后法术书应抄写 Art 5841',
     );
 
     const target = nearestHostileTarget(app, character.id);
     const mobRuntime = placeConnectionNear(app, character.id, target.id);
     const targetHpBefore = mobRuntime.getEntity(target.id).hp;
     const mpBefore = connection.entity.mp;
+    const spBefore = connection.entity.sp;
 
     async function expectArtError(artId, code) {
       socket.discard('error');
@@ -1180,7 +1201,7 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
       currentNow += 100;
       socket.send('combat.skill', {
         targetId: target.id,
-        skillId: 20,
+        skillId: 59,
         artId,
       });
       const error = await socket.waitFor(
@@ -1194,6 +1215,7 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
         `非法 Art ${artId} 不得产生战斗事件`,
       );
       assert.equal(connection.entity.mp, mpBefore, `非法 Art ${artId} 不得扣蓝`);
+      assert.equal(connection.entity.sp, spBefore, `非法 Art ${artId} 不得扣技力`);
       assert.equal(
         mobRuntime.getEntity(target.id).hp,
         targetHpBefore,
@@ -1208,76 +1230,80 @@ test('实时技能事件附带 Art 31 计划，显式 Art 校验与法术书抄�
 
     await expectArtError(999999, 'ART_NOT_FOUND');
     await expectArtError(2011, 'ART_SKILL_MISMATCH');
-    await expectArtError(91, 'ART_NOT_SCRIBED');
+    await expectArtError(5842, 'ART_NOT_SCRIBED');
 
     const nextSlot = spellbookSlots.length + 1;
-    spellbookSlots.push({ slot: nextSlot, spellIds: [91] });
-    await expectArtError(91, 'ART_LEVEL_INCOMPATIBLE');
+    spellbookSlots.push({ slot: nextSlot, spellIds: [5842] });
+    await expectArtError(5842, 'ART_LEVEL_INCOMPATIBLE');
 
     currentNow += 500;
     socket.discard('combat.event');
     socket.discard('error');
     socket.send('combat.skill', {
       targetId: target.id,
-      skillId: 20,
+      skillId: 59,
     });
     const defaultEvent = await socket.waitFor(
       'combat.event',
       (message) => (
         message.payload.kind === 'skill'
-        && message.payload.skillId === 20
+        && message.payload.skillId === 59
         && message.payload.at === currentNow
       ),
     );
     assert.equal(defaultEvent.payload.hit, true);
-    assert.equal(defaultEvent.payload.mpAfter, mpBefore - 10);
+    assert.equal(defaultEvent.payload.mpAfter, mpBefore);
     const defaultArt = defaultEvent.payload.artPlan;
     assert.ok(defaultArt, '默认技能命中事件应包含 Art 计划');
     assert.equal(defaultArt.ok, true);
-    assert.equal(defaultArt.artId, 31);
-    assert.equal(defaultArt.skillId, 20);
-    assert.equal(defaultArt.selectionSource, 'default-class');
-    assert.equal(defaultArt.timeline.hitAtMs, 2500);
-    assert.equal(defaultArt.timing.rawTicks.casting, 25);
-    assert.equal(defaultArt.timing.castingMs, 2500);
-    assert.equal(defaultArt.timeline.totalMs, 5550);
+    assert.equal(defaultArt.artId, 5841);
+    assert.equal(defaultArt.skillId, 59);
+    assert.equal(defaultArt.selectionSource, 'spellbook');
+    assert.equal(defaultArt.timeline.hitAtMs, 500);
+    assert.equal(defaultArt.timing.rawTicks.casting, 0);
+    assert.equal(defaultArt.timing.castingMs, 0);
+    assert.equal(defaultArt.timeline.totalMs, 3000);
     assert.deepEqual(
       defaultArt.stages
         .filter((stage) => stage.visuals.length > 0)
         .map((stage) => stage.visuals[0].visualId),
-      [65, 26, 27],
+      [71, 169],
     );
     const defaultHit = defaultArt.stages.find((stage) => stage.name === 'hit');
-    assert.equal(defaultHit.sound.fileName, 'fire_hit2.wav');
-    assert.equal(defaultHit.sound.url, '/api/combat-art/sounds/fire_hit2.wav');
+    assert.equal(defaultHit.sound.fileName, 'common_hit3.wav');
+    assert.equal(defaultHit.sound.url, '/api/combat-art/sounds/common_hit3.wav');
 
     let explicitTarget = mobRuntime.getEntity(target.id);
     if (!explicitTarget || Number(explicitTarget.hp) <= 0) {
       explicitTarget = nearestHostileTarget(app, character.id);
       placeConnectionNear(app, character.id, explicitTarget.id);
     }
-    currentNow += 3000;
+    app.hub.random = () => {
+      randomCalls += 1;
+      return 0.5;
+    };
+    currentNow += 25_000;
     socket.discard('combat.event');
     socket.discard('error');
     socket.send('combat.skill', {
       targetId: explicitTarget.id,
-      skillId: 20,
-      artId: 31,
+      skillId: 59,
+      artId: 5841,
     });
     const explicitEvent = await socket.waitFor(
       'combat.event',
       (message) => (
         message.payload.kind === 'skill'
-        && message.payload.skillId === 20
+        && message.payload.skillId === 59
         && message.payload.at === currentNow
       ),
     );
     const explicitArt = explicitEvent.payload.artPlan;
     assert.ok(explicitArt);
-    assert.equal(explicitArt.artId, 31);
+    assert.equal(explicitArt.artId, 5841);
     assert.equal(explicitArt.selectionSource, 'explicit');
-    assert.equal(explicitArt.timeline.hitAtMs, 2500);
-    assert.equal(explicitEvent.payload.mpAfter, mpBefore - 20);
+    assert.equal(explicitArt.timeline.hitAtMs, 500);
+    assert.equal(explicitEvent.payload.mpAfter, mpBefore);
   } finally {
     for (const socket of sockets.reverse()) {
       await socket.close();
@@ -1400,11 +1426,12 @@ test('入区重建法术书且学习技能自动抄写并持久化', async () =>
   }
 });
 
-test('空法术书职业施放显式 Art 返回 ART_NOT_SCRIBED 且不消耗随机数或资源', async (t) => {
+test('E99 职业门禁：class 7 抄写并施放 Art6034，class 8 未决拒绝且无副作用', async (t) => {
   for (const classId of [7, 8]) {
     await t.test(`class ${classId}`, async () => {
       let currentNow = 1_800_400_000_000 + classId * 1_000_000;
       let randomCalls = 0;
+      let weaponInventoryItemId = null;
       const app = createApplication({
         dbPath: ':memory:',
         host: '127.0.0.1',
@@ -1448,6 +1475,45 @@ test('空法术书职业施放显式 Art 返回 ART_NOT_SCRIBED 且不消耗随�
         });
         assert.equal(created.status, 201, JSON.stringify(created.data));
         const character = created.data.character;
+        if (classId === 7) {
+          const stored = app.database.getCharacter(character.id);
+          app.database.saveCharacterRuntime(character.id, {
+            worldId: stored.worldId,
+            x: stored.x,
+            y: stored.y,
+            hp: stored.hp,
+            maxHp: stored.maxHp,
+            mp: stored.mp,
+            maxMp: stored.maxMp,
+            sp: stored.sp,
+            maxSp: stored.maxSp,
+            level: 12,
+            xp: stored.xp,
+            gold: stored.gold,
+            skillPoints: Math.max(1, stored.skillPoints),
+            skillXp: stored.skillXp,
+            skillXpPortion: stored.skillXpPortion,
+            learnedSkills: [{ skillId: 60, level: 12 }],
+          });
+          const inventory = app.database.addInventoryItems(
+            character.id,
+            [{ itemKey: '104', quantity: 1 }],
+            {
+              104: {
+                stackable: false,
+                maxStack: 1,
+              },
+            },
+            config.inventorySlots,
+          );
+          weaponInventoryItemId = inventory.find(
+            (entry) => entry.item_key === '104',
+          )?.id ?? null;
+          assert.ok(
+            weaponInventoryItemId,
+            'class 7 背包应获得真实 weapon_R 单手剑',
+          );
+        }
         const ticket = await jsonRequest(baseUrl, '/api/tickets', {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
@@ -1457,56 +1523,219 @@ test('空法术书职业施放显式 Art 返回 ART_NOT_SCRIBED 且不消耗随�
         const socket = new SocketClient(websocketUrl, ticket.data.ticket);
         sockets.push(socket);
         const ready = await socket.ready;
-        assert.ok(
-          ready.payload.player.learnableSkills.some(
-            (entry) => entry.skillId === 41,
-          ),
-          `职业 ${classId} 应能学习技能 41`,
-        );
-        assert.ok(ready.payload.player.skillPoints >= 1);
-
-        socket.discard('skill.learned');
-        socket.discard('player.updated');
-        socket.send('skill.learn', { skillId: 41 });
-        const learned = await socket.waitFor('skill.learned');
-        assert.equal(learned.payload.skill.id, 41);
-        await socket.waitFor(
-          'player.updated',
-          (message) => message.payload.player.learnedSkills.some(
-            (entry) => entry.skillId === 41 && entry.level === 1,
-          ),
-        );
-
         const connection = activeConnection(app, character.id);
         assert.ok(connection);
-        assert.deepEqual(connection.character.initialState.spellbook.slots, []);
+        if (classId === 7) {
+          assert.equal(ready.payload.player.level, 12);
+          assert.ok(
+            ready.payload.player.learnedSkills.some(
+              (entry) => entry.skillId === 60 && entry.level === 12,
+            ),
+            'class 7 应保留已学习的 12 级 Skill60',
+          );
+          assert.deepEqual(
+            connection.character.initialState.spellbook.slots
+              .map((slot) => slot.spellIds[0]),
+            [6014, 6024, 6034, 6043, 6052, 6061],
+          );
+          assert.ok(
+            connection.character.initialState.spellbook.slots.some(
+              (slot) => slot.spellIds.includes(6034),
+            ),
+            '入区同步应重建并抄写 Art6034',
+          );
+          assert.deepEqual(
+            app.database.getCharacter(character.id).initialState.spellbook.slots
+              .map((slot) => slot.spellIds[0]),
+            [6014, 6024, 6034, 6043, 6052, 6061],
+          );
 
-        const target = nearestHostileTarget(app, character.id);
-        const mobRuntime = placeConnectionNear(app, character.id, target.id);
-        const targetHpBefore = mobRuntime.getEntity(target.id).hp;
-        const mpBefore = connection.entity.mp;
-        const randomCallsBefore = randomCalls;
-        socket.discard('error');
-        socket.discard('combat.event');
-        socket.send('combat.skill', {
-          targetId: target.id,
-          skillId: 41,
-          artId: 3001,
-        });
-        const error = await socket.waitFor(
-          'error',
-          (message) => message.payload.code === 'ART_NOT_SCRIBED',
-        );
-        assert.equal(error.payload.code, 'ART_NOT_SCRIBED');
-        assert.equal(
-          socket.queue.some((message) => message.type === 'combat.event'),
-          false,
-        );
-        assert.equal(connection.entity.mp, mpBefore);
-        assert.equal(connection.entity.skillCooldowns[41], undefined);
-        assert.equal(mobRuntime.getEntity(target.id).hp, targetHpBefore);
-        assert.equal(randomCalls, randomCallsBefore);
-        assert.deepEqual(connection.character.initialState.spellbook.slots, []);
+          socket.discard('player.updated');
+          const equipped = await jsonRequest(baseUrl, '/api/inventory/equip', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: {
+              characterId: character.id,
+              inventoryItemId: weaponInventoryItemId,
+              equipSlot: 'weapon_R',
+            },
+          });
+          assert.equal(equipped.status, 200, JSON.stringify(equipped.data));
+          const equippedUpdate = await socket.waitFor(
+            'player.updated',
+            (message) => message.payload.player.combatStats.equipped.some(
+              (entry) => entry.slot === 'weapon_R' && entry.itemId === 104,
+            ),
+          );
+          assert.ok(
+            equippedUpdate.payload.player.combatStats.equipped.some(
+              (entry) => entry.slot === 'weapon_R' && entry.itemId === 104,
+            ),
+          );
+          assert.ok(
+            connection.combatStats.equipped.some(
+              (entry) => entry.slot === 'weapon_R' && entry.itemId === 104,
+            ),
+            '施法者应装备真实 weapon_R item 104',
+          );
+
+          const target = nearestHostileTarget(app, character.id);
+          const mobRuntime = placeConnectionNear(
+            app,
+            character.id,
+            target.id,
+          );
+          const targetHpBefore = mobRuntime.getEntity(target.id).hp;
+          const mpBefore = connection.entity.mp;
+          const spBefore = connection.entity.sp;
+          app.hub.random = () => {
+            randomCalls += 1;
+            return 0.5;
+          };
+          const randomCallsBefore = randomCalls;
+          currentNow += 500;
+          socket.discard('error');
+          socket.discard('combat.event');
+          socket.send('combat.skill', {
+            targetId: target.id,
+            skillId: 60,
+            artId: 6034,
+          });
+          const event = await socket.waitFor(
+            'combat.event',
+            (message) => (
+              message.payload.kind === 'skill'
+              && message.payload.skillId === 60
+              && message.payload.at === currentNow
+            ),
+          );
+          assert.equal(event.payload.hit, true);
+          assert.ok(event.payload.damage > 0);
+          assert.equal(event.payload.mpAfter, mpBefore);
+          assert.equal(event.payload.spBefore, spBefore);
+          assert.ok(event.payload.spCost > 0);
+          assert.equal(
+            event.payload.spAfter,
+            spBefore - event.payload.spCost,
+          );
+          assert.equal(connection.entity.mp, mpBefore);
+          assert.equal(connection.entity.sp, event.payload.spAfter);
+          assert.equal(event.payload.spDebited, true);
+          assert.ok(
+            mobRuntime.getEntity(target.id).hp < targetHpBefore,
+            'Art6034 应命中并造成正伤害',
+          );
+          assert.ok(randomCalls > randomCallsBefore);
+          assert.ok(event.payload.artPlan);
+          assert.equal(event.payload.artPlan.ok, true);
+          assert.equal(event.payload.artPlan.artId, 6034);
+          assert.equal(event.payload.artPlan.skillId, 60);
+          assert.equal(event.payload.artPlan.selectionSource, 'explicit');
+          assert.equal(event.payload.cooldownKey, 6034);
+          assert.equal(event.payload.nextReadyAt, currentNow + 15_000);
+          assert.equal(
+            connection.entity.skillCooldowns[6034],
+            event.payload.nextReadyAt,
+          );
+          assert.equal(connection.entity.skillCooldowns[60], undefined);
+          const persisted = app.database.getCharacter(character.id);
+          assert.equal(persisted.mp, mpBefore);
+          assert.equal(persisted.sp, event.payload.spAfter);
+          assert.equal(
+            persisted.skillCooldowns[6034],
+            event.payload.nextReadyAt,
+          );
+          assert.equal(persisted.skillCooldowns[60], undefined);
+        } else {
+          assert.ok(
+            ready.payload.player.learnableSkills.some(
+              (entry) => entry.skillId === 41,
+            ),
+            'class 8 应能学习旧技能 41',
+          );
+          assert.equal(
+            ready.payload.player.learnableSkills.some(
+              (entry) => entry.skillId === 60,
+            ),
+            false,
+            'class 8 不应学习 E99 Skill60',
+          );
+
+          const learnedSkillIdsBefore = connection.entity.learnedSkills
+            .map((entry) => entry.skillId);
+          const skillPointsBefore = connection.entity.skillPoints;
+          socket.discard('error');
+          socket.discard('skill.learned');
+          socket.discard('player.updated');
+          socket.send('skill.learn', { skillId: 60 });
+          const rejectedLearn = await socket.waitFor(
+            'error',
+            (message) => message.payload.code === 'SKILL_NOT_AVAILABLE',
+          );
+          assert.equal(rejectedLearn.payload.code, 'SKILL_NOT_AVAILABLE');
+          assert.deepEqual(
+            connection.entity.learnedSkills.map((entry) => entry.skillId),
+            learnedSkillIdsBefore,
+          );
+          assert.equal(connection.entity.skillPoints, skillPointsBefore);
+          assert.deepEqual(
+            connection.character.initialState.spellbook.slots,
+            [],
+          );
+
+          socket.discard('error');
+          socket.discard('skill.learned');
+          socket.discard('player.updated');
+          socket.send('skill.learn', { skillId: 41 });
+          const learned = await socket.waitFor('skill.learned');
+          assert.equal(learned.payload.skill.id, 41);
+          await socket.waitFor(
+            'player.updated',
+            (message) => message.payload.player.learnedSkills.some(
+              (entry) => entry.skillId === 41 && entry.level === 1,
+            ),
+          );
+          assert.deepEqual(
+            connection.character.initialState.spellbook.slots,
+            [],
+          );
+
+          const target = nearestHostileTarget(app, character.id);
+          const mobRuntime = placeConnectionNear(
+            app,
+            character.id,
+            target.id,
+          );
+          const targetHpBefore = mobRuntime.getEntity(target.id).hp;
+          const mpBefore = connection.entity.mp;
+          const spBefore = connection.entity.sp;
+          const randomCallsBefore = randomCalls;
+          socket.discard('error');
+          socket.discard('combat.event');
+          socket.send('combat.skill', {
+            targetId: target.id,
+            skillId: 41,
+            artId: 3001,
+          });
+          const error = await socket.waitFor(
+            'error',
+            (message) => message.payload.code === 'SKILL_EFFECT_UNRESOLVED',
+          );
+          assert.equal(error.payload.code, 'SKILL_EFFECT_UNRESOLVED');
+          assert.equal(
+            socket.queue.some((message) => message.type === 'combat.event'),
+            false,
+          );
+          assert.equal(connection.entity.mp, mpBefore);
+          assert.equal(connection.entity.sp, spBefore);
+          assert.equal(connection.entity.skillCooldowns[41], undefined);
+          assert.equal(mobRuntime.getEntity(target.id).hp, targetHpBefore);
+          assert.equal(randomCalls, randomCallsBefore);
+          assert.deepEqual(
+            connection.character.initialState.spellbook.slots,
+            [],
+          );
+        }
       } finally {
         for (const socket of sockets.reverse()) {
           await socket.close();

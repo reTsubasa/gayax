@@ -820,6 +820,10 @@ test('被动技能学习保留属性原状，服务端拒绝将其当作默认�
     );
     assert.equal(
       ready.payload.gameplayRules.skillRuntime['19'].castable,
+      false,
+    );
+    assert.equal(
+      ready.payload.gameplayRules.skillRuntime['59'].castable,
       true,
     );
     assert.ok(

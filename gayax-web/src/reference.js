@@ -31,6 +31,11 @@ import {
 import { patrolSummary } from './patrol-nodes.js';
 import { getTravelOverview } from './travel-network.js';
 import { WORLDS } from './worlds.js';
+import {
+  buildZoneIdentity,
+  getZoneAnomalyAuthority,
+  getZoneAuthorityModel,
+} from './map-zone-authority.js';
 
 const mobDefinitionIds = new Set(GAYAX_MOB_DEFINITIONS.map((mob) => mob.id));
 const mobSpawnUsage = new Map();
@@ -65,6 +70,10 @@ function countBy(values) {
     counts[key] = (counts[key] ?? 0) + 1;
   }
   return counts;
+}
+
+function clone(value) {
+  return structuredClone(value);
 }
 
 function round(value, places = 3) {
@@ -376,6 +385,11 @@ function buildNpcArchive() {
 const npcArchive = buildNpcArchive();
 const patrolArchiveSummary = patrolSummary();
 const travelOverview = getTravelOverview();
+const zoneAuthority = getZoneAuthorityModel();
+const anomalyAuthority = getZoneAnomalyAuthority();
+const zoneAuthorityById = new Map(
+  zoneAuthority.zones.map((entry) => [entry.zoneId, entry]),
+);
 
 function mapSummary(zoneId) {
   const world = WORLDS.get(zoneId);
@@ -398,6 +412,8 @@ function mapSummary(zoneId) {
   return {
     id: zoneId,
     name: world.name,
+    authority: buildZoneIdentity(zoneId),
+    authorityAnomaly: zoneId === '599' ? clone(anomalyAuthority.zone599YShift) : null,
     dimensions: { width: world.width, height: world.height },
     spawn: world.spawn,
     terrain: world.terrain
@@ -502,6 +518,7 @@ function buildZoneArchive() {
   return GAYAX_ZONES
     .map((zone) => {
       const zoneId = String(zone.id);
+      const identity = zoneAuthorityById.get(zoneId) ?? buildZoneIdentity(zoneId);
       const playable = playableZoneIds.has(zoneId);
       const serverBounds = zone.server?.bounds
         ? { ...zone.server.bounds }
@@ -525,7 +542,8 @@ function buildZoneArchive() {
         const marketZone = zoneById.get('410');
         const sameMarketBounds = boundsEqual(serverBounds, marketZone?.server?.bounds);
         status = 'server-only-market';
-        activeZoneId = marketZone ? String(marketZone.id) : null;
+        const compatibilityActiveZoneId = marketZone ? String(marketZone.id) : null;
+        activeZoneId = compatibilityActiveZoneId;
         mappingBasis = sameMarketBounds
           ? 'Zone 420 Free Market 与可玩 Zone 410 的服务端 bounds 完全一致，归属于自由城体系。'
           : 'Zone 420 Free Market 为仅服务端市场记录，未找到相同边界的可玩 Zone。';
@@ -552,6 +570,30 @@ function buildZoneArchive() {
         statusLabel: ZONE_ARCHIVE_STATUS_LABELS[status],
         activeZoneId,
         activeZoneName: activeZone?.name ?? null,
+        parentZoneId: identity?.parentZoneId ?? null,
+        regionZoneId: identity?.regionZoneId ?? null,
+        runtimeZoneId: identity?.runtimeZoneId ?? null,
+        parentDisplayName: identity?.parentDisplayName ?? null,
+        regionDisplayName: identity?.regionDisplayName ?? null,
+        displayName: identity?.displayName ?? zone.name,
+        authorityClass: identity?.authorityClass ?? null,
+        runtimeAvailability: identity?.runtimeAvailability ?? null,
+        serverOverlayZoneId: identity?.serverOverlayZoneId ?? null,
+        overlayZoneId: identity?.overlayZoneId ?? null,
+        shareBoundsWithRegionZoneId:
+          identity?.shareBoundsWithRegionZoneId ?? null,
+        shadowRecord: zoneId === '420'
+          ? {
+              kind: 'server-only-market-overlay',
+              recordKind: 'shadow',
+              ...identity.shadowRecord,
+            }
+          : null,
+        authorityAnomaly: zoneId === '599'
+          ? clone(anomalyAuthority.zone599YShift)
+          : zoneId === '500'
+            ? clone(anomalyAuthority.zone500DuplicateAliases)
+            : null,
         reason,
         mappingBasis,
         clientKind: zone.kind,
@@ -963,6 +1005,10 @@ export function referenceOverview() {
     maps,
     zoneArchive,
     zoneArchiveSummary,
+    zoneAuthority: clone(zoneAuthority),
+    canonicalVisual499: clone(zoneAuthority.visual499),
+    portalsAndCreateLocations: clone(zoneAuthority.portalsAndCreateLocations),
+    anomalies: clone(anomalyAuthority),
     travel: travelOverview,
     patrol: patrolArchiveSummary,
     npcArchive,

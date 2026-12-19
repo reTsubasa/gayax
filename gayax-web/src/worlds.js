@@ -3,6 +3,8 @@ import {
   getZone,
 } from './game-data.js';
 import {
+  COMBINED_ZONE_EXIT_BAND,
+  COMBINED_ZONE_EXIT_BAND_SOURCE,
   getStarterVillages,
   getTravelNeighbors,
   getTravelNode,
@@ -30,10 +32,22 @@ import {
   getEtcZoneScene,
 } from './etc-zone-assets.js';
 import {
+  getEtcZoneSceneIdentity,
+} from '../public/etc-zone-identity.js';
+import {
   getEnvironmentSceneLayout,
   getScatterSceneLayout,
   getVegetationSceneLayout,
 } from './environment-assets.js';
+import { getWaterAssetManifest } from './water-assets.js';
+import {
+  createWaterRuntimeWiring,
+  summarizeWaterRuntimeWorldPayload,
+} from './water-runtime-wiring.js';
+
+const WATER_RUNTIME_WIRING = createWaterRuntimeWiring({
+  metadata: getWaterAssetManifest(),
+});
 
 const THEME_BY_KIND = {
   2: {
@@ -100,7 +114,7 @@ export const PORTAL_GATE_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_GATE_VISUAL_SOURCE = 'client-noconvert-static-model';
 export const PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
-export const COMBINED_ZONE_EXIT_BAND = 220;
+export { COMBINED_ZONE_EXIT_BAND };
 export const INTERIOR_SCENE_PRESENTATION_SOURCE =
   'web-replica-presentation-fit';
 export const INTERIOR_SCENE_PRECISION = 'B-inferred/presentation-only';
@@ -117,6 +131,21 @@ const INTERIOR_SCENE_TOB_AUDIT = Object.freeze({
     nearestRenderedVertexMedianWorldUnits: 9.353009627956446,
     nearestRenderedVertexMaxWorldUnits: 22.739689080386725,
   }),
+  '121': Object.freeze({
+    layoutRecordCount: 137,
+    finiteInBoundsRecordCount: 136,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 5.07730547164511,
+    nearestRenderedVertexMaxWorldUnits: 28.064540582564746,
+  }),
+  '131': Object.freeze({
+    layoutRecordCount: 0,
+    finiteInBoundsRecordCount: 0,
+    invalidCoordinateRecordCount: 0,
+    nearestRenderedVertexMedianWorldUnits: null,
+    nearestRenderedVertexMaxWorldUnits: null,
+    status: 'no-known-layout-samples',
+  }),
   '220': Object.freeze({
     layoutRecordCount: 98,
     finiteInBoundsRecordCount: 98,
@@ -124,12 +153,34 @@ const INTERIOR_SCENE_TOB_AUDIT = Object.freeze({
     nearestRenderedVertexMedianWorldUnits: 8.4099743371705,
     nearestRenderedVertexMaxWorldUnits: 16.897125545934912,
   }),
+  '221': Object.freeze({
+    layoutRecordCount: 70,
+    finiteInBoundsRecordCount: 69,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 4.40041848706841,
+    nearestRenderedVertexMaxWorldUnits: 13.124375223457221,
+  }),
+  '222': Object.freeze({
+    layoutRecordCount: 0,
+    finiteInBoundsRecordCount: 0,
+    invalidCoordinateRecordCount: 0,
+    nearestRenderedVertexMedianWorldUnits: null,
+    nearestRenderedVertexMaxWorldUnits: null,
+    status: 'no-known-layout-samples',
+  }),
   '320': Object.freeze({
     layoutRecordCount: 27,
     finiteInBoundsRecordCount: 26,
     invalidCoordinateRecordCount: 1,
     nearestRenderedVertexMedianWorldUnits: 3.523586338369305,
     nearestRenderedVertexMaxWorldUnits: 10.547511554864494,
+  }),
+  '321': Object.freeze({
+    layoutRecordCount: 152,
+    finiteInBoundsRecordCount: 151,
+    invalidCoordinateRecordCount: 1,
+    nearestRenderedVertexMedianWorldUnits: 4.357712776742786,
+    nearestRenderedVertexMaxWorldUnits: 14.320162045713563,
   }),
   '520': Object.freeze({
     layoutRecordCount: 12,
@@ -243,13 +294,15 @@ export function buildInteriorSceneTransform({
 }
 
 function buildInteriorScene(zone, world) {
+  const identity = getEtcZoneSceneIdentity(zone.id);
+  if (!identity) return null;
   const metadata = getEtcZoneAssetManifest();
   if (metadata.status !== 'ready') return null;
   const zoneEntry = (metadata.zones ?? []).find(
-    (entry) => entry.zoneId === String(zone.id),
+    (entry) => entry.zoneId === identity.assetZoneId,
   );
   if (!zoneEntry || !validSceneBounds(zoneEntry.bounds)) return null;
-  const sceneAsset = getEtcZoneScene(zone.id);
+  const sceneAsset = getEtcZoneScene(identity.assetZoneId);
   if (!sceneAsset) return null;
   const transform = buildInteriorSceneTransform({
     bounds: zoneEntry.bounds,
@@ -257,10 +310,26 @@ function buildInteriorScene(zone, world) {
     worldWidth: world.width,
     worldHeight: world.height,
   });
+  const tobAlignment = INTERIOR_SCENE_TOB_AUDIT[identity.assetZoneId];
+  if (!tobAlignment) return null;
   return {
-    id: zoneEntry.id,
-    zoneId: zoneEntry.zoneId,
-    label: zoneEntry.label,
+    id: `z${identity.logicalZoneId}`,
+    zoneId: identity.logicalZoneId,
+    logicalZoneId: identity.logicalZoneId,
+    assetZoneId: identity.assetZoneId,
+    modelId: `z${identity.assetZoneId}`,
+    label: identity.isAlias
+      ? `${zone.name}（共享 z${identity.assetZoneId} 场景）`
+      : zoneEntry.label,
+    aliasIdentity: { ...identity },
+    aliasProvenance: identity.isAlias
+      ? {
+          logicalZoneId: identity.logicalZoneId,
+          assetZoneId: identity.assetZoneId,
+          sourceEntryName: zoneEntry.sourceEntryName,
+          aliasRule: identity.aliasRule,
+        }
+      : null,
     modelUrl: sceneAsset.url,
     textureBasePath: INTERIOR_SCENE_TEXTURE_BASE_PATH,
     sourceEntryName: zoneEntry.sourceEntryName,
@@ -298,7 +367,7 @@ function buildInteriorScene(zone, world) {
       tobAlignment: {
         method:
           'finite known-layout TOB records mapped by the transform to nearest rendered scene vertex, horizontal world-unit distance',
-        ...INTERIOR_SCENE_TOB_AUDIT[String(zone.id)],
+        ...tobAlignment,
       },
       collidesWithMovement: false,
     },
@@ -322,6 +391,36 @@ function roundTriggerBox(box) {
   };
 }
 
+function roundProjectionMetadata(value) {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function roundProjectionMetadataBox(box) {
+  return {
+    min: {
+      x: roundProjectionMetadata(box.min.x),
+      y: roundProjectionMetadata(box.min.y),
+    },
+    max: {
+      x: roundProjectionMetadata(box.max.x),
+      y: roundProjectionMetadata(box.max.y),
+    },
+  };
+}
+
+function clampProjectionMetadataBox(box, world) {
+  return {
+    min: {
+      x: Math.max(0, Math.min(world.width, box.min.x)),
+      y: Math.max(0, Math.min(world.height, box.min.y)),
+    },
+    max: {
+      x: Math.max(0, Math.min(world.width, box.max.x)),
+      y: Math.max(0, Math.min(world.height, box.max.y)),
+    },
+  };
+}
+
 function projectTriggerBox(world, sourceBounds, rawBox, { clampToWorld = true } = {}) {
   const minX = rawBox.min.x - sourceBounds.minX;
   const minY = rawBox.min.y - sourceBounds.minY;
@@ -341,6 +440,42 @@ function projectTriggerBox(world, sourceBounds, rawBox, { clampToWorld = true } 
     return null;
   }
   return roundTriggerBox(box);
+}
+
+function projectZoningPointTriggerBox(world, sourceBounds, rawBox) {
+  const box = projectTriggerBox(world, sourceBounds, rawBox);
+  if (!box) return null;
+  const originalLocal = roundProjectionMetadataBox({
+    min: {
+      x: rawBox.min.x - sourceBounds.minX,
+      y: rawBox.min.y - sourceBounds.minY,
+    },
+    max: {
+      x: rawBox.max.x - sourceBounds.minX,
+      y: rawBox.max.y - sourceBounds.minY,
+    },
+  });
+  const clamped = clampProjectionMetadataBox(originalLocal, world);
+  const clampDelta = roundProjectionMetadataBox({
+    min: {
+      x: clamped.min.x - originalLocal.min.x,
+      y: clamped.min.y - originalLocal.min.y,
+    },
+    max: {
+      x: clamped.max.x - originalLocal.max.x,
+      y: clamped.max.y - originalLocal.max.y,
+    },
+  });
+  return {
+    box,
+    originalLocal,
+    adjusted:
+      originalLocal.min.x < 0
+        || originalLocal.min.y < 0
+        || originalLocal.max.x > world.width
+        || originalLocal.max.y > world.height,
+    clampDelta,
+  };
 }
 
 function triggerBoxCenter(box) {
@@ -392,6 +527,7 @@ function buildPortalGates(world) {
     const usesRealAnchor = Boolean(isPreferredAnchorNeighbor && anchor);
     const combinedZoneMapping = Boolean(neighbor.edge.combinedZoneMapping);
     let triggerBoxes;
+    let triggerBoxProjection = null;
     if (combinedZoneMapping) {
       if (world.id === '499') {
         const entryBox = combinedZoneEntryBox(
@@ -404,12 +540,14 @@ function buildPortalGates(world) {
         triggerBoxes = combinedZoneExitBoxes(world);
       }
     } else {
-      const projected = projectTriggerBox(
+      triggerBoxProjection = projectZoningPointTriggerBox(
         world,
         node.bounds,
         neighbor.direction.triggerBox,
       );
-      triggerBoxes = projected ? [projected] : [];
+      triggerBoxes = triggerBoxProjection
+        ? [triggerBoxProjection.box]
+        : [];
     }
     if (triggerBoxes.length === 0) {
       throw new Error(`Zone ${world.id} 到 Zone ${neighbor.id} 缺少有效触发区域`);
@@ -429,6 +567,11 @@ function buildPortalGates(world) {
       routeDirectionId: neighbor.direction.id,
       routeZpid: neighbor.direction.zpid ?? null,
       routeCombinedZoneMapping: Boolean(neighbor.edge.combinedZoneMapping),
+      combinedZoneBoundaryExit: Boolean(neighbor.direction.exitBand),
+      combinedZoneExitBand:
+        neighbor.direction.exitBand ?? null,
+      combinedZoneExitBandSource:
+        neighbor.direction.exitBandSource ?? null,
       routeTicket: neighbor.direction.ticket,
       routeTicketRequired: Boolean(neighbor.direction.ticket?.required),
       routeRuntimePolicy: neighbor.edge.runtimePolicy,
@@ -444,9 +587,19 @@ function buildPortalGates(world) {
       triggerBoxSource: combinedZoneMapping
         ? COMBINED_ZONE_TRANSITION_POSITION_SOURCE
         : ZONING_TRANSITION_POSITION_SOURCE,
+      triggerBoxExitBandSource: neighbor.direction.exitBand
+        ? COMBINED_ZONE_EXIT_BAND_SOURCE
+        : null,
       triggerBoxWorld: combinedZoneMapping
         ? structuredClone(neighbor.direction.membershipBox)
         : structuredClone(neighbor.direction.triggerBox),
+      triggerBoxOriginalLocal: triggerBoxProjection
+        ? structuredClone(triggerBoxProjection.originalLocal)
+        : null,
+      triggerBoxAdjusted: triggerBoxProjection?.adjusted ?? false,
+      triggerBoxClampDelta: triggerBoxProjection
+        ? structuredClone(triggerBoxProjection.clampDelta)
+        : null,
       delta: structuredClone(neighbor.direction.delta),
       interactionRadius: PORTAL_GATE_INTERACTION_RADIUS,
       preferredAnchor: usesRealAnchor,
@@ -594,7 +747,10 @@ function buildWorld(zone) {
     ? { x: starterVillage.spawn.x, y: starterVillage.spawn.y }
     : { x: serverOrigin.localX, y: serverOrigin.localY };
   const clientMap = clientMapSummary(zone.id);
-  const clientDetail = clientDetailWorldLayout(clientMap?.baseMapLayers);
+  const clientDetailLayers = Array.isArray(clientMap?.baseMapRuntime?.layers)
+    ? clientMap.baseMapRuntime.layers
+    : clientMap?.baseMapLayers;
+  const clientDetail = clientDetailWorldLayout(clientDetailLayers);
   const world = {
     id: zone.id,
     name: zone.name,
@@ -636,6 +792,12 @@ function buildWorld(zone) {
   world.environmentScene = getEnvironmentSceneLayout(zone.id);
   world.vegetationScene = getVegetationSceneLayout(zone.id);
   world.scatterScene = getScatterSceneLayout(zone.id);
+  const waterPayload = WATER_RUNTIME_WIRING.buildWorldPayload(world);
+  world.waterPlacement = waterPayload.waterPlacement;
+  world.waterScene = waterPayload.waterScene;
+  world.waterRuntime = waterPayload.waterRuntime;
+  world.waterRuntimeSummary =
+    summarizeWaterRuntimeWorldPayload(waterPayload);
   return world;
 }
 
@@ -646,7 +808,28 @@ export const WORLDS = new Map(
   }),
 );
 
+function waterPayloadForWorld(world) {
+  if (world.waterPlacement && world.waterScene && world.waterRuntime) {
+    return {
+      waterPlacement: world.waterPlacement,
+      waterScene: world.waterScene,
+      waterRuntime: world.waterRuntime,
+    };
+  }
+  return WATER_RUNTIME_WIRING.buildWorldPayload(world);
+}
+
+function waterSummaryForWorld(world, payload = null) {
+  if (world.waterRuntimeSummary) {
+    return world.waterRuntimeSummary;
+  }
+  return summarizeWaterRuntimeWorldPayload(
+    payload ?? waterPayloadForWorld(world),
+  );
+}
+
 export function publicWorld(world) {
+  const waterPayload = waterPayloadForWorld(world);
   return {
     id: world.id,
     name: world.name,
@@ -678,6 +861,12 @@ export function publicWorld(world) {
     vegetationSceneCount: world.vegetationScene ? 1 : 0,
     scatterScene: world.scatterScene,
     scatterSceneCount: world.scatterScene ? 1 : 0,
+    waterPlacement: waterPayload.waterPlacement,
+    waterPlacementCount:
+      waterPayload.waterPlacement.status === 'not-applicable' ? 0 : 1,
+    waterScene: waterPayload.waterScene,
+    waterSceneCount: waterPayload.waterScene.sceneCount,
+    waterRuntime: waterPayload.waterRuntime,
     original: world.original,
     terrain: publicTerrain(world.terrain),
     clientTerrain: clientTerrainAlignmentSummary(world.clientTerrain),
@@ -687,6 +876,8 @@ export function publicWorld(world) {
 }
 
 export function worldSummary(world) {
+  const waterPayload = waterPayloadForWorld(world);
+  const waterSummary = waterSummaryForWorld(world, waterPayload);
   return {
     id: world.id,
     name: world.name,
@@ -711,6 +902,10 @@ export function worldSummary(world) {
       ? {
           id: world.interiorScene.id,
           zoneId: world.interiorScene.zoneId,
+          logicalZoneId: world.interiorScene.logicalZoneId,
+          assetZoneId: world.interiorScene.assetZoneId,
+          modelId: world.interiorScene.modelId,
+          aliasIdentity: { ...world.interiorScene.aliasIdentity },
           modelUrl: world.interiorScene.modelUrl,
           placementSource: world.interiorScene.placementSource,
           authoritativeCollision:
@@ -751,6 +946,9 @@ export function worldSummary(world) {
           placementStatus: world.scatterScene.placementStatus,
         }
       : null,
+    waterPlacement: waterSummary.waterPlacement,
+    waterScene: waterSummary.waterScene,
+    waterRuntime: waterSummary.waterRuntime,
     terrainDimensions: world.terrain
       ? {
           mapWidth: world.terrain.mapWidth,

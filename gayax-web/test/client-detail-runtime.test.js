@@ -137,7 +137,11 @@ test('多 Zone 世界的 detail 图层、纹理索引和采样坐标保持一致
   const fallbackWorld = WORLDS.get('499');
   assert.ok(fallbackWorld?.clientDetail);
   const fallbackLayers = resolveClientDetailRuntimeLayers(fallbackWorld);
-  assert.equal(fallbackLayers.length, 10);
+  assert.equal(fallbackLayers.length, 11);
+  assert.deepEqual(
+    fallbackLayers.map((layer) => layer.sourceZoneId),
+    ['400', '401', '402', '403', '404', '405', '406', '407', '408', '409', '410'],
+  );
   assert.deepEqual(fallbackWorld.clientDetail.lightingZoneIds, []);
   const fallbackTextureLayers = mapClientDetailTextureLayers(
     fallbackWorld.clientDetail.detailTextureIds,

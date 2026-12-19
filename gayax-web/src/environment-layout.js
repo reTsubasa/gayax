@@ -128,6 +128,509 @@ export const GOB_TYPE_DISPATCH = Object.freeze({
   }),
 });
 
+function createSceneGroundingPolicy({
+  id,
+  sourceTypes,
+  layers,
+  currentWebPolicy,
+  approvalDecision = 'blocked-evidence-incomplete',
+  renderable = true,
+  diagnosticOnly = false,
+  failClosed = true,
+  originalLocator,
+  originalBehavior,
+  requirement,
+  acceptance,
+  downstreamOpen,
+  blocker,
+}) {
+  return Object.freeze({
+    id,
+    sourceTypes: Object.freeze([...sourceTypes]),
+    layers: Object.freeze([...layers]),
+    currentWebPolicy,
+    approvalDecision,
+    renderable,
+    diagnosticOnly,
+    failClosed,
+    runtimeCorrectionApproved: false,
+    runtimeCorrectionApplied: false,
+    assetRelocationApproved: false,
+    assetRelocationApplied: 0,
+    defaultPlacementPolicyChanged: false,
+    originalLocator: Object.freeze(
+      originalLocator.map((entry) => Object.freeze({ ...entry })),
+    ),
+    originalBehavior,
+    requirement,
+    acceptance,
+    downstreamOpen: Object.freeze([...downstreamOpen]),
+    blocker: Object.freeze({ ...blocker }),
+  });
+}
+
+const E142_REPORT =
+  'Gayax逆向知识库/06-分析轮次/2026-12-19-104-RR-06-RR-07-RR-02-E142-17ActiveZone建筑桥NPC接地与穿模候选源坐标归因静态闭环.md';
+const E131_REPORT =
+  'Gayax逆向知识库/06-分析轮次/2026-12-19-86-RR-06-RR-07-RR-02-E131-W019场景组装实例变换接地与室内接线静态闭环.md';
+const LOADER_A_SOURCE =
+  'gayax-web/output/rea-building-loaders/functions/0x582f90.c';
+const LOADER_B_SOURCE =
+  'gayax-web/output/rea-spawn/functions/0x583220.c';
+const TOB_TRANSFORM_SOURCE =
+  'gayax-web/output/rea-building-loaders/functions/0x582ed0.c';
+const GRASS_FAMILY_SOURCE =
+  'gayax-web/output/rea-tob-loaders/functions/0x57cc70.c';
+const TYPE4_DISPATCH_A_SOURCE =
+  'gayax-web/output/rea-building-loaders/functions/0x5823b0.c';
+const TYPE4_DISPATCH_B_SOURCE =
+  'gayax-web/output/reverse-e91-collision-loader/dec-factories/functions/0x5843f0.c';
+
+const ORDINARY_LOADER_LOCATORS = Object.freeze([
+  Object.freeze({
+    evidenceId: 'E142',
+    grade: 'A/B-static',
+    file: E142_REPORT,
+    function: 'FUN_00582f90 / FUN_00583220',
+    range: '0x00582f90..0x0058321f / 0x00583220..0x005833f5',
+    statement:
+      '普通 TOB loader A/B 直接把 raw client XYZ 写入对象 +0x50/+0x54/+0x58，均不直接调用地形采样器 FUN_00581850。',
+  }),
+  Object.freeze({
+    evidenceId: 'E142',
+    grade: 'A-static',
+    file: LOADER_A_SOURCE,
+    function: 'FUN_00582f90',
+    range: '0x005830e1..0x0058310d',
+    statement: 'raw XYZ 写入实体，随后调用 FUN_00582ed0 应用 yaw/axis/flags。',
+  }),
+  Object.freeze({
+    evidenceId: 'E142',
+    grade: 'A-static',
+    file: LOADER_B_SOURCE,
+    function: 'FUN_00583220',
+    range: '0x005832e6..0x00583313',
+    statement: 'raw XYZ 写入实体，随后调用 FUN_00582ed0 并保存绝对值 scale。',
+  }),
+  Object.freeze({
+    evidenceId: 'E131',
+    grade: 'A/B-static',
+    file: E131_REPORT,
+    function: 'FUN_00582ed0',
+    range: '0x00582ed0..0x00582f87',
+    statement: 'TOB 变换矩阵已静态解码；最终 GPU pivot、可见接触与碰撞链仍未闭合。',
+  }),
+]);
+
+export const SCENE_GROUNDING_UNKNOWN_TOB_TYPE_POLICY = createSceneGroundingPolicy({
+  id: 'unknown-tob-type',
+  sourceTypes: [],
+  layers: ['environment', 'vegetation', 'scatter'],
+  currentWebPolicy: 'fail-closed-no-placement-authority',
+  approvalDecision: 'fail-closed-unclassified',
+  renderable: false,
+  diagnosticOnly: true,
+  failClosed: true,
+  originalLocator: [
+    {
+      evidenceId: 'E142',
+      grade: 'A-data-contract',
+      file: E142_REPORT,
+      function: 'TOB raw type dispatch',
+      range: 'type 0/1/2/3/4/6/7/10/100..103 only',
+      statement: '现有原版证据只闭合已枚举 TOB 类型，未知类型没有可引用的 loader/transform 规则。',
+    },
+  ],
+  originalBehavior:
+    '未知 TOB 类型没有已恢复的原版 loader、坐标或变换合同，不能继承 building/scatter 默认策略。',
+  requirement:
+    '未知类型必须返回具名 blocker，禁止默认地形锚定、默认源高程或静默跳过。',
+  acceptance:
+    '任何未知类型记录均保留 raw type，failClosed=true，运行态落点批准与 relocation 均为 0。',
+  downstreamOpen: [
+    'unknown-to-loader-dispatch',
+    'unknown-original-coordinate-transform',
+    'unknown-original-render-and-collision',
+  ],
+  blocker: {
+    code: 'unknown-tob-type-fail-closed',
+    summary: '未知 TOB 类型没有原版定位，禁止任何自动落点或静默归类。',
+    requiredEvidence:
+      '取得对应 raw record 的原版 dispatcher 分支、变换函数与渲染/碰撞证据后再批准。',
+  },
+});
+
+export const SCENE_GROUNDING_CATEGORY_POLICY = Object.freeze({
+  building: createSceneGroundingPolicy({
+    id: 'building',
+    sourceTypes: [2],
+    layers: ['environment'],
+    currentWebPolicy: 'preserve-origin-source-elevation-authoritative',
+    originalLocator: [
+      ...ORDINARY_LOADER_LOCATORS,
+      {
+        evidenceId: 'E142',
+        grade: 'A/B-static/C-open',
+        file: E142_REPORT,
+        function: 'direct TOB type2 building',
+        range: '552 source-elevation mismatch candidates',
+        statement: 'direct building 保留 source pivot/elevation；mismatch 是几何设计候选而非运行时高度错误证明。',
+      },
+    ],
+    originalBehavior:
+      'TOB type2 direct building 由普通 loader A/B 写入 raw XYZ 并应用 TOB transform；当前 Web 使用 preserve-origin 与 source elevation。',
+    requirement:
+      '不得把 direct building 强行贴地或重写 pivot；逐资产最终 draw、三角接触和碰撞闭合前保持源变换。',
+    acceptance:
+      '原版同资产渲染或碰撞证据明确证明偏差后才可讨论修正；当前 applied=false 且 relocation=0。',
+    downstreamOpen: [
+      'original-final-gpu-pivot',
+      'original-triangle-terrain-contact',
+      'original-collision-branch',
+    ],
+    blocker: {
+      code: 'direct-building-final-render-collision-open',
+      summary: '普通 loader raw XYZ 已证，但最终 NIF pivot、可见接触与碰撞分支未闭合。',
+      requiredEvidence: '目标 building asset 的原版逐资产渲染/碰撞证据。',
+    },
+  }),
+  bridge: createSceneGroundingPolicy({
+    id: 'bridge',
+    sourceTypes: [2],
+    layers: ['environment'],
+    currentWebPolicy: 'preserve-origin-never-force-to-terrain',
+    originalLocator: [
+      ...ORDINARY_LOADER_LOCATORS,
+      {
+        evidenceId: 'E77',
+        grade: 'A/B',
+        file: E131_REPORT,
+        function: 'TOB propagation/collision flags',
+        range: 'bridge asset geometry contract',
+        statement:
+          '桥墩/桥体如 building-ge-bridge05 必须保留源 pivot 与 elevation，不得被强行锚定到地形。',
+      },
+    ],
+    originalBehavior:
+      '桥相关 type2 记录通过 ordinary loader 与源 transform 建立，E77 明确桥体不能被地形原点覆盖。',
+    requirement:
+      '桥体保持源变换；必须先闭合桥体几何设计、支撑面与碰撞，不能依据 AABB 或单帧截图改高。',
+    acceptance:
+      '52 条桥相关映射记录全部保持 source elevation 与 runtimeCorrectionApplied=false。',
+    downstreamOpen: [
+      'bridge-support-surface',
+      'bridge-collision-platform-semantics',
+      'original-bridge-render-comparison',
+    ],
+    blocker: {
+      code: 'bridge-source-pivot-preserve-proof-open',
+      summary: '桥相关 52 条记录保留源 pivot；平台/碰撞与原版可见关系仍未闭合。',
+      requiredEvidence: '逐桥三角面接触、碰撞平台与原版渲染证据。',
+    },
+  }),
+  'environment-group': createSceneGroundingPolicy({
+    id: 'environment-group',
+    sourceTypes: [100, 101, 102, 103],
+    layers: ['environment'],
+    currentWebPolicy: 'preserve-origin-source-elevation-authoritative',
+    originalLocator: [
+      ...ORDINARY_LOADER_LOCATORS,
+      {
+        evidenceId: 'E142',
+        grade: 'A/B-static/C-open',
+        file: E142_REPORT,
+        function: 'TOB group0..group3 / GOB composition',
+        range: '279 source-elevation mismatch candidates',
+        statement: 'environment group 保留 source elevation；当前 group 记录由 GOB 组件矩阵组合。',
+      },
+    ],
+    originalBehavior:
+      'group0..3 记录通过普通 TOB loader 读取源位置，组件由 GOB 记录组合；最终组件安装与碰撞仍开放。',
+    requirement:
+      '不得把整组或单个组件静默锚地；必须保留 group 源变换并逐步闭合 GOB 组件语义。',
+    acceptance:
+      '302 条映射 group 实例保持输入与变换不变，runtimeCorrectionApplied=false。',
+    downstreamOpen: [
+      'gob-component-original-install',
+      'group-final-pivot-and-collision',
+      'group-visible-contact-proof',
+    ],
+    blocker: {
+      code: 'environment-group-component-install-open',
+      summary: 'group source transform 已保留，但最终 GOB 组件安装、pivot 与碰撞矩阵未闭合。',
+      requiredEvidence: 'group 内逐组件原版矩阵、碰撞与渲染证据。',
+    },
+  }),
+  'type0-tree': createSceneGroundingPolicy({
+    id: 'type0-tree',
+    sourceTypes: [0],
+    layers: ['vegetation'],
+    currentWebPolicy: 'preserve-xz-bottom-y-plus-terrain-anchor',
+    originalLocator: ORDINARY_LOADER_LOCATORS,
+    originalBehavior:
+      'TOB type0 tree 经普通 loader 写入 raw XYZ；当前 Web mesh 使用 preserve-xz-bottom-y 并在渲染时锚定地形。',
+    requirement:
+      '现有地形锚定不能冒充原版行为；在最终 pivot/渲染/碰撞闭合前保持现状并保留 raw elevation。',
+    acceptance:
+      '1,968 条映射 type0 tree 记录保留原值与当前策略，运行态修正批准数为 0。',
+    downstreamOpen: [
+      'type0-final-gpu-pivot',
+      'type0-terrain-anchor-vs-source-elevation',
+      'type0-collision-and-visible-contact',
+    ],
+    blocker: {
+      code: 'type0-tree-downstream-pivot-open',
+      summary: 'ordinary loader raw XYZ 已定位，但最终 pivot 与地形锚定孰为原版尚未闭合。',
+      requiredEvidence: 'type0 单样本完整 loader → matrix → GPU/碰撞链。',
+    },
+  }),
+  'type1-grass': createSceneGroundingPolicy({
+    id: 'type1-grass',
+    sourceTypes: [1],
+    layers: ['vegetation'],
+    currentWebPolicy: 'preserve-xz-bottom-y-plus-terrain-anchor',
+    originalLocator: [
+      ...ORDINARY_LOADER_LOCATORS,
+      {
+        evidenceId: 'E88-COR-04',
+        grade: 'A-static',
+        file: GRASS_FAMILY_SOURCE,
+        function: 'FUN_0057cc70',
+        range: '0x0057cc70..0x0057cfaf',
+        statement:
+          'FUN_0057cc70 是 grass/terrain family metadata 路径并调用 FUN_00581850，不得再误标为 type4 terrain 建筑 loader。',
+      },
+    ],
+    originalBehavior:
+      'grass family metadata 会访问地形采样器；这不等于已证明 .tob type1 实例最终位置的完整安装与 draw 链。',
+    requirement:
+      '不得用被撤回的 type4 归因或局部地形采样推断 type1 落点；保持当前策略并标注开放链。',
+    acceptance:
+      '193 条映射 grass 保持当前策略，runtimeCorrectionApplied=false，原版端到端链继续开放。',
+    downstreamOpen: [
+      'type1-tob-to-grass-family-matrix',
+      'grass-final-pivot-and-culling',
+      'grass-original-render-contact',
+    ],
+    blocker: {
+      code: 'type1-grass-end-to-end-placement-open',
+      summary: 'grass family metadata 采样地形已证，但 type1 实例最终安装、pivot 与渲染未闭合。',
+      requiredEvidence: 'type1 单样本从 TOB 到 grass family、matrix 与原版 draw 的完整证据。',
+    },
+  }),
+  'type3-scatter-object': createSceneGroundingPolicy({
+    id: 'type3-scatter-object',
+    sourceTypes: [3],
+    layers: ['scatter'],
+    currentWebPolicy: 'preserve-xz-bottom-y-plus-terrain-anchor',
+    originalLocator: ORDINARY_LOADER_LOCATORS,
+    originalBehavior:
+      'TOB type3 object 经普通 loader 写入 raw XYZ；当前 Web 使用 preserve-xz-bottom-y 并锚定地形。',
+    requirement:
+      '不得把当前锚定策略当作原版已证结论；在最终 pivot/draw/碰撞闭合前保持现状。',
+    acceptance:
+      '5,051 条映射 scatter-object 记录与 278 条 mismatch 候选精确登记，修正批准数为 0。',
+    downstreamOpen: [
+      'type3-final-gpu-pivot',
+      'terrain-anchor-vs-source-elevation',
+      'type3-collision-and-visible-contact',
+    ],
+    blocker: {
+      code: 'type3-scatter-object-downstream-pivot-open',
+      summary: 'ordinary loader raw XYZ 已定位，但最终 object pivot 与原版碰撞/渲染未闭合。',
+      requiredEvidence: 'type3 单样本完整 loader → transform → GPU/碰撞证据。',
+    },
+  }),
+  'type4-scatter-special': createSceneGroundingPolicy({
+    id: 'type4-scatter-special',
+    sourceTypes: [4],
+    layers: ['scatter'],
+    currentWebPolicy: 'preserve-xz-bottom-y-plus-terrain-anchor',
+    originalLocator: [
+      {
+        evidenceId: 'E142',
+        grade: 'A/B-static',
+        file: E142_REPORT,
+        function: 'FUN_00584fd0 / FUN_005834d0 dispatchers',
+        range: 'type4 specials.txt -> specials.grs branches',
+        statement:
+          'type4 specials 走 specials 解析分支，已与 grass/terrain family 4 明确分离；实际安装变换仍开放。',
+      },
+      {
+        evidenceId: 'E142',
+        grade: 'A-static',
+        file: TYPE4_DISPATCH_A_SOURCE,
+        function: 'FUN_005823b0',
+        range: 'specials loader branch A',
+        statement: 'loader A specials 资源加载入口已定位，实际 TOB install 变换未闭合。',
+      },
+      {
+        evidenceId: 'E142',
+        grade: 'A-static',
+        file: TYPE4_DISPATCH_B_SOURCE,
+        function: 'FUN_005843f0',
+        range: 'specials loader branch B',
+        statement: 'loader B specials 资源加载入口已定位，实际 TOB install 变换未闭合。',
+      },
+    ],
+    originalBehavior:
+      'TOB type4 经 specials dispatcher 分流；与 grass/terrain family metadata 不同，但最终实例安装矩阵尚未端到端闭合。',
+    requirement:
+      '不得把 specials 资源加载误当成最终落点算法；保持现状并保留 8 条 unresolved 与 118 条 mismatch 候选。',
+    acceptance:
+      '1,075 条映射记录及 8 条 unresolved 原值保留，runtimeCorrectionApplied=false。',
+    downstreamOpen: [
+      'type4-specials-install-transform',
+      'type4-final-pivot-and-draw',
+      'type4-collision-and-visible-contact',
+    ],
+    blocker: {
+      code: 'type4-specials-install-transform-open',
+      summary: 'specials 资源加载入口已定位，但 TOB type4 实际安装矩阵与最终渲染未闭合。',
+      requiredEvidence: '单条 type4 从 dispatcher 到 matrix/GPU/碰撞的完整证据。',
+    },
+  }),
+  'type6-noconvert': createSceneGroundingPolicy({
+    id: 'type6-noconvert',
+    sourceTypes: [6],
+    layers: ['environment'],
+    currentWebPolicy: 'diagnostic-only-not-rendered',
+    approvalDecision: 'diagnostic-only-not-rendered',
+    renderable: false,
+    diagnosticOnly: true,
+    originalLocator: [
+      {
+        evidenceId: 'E142',
+        grade: 'A-static',
+        file: E142_REPORT,
+        function: 'FUN_00584670',
+        range: 'noconvert portal/fire diagnostic path',
+        statement: 'type6 映射到 noconvert portal/fire 模型，当前 Web 明确为诊断非渲染项。',
+      },
+    ],
+    originalBehavior:
+      'type6 是 portal/fire 类 noconvert 模型，当前不进入可见落点布局。',
+    requirement: '保持 diagnostic-only，不生成可见 gate 或伪装成普通建筑落点。',
+    acceptance: '10 条 raw 记录全部列为诊断项，mapped=0 且 relocation=0。',
+    downstreamOpen: ['noconvert-visible-gate-runtime'],
+    blocker: {
+      code: 'type6-diagnostic-only-not-rendered',
+      summary: 'type6 当前按原版 noconvert 诊断建模，不参与运行态落点修正。',
+      requiredEvidence: '独立 portal/fire 可见运行态任务闭合后才可处理。',
+    },
+  }),
+  'type7-tree': createSceneGroundingPolicy({
+    id: 'type7-tree',
+    sourceTypes: [7],
+    layers: ['vegetation'],
+    currentWebPolicy: 'preserve-xz-bottom-y-plus-terrain-anchor',
+    originalLocator: [
+      ...ORDINARY_LOADER_LOCATORS,
+      {
+        evidenceId: 'E142',
+        grade: 'A-static',
+        file: E142_REPORT,
+        function: 'type7 preparation path',
+        range: '0x0058309f..0x005830c0 -> 0x005749f0',
+        statement:
+          'loader A type7 分支不调用普通 FUN_00582ed0，而直接调用 FUN_005749f0 并写入 +0x108..+0x110；目标函数体未取证。',
+      },
+    ],
+    originalBehavior:
+      'type7 准备路径调用 FUN_005749f0，目标矩阵/pivot 语义未恢复；当前 Web 的地形锚定无法认定为原版行为。',
+    requirement:
+      '闭合 FUN_005749f0 下游矩阵、PI_F32 BSS 初值、最终 draw 与碰撞前，不得修改 type7 落点策略。',
+    acceptance:
+      '3,488 条映射 type7 与 1,835 条 mismatch 精确登记，runtimeCorrectionApplied=false。',
+    downstreamOpen: [
+      'FUN_005749f0-function-body',
+      'type7-output-matrix-and-pivot',
+      'PI_F32-bss-initial-value',
+      'type7-final-draw-and-collision',
+    ],
+    blocker: {
+      code: 'fun-005749f0-downstream-open',
+      summary: 'type7 直接调用 FUN_005749f0，但函数体、输出矩阵和最终 pivot 尚未闭合。',
+      requiredEvidence: 'FUN_005749f0 独立反编译/字节 span 与单样本 GPU/碰撞闭环。',
+    },
+  }),
+  'type10-color-effect': createSceneGroundingPolicy({
+    id: 'type10-color-effect',
+    sourceTypes: [10],
+    layers: ['environment'],
+    currentWebPolicy: 'diagnostic-only-not-rendered',
+    approvalDecision: 'diagnostic-only-not-rendered',
+    renderable: false,
+    diagnosticOnly: true,
+    originalLocator: [
+      {
+        evidenceId: 'E142',
+        grade: 'A-static',
+        file: E142_REPORT,
+        function: 'FUN_0057d7b0',
+        range: 'client color-effect entity',
+        statement: 'type10 是颜色效果实体，当前 Web 明确为诊断非渲染项。',
+      },
+    ],
+    originalBehavior:
+      'type10 保存颜色组与 client entity floats，不绑定静态可见网格。',
+    requirement: '保持 diagnostic-only，不进入普通模型落点或地形锚定修正。',
+    acceptance: '366 条 raw 记录全部列为诊断项，mapped=0 且 relocation=0。',
+    downstreamOpen: ['color-effect-runtime-entity'],
+    blocker: {
+      code: 'type10-diagnostic-only-not-rendered',
+      summary: 'type10 为颜色效果诊断项，不适用场景接地或静态 relocation。',
+      requiredEvidence: '独立颜色效果运行态任务闭合后才可处理。',
+    },
+  }),
+  'unknown-tob-type': SCENE_GROUNDING_UNKNOWN_TOB_TYPE_POLICY,
+});
+
+export const SCENE_GROUNDING_TOB_TYPE_CATEGORY_MAP = Object.freeze({
+  0: Object.freeze(['type0-tree']),
+  1: Object.freeze(['type1-grass']),
+  2: Object.freeze(['building', 'bridge']),
+  3: Object.freeze(['type3-scatter-object']),
+  4: Object.freeze(['type4-scatter-special']),
+  6: Object.freeze(['type6-noconvert']),
+  7: Object.freeze(['type7-tree']),
+  10: Object.freeze(['type10-color-effect']),
+  100: Object.freeze(['environment-group']),
+  101: Object.freeze(['environment-group']),
+  102: Object.freeze(['environment-group']),
+  103: Object.freeze(['environment-group']),
+});
+
+export function resolveSceneGroundingTobTypePolicy(rawType) {
+  const numericType = typeof rawType === 'number'
+    ? rawType
+    : typeof rawType === 'string' && rawType.trim() !== ''
+      ? Number(rawType)
+      : Number.NaN;
+  const categoryIds = Number.isInteger(numericType)
+    ? SCENE_GROUNDING_TOB_TYPE_CATEGORY_MAP[numericType] ?? null
+    : null;
+  if (!categoryIds) {
+    return {
+      sourceType: Number.isInteger(numericType) ? numericType : null,
+      categoryIds: ['unknown-tob-type'],
+      ...SCENE_GROUNDING_UNKNOWN_TOB_TYPE_POLICY,
+    };
+  }
+  const primaryPolicy = SCENE_GROUNDING_CATEGORY_POLICY[categoryIds[0]];
+  return {
+    sourceType: numericType,
+    categoryIds: [...categoryIds],
+    approvalDecision: primaryPolicy.approvalDecision,
+    renderable: primaryPolicy.renderable,
+    diagnosticOnly: primaryPolicy.diagnosticOnly,
+    failClosed: primaryPolicy.failClosed,
+    runtimeCorrectionApproved: false,
+    assetRelocationApproved: false,
+    blocker: { ...primaryPolicy.blocker },
+  };
+}
+
 const MODEL_TABLES = Object.freeze({
   2: Object.freeze({
     type: 2,

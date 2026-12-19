@@ -93,14 +93,20 @@ test('规则诊断明确标记临时公式与原版证据', () => {
   assert.match(GAMEPLAY_RULES.originalEvidence.currentAc, /spawn_adjust_curAC/);
   assert.match(GAMEPLAY_RULES.originalEvidence.defenseDamage, /final_melee_damage/);
   assert.match(GAMEPLAY_RULES.originalEvidence.killExperience, /npc_give_experience/);
+  assert.match(
+    GAMEPLAY_RULES.originalEvidence.skillExperienceSplit,
+    /take_skillexp_from_exp/,
+  );
   assert.equal(GAMEPLAY_RULES.temporary.originalDropFormulaKnown, undefined);
   assert.match(GAMEPLAY_RULES.temporary.defenseFactorFormula, /0\.013/);
-  assert.match(GAMEPLAY_RULES.temporary.killExperience, /0\.05/);
+  assert.match(GAMEPLAY_RULES.temporary.killExperience, /E83 exact single-kill/);
   assert.equal(GAMEPLAY_RULES.temporary.mobAttackScale, 0.08);
   assert.equal(GAMEPLAY_RULES.temporary.mobArmorScale, 0.05);
   assert.equal(GAMEPLAY_RULES.temporary.playerLevelCap, 100);
-  assert.ok(GAMEPLAY_RULES.skillEffects[20]);
-  assert.ok(GAMEPLAY_RULES.skillEffects[26]);
+  assert.ok(GAMEPLAY_RULES.skillEffects[59]);
+  assert.ok(GAMEPLAY_RULES.skillEffects[60]);
+  assert.equal(GAMEPLAY_RULES.skillEffects[20], undefined);
+  assert.equal(GAMEPLAY_RULES.skillEffects[26], undefined);
 
   const copy = getGameplayRules();
   copy.temporary.defenseFactorFormula = 'mutated';
@@ -487,10 +493,15 @@ test('未闭合技能按原表证据分类，不再进入默认主动效果', ()
     61: 'skill-family',
     62: 'unresolved-active',
     79: 'system-only',
+    19: 'unresolved',
+    20: 'unresolved',
+    26: 'unresolved',
+    39: 'unresolved',
+    41: 'unresolved',
   };
   assert.deepEqual(
     Object.keys(GAMEPLAY_RULES.skillEffects).map(Number).sort((a, b) => a - b),
-    [18, 19, 20, 22, 23, 24, 26, 27, 32, 34, 35, 39, 41, 42, 43, 45, 46, 54, 55, 56, 59, 60, 63],
+    [59, 60],
   );
   for (const [rawId, category] of Object.entries(expectedCategories)) {
     const runtime = getSkillRuntimeState(Number(rawId));
@@ -502,8 +513,10 @@ test('未闭合技能按原表证据分类，不再进入默认主动效果', ()
   assert.equal(getSkillRuntimeState(53).evidenceLevel, 'A');
   assert.equal(getSkillRuntimeState(53).attributeEffectStatus, 'unresolved-not-applied');
   assert.equal(getSkillRuntimeState(6).evidenceLevel, 'B-inferred');
-  assert.equal(getSkillRuntimeState(19).category, 'active');
-  assert.equal(getSkillRuntimeState(19).castable, true);
+  assert.equal(getSkillRuntimeState(59).category, 'active');
+  assert.equal(getSkillRuntimeState(59).castable, true);
+  assert.equal(getSkillRuntimeState(60).category, 'active');
+  assert.equal(getSkillRuntimeState(60).castable, true);
   assert.equal(GAMEPLAY_RULES.skillRuntime['53'].category, 'passive');
 });
 
@@ -668,8 +681,8 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
   assert.equal(hit.ok, true);
   assert.equal(hit.hit, true);
   assert.equal(hit.critical, false);
-  assert.equal(hit.damage, 16);
-  assert.equal(hit.targetHpAfter, 84);
+  assert.equal(hit.damage, 15);
+  assert.equal(hit.targetHpAfter, 85);
   assert.equal(hit.currentAC, 5);
   assert.equal(hit.meleeDamageAdjust, 100);
   assert.equal(hit.nextAttackAt, 1800);
@@ -698,7 +711,8 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
     attacker: { ...attacker, lastAttackAt: 0 },
     target,
     now: 2000,
-    random: sequenceRandom([0.5, 0.01, 0.5]),
+    random: sequenceRandom([0.5]),
+    random1_100: [1, 2, 6],
   });
   assert.equal(critical.hit, true);
   assert.equal(critical.critical, true);
@@ -709,12 +723,14 @@ test('基础攻击校验冷却、距离、护甲、暴击与击败结果', () =>
     attacker: { ...attacker, lastAttackAt: 0 },
     target,
     now: 2000,
-    random: sequenceRandom([0.01]),
+    random: sequenceRandom([0.5]),
+    random1_100: [39, 1],
   });
   assert.equal(miss.ok, true);
   assert.equal(miss.hit, false);
   assert.equal(miss.damage, 0);
   assert.equal(miss.targetHpAfter, 100);
+  assert.equal(miss.stage, 'miss');
 
   const defeated = resolveBasicAttack({
     attacker: { ...attacker, lastAttackAt: 0 },
@@ -774,17 +790,17 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
   });
 
   const easy = attack();
-  assert.equal(easy.damage, 100);
+  assert.equal(easy.damage, 99);
   assert.equal(easy.currentAC, 0);
   assert.equal(easy.defenseFactor, 1);
   assert.equal(easy.meleeDamageAdjust, 100);
-  assert.equal(attack({ attacker: { difficulty: 'middle' } }).damage, 70);
-  assert.equal(attack({ attacker: { difficulty: 'hard' } }).damage, 40);
+  assert.equal(attack({ attacker: { difficulty: 'middle' } }).damage, 69);
+  assert.equal(attack({ attacker: { difficulty: 'hard' } }).damage, 39);
   assert.equal(
     attack({
       attacker: { difficulty: 'hard', meleeDamageAdjust: 55 },
     }).damage,
-    55,
+    54,
   );
 
   const highAc = 1000;
@@ -819,7 +835,7 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
   });
   assert.equal(negativeResistance.resistValue, -500);
   assert.equal(negativeResistance.resistanceFactor, 100);
-  assert.equal(negativeResistance.damage, 10000);
+  assert.equal(negativeResistance.damage, 9999);
 
   const derivedAcTarget = attack({
     target: {
@@ -864,14 +880,16 @@ test('原版防御减伤应用难度调整、抵抗、AC 与零伤害结果', ()
 test('原版暴击概率修正、倍率调整与整数伤害区间端点生效', () => {
   const resolve = ({
     attacker = {},
-    rolls = [0.5, 0.99, 0],
+    rawRandom = 0,
+    criticalRoll = 50,
+    ones = [2, 6],
   } = {}) => resolveBasicAttack({
     attacker: {
       id: 10,
       x: 0,
       y: 0,
-      attackMin: 12,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       ...attacker,
@@ -880,12 +898,14 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:crit',
       x: 0,
       y: 0,
-      hp: 500,
-      maxHp: 500,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom(rolls),
+    random: sequenceRandom([rawRandom]),
+    criticalRoll,
+    ones,
   });
 
   const critical = resolve({
@@ -893,7 +913,7 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       criticalChanceMod: 20,
       criticalAdjust: 50,
     },
-    rolls: [0.5, 0.24, 0],
+    criticalRoll: 24,
   });
   assert.equal(critical.hit, true);
   assert.equal(critical.critical, true);
@@ -901,16 +921,22 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
   assert.equal(critical.criticalChancePercent, 25);
   assert.equal(critical.criticalAdjust, 50);
   assert.equal(critical.criticalMultiplier, 2.5);
-  assert.equal(critical.damageValue, 12);
-  assert.equal(critical.rawDamage, 30);
-  assert.equal(critical.damage, 30);
+  assert.equal(critical.damageValue, 500);
+  assert.equal(critical.rawDamage, 500);
+  assert.equal(critical.evaluatedDamage, 1249);
+  assert.equal(critical.damage, 1249);
 
+  const boundaryHit = resolve({
+    attacker: { criticalChanceMod: 20 },
+    criticalRoll: 25,
+  });
+  assert.equal(boundaryHit.critical, true);
   const boundaryMiss = resolve({
     attacker: { criticalChanceMod: 20 },
-    rolls: [0.5, 0.25, 0],
+    criticalRoll: 26,
   });
   assert.equal(boundaryMiss.critical, false);
-  assert.equal(boundaryMiss.damage, 12);
+  assert.equal(boundaryMiss.damage, 499);
 
   const minimumFreshCharacter = createOriginalCharacter();
   const minimum = resolveBasicAttack({
@@ -918,8 +944,8 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: minimumFreshCharacter.character.id,
       x: 0,
       y: 0,
-      attackMin: 10,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       criticalChanceMod: -100,
@@ -928,25 +954,27 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:range',
       x: 0,
       y: 0,
-      hp: 100,
-      maxHp: 100,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom([0.5, 0.99, 0]),
+    random: sequenceRandom([0]),
+    criticalRoll: 1,
+    ones: [2, 6],
   });
   assert.equal(minimum.criticalChancePercent, 0);
   assert.equal(minimum.critical, false);
-  assert.equal(minimum.damageValue, 10);
-  assert.equal(minimum.damage, 10);
+  assert.equal(minimum.damageValue, 500);
+  assert.equal(minimum.damage, 499);
 
   const maximum = resolveBasicAttack({
     attacker: {
       id: 10,
       x: 0,
       y: 0,
-      attackMin: 10,
-      attackMax: 12,
+      attackMin: 500,
+      attackMax: 502,
       range: 100,
       lastAttackAt: 0,
       criticalChanceMod: 500,
@@ -955,22 +983,26 @@ test('原版暴击概率修正、倍率调整与整数伤害区间端点生效',
       id: 'mob:range',
       x: 0,
       y: 0,
-      hp: 100,
-      maxHp: 100,
+      hp: 5_000,
+      maxHp: 5_000,
       armor: 0,
     },
     now: 1000,
-    random: sequenceRandom([0.5, 0.999999, 0.999999]),
+    random: sequenceRandom([0.999999]),
+    criticalRoll: 100,
+    ones: [2, 6],
   });
   assert.equal(maximum.criticalChancePercent, 100);
   assert.equal(maximum.critical, true);
-  assert.equal(maximum.damageValue, 12);
-  assert.equal(maximum.rawDamage, 24);
-  assert.equal(maximum.damage, 24);
+  assert.equal(maximum.damageValue, 502);
+  assert.equal(maximum.rawDamage, 502);
+  assert.equal(maximum.evaluatedDamage, 1003);
+  assert.equal(maximum.damage, 1003);
 });
 
-test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射', () => {
+test('旧法师主动技能保留未决门禁，不消耗随机或资源', () => {
   const { character } = createOriginalCharacter();
+  let randomCalls = 0;
   const attacker = {
     id: character.id,
     x: 0,
@@ -984,6 +1016,10 @@ test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射'
     magicMin: 9,
     magicMax: 13,
     skillCooldowns: {},
+    random: () => {
+      randomCalls += 1;
+      return 0.5;
+    },
   };
   const target = {
     id: 'mob:1',
@@ -998,6 +1034,9 @@ test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射'
     { skillId: 20, level: 1 },
     { skillId: 41, level: 1 },
   ];
+  const mpBefore = attacker.mp;
+  const spBefore = attacker.sp;
+  const targetHpBefore = target.hp;
 
   const fire = castSkill({
     character,
@@ -1006,18 +1045,16 @@ test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射'
     skill: 20,
     learnedSkills,
     now: 5000,
-    random: () => 0.5,
+    random: attacker.random,
   });
-  assert.equal(fire.ok, true);
-  assert.equal(fire.kind, 'damage');
+  assert.equal(fire.ok, false);
+  assert.equal(fire.code, 'SKILL_EFFECT_UNRESOLVED');
   assert.equal(fire.skillId, 20);
-  assert.equal(fire.mpCost, 10);
-  assert.equal(fire.mpAfter, attacker.mp - 10);
-  assert.equal(fire.damage, 17);
-  assert.equal(fire.targetHpAfter, 83);
-  assert.equal(fire.currentAC, 5);
-  assert.equal(fire.nextReadyAt, 7200);
-  assert.equal(fire.diagnostics.mappingFound, true);
+  assert.equal(fire.skillCategory, 'unresolved');
+  assert.equal(fire.diagnostics.guessedDamageApplied, false);
+  assert.equal(fire.diagnostics.randomConsumed, 0);
+  assert.equal(fire.damage, undefined);
+  assert.equal(fire.mpAfter, undefined);
 
   const physical = castSkill({
     character,
@@ -1026,48 +1063,14 @@ test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射'
     skill: 41,
     learnedSkills,
     now: 5000,
-    random: () => 0.5,
+    random: attacker.random,
   });
-  assert.equal(physical.ok, true);
-  assert.equal(physical.kind, 'damage');
-  assert.ok(physical.damage > 0);
-
-  const cooldown = castSkill({
-    character,
-    attacker: { ...attacker, skillCooldowns: { 20: 6500 } },
-    target,
-    skill: 20,
-    learnedSkills,
-    now: 5000,
-    random: () => 0.5,
-  });
-  assert.equal(cooldown.ok, false);
-  assert.equal(cooldown.code, 'ON_COOLDOWN');
-  assert.equal(cooldown.remainingCooldownMs, 1500);
-
-  const lowMp = castSkill({
-    character,
-    attacker: { ...attacker, mp: 2 },
-    target,
-    skill: 20,
-    learnedSkills,
-    now: 5000,
-    random: () => 0.5,
-  });
-  assert.equal(lowMp.ok, false);
-  assert.equal(lowMp.code, 'INSUFFICIENT_MP');
-
-  const tooFar = castSkill({
-    character,
-    attacker,
-    target: { ...target, x: 250 },
-    skill: 20,
-    learnedSkills,
-    now: 5000,
-    random: () => 0.5,
-  });
-  assert.equal(tooFar.ok, false);
-  assert.equal(tooFar.code, 'OUT_OF_RANGE');
+  assert.equal(physical.ok, false);
+  assert.equal(physical.code, 'SKILL_EFFECT_UNRESOLVED');
+  assert.equal(physical.skillId, 41);
+  assert.equal(physical.skillCategory, 'unresolved');
+  assert.equal(physical.diagnostics.randomConsumed, 0);
+  assert.equal(physical.damage, undefined);
 
   const unlearned = castSkill({
     character,
@@ -1076,13 +1079,18 @@ test('法师控制技能使用真实学习门槛与临时伤害/MP/冷却映射'
     skill: 22,
     learnedSkills,
     now: 5000,
-    random: () => 0.5,
+    random: attacker.random,
   });
   assert.equal(unlearned.ok, false);
   assert.equal(unlearned.code, 'SKILL_NOT_LEARNED');
+  assert.equal(randomCalls, 0);
+  assert.equal(attacker.mp, mpBefore);
+  assert.equal(attacker.sp, spBefore);
+  assert.deepEqual(attacker.skillCooldowns, {});
+  assert.equal(target.hp, targetHpBefore);
 });
 
-test('牧师治疗技能可无目标治疗自己', () => {
+test('旧牧师治疗技能保持未决门禁，不生成猜测治疗', () => {
   const { character } = createOriginalCharacter({
     raceId: 2,
     classId: 5,
@@ -1100,6 +1108,7 @@ test('牧师治疗技能可无目标治疗自己', () => {
     magicMin: 10,
     magicMax: 15,
   };
+  let randomCalls = 0;
   const healed = castSkill({
     character,
     attacker,
@@ -1110,77 +1119,84 @@ test('牧师治疗技能可无目标治疗自己', () => {
       { skillId: 41, level: 1 },
     ],
     now: 3000,
-    random: () => 0.5,
+    random: () => {
+      randomCalls += 1;
+      return 0.5;
+    },
   });
-  assert.equal(healed.ok, true);
-  assert.equal(healed.kind, 'heal');
-  assert.equal(healed.heal, 28);
-  assert.equal(healed.targetHpBefore, 50);
-  assert.equal(healed.targetHpAfter, 78);
-  assert.equal(healed.mpAfter, 90);
-  assert.equal(healed.nextReadyAt, 5200);
-
-  const overHeal = castSkill({
-    character,
-    attacker: { ...attacker, hp: 215 },
-    target: attacker,
-    skill: 26,
-    learnedSkills: [{ skillId: 26, level: 1 }],
-    now: 3000,
-    random: () => 0.9,
-  });
-  assert.equal(overHeal.ok, true);
-  assert.equal(overHeal.targetHpAfter, 220);
-  assert.equal(overHeal.heal, 5);
+  assert.equal(healed.ok, false);
+  assert.equal(healed.code, 'SKILL_EFFECT_UNRESOLVED');
+  assert.equal(healed.skillId, 26);
+  assert.equal(healed.skillCategory, 'unresolved');
+  assert.equal(healed.diagnostics.guessedDamageApplied, false);
+  assert.equal(healed.diagnostics.randomConsumed, 0);
+  assert.equal(healed.heal, undefined);
+  assert.equal(healed.damage, undefined);
+  assert.equal(randomCalls, 0);
+  assert.equal(attacker.hp, 50);
+  assert.equal(attacker.mp, 100);
 });
 
-test('骑士默认物理技能 19 可直接映射并造成伤害', () => {
+test('旧骑士主动技能 19 保持未决门禁，不生成默认物理伤害', () => {
   const { character } = createOriginalCharacter({
     raceId: 1,
     classId: 1,
     gender: 1,
     statAllocation: { STR: 30, DEX: 0, VIT: 0, MET: 0, CHA: 0 },
   });
+  let randomCalls = 0;
+  const attacker = {
+    id: character.id,
+    x: 0,
+    y: 0,
+    hp: character.hp,
+    maxHp: character.maxHp,
+    mp: 50,
+    maxMp: character.maxMp,
+    sp: character.sp,
+    maxSp: character.maxSp,
+    attackMin: 20,
+    attackMax: 26,
+    magicMin: 8,
+    magicMax: 11,
+  };
+  const target = {
+    id: 'mob:1',
+    x: 80,
+    y: 0,
+    hp: 100,
+    maxHp: 100,
+    armor: 5,
+    hostile: true,
+  };
   const result = castSkill({
     character,
-    attacker: {
-      id: character.id,
-      x: 0,
-      y: 0,
-      hp: character.hp,
-      maxHp: character.maxHp,
-      mp: 50,
-      maxMp: character.maxMp,
-      attackMin: 20,
-      attackMax: 26,
-      magicMin: 8,
-      magicMax: 11,
-    },
-    target: {
-      id: 'mob:1',
-      x: 80,
-      y: 0,
-      hp: 100,
-      maxHp: 100,
-      armor: 5,
-      hostile: true,
-    },
+    attacker,
+    target,
     skill: 19,
     learnedSkills: [
       { skillId: 19, level: 1 },
       { skillId: 41, level: 1 },
     ],
     now: 9000,
-    random: () => 0.5,
+    random: () => {
+      randomCalls += 1;
+      return 0.5;
+    },
   });
 
-  assert.equal(result.ok, true);
-  assert.equal(result.kind, 'damage');
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'SKILL_EFFECT_UNRESOLVED');
   assert.equal(result.skillId, 19);
-  assert.equal(result.diagnostics.mappingFound, true);
-  assert.equal(result.diagnostics.effectKind, 'damage');
-  assert.ok(result.damage > 0);
-  assert.equal(result.mpAfter, 46);
+  assert.equal(result.skillCategory, 'unresolved');
+  assert.equal(result.diagnostics.guessedDamageApplied, false);
+  assert.equal(result.diagnostics.randomConsumed, 0);
+  assert.equal(result.damage, undefined);
+  assert.equal(result.mpAfter, undefined);
+  assert.equal(randomCalls, 0);
+  assert.equal(attacker.mp, 50);
+  assert.equal(attacker.sp, character.sp);
+  assert.equal(target.hp, 100);
 });
 
 test('Mob 战斗数值按 get_npc_damage 公式并应用 0.08 手攻与 0.05 AC 缩放', () => {
@@ -1379,8 +1395,8 @@ test('击杀奖励按真实掉落表与 expMod 结算，随机源可注入', () 
   assert.equal(allDrops.ok, true);
   assert.equal(allDrops.xp, 5);
   assert.equal(allDrops.levelXp, 5);
-  assert.equal(allDrops.skillXp, 5);
-  assert.equal(allDrops.totalXp, 10);
+  assert.equal(allDrops.skillXp, 3);
+  assert.equal(allDrops.totalXp, 8);
   assert.equal(allDrops.rawXp, 5);
   assert.equal(allDrops.properXp, 5);
   assert.equal(allDrops.gold, 80);
@@ -1397,7 +1413,7 @@ test('击杀奖励按真实掉落表与 expMod 结算，随机源可注入', () 
   });
   assert.equal(noDrops.drops.length, 0);
   assert.equal(noDrops.xp, 5);
-  assert.equal(noDrops.totalXp, 10);
+  assert.equal(noDrops.totalXp, 8);
   assert.equal(noDrops.gold, 80);
 });
 
@@ -1419,7 +1435,7 @@ test('保证穿戴的人形怪装备在击杀时必掉，高随机值也不遗�
   assert.equal(droppedIds.has(40943), false);
 });
 
-test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% 技能经验', () => {
+test('击杀经验按 proper 修正低额、1.2 倍封顶边界，并拆分 40% 技能经验', () => {
   const baseMob = {
     id: 990002,
     name: '经验样本',
@@ -1438,34 +1454,34 @@ test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% �
   assert.equal(belowProper.rawXp, 2);
   assert.equal(belowProper.properXp, 5);
   assert.equal(belowProper.correctedXp, 2);
-  assert.equal(belowProper.baseXp, 4);
-  assert.equal(belowProper.totalXp, 4);
-  assert.equal(belowProper.skillXp, 2);
-  assert.equal(belowProper.levelXp, 2);
-  assert.equal(belowProper.xp, 2);
+  assert.equal(belowProper.baseXp, 2);
+  assert.equal(belowProper.totalXp, 2);
+  assert.equal(belowProper.skillXp, 1);
+  assert.equal(belowProper.levelXp, 1);
+  assert.equal(belowProper.xp, 1);
   assert.equal(
     belowProper.diagnostics.experienceCorrection,
     'raw-below-proper',
   );
 
-  const halfExcess = resolveKillRewards({
+  const cutoffBoundary = resolveKillRewards({
     mob: { ...baseMob, expMod: 120 },
     playerLevel: 1,
     mobLevel: 1,
     random: () => 0.5,
   });
-  assert.equal(halfExcess.rawXp, 6);
-  assert.equal(halfExcess.properXp, 5);
-  assert.equal(halfExcess.correctedXp, 6);
+  assert.equal(cutoffBoundary.rawXp, 6);
+  assert.equal(cutoffBoundary.properXp, 5);
+  assert.equal(cutoffBoundary.correctedXp, 6);
   assert.equal(
-    halfExcess.diagnostics.experienceCorrection,
-    'half-excess-over-proper',
+    cutoffBoundary.diagnostics.experienceCorrection,
+    'capped-1.2x-proper',
   );
-  assert.equal(halfExcess.baseXp, 12);
-  assert.equal(halfExcess.skillXp, 5);
-  assert.equal(halfExcess.levelXp, 7);
-  assert.equal(halfExcess.xp, 7);
-  assert.equal(halfExcess.totalXp, 12);
+  assert.equal(cutoffBoundary.baseXp, 10);
+  assert.equal(cutoffBoundary.skillXp, 4);
+  assert.equal(cutoffBoundary.levelXp, 6);
+  assert.equal(cutoffBoundary.xp, 6);
+  assert.equal(cutoffBoundary.totalXp, 10);
 
   const capped = resolveKillRewards({
     mob: { ...baseMob, expMod: 160 },
@@ -1480,9 +1496,9 @@ test('击杀经验按 proper 修正半超额与 1.2 倍封顶，并拆分 40% �
     capped.diagnostics.experienceCorrection,
     'capped-1.2x-proper',
   );
-  assert.equal(capped.baseXp, 12);
-  assert.equal(capped.skillXp, 5);
-  assert.equal(capped.levelXp, 7);
+  assert.equal(capped.baseXp, 10);
+  assert.equal(capped.skillXp, 4);
+  assert.equal(capped.levelXp, 6);
 });
 
 test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成及比例覆盖', () => {
@@ -1501,11 +1517,11 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     playerLevel: 10,
     random: () => 0.5,
   });
-  assert.equal(level10.rawXp, 67);
-  assert.equal(level10.properXp, 67);
+  assert.equal(level10.rawXp, 66);
+  assert.equal(level10.properXp, 66);
   assert.equal(level10.diagnostics.lowLevelBonusApplied, true);
-  assert.equal(level10.baseXp, 134);
-  assert.equal(level10.totalXp, 134);
+  assert.equal(level10.baseXp, 130);
+  assert.equal(level10.totalXp, 130);
 
   const level11 = resolveKillRewards({
     mob: level11Mob,
@@ -1513,14 +1529,14 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
   });
   assert.equal(level11.diagnostics.mobLevel, 11);
-  assert.equal(level11.rawXp, 84);
-  assert.equal(level11.properXp, 84);
-  assert.equal(level11.correctedXp, 84);
+  assert.equal(level11.rawXp, 83);
+  assert.equal(level11.properXp, 83);
+  assert.equal(level11.correctedXp, 83);
   assert.equal(level11.diagnostics.lowLevelBonusApplied, false);
-  assert.equal(level11.baseXp, 84);
-  assert.equal(level11.totalXp, 84);
-  assert.equal(level11.skillXp, 34);
-  assert.equal(level11.levelXp, 50);
+  assert.equal(level11.baseXp, 82);
+  assert.equal(level11.totalXp, 82);
+  assert.equal(level11.skillXp, 33);
+  assert.equal(level11.levelXp, 49);
 
   const penalized = resolveKillRewards({
     mob: level11Mob,
@@ -1528,11 +1544,11 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     experiencePenaltyActive: true,
   });
-  assert.equal(penalized.correctedXp, 76);
-  assert.equal(penalized.baseXp, 76);
-  assert.equal(penalized.totalXp, 76);
-  assert.equal(penalized.skillXp, 31);
-  assert.equal(penalized.levelXp, 45);
+  assert.equal(penalized.correctedXp, 74);
+  assert.equal(penalized.baseXp, 73);
+  assert.equal(penalized.totalXp, 73);
+  assert.equal(penalized.skillXp, 29);
+  assert.equal(penalized.levelXp, 44);
 
   const multiplied = resolveKillRewards({
     mob: level11Mob,
@@ -1540,10 +1556,10 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     expMultiply: 50,
   });
-  assert.equal(multiplied.correctedXp, 84);
-  assert.equal(multiplied.baseXp, 42);
-  assert.equal(multiplied.totalXp, 42);
-  assert.equal(multiplied.skillXp, 17);
+  assert.equal(multiplied.correctedXp, 83);
+  assert.equal(multiplied.baseXp, 41);
+  assert.equal(multiplied.totalXp, 41);
+  assert.equal(multiplied.skillXp, 16);
   assert.equal(multiplied.levelXp, 25);
 
   const withBonuses = resolveKillRewards({
@@ -1552,12 +1568,12 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     zoneExpMod: 30,
   });
-  assert.equal(withBonuses.baseXp, 84);
-  assert.equal(withBonuses.campBonusXp, 17);
-  assert.equal(withBonuses.zoneBonusXp, 25);
-  assert.equal(withBonuses.totalXp, 126);
-  assert.equal(withBonuses.skillXp, 51);
-  assert.equal(withBonuses.levelXp, 75);
+  assert.equal(withBonuses.baseXp, 82);
+  assert.equal(withBonuses.campBonusXp, 16);
+  assert.equal(withBonuses.zoneBonusXp, 24);
+  assert.equal(withBonuses.totalXp, 122);
+  assert.equal(withBonuses.skillXp, 49);
+  assert.equal(withBonuses.levelXp, 73);
   assert.equal(withBonuses.diagnostics.campExpMod, 20);
   assert.equal(withBonuses.diagnostics.zoneExpMod, 30);
 
@@ -1567,7 +1583,7 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     skillExpPortion: 100,
   });
-  assert.equal(allToSkill.skillXp, 84);
+  assert.equal(allToSkill.skillXp, 82);
   assert.equal(allToSkill.levelXp, 0);
   assert.equal(allToSkill.xp, 0);
 
@@ -1577,9 +1593,9 @@ test('击杀经验支持 10 级边界、惩罚、倍率、营地与区域加成�
     random: () => 0.5,
     skillExpPortion: 0,
   });
-  assert.equal(allToLevel.skillXp, 1);
-  assert.equal(allToLevel.levelXp, 83);
-  assert.equal(allToLevel.xp, 83);
+  assert.equal(allToLevel.skillXp, 0);
+  assert.equal(allToLevel.levelXp, 82);
+  assert.equal(allToLevel.xp, 82);
 });
 
 test('连续升级使用真实 expGuideline 并重算 HP/MP/SP', () => {

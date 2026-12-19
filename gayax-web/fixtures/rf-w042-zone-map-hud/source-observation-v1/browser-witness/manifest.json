@@ -1,0 +1,91 @@
+{
+  "schema": "gayax-rf-w042-zone-map-hud-browser-manifest-v1",
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "workItem": "RF-W042",
+  "issue": "#128",
+  "status": "passed",
+  "exactFileSet": [
+    "manifest.json",
+    "report.json",
+    "report.md",
+    "w042-reconnect-399.png",
+    "w042-zone-199.png",
+    "w042-zone-299.png",
+    "w042-zone-321.png",
+    "w042-zone-399-moving.png",
+    "w042-zone-399-stopped.png",
+    "w042-zone-399.png"
+  ],
+  "selfExcluded": "manifest.json",
+  "outputsExcludeManifestHash": true,
+  "files": [
+    {
+      "path": "report.json",
+      "bytes": 45304,
+      "lines": 1355,
+      "sha256": "c17aef9de778ebd2726cb17b446b8f3182f760e6f2768bdedfee853bf8a9e1e0"
+    },
+    {
+      "path": "report.md",
+      "bytes": 6307,
+      "lines": 79,
+      "sha256": "2bf972c4e5cac5b0c4be802e448e6709e83da40d985f4cbd78f953f52cddbffc"
+    },
+    {
+      "path": "w042-zone-199.png",
+      "bytes": 1238319,
+      "lines": null,
+      "sha256": "1f0ec744171b4398baaf79270f0f87b5065e7d578e1dd649e97f060cda9ebcf2"
+    },
+    {
+      "path": "w042-zone-299.png",
+      "bytes": 1482115,
+      "lines": null,
+      "sha256": "7673f0fb96d73591923303fe154969b90c27988baafe8bb2a752a4dfa3623c2e"
+    },
+    {
+      "path": "w042-zone-399.png",
+      "bytes": 1278273,
+      "lines": null,
+      "sha256": "7d3759201436645b3b6fd7627e08485c6de4f47da5a49dfb71858bfcba583552"
+    },
+    {
+      "path": "w042-zone-399-moving.png",
+      "bytes": 1268483,
+      "lines": null,
+      "sha256": "92e673557be631940740e8c12492232d16cc984048ee9915ef9459c91adafa79"
+    },
+    {
+      "path": "w042-zone-399-stopped.png",
+      "bytes": 1262774,
+      "lines": null,
+      "sha256": "89e87a85189f3902d560f2b1ca8c172d9009a117bedac92a8cf11d9abd1b20b2"
+    },
+    {
+      "path": "w042-reconnect-399.png",
+      "bytes": 1266807,
+      "lines": null,
+      "sha256": "e03bbadd105e569515af2ea009938a48ae9a6c319369fcb1280259f9bb5c0be3"
+    },
+    {
+      "path": "w042-zone-321.png",
+      "bytes": 425101,
+      "lines": null,
+      "sha256": "d445a6e0277caa77f7e8cf4b075cf567a13ac2f61fd7e09c7f84e0699d4a661a"
+    }
+  ],
+  "summary": {
+    "assertionsPassed": 11,
+    "assertionsTotal": 11,
+    "screenshots": 7,
+    "browserConsoleErrors": 0,
+    "browserPageErrors": 0,
+    "requestFailures": 0,
+    "failedResponses": 0,
+    "serverErrors": 0
+  },
+  "repro": {
+    "write": "node scripts/qa-rf-w042-zone-map-hud-browser.mjs --write",
+    "verify": "node scripts/qa-rf-w042-zone-map-hud-browser.mjs --verify"
+  }
+}

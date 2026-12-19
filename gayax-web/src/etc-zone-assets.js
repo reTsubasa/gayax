@@ -1,21 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  ETC_ZONE_ACTIVE_INTERIOR_IDS,
+  ETC_ZONE_ALIAS_SCENE_ID_BY_INTERIOR_ID,
+  ETC_ZONE_AUXILIARY_NIF_NAMES,
+  ETC_ZONE_CANONICAL_SCENE_IDS,
+  ETC_ZONE_RAW_NAMES,
+  ETC_ZONE_SERVER_ONLY_SHADOW_IDS,
+  ETC_ZONE_TEXTURE_NAME_PATTERN,
+  isEtcZoneCanonicalSceneId,
+} from '../public/etc-zone-identity.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadataPath = path.join(projectRoot, 'imports', 'gayax-etc-zones.json');
 const archiveRoot = path.join(projectRoot, 'imports', 'gayax-etc-zones');
 
 export const ETC_ZONE_ASSET_SCHEMA = 1;
-export const ETC_ZONE_ASSET_IDS = Object.freeze(['120', '220', '320', '520']);
-export const ETC_ZONE_AUXILIARY_NIF_NAMES = Object.freeze(['v220.nif', 'v520.nif']);
-export const ETC_ZONE_RAW_NAMES = Object.freeze([
-  'v220.raw',
-  'v320.raw',
-  'v520.raw',
-]);
-export const ETC_ZONE_TEXTURE_NAME_PATTERN =
-  /^z(?:120|220|320|520)_\d{2}\.png$/;
+export const ETC_ZONE_ASSET_IDS = ETC_ZONE_CANONICAL_SCENE_IDS;
+export {
+  ETC_ZONE_ACTIVE_INTERIOR_IDS,
+  ETC_ZONE_ALIAS_SCENE_ID_BY_INTERIOR_ID,
+  ETC_ZONE_AUXILIARY_NIF_NAMES,
+  ETC_ZONE_RAW_NAMES,
+  ETC_ZONE_SERVER_ONLY_SHADOW_IDS,
+  ETC_ZONE_TEXTURE_NAME_PATTERN,
+};
 
 const ZONE_ID_SET = new Set(ETC_ZONE_ASSET_IDS);
 const AUXILIARY_NIF_NAME_SET = new Set(ETC_ZONE_AUXILIARY_NIF_NAMES);
@@ -78,8 +88,9 @@ function existingArchiveFile(relativePath, expectedRoot = archiveRoot) {
 
 function normalizeZoneId(value) {
   const raw = String(value ?? '').trim().toLowerCase();
-  const match = /^(?:z)?(120|220|320|520)(?:\.nif)?$/.exec(raw);
-  if (!match || !ZONE_ID_SET.has(match[1])) return null;
+  const match = /^(?:z)?(\d{3})(?:\.nif)?$/.exec(raw);
+  if (!match || !isEtcZoneCanonicalSceneId(match[1])) return null;
+  if (!ZONE_ID_SET.has(match[1])) return null;
   return match[1];
 }
 
@@ -211,6 +222,14 @@ export function etcZoneAssetSummary() {
     status: metadata.status ?? 'ready',
     source: metadata.source ?? 'client-grs-etc-zone-resources',
     format: metadata.format ?? null,
+    identity: {
+      canonicalSceneIds: [...ETC_ZONE_ASSET_IDS],
+      activeInteriorIds: [...ETC_ZONE_ACTIVE_INTERIOR_IDS],
+      aliasSceneIds: { ...ETC_ZONE_ALIAS_SCENE_ID_BY_INTERIOR_ID },
+      serverOnlyShadowIds: [...ETC_ZONE_SERVER_ONLY_SHADOW_IDS],
+      rawNames: [...ETC_ZONE_RAW_NAMES],
+      auxiliaryNifNames: [...ETC_ZONE_AUXILIARY_NIF_NAMES],
+    },
     summary: metadata.summary ?? emptyMetadata().summary,
     zones: (metadata.zones ?? []).map((zone) => ({
       id: zone.id,

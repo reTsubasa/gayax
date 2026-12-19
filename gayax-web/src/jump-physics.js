@@ -1,5 +1,7 @@
 import {
+  ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
   sampleAuthoritativeGroundElevation,
+  resolveTerrainBaseOnlyCode2SupportState,
 } from './terrain-height.js';
 
 export const JUMP_PHYSICS_SOURCE = 'original-client-rr-w006d';
@@ -17,6 +19,9 @@ export const WORLD_JUMP_INITIAL_SPEED_AT_100 =
   ORIGINAL_JUMP_INITIAL_SPEED_AT_100 * ORIGINAL_CLIENT_TO_WORLD_SCALE;
 export const WORLD_JUMP_GRAVITY =
   ORIGINAL_JUMP_GRAVITY * ORIGINAL_CLIENT_TO_WORLD_SCALE;
+export const BASE_ONLY_SUPPORT_STATE_SOURCE =
+  'original-client-FUN_004a41f0-base-only-code2';
+export const BASE_ONLY_SUPPORT_DEFAULT_RADIUS_CLIENT = 180;
 
 export const JUMP_PHYSICS_DEFAULTS = Object.freeze({
   initialSpeed: WORLD_JUMP_INITIAL_SPEED_AT_100,
@@ -154,6 +159,66 @@ export function sampleGroundElevation(
   return sampleAuthoritativeGroundElevation(world, x, y, { fallback });
 }
 
+export function resolveBaseOnlySupportState(
+  world,
+  x,
+  y,
+  z,
+  physics = JUMP_PHYSICS_DEFAULTS,
+  {
+    radiusClient = BASE_ONLY_SUPPORT_DEFAULT_RADIUS_CLIENT,
+    mode = 1,
+    baseGround = null,
+  } = {},
+) {
+  const fallback = Number.isFinite(Number(physics?.terrainFallback))
+    ? Number(physics.terrainFallback)
+    : 0;
+  const resolvedBaseGround = baseGround === null
+    ? sampleAuthoritativeGroundElevation(world, x, y, { fallback })
+    : Number(baseGround);
+  const terrain = world
+    && typeof world === 'object'
+    && Object.prototype.hasOwnProperty.call(world, 'terrain')
+      ? world.terrain
+      : world;
+  const xWorld = Number(x);
+  const yWorld = Number(y);
+  const zWorld = Number(z);
+  const support = resolveTerrainBaseOnlyCode2SupportState({
+    terrain,
+    xClient: xWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    yClient: yWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    zClient: zWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    radius: radiusClient,
+    mode,
+    fallbackGround: resolvedBaseGround,
+  });
+  return {
+    source: BASE_ONLY_SUPPORT_STATE_SOURCE,
+    ground: support.usedCode2 ? support.baseHeightWorld : resolvedBaseGround,
+    baseGround: resolvedBaseGround,
+    state: support.state,
+    returnCode: support.returnCode,
+    usedCode2: support.usedCode2,
+    appliedToMovement: support.appliedToMovement,
+    appliedAuxiliaryOrCollision: false,
+    reason: support.reason,
+    blocker: support.blocker,
+    residuals: support.residuals,
+  };
+}
+
+function stepJumpResult(ground, landed, supportResolution, includeSupportState) {
+  if (!includeSupportState) return { ground, landed };
+  return {
+    ground,
+    landed,
+    supportState: supportResolution,
+    supportReturnCode: supportResolution.returnCode,
+  };
+}
+
 export function initializeJumpState(
   entity,
   world,
@@ -218,6 +283,7 @@ export function stepJumpState(
     dt,
     physics = JUMP_PHYSICS_DEFAULTS,
     fixedStepMs = 50,
+    includeSupportState = false,
   } = {},
 ) {
   const stepDt = Number(dt);
@@ -238,14 +304,23 @@ export function stepJumpState(
     if (entity.jumpCooldownTicks > 0) {
       entity.jumpCooldownTicks -= 1;
     }
-    const ground = sampleGroundElevation(world, entity.x, entity.y, physics);
+    const support = resolveBaseOnlySupportState(
+      world,
+      entity.x,
+      entity.y,
+      entity.z,
+      physics,
+    );
+    const ground = support.ground;
     entity.z = ground;
     entity.vz = 0;
     entity.grounded = true;
-    return {
+    return stepJumpResult(
       ground,
-      landed: false,
-    };
+      false,
+      support,
+      includeSupportState,
+    );
   }
 
   const startZ = Number(entity.z);
@@ -253,7 +328,14 @@ export function stepJumpState(
   const gravity = physics.gravity;
   const nextVz = startVz - gravity * stepDt;
   const nextZ = startZ + startVz * stepDt - 0.5 * gravity * stepDt * stepDt;
-  const ground = sampleGroundElevation(world, entity.x, entity.y, physics);
+  const support = resolveBaseOnlySupportState(
+    world,
+    entity.x,
+    entity.y,
+    startZ,
+    physics,
+  );
+  const ground = support.ground;
   if (ground > nextZ) {
     const cooldownTicks = Math.max(
       0,
@@ -265,16 +347,20 @@ export function stepJumpState(
     entity.vz = 0;
     entity.grounded = true;
     entity.jumpCooldownTicks = cooldownTicks;
-    return {
+    return stepJumpResult(
       ground,
-      landed: true,
-    };
+      true,
+      support,
+      includeSupportState,
+    );
   }
   entity.z = nextZ;
   entity.vz = nextVz;
   entity.grounded = false;
-  return {
+  return stepJumpResult(
     ground,
-    landed: false,
-  };
+    false,
+    support,
+    includeSupportState,
+  );
 }

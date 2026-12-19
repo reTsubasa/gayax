@@ -1,0 +1,1355 @@
+{
+  "schema": "gayax-rf-w042-zone-map-hud-browser-v1",
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "startedAt": "2026-12-19T05:54:07.807Z",
+  "finishedAt": "2026-12-19T05:54:50.117Z",
+  "status": "passed",
+  "workItem": "RF-W042",
+  "issue": "#128",
+  "issueNumber": 128,
+  "round": 124,
+  "account": "w042_browser_player",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "node": "v24.24.0",
+  "originalLocator": [
+    "E123：原版 Zone 主图 512×512、MapFrame 540×540、Minimap 141×146、Direction 480×20/20×20；公告 messageId 26 与模板“进入%s地区。”。",
+    "E126：原版五区路由顺序 ge→noImageBand→ep→el→es→fr、开区间、EP/ES 交换、noImage throttle 未初始化尺寸风险，以及 Y-up 投影公式均冻结为静态证据。",
+    "E127：DirectionWidget 初始量化缓存为 0，frame 量化仅 24→0；heading 100 为 sentinel，live atlas 像素方向保持开放。",
+    "E129：Minimap child IDs 1..4 无 id0、tier 8 行且 writer 无边界检查、UseMinimapExt 只写 +0xf8/+0xfc/+0x100。"
+  ],
+  "requirements": [
+    "当前 Zone 主地图必须是玩家 HUD 的 #zoneMapCard #zoneMapCanvas，不得用 #utilityDrawer 工作台地图或 Minimap 冒充。",
+    "主图指针位置必须按当前世界尺寸与 264×148 canvas 归一化 Y-down 投影，并输出确定性 dataset 便于复验。",
+    "移动时箭头随真实方向向量旋转；松键后位置与最后旋转保持；首次入场与重连从 frame 0 开始。",
+    "跨区必须换图、递增 generation、播报目标地区且不重复；399→321 保留现代播报并记录与原版 bit0 抑制差异。",
+    "离场 cleanup 必须删除全部 W042 dataset；既有视觉、服务端、数据库与 W041 证据不得改动。"
+  ],
+  "acceptance": [
+    "图本萨 199、维奥瓦 299、兰蒂 399 三村均进入正确主图、5 层、覆盖率、ARIA、播报与初始 frame0 指针。",
+    "399 移动时 pointer-state=moving / rotation-source=motion，位置与旋转匹配移动状态和 Y-down 投影。",
+    "松键后 pointer-state=stationary / rotation-source=retained-rotation，位置保持且旋转等于最后移动方向。",
+    "离线重登恢复 399 最后坐标，重新入场指针为 stationary / initial-frame0。",
+    "399→321 后主图切到水牢地形回退、generation 递增、坐标 4612,1814、播报与聊天各仅一次。",
+    "离场后 11 个 dataset 与公告状态清空；公告、工作台主图混淆与浏览器/服务端诊断均为零。"
+  ],
+  "steps": {
+    "seededCharacters": [
+      {
+        "id": "1",
+        "name": "W042图本萨",
+        "zoneId": "199",
+        "world": "北海之国",
+        "originVillageId": "gerania-图本萨"
+      },
+      {
+        "id": "2",
+        "name": "W042维奥瓦",
+        "zoneId": "299",
+        "world": "辽野之国",
+        "originVillageId": "esfargo-维奥瓦"
+      },
+      {
+        "id": "3",
+        "name": "W042兰蒂",
+        "zoneId": "399",
+        "world": "日出之国",
+        "originVillageId": "elrunie-兰蒂"
+      }
+    ],
+    "villages": {
+      "199": {
+        "character": "W042图本萨",
+        "state": {
+          "world": "北海之国",
+          "coords": "1038, 13036",
+          "title": "图本萨",
+          "source": "区域地图 · 已绘制 62.5%",
+          "aria": "当前区域主地图：图本萨。区域地图 · 已绘制 62.5%。",
+          "coverage": "0.625",
+          "layers": 5,
+          "fallback": "true",
+          "canvas": {
+            "width": 264,
+            "height": 148,
+            "opaqueSamples": 2142,
+            "uniqueQuantizedColors": 224
+          },
+          "dataset": {
+            "mapCoverage": "0.625",
+            "baseMapLayers": "5",
+            "terrainFallback": "true",
+            "mapKind": "main-map",
+            "zoneId": "199",
+            "zoneMapGeneration": "1",
+            "pointerProjection": "modern-y-down-fit",
+            "pointerX": "105.4546",
+            "pointerY": "94.33852",
+            "pointerWorldX": "1038",
+            "pointerWorldY": "13035.6",
+            "pointerRotation": "0",
+            "pointerState": "stationary",
+            "pointerRotationSource": "initial-frame0"
+          },
+          "descriptor": {
+            "mapKind": "main-map",
+            "zoneId": "199",
+            "generation": 1,
+            "projectionKind": "modern-y-down-fit",
+            "world": {
+              "x": 1038,
+              "y": 13035.6
+            },
+            "point": {
+              "x": 105.4546,
+              "y": 94.33852
+            },
+            "rotation": 0,
+            "state": "stationary",
+            "rotationSource": "initial-frame0"
+          },
+          "membership": {
+            "insideZoneMapCard": true,
+            "insideUtilityDrawer": false,
+            "drawerHasMapKind": false,
+            "drawerVisible": false
+          },
+          "announcement": "进入图本萨地区。",
+          "announcementZone": "199",
+          "announcementMode": "initial",
+          "announcementOccurrencesInChat": 1,
+          "chat": "进入图本萨地区。",
+          "mapLoads": [
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base100.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base101.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base102.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base103.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base104.png",
+              "status": "loaded"
+            }
+          ],
+          "environment": {
+            "total": 307,
+            "considered": 307,
+            "real": 19,
+            "skipped": 14,
+            "loading": 0,
+            "culled": 274,
+            "culledByDistance": 252,
+            "culledByFrustum": 22,
+            "frustumTested": 41,
+            "candidateCount": 19,
+            "cappedByBudget": 0,
+            "expectedFailedInstances": 0,
+            "onDemandRequested": 0,
+            "blended": 0,
+            "spatialIndexed": true,
+            "indexedRecordCount": 307,
+            "queriedInstanceCount": 59,
+            "queryBucketCount": 9,
+            "alphaTestInstances": 0,
+            "alphaBlendInstances": 0,
+            "materialColorInstances": 0,
+            "drawCalls": 19,
+            "errors": {},
+            "byKind": {
+              "building": 19
+            },
+            "byAsset": {
+              "building-ge-tru-ston07": 4,
+              "building-ge-tru-ston04": 3,
+              "building-ge-tru-ston02": 4,
+              "building-ge-tru-ston03": 4,
+              "building-ge-tru-ston05": 2,
+              "building-ge-tru-ston01": 2
+            },
+            "skipReasons": {
+              "model-not-ready": 14
+            },
+            "recordCount": 307,
+            "eligibleCount": 13,
+            "pendingCount": 0,
+            "batchCount": 0,
+            "scanKey": "environment:1:65:815:500:2:307:0",
+            "scanCount": 2,
+            "skippedScans": 3,
+            "skippedActiveScans": 0,
+            "lastScanAt": 1797659656224,
+            "nextScanAt": 1797659657224,
+            "active": false,
+            "preload": {
+              "recordCount": 307,
+              "eligibleCount": 13,
+              "pendingCount": 0,
+              "batchCount": 0,
+              "scanKey": "environment:1:65:815:500:2:307:0",
+              "scanCount": 2,
+              "skippedScans": 3,
+              "skippedActiveScans": 0,
+              "spatialIndexed": true,
+              "indexedRecordCount": 307,
+              "queriedInstanceCount": 59,
+              "queryBucketCount": 9,
+              "lastScanAt": 1797659656224,
+              "nextScanAt": 1797659657224,
+              "active": false
+            }
+          },
+          "render": {
+            "total": 18,
+            "considered": 75,
+            "culledByDistance": 24,
+            "culledByFrustum": 33,
+            "real": 18,
+            "fallback": 0,
+            "loading": 0,
+            "animated": 18,
+            "actions": {
+              "idle": 18
+            },
+            "animationFallbacks": {},
+            "animationErrors": {},
+            "dynamicColorActors": 17,
+            "dynamicColorGroups": 17,
+            "selfHiddenForCamera": 0,
+            "attachmentActors": 3,
+            "attachmentMeshes": 3,
+            "weaponAttachmentActors": 3,
+            "nonWeaponAttachmentActors": 0,
+            "weaponAttachmentMeshes": 3,
+            "nonWeaponAttachmentMeshes": 0,
+            "selfAttachmentMeshes": 1,
+            "selfAttachmentLoading": 0,
+            "selfAttachmentErrors": 0,
+            "selfEquipmentHighlight": 0.64,
+            "attachmentLoading": 0,
+            "attachmentLoadingByKind": {},
+            "attachmentErrors": {},
+            "attachmentErrorsByKind": {},
+            "attachmentBones": {
+              "Dummy_weapon_r": 1,
+              "Dummy_weapon_l": 2
+            },
+            "appearanceOverlayRequestedActors": 11,
+            "appearanceOverlayRequestedLayers": 38,
+            "appearanceOverlayActors": 11,
+            "appearanceOverlayLayers": 38,
+            "appearanceOverlayDrawCalls": 38,
+            "faceActors": 18,
+            "faceTextures": 3,
+            "faceLoading": 0,
+            "faceTextureErrors": {},
+            "runtimePrimitiveEvaluations": 0,
+            "runtimeBillboardEvaluations": 0,
+            "runtimePathEvaluations": 0,
+            "runtimeUvEvaluations": 0,
+            "runtimeAlphaEvaluations": 0,
+            "byModel": {
+              "p0002": 2,
+              "p0010": 15,
+              "p0001": 1
+            },
+            "fallbackReasons": {}
+          },
+          "movement": {
+            "x": 1038,
+            "y": 13035.6,
+            "authoritativeX": 1038,
+            "authoritativeY": 13035.6,
+            "predictedX": 1038,
+            "predictedY": 13035.6,
+            "visualX": 1038,
+            "visualY": 13035.6,
+            "speed": 10,
+            "dirX": 0,
+            "dirY": 0
+          }
+        },
+        "projectionError": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "299": {
+        "character": "W042维奥瓦",
+        "state": {
+          "world": "辽野之国",
+          "coords": "18612, 8133",
+          "title": "维奥瓦",
+          "source": "区域地图 · 已绘制 52.1%",
+          "aria": "当前区域主地图：维奥瓦。区域地图 · 已绘制 52.1%。",
+          "coverage": "0.521",
+          "layers": 5,
+          "fallback": "true",
+          "canvas": {
+            "width": 264,
+            "height": 148,
+            "opaqueSamples": 2142,
+            "uniqueQuantizedColors": 421
+          },
+          "dataset": {
+            "mapCoverage": "0.521",
+            "baseMapLayers": "5",
+            "terrainFallback": "true",
+            "mapKind": "main-map",
+            "zoneId": "299",
+            "zoneMapGeneration": "3",
+            "pointerProjection": "modern-y-down-fit",
+            "pointerX": "228.16175000000004",
+            "pointerY": "97.82296666666666",
+            "pointerWorldX": "18611.5",
+            "pointerWorldY": "8133.4",
+            "pointerRotation": "0",
+            "pointerState": "stationary",
+            "pointerRotationSource": "initial-frame0"
+          },
+          "descriptor": {
+            "mapKind": "main-map",
+            "zoneId": "299",
+            "generation": 3,
+            "projectionKind": "modern-y-down-fit",
+            "world": {
+              "x": 18611.5,
+              "y": 8133.4
+            },
+            "point": {
+              "x": 228.16175000000004,
+              "y": 97.82296666666666
+            },
+            "rotation": 0,
+            "state": "stationary",
+            "rotationSource": "initial-frame0"
+          },
+          "membership": {
+            "insideZoneMapCard": true,
+            "insideUtilityDrawer": false,
+            "drawerHasMapKind": false,
+            "drawerVisible": false
+          },
+          "announcement": "进入维奥瓦地区。",
+          "announcementZone": "299",
+          "announcementMode": "initial",
+          "announcementOccurrencesInChat": 1,
+          "chat": "进入维奥瓦地区。",
+          "mapLoads": [
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base200.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base201.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base202.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base203.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base204.png",
+              "status": "loaded"
+            }
+          ],
+          "environment": {
+            "total": 384,
+            "considered": 384,
+            "real": 6,
+            "skipped": 2,
+            "loading": 0,
+            "culled": 376,
+            "culledByDistance": 369,
+            "culledByFrustum": 7,
+            "frustumTested": 13,
+            "candidateCount": 6,
+            "cappedByBudget": 0,
+            "expectedFailedInstances": 0,
+            "onDemandRequested": 0,
+            "blended": 1,
+            "spatialIndexed": true,
+            "indexedRecordCount": 384,
+            "queriedInstanceCount": 29,
+            "queryBucketCount": 10,
+            "alphaTestInstances": 0,
+            "alphaBlendInstances": 1,
+            "materialColorInstances": 1,
+            "drawCalls": 97,
+            "errors": {},
+            "byKind": {
+              "group0": 1,
+              "building": 5
+            },
+            "byAsset": {
+              "group-es-smithy": 1,
+              "building-es-1buil-s": 2,
+              "building-es-12buil": 1,
+              "building-es-2buil-s": 1,
+              "building-es-titanbridge02": 1
+            },
+            "skipReasons": {
+              "model-not-ready": 2
+            },
+            "recordCount": 384,
+            "eligibleCount": 10,
+            "pendingCount": 0,
+            "batchCount": 0,
+            "scanKey": "environment:1:1163:508:500:2:384:0",
+            "scanCount": 2,
+            "skippedScans": 3,
+            "skippedActiveScans": 0,
+            "lastScanAt": 1797659664300,
+            "nextScanAt": 1797659665300,
+            "active": false,
+            "preload": {
+              "recordCount": 384,
+              "eligibleCount": 10,
+              "pendingCount": 0,
+              "batchCount": 0,
+              "scanKey": "environment:1:1163:508:500:2:384:0",
+              "scanCount": 2,
+              "skippedScans": 3,
+              "skippedActiveScans": 0,
+              "spatialIndexed": true,
+              "indexedRecordCount": 384,
+              "queriedInstanceCount": 29,
+              "queryBucketCount": 10,
+              "lastScanAt": 1797659664300,
+              "nextScanAt": 1797659665300,
+              "active": false
+            }
+          },
+          "render": {
+            "total": 14,
+            "considered": 58,
+            "culledByDistance": 26,
+            "culledByFrustum": 18,
+            "real": 14,
+            "fallback": 0,
+            "loading": 0,
+            "animated": 8,
+            "actions": {
+              "idle": 8
+            },
+            "animationFallbacks": {},
+            "animationErrors": {},
+            "dynamicColorActors": 13,
+            "dynamicColorGroups": 14,
+            "selfHiddenForCamera": 0,
+            "attachmentActors": 2,
+            "attachmentMeshes": 2,
+            "weaponAttachmentActors": 2,
+            "nonWeaponAttachmentActors": 0,
+            "weaponAttachmentMeshes": 2,
+            "nonWeaponAttachmentMeshes": 0,
+            "selfAttachmentMeshes": 1,
+            "selfAttachmentLoading": 0,
+            "selfAttachmentErrors": 0,
+            "selfEquipmentHighlight": 0.64,
+            "attachmentLoading": 0,
+            "attachmentLoadingByKind": {},
+            "attachmentErrors": {},
+            "attachmentErrorsByKind": {},
+            "attachmentBones": {
+              "Dummy_weapon_r": 2
+            },
+            "appearanceOverlayRequestedActors": 5,
+            "appearanceOverlayRequestedLayers": 23,
+            "appearanceOverlayActors": 5,
+            "appearanceOverlayLayers": 23,
+            "appearanceOverlayDrawCalls": 23,
+            "faceActors": 14,
+            "faceTextures": 2,
+            "faceLoading": 0,
+            "faceTextureErrors": {},
+            "runtimePrimitiveEvaluations": 0,
+            "runtimeBillboardEvaluations": 0,
+            "runtimePathEvaluations": 0,
+            "runtimeUvEvaluations": 0,
+            "runtimeAlphaEvaluations": 0,
+            "byModel": {
+              "p0005": 1,
+              "p0014": 13
+            },
+            "fallbackReasons": {}
+          },
+          "movement": {
+            "x": 18611.5,
+            "y": 8133.4,
+            "authoritativeX": 18611.5,
+            "authoritativeY": 8133.4,
+            "predictedX": 18611.5,
+            "predictedY": 8133.4,
+            "visualX": 18611.5,
+            "visualY": 8133.4,
+            "speed": 10,
+            "dirX": 0,
+            "dirY": 0
+          }
+        },
+        "projectionError": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "399": {
+        "character": "W042兰蒂",
+        "state": {
+          "world": "日出之国",
+          "coords": "3830, 1375",
+          "title": "兰蒂",
+          "source": "区域地图 · 已绘制 62.5%",
+          "aria": "当前区域主地图：兰蒂。区域地图 · 已绘制 62.5%。",
+          "coverage": "0.625",
+          "layers": 5,
+          "fallback": "true",
+          "canvas": {
+            "width": 264,
+            "height": 148,
+            "opaqueSamples": 2142,
+            "uniqueQuantizedColors": 290
+          },
+          "dataset": {
+            "mapCoverage": "0.625",
+            "baseMapLayers": "5",
+            "terrainFallback": "true",
+            "mapKind": "main-map",
+            "zoneId": "399",
+            "zoneMapGeneration": "5",
+            "pointerProjection": "modern-y-down-fit",
+            "pointerX": "54.875",
+            "pointerY": "28.6875",
+            "pointerWorldX": "3830",
+            "pointerWorldY": "1375",
+            "pointerRotation": "0",
+            "pointerState": "stationary",
+            "pointerRotationSource": "initial-frame0"
+          },
+          "descriptor": {
+            "mapKind": "main-map",
+            "zoneId": "399",
+            "generation": 5,
+            "projectionKind": "modern-y-down-fit",
+            "world": {
+              "x": 3830,
+              "y": 1375
+            },
+            "point": {
+              "x": 54.875,
+              "y": 28.6875
+            },
+            "rotation": 0,
+            "state": "stationary",
+            "rotationSource": "initial-frame0"
+          },
+          "membership": {
+            "insideZoneMapCard": true,
+            "insideUtilityDrawer": false,
+            "drawerHasMapKind": false,
+            "drawerVisible": false
+          },
+          "announcement": "进入兰蒂地区。",
+          "announcementZone": "399",
+          "announcementMode": "initial",
+          "announcementOccurrencesInChat": 1,
+          "chat": "进入兰蒂地区。",
+          "mapLoads": [
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base303.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base301.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base302.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base300.png",
+              "status": "loaded"
+            },
+            {
+              "source": "http://127.0.0.1:62515/api/client-map/assets/base304.png",
+              "status": "loaded"
+            }
+          ],
+          "environment": {
+            "total": 156,
+            "considered": 156,
+            "real": 2,
+            "skipped": 2,
+            "loading": 0,
+            "culled": 152,
+            "culledByDistance": 144,
+            "culledByFrustum": 8,
+            "frustumTested": 10,
+            "candidateCount": 2,
+            "cappedByBudget": 0,
+            "expectedFailedInstances": 0,
+            "onDemandRequested": 0,
+            "blended": 0,
+            "spatialIndexed": true,
+            "indexedRecordCount": 156,
+            "queriedInstanceCount": 17,
+            "queryBucketCount": 13,
+            "alphaTestInstances": 1,
+            "alphaBlendInstances": 0,
+            "materialColorInstances": 0,
+            "drawCalls": 17,
+            "errors": {},
+            "byKind": {
+              "building": 1,
+              "group0": 1
+            },
+            "byAsset": {
+              "building-el-stable": 1,
+              "group-el-tent03": 1
+            },
+            "skipReasons": {
+              "model-not-ready": 2
+            },
+            "recordCount": 156,
+            "eligibleCount": 9,
+            "pendingCount": 0,
+            "batchCount": 0,
+            "scanKey": "environment:1:239:86:500:2:156:0",
+            "scanCount": 2,
+            "skippedScans": 3,
+            "skippedActiveScans": 0,
+            "lastScanAt": 1797659673040,
+            "nextScanAt": 1797659674040,
+            "active": false,
+            "preload": {
+              "recordCount": 156,
+              "eligibleCount": 9,
+              "pendingCount": 0,
+              "batchCount": 0,
+              "scanKey": "environment:1:239:86:500:2:156:0",
+              "scanCount": 2,
+              "skippedScans": 3,
+              "skippedActiveScans": 0,
+              "spatialIndexed": true,
+              "indexedRecordCount": 156,
+              "queriedInstanceCount": 17,
+              "queryBucketCount": 13,
+              "lastScanAt": 1797659673040,
+              "nextScanAt": 1797659674040,
+              "active": false
+            }
+          },
+          "render": {
+            "total": 10,
+            "considered": 76,
+            "culledByDistance": 27,
+            "culledByFrustum": 39,
+            "real": 10,
+            "fallback": 0,
+            "loading": 0,
+            "animated": 10,
+            "actions": {
+              "idle": 10
+            },
+            "animationFallbacks": {},
+            "animationErrors": {},
+            "dynamicColorActors": 6,
+            "dynamicColorGroups": 6,
+            "selfHiddenForCamera": 0,
+            "attachmentActors": 2,
+            "attachmentMeshes": 2,
+            "weaponAttachmentActors": 2,
+            "nonWeaponAttachmentActors": 0,
+            "weaponAttachmentMeshes": 2,
+            "nonWeaponAttachmentMeshes": 0,
+            "selfAttachmentMeshes": 1,
+            "selfAttachmentLoading": 0,
+            "selfAttachmentErrors": 0,
+            "selfEquipmentHighlight": 0.64,
+            "attachmentLoading": 0,
+            "attachmentLoadingByKind": {},
+            "attachmentErrors": {},
+            "attachmentErrorsByKind": {},
+            "attachmentBones": {
+              "Dummy_weapon_r": 1,
+              "Dummy_weapon_l": 1
+            },
+            "appearanceOverlayRequestedActors": 2,
+            "appearanceOverlayRequestedLayers": 8,
+            "appearanceOverlayActors": 2,
+            "appearanceOverlayLayers": 8,
+            "appearanceOverlayDrawCalls": 8,
+            "faceActors": 7,
+            "faceTextures": 2,
+            "faceLoading": 0,
+            "faceTextureErrors": {},
+            "runtimePrimitiveEvaluations": 0,
+            "runtimeBillboardEvaluations": 0,
+            "runtimePathEvaluations": 0,
+            "runtimeUvEvaluations": 0,
+            "runtimeAlphaEvaluations": 0,
+            "byModel": {
+              "p0008": 4,
+              "m1027": 1,
+              "m1065": 1,
+              "p0007": 3,
+              "m1082": 1
+            },
+            "fallbackReasons": {}
+          },
+          "movement": {
+            "x": 3830,
+            "y": 1375,
+            "authoritativeX": 3830,
+            "authoritativeY": 1375,
+            "predictedX": 3830,
+            "predictedY": 1375,
+            "visualX": 3830,
+            "visualY": 1375,
+            "speed": 10,
+            "dirX": 0,
+            "dirY": 0
+          }
+        },
+        "projectionError": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    },
+    "movement": {
+      "initial": {
+        "coords": "3830, 1375",
+        "descriptor": {
+          "mapKind": "main-map",
+          "zoneId": "399",
+          "generation": 5,
+          "projectionKind": "modern-y-down-fit",
+          "world": {
+            "x": 3830,
+            "y": 1375
+          },
+          "point": {
+            "x": 54.875,
+            "y": 28.6875
+          },
+          "rotation": 0,
+          "state": "stationary",
+          "rotationSource": "initial-frame0"
+        }
+      },
+      "moving": {
+        "coords": "3827, 1386",
+        "movement": {
+          "x": 3826.774192518777,
+          "y": 1386.2505465660288,
+          "authoritativeX": 3826.55,
+          "authoritativeY": 1387.02,
+          "predictedX": 3826.4977881504265,
+          "predictedY": 1387.2140745239603,
+          "visualX": 3826.774192518777,
+          "visualY": 1386.2505465660288,
+          "speed": 10,
+          "dirX": -0.2756373558169997,
+          "dirY": 0.9612616959383188
+        },
+        "descriptor": {
+          "mapKind": "main-map",
+          "zoneId": "399",
+          "generation": 5,
+          "projectionKind": "modern-y-down-fit",
+          "world": {
+            "x": 3826.8659148030006,
+            "y": 1385.9306965445833
+          },
+          "point": {
+            "x": 54.8358239350375,
+            "y": 28.82413370680729
+          },
+          "rotation": -2.8623399732707,
+          "state": "moving",
+          "rotationSource": "motion"
+        },
+        "expectedRotation": -2.8623399732707
+      },
+      "stopped": {
+        "coords": "3827, 1387",
+        "movement": {
+          "x": 3826.55,
+          "y": 1387.02,
+          "authoritativeX": 3826.55,
+          "authoritativeY": 1387.02,
+          "predictedX": 3826.55,
+          "predictedY": 1387.02,
+          "visualX": 3826.55,
+          "visualY": 1387.02,
+          "speed": 10,
+          "dirX": 0,
+          "dirY": 0
+        },
+        "descriptor": {
+          "mapKind": "main-map",
+          "zoneId": "399",
+          "generation": 5,
+          "projectionKind": "modern-y-down-fit",
+          "world": {
+            "x": 3826.55,
+            "y": 1387.02
+          },
+          "point": {
+            "x": 54.831875000000004,
+            "y": 28.83775
+          },
+          "rotation": -2.8623399732707,
+          "state": "stationary",
+          "rotationSource": "retained-rotation"
+        }
+      }
+    },
+    "reconnect": {
+      "restoredCharacter": {
+        "id": 3,
+        "worldId": "399",
+        "x": 3826.55453305229,
+        "y": 1387.0157711992306,
+        "coordsText": "3827, 1387"
+      },
+      "state": {
+        "world": "日出之国",
+        "coords": "3827, 1387",
+        "title": "兰蒂",
+        "source": "区域地图 · 已绘制 62.5%",
+        "aria": "当前区域主地图：兰蒂。区域地图 · 已绘制 62.5%。",
+        "coverage": "0.625",
+        "layers": 5,
+        "fallback": "true",
+        "canvas": {
+          "width": 264,
+          "height": 148,
+          "opaqueSamples": 2142,
+          "uniqueQuantizedColors": 288
+        },
+        "dataset": {
+          "mapCoverage": "0.625",
+          "baseMapLayers": "5",
+          "terrainFallback": "true",
+          "mapKind": "main-map",
+          "zoneId": "399",
+          "zoneMapGeneration": "8",
+          "pointerProjection": "modern-y-down-fit",
+          "pointerX": "54.831875000000004",
+          "pointerY": "28.83775",
+          "pointerWorldX": "3826.55",
+          "pointerWorldY": "1387.02",
+          "pointerRotation": "0",
+          "pointerState": "stationary",
+          "pointerRotationSource": "initial-frame0"
+        },
+        "descriptor": {
+          "mapKind": "main-map",
+          "zoneId": "399",
+          "generation": 8,
+          "projectionKind": "modern-y-down-fit",
+          "world": {
+            "x": 3826.55,
+            "y": 1387.02
+          },
+          "point": {
+            "x": 54.831875000000004,
+            "y": 28.83775
+          },
+          "rotation": 0,
+          "state": "stationary",
+          "rotationSource": "initial-frame0"
+        },
+        "membership": {
+          "insideZoneMapCard": true,
+          "insideUtilityDrawer": false,
+          "drawerHasMapKind": false,
+          "drawerVisible": false
+        },
+        "announcement": "进入兰蒂地区。",
+        "announcementZone": "399",
+        "announcementMode": "initial",
+        "announcementOccurrencesInChat": 1,
+        "chat": "进入兰蒂地区。",
+        "mapLoads": [
+          {
+            "source": "http://127.0.0.1:62515/api/client-map/assets/base300.png",
+            "status": "loaded"
+          },
+          {
+            "source": "http://127.0.0.1:62515/api/client-map/assets/base304.png",
+            "status": "loaded"
+          },
+          {
+            "source": "http://127.0.0.1:62515/api/client-map/assets/base301.png",
+            "status": "loaded"
+          },
+          {
+            "source": "http://127.0.0.1:62515/api/client-map/assets/base302.png",
+            "status": "loaded"
+          },
+          {
+            "source": "http://127.0.0.1:62515/api/client-map/assets/base303.png",
+            "status": "loaded"
+          }
+        ],
+        "environment": {
+          "total": 156,
+          "considered": 156,
+          "real": 2,
+          "skipped": 2,
+          "loading": 0,
+          "culled": 152,
+          "culledByDistance": 144,
+          "culledByFrustum": 8,
+          "frustumTested": 10,
+          "candidateCount": 2,
+          "cappedByBudget": 0,
+          "expectedFailedInstances": 0,
+          "onDemandRequested": 0,
+          "blended": 0,
+          "spatialIndexed": true,
+          "indexedRecordCount": 156,
+          "queriedInstanceCount": 17,
+          "queryBucketCount": 13,
+          "alphaTestInstances": 1,
+          "alphaBlendInstances": 0,
+          "materialColorInstances": 0,
+          "drawCalls": 17,
+          "errors": {},
+          "byKind": {
+            "building": 1,
+            "group0": 1
+          },
+          "byAsset": {
+            "building-el-stable": 1,
+            "group-el-tent03": 1
+          },
+          "skipReasons": {
+            "model-not-ready": 2
+          },
+          "recordCount": 156,
+          "eligibleCount": 9,
+          "pendingCount": 0,
+          "batchCount": 0,
+          "scanKey": "environment:1:239:87:500:2:156:0",
+          "scanCount": 2,
+          "skippedScans": 3,
+          "skippedActiveScans": 0,
+          "lastScanAt": 1797659685371,
+          "nextScanAt": 1797659686371,
+          "active": false,
+          "preload": {
+            "recordCount": 156,
+            "eligibleCount": 9,
+            "pendingCount": 0,
+            "batchCount": 0,
+            "scanKey": "environment:1:239:87:500:2:156:0",
+            "scanCount": 2,
+            "skippedScans": 3,
+            "skippedActiveScans": 0,
+            "spatialIndexed": true,
+            "indexedRecordCount": 156,
+            "queriedInstanceCount": 17,
+            "queryBucketCount": 13,
+            "lastScanAt": 1797659685371,
+            "nextScanAt": 1797659686371,
+            "active": false
+          }
+        },
+        "render": {
+          "total": 9,
+          "considered": 76,
+          "culledByDistance": 27,
+          "culledByFrustum": 40,
+          "real": 9,
+          "fallback": 0,
+          "loading": 0,
+          "animated": 9,
+          "actions": {
+            "idle": 9
+          },
+          "animationFallbacks": {},
+          "animationErrors": {},
+          "dynamicColorActors": 5,
+          "dynamicColorGroups": 5,
+          "selfHiddenForCamera": 0,
+          "attachmentActors": 2,
+          "attachmentMeshes": 2,
+          "weaponAttachmentActors": 2,
+          "nonWeaponAttachmentActors": 0,
+          "weaponAttachmentMeshes": 2,
+          "nonWeaponAttachmentMeshes": 0,
+          "selfAttachmentMeshes": 1,
+          "selfAttachmentLoading": 0,
+          "selfAttachmentErrors": 0,
+          "selfEquipmentHighlight": 0.64,
+          "attachmentLoading": 0,
+          "attachmentLoadingByKind": {},
+          "attachmentErrors": {},
+          "attachmentErrorsByKind": {},
+          "attachmentBones": {
+            "Dummy_weapon_r": 1,
+            "Dummy_weapon_l": 1
+          },
+          "appearanceOverlayRequestedActors": 2,
+          "appearanceOverlayRequestedLayers": 8,
+          "appearanceOverlayActors": 2,
+          "appearanceOverlayLayers": 8,
+          "appearanceOverlayDrawCalls": 8,
+          "faceActors": 6,
+          "faceTextures": 2,
+          "faceLoading": 0,
+          "faceTextureErrors": {},
+          "runtimePrimitiveEvaluations": 0,
+          "runtimeBillboardEvaluations": 0,
+          "runtimePathEvaluations": 0,
+          "runtimeUvEvaluations": 0,
+          "runtimeAlphaEvaluations": 0,
+          "byModel": {
+            "p0008": 4,
+            "m1027": 1,
+            "m1065": 1,
+            "p0007": 2,
+            "m1082": 1
+          },
+          "fallbackReasons": {}
+        },
+        "movement": {
+          "x": 3826.55,
+          "y": 1387.02,
+          "authoritativeX": 3826.55,
+          "authoritativeY": 1387.02,
+          "predictedX": 3826.55,
+          "predictedY": 1387.02,
+          "visualX": 3826.55,
+          "visualY": 1387.02,
+          "speed": 10,
+          "dirX": 0,
+          "dirY": 0
+        }
+      }
+    },
+    "crossZone": {
+      "previousGeneration": 8,
+      "generation": 9,
+      "zoneId": "321",
+      "announcementOccurrencesInChat": 1,
+      "state": {
+        "world": "水牢",
+        "coords": "4612, 1814",
+        "title": "水牢",
+        "source": "区域地形图",
+        "aria": "当前区域主地图：水牢。区域地形图。",
+        "coverage": "0.000",
+        "layers": 0,
+        "fallback": "true",
+        "canvas": {
+          "width": 264,
+          "height": 148,
+          "opaqueSamples": 2142,
+          "uniqueQuantizedColors": 76
+        },
+        "dataset": {
+          "mapCoverage": "0.000",
+          "baseMapLayers": "0",
+          "terrainFallback": "true",
+          "mapKind": "main-map",
+          "zoneId": "321",
+          "zoneMapGeneration": "9",
+          "pointerProjection": "modern-y-down-fit",
+          "pointerX": "188.5882",
+          "pointerY": "55.62324",
+          "pointerWorldX": "4611.5",
+          "pointerWorldY": "1814.3",
+          "pointerRotation": "0",
+          "pointerState": "stationary",
+          "pointerRotationSource": "initial-frame0"
+        },
+        "descriptor": {
+          "mapKind": "main-map",
+          "zoneId": "321",
+          "generation": 9,
+          "projectionKind": "modern-y-down-fit",
+          "world": {
+            "x": 4611.5,
+            "y": 1814.3
+          },
+          "point": {
+            "x": 188.5882,
+            "y": 55.62324
+          },
+          "rotation": 0,
+          "state": "stationary",
+          "rotationSource": "initial-frame0"
+        },
+        "membership": {
+          "insideZoneMapCard": true,
+          "insideUtilityDrawer": false,
+          "drawerHasMapKind": false,
+          "drawerVisible": false
+        },
+        "announcement": "进入水牢地区。",
+        "announcementZone": "321",
+        "announcementMode": "travel",
+        "announcementOccurrencesInChat": 1,
+        "chat": "进入水牢地区。",
+        "mapLoads": [],
+        "environment": {
+          "total": 0,
+          "considered": 0,
+          "real": 0,
+          "skipped": 0,
+          "loading": 0,
+          "culled": 0,
+          "culledByDistance": 0,
+          "culledByFrustum": 0,
+          "frustumTested": 0,
+          "candidateCount": 0,
+          "cappedByBudget": 0,
+          "expectedFailedInstances": 0,
+          "onDemandRequested": 0,
+          "blended": 0,
+          "spatialIndexed": false,
+          "indexedRecordCount": 0,
+          "queriedInstanceCount": 0,
+          "queryBucketCount": 0,
+          "alphaTestInstances": 0,
+          "alphaBlendInstances": 0,
+          "materialColorInstances": 0,
+          "drawCalls": 0,
+          "errors": {},
+          "byKind": {},
+          "byAsset": {},
+          "skipReasons": {},
+          "recordCount": 0,
+          "eligibleCount": 0,
+          "pendingCount": 0,
+          "batchCount": 0,
+          "scanKey": null,
+          "scanCount": 0,
+          "skippedScans": 0,
+          "skippedActiveScans": 0,
+          "lastScanAt": 0,
+          "nextScanAt": 0,
+          "active": false,
+          "preload": {
+            "recordCount": 0,
+            "eligibleCount": 0,
+            "pendingCount": 0,
+            "batchCount": 0,
+            "scanKey": null,
+            "scanCount": 0,
+            "skippedScans": 0,
+            "skippedActiveScans": 0,
+            "spatialIndexed": false,
+            "indexedRecordCount": 0,
+            "queriedInstanceCount": 0,
+            "queryBucketCount": 0,
+            "lastScanAt": 0,
+            "nextScanAt": 0,
+            "active": false
+          }
+        },
+        "render": {
+          "total": 2,
+          "considered": 25,
+          "culledByDistance": 13,
+          "culledByFrustum": 10,
+          "real": 2,
+          "fallback": 0,
+          "loading": 0,
+          "animated": 2,
+          "actions": {
+            "idle": 2
+          },
+          "animationFallbacks": {},
+          "animationErrors": {},
+          "dynamicColorActors": 0,
+          "dynamicColorGroups": 0,
+          "selfHiddenForCamera": 0,
+          "attachmentActors": 1,
+          "attachmentMeshes": 1,
+          "weaponAttachmentActors": 1,
+          "nonWeaponAttachmentActors": 0,
+          "weaponAttachmentMeshes": 1,
+          "nonWeaponAttachmentMeshes": 0,
+          "selfAttachmentMeshes": 1,
+          "selfAttachmentLoading": 0,
+          "selfAttachmentErrors": 0,
+          "selfEquipmentHighlight": 0.64,
+          "attachmentLoading": 0,
+          "attachmentLoadingByKind": {},
+          "attachmentErrors": {},
+          "attachmentErrorsByKind": {},
+          "attachmentBones": {
+            "Dummy_weapon_r": 1
+          },
+          "appearanceOverlayRequestedActors": 1,
+          "appearanceOverlayRequestedLayers": 4,
+          "appearanceOverlayActors": 1,
+          "appearanceOverlayLayers": 4,
+          "appearanceOverlayDrawCalls": 4,
+          "faceActors": 1,
+          "faceTextures": 1,
+          "faceLoading": 0,
+          "faceTextureErrors": {},
+          "runtimePrimitiveEvaluations": 0,
+          "runtimeBillboardEvaluations": 0,
+          "runtimePathEvaluations": 0,
+          "runtimeUvEvaluations": 0,
+          "runtimeAlphaEvaluations": 0,
+          "byModel": {
+            "p0008": 1,
+            "m1076": 1
+          },
+          "fallbackReasons": {}
+        },
+        "movement": {
+          "x": 4611.5,
+          "y": 1814.3,
+          "authoritativeX": 4611.5,
+          "authoritativeY": 1814.3,
+          "predictedX": 4611.5,
+          "predictedY": 1814.3,
+          "visualX": 4611.5,
+          "visualY": 1814.3,
+          "speed": 10,
+          "dirX": 0,
+          "dirY": 0
+        }
+      },
+      "projectionError": {
+        "x": 0,
+        "y": 0
+      }
+    }
+  },
+  "assertions": {
+    "threeVillagesSeededByPublicApi": true,
+    "zone199MainMapAndInitialPointer": true,
+    "zone299MainMapAndInitialPointer": true,
+    "zone399MainMapAndInitialPointer": true,
+    "mainMapIsNotWorldDrawerOrMinimap": true,
+    "movementProjectsPointerAndRotation": true,
+    "stopRetainsPositionAndRotation": true,
+    "offlineReconnectRestoresCoordinatesAndInitialPointer": true,
+    "crossZoneReplacesMainMapAndAnnouncesOnce": true,
+    "cleanupClearsAllHudTelemetry": true,
+    "browserNetworkAndServerDiagnosticsClean": true
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "requestFailures": [],
+    "failedResponses": []
+  },
+  "serverErrors": [],
+  "screenshots": [
+    {
+      "name": "w042-zone-199",
+      "path": "w042-zone-199.png",
+      "bytes": 1238319,
+      "width": 1440,
+      "height": 900,
+      "sha256": "1f0ec744171b4398baaf79270f0f87b5065e7d578e1dd649e97f060cda9ebcf2"
+    },
+    {
+      "name": "w042-zone-299",
+      "path": "w042-zone-299.png",
+      "bytes": 1482115,
+      "width": 1440,
+      "height": 900,
+      "sha256": "7673f0fb96d73591923303fe154969b90c27988baafe8bb2a752a4dfa3623c2e"
+    },
+    {
+      "name": "w042-zone-399",
+      "path": "w042-zone-399.png",
+      "bytes": 1278273,
+      "width": 1440,
+      "height": 900,
+      "sha256": "7d3759201436645b3b6fd7627e08485c6de4f47da5a49dfb71858bfcba583552"
+    },
+    {
+      "name": "w042-zone-399-moving",
+      "path": "w042-zone-399-moving.png",
+      "bytes": 1268483,
+      "width": 1440,
+      "height": 900,
+      "sha256": "92e673557be631940740e8c12492232d16cc984048ee9915ef9459c91adafa79"
+    },
+    {
+      "name": "w042-zone-399-stopped",
+      "path": "w042-zone-399-stopped.png",
+      "bytes": 1262774,
+      "width": 1440,
+      "height": 900,
+      "sha256": "89e87a85189f3902d560f2b1ca8c172d9009a117bedac92a8cf11d9abd1b20b2"
+    },
+    {
+      "name": "w042-reconnect-399",
+      "path": "w042-reconnect-399.png",
+      "bytes": 1266807,
+      "width": 1440,
+      "height": 900,
+      "sha256": "e03bbadd105e569515af2ea009938a48ae9a6c319369fcb1280259f9bb5c0be3"
+    },
+    {
+      "name": "w042-zone-321",
+      "path": "w042-zone-321.png",
+      "bytes": 425101,
+      "width": 1440,
+      "height": 900,
+      "sha256": "d445a6e0277caa77f7e8cf4b075cf567a13ac2f61fd7e09c7f84e0699d4a661a"
+    }
+  ],
+  "residuals": [
+    "RF-W042-R01 (classicHudAssetsWired=false)：Classic MapFrame/Minimap/Direction and the five regional PNGs remain outside the public runtime; the shipped HUD main map is the W018 base-map mosaic adapter.",
+    "RF-W042-R02 (classicRegionRoutingWired=false)：Open-interval five-region routing, EP/ES cross-wiring, noImage stack risk, and (targetX+worldX,targetY-worldY)/(4/scale) are static contracts only; the shipped map uses normalized Y-down fit.",
+    "RF-W042-R03 (liveMinDirectionPixelsClosed=false)：The initial DirectionWidget cache=0 and static 15-degree quantizer are documented, but live MinDirection atlas-frame pixels and their projection onto the main map remain unobserved.",
+    "RF-W042-R04 (locationTriggerWired=false)：location.txt nearest-radius triggering, strict distance < radius*100, tie retention, zone fallback, and current modern local-coordinate mapping are not wired into the browser runtime.",
+    "RF-W042-R05 (useMinimapExtWired=false)：UseMinimapExt payload fields, Minimap child IDs 1..4 with no id0, tier rows 0..7, unchecked original writer behavior, and flags transitions remain outside the public main-map adapter.",
+    "RF-W042-R06 (classic321SuppressionMatched=false)：Classic Zone 321 has runtimeFlags bit0=1 and a direct-name whitelist path that suppresses the location resolver and 0x1a announcement; the modern travel flow still emits 进入水牢地区。 for observed cross-zone identity."
+  ],
+  "boundaries": [
+    "本报告只验收当前 Web HUD 主图与确定性指针投影，不宣称原版 MapFrame/Minimap/五区 PNG 或原版投影已 1:1 接线。",
+    "原版 bit0 白名单可能抑制 Zone 321 的 0x1a 公告；当前 Web travel 流继续播报“进入水牢地区。”并保持 RF-W042-R06 开放。",
+    "W041 仍固定修改前 game-app.js；本切片不改 W041，最终由 root 协调 post-W042 重 pin。",
+    "未修改数据库持久化、服务器、资产、共享索引、版本、Git 或 W041/W036/W038/E144/E147/E148 夹具。"
+  ],
+  "baseUrl": "http://127.0.0.1:62515",
+  "diagnosticsSummary": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "requestFailures": [],
+    "failedResponses": [],
+    "unexpectedResponses": [],
+    "serverErrors": [],
+    "clean": true
+  },
+  "summary": {
+    "assertionsPassed": 11,
+    "assertionsTotal": 11,
+    "screenshots": 7,
+    "browserConsoleErrors": 0,
+    "browserPageErrors": 0,
+    "requestFailures": 0,
+    "failedResponses": 0,
+    "serverErrors": 0
+  }
+}

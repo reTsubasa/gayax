@@ -81,14 +81,14 @@ test('人物经验、技能经验拆分与派生进度使用原版表边界', ()
     skillExpPortion: 40,
   }), {
     totalXp: 80,
-    xp: 47,
-    levelXp: 47,
-    skillXp: 33,
+    xp: 48,
+    levelXp: 48,
+    skillXp: 32,
     skillExpPortion: 40,
   });
   assert.equal(
     splitExperienceReward({ totalXp: 84, skillExpPortion: 0 }).skillXp,
-    1,
+    0,
   );
   assert.equal(
     splitExperienceReward({ totalXp: 84, skillExpPortion: 100 }).xp,

@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import { GAYAX_PLAYABLE_ZONE_IDS, getZone } from '../src/game-data.js';
 import {
+  COMBINED_ZONE_EXIT_BAND,
+  TICKET_RUNTIME_POLICY,
   TRAVEL_RULES_SOURCE,
   findTravelPath,
   getStarterVillageForRealm,
@@ -139,7 +141,7 @@ test('17 个可玩 Zone 全部成为传送节点，到达坐标与服务端边�
 test('传送图全连通、无重复边，并以 ZoningPoint 与组合区映射作为权威证据', () => {
   const overview = getTravelOverview();
   assert.equal(overview.schemaVersion, 2);
-  assert.equal(overview.ticketRuntimePolicy, 'web-replica-temporary-allow-without-enforcing-or-consuming');
+  assert.equal(overview.ticketRuntimePolicy, TICKET_RUNTIME_POLICY);
   assert.equal(overview.stats.nodes, 17);
   assert.equal(overview.stats.edges, 18);
   assert.equal(overview.stats.starterVillages, 3);
@@ -170,6 +172,15 @@ test('传送图全连通、无重复边，并以 ZoningPoint 与组合区映射�
   assert.equal(combinedEdge.source, 'server-combined-zone-split-mapping');
   assert.equal(combinedEdge.directZoningPoint, false);
   assert.equal(combinedEdge.evidence.basis, 'combined-zone-split-mapping');
+  const exit410 = overview.edges.find((edge) => edge.id === '499<->410');
+  const direction410To499 = exit410.directions.find(
+    (direction) => direction.id === '410->499',
+  );
+  assert.equal(direction410To499.exitBand, COMBINED_ZONE_EXIT_BAND);
+  assert.equal(
+    direction410To499.exitBandSource,
+    'web-adaptation-character-radius',
+  );
   assert.deepEqual(
     combinedEdge.evidence.functions.map((entry) => entry.symbol),
     [
@@ -246,7 +257,7 @@ test('邻接查询、票券元数据与校验只允许直接相连节点', () =>
   assert.equal(island599.direction.ticket.needItemTypeLabel, 'disappear');
   assert.equal(
     island599.direction.ticket.runtimePolicy,
-    'web-replica-temporary-allow-without-enforcing-or-consuming',
+    TICKET_RUNTIME_POLICY,
   );
   assert.deepEqual(getTravelNeighbors('9999'), []);
   assert.equal(getTravelNode('9999'), null);
@@ -267,7 +278,10 @@ test('邻接查询、票券元数据与校验只允许直接相连节点', () =>
   assert.equal(ticketTravel.edge.source, 'server-zoning-point');
   assert.equal(ticketTravel.ticket.required, true);
   assert.equal(ticketTravel.ticket.needItemId, 2031);
-  assert.equal(ticketTravel.runtimePolicy.ticketEnforcement, 'web-replica-temporary-allow-without-enforcing-or-consuming');
+  assert.equal(
+    ticketTravel.runtimePolicy.ticketEnforcement,
+    TICKET_RUNTIME_POLICY,
+  );
   const returnTicketTravel = validateTravel('599', '199');
   assert.equal(returnTicketTravel.ok, true);
   assert.equal(returnTicketTravel.ticket.required, true);

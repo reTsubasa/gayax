@@ -8,6 +8,11 @@ import {
   getPortal,
   getZone,
 } from './game-data.js';
+import { config } from './config.js';
+import {
+  buildZoneIdentity,
+  getTravelZoneAuthority,
+} from './map-zone-authority.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const characterInitPath = path.join(projectRoot, 'imports', 'gayax-character-init.json');
@@ -24,9 +29,54 @@ export const TRAVEL_RULES_SOURCE = 'web-replica-temporary';
 export const ZONING_POINT_EDGE_SOURCE = 'server-zoning-point';
 export const COMBINED_ZONE_EDGE_SOURCE = 'server-combined-zone-split-mapping';
 export const TICKET_RUNTIME_POLICY =
-  'web-replica-temporary-allow-without-enforcing-or-consuming';
+  'server-zoning-point-enforce-and-consume-ticket-v1';
+export const TICKET_RUNTIME_SOURCE =
+  'server-do_spawn_enter_newzone+perform_localspawn+web-handoff-adaptation';
+export const TICKET_DEFECT_POLICY = Object.freeze({
+  SERVER_COMPAT: 'server-compat',
+  REPAIRED: 'repaired',
+});
+export const DEFAULT_TICKET_DEFECT_POLICY =
+  TICKET_DEFECT_POLICY.SERVER_COMPAT;
+export const ITEM_SCAN_CAPACITY = 131;
+export const TICKET_UINT16_UNDERFLOW = 0xffff;
+export const TRAVEL_SAFEPOINT = Object.freeze({
+  zThreshold: -500,
+  invalidZoneFallback: 101,
+  whitelist: Object.freeze([121, 122, 131, 221, 222, 321, 322]),
+});
+export const COMBINED_ZONE_EXIT_BAND = config.characterRadius;
+export const COMBINED_ZONE_EXIT_BAND_SOURCE =
+  'web-adaptation-character-radius';
 export const TRAVEL_EVIDENCE_SOURCE =
   'gayax-content+legacy-create-location+legacy-guide-chm+server-zoning-point+combined-zone-split-mapping';
+
+const ZONE_499_SAFEPOINT_COORDINATES = Object.freeze({
+  nation2: Object.freeze({
+    xBits: '0x43940000',
+    yBits: '0x46f74600',
+    zBits: '0xc31c0000',
+    x: 296,
+    y: 31651,
+    z: -156,
+  }),
+  nation3: Object.freeze({
+    xBits: '0x464cf000',
+    yBits: '0x464fbe00',
+    zBits: '0x00000000',
+    x: 13116,
+    y: 13295.5,
+    z: 0,
+  }),
+  other: Object.freeze({
+    xBits: '0x46c10800',
+    yBits: '0x46aa0100',
+    zBits: '0x439c4000',
+    x: 24708,
+    y: 21760.5,
+    z: 312.5,
+  }),
+});
 
 const STARTER_SPECS = Object.freeze([
   Object.freeze({
@@ -203,6 +253,257 @@ function normalizeZoneId(value) {
   }
   const trimmed = value.trim();
   return /^[1-9]\d*$/.test(trimmed) ? trimmed : null;
+}
+
+function normalizeTicketDefectPolicy(value) {
+  if (value === undefined || value === null) {
+    return DEFAULT_TICKET_DEFECT_POLICY;
+  }
+  if (!Object.values(TICKET_DEFECT_POLICY).includes(value)) {
+    throw new TypeError(`未知的票券缺陷策略：${value}`);
+  }
+  return value;
+}
+
+function hasUsableInventorySlot(row, inventorySlots) {
+  return Boolean(
+    row
+      && !row.equipped_slot
+      && Number.isSafeInteger(row.slot)
+      && row.slot >= 0
+      && row.slot < inventorySlots,
+  );
+}
+
+export function evaluateTravelTicket({
+  ticket = null,
+  inventory = [],
+  inventorySlots = config.inventorySlots,
+  defectPolicy = DEFAULT_TICKET_DEFECT_POLICY,
+  legacySkipOneBasedIndex = null,
+} = {}) {
+  const policy = normalizeTicketDefectPolicy(defectPolicy);
+  const rows = Array.isArray(inventory)
+    ? inventory.slice(0, ITEM_SCAN_CAPACITY)
+    : [];
+  const skippedMatches = [];
+  const defectApplied = {
+    legacySkipOneBasedIndex: null,
+    zeroQuantityUnderflow: false,
+  };
+  const result = {
+    ok: false,
+    code: null,
+    message: null,
+    consumes: false,
+    inventoryMutated: false,
+    inventoryItemId: null,
+    mutation: null,
+    skippedMatches,
+    defectApplied,
+    defectPolicy: policy,
+    scanCapacity: ITEM_SCAN_CAPACITY,
+    source: 'server-do_spawn_enter_newzone',
+  };
+
+  if (!ticket?.required || Number(ticket.needItemId) === 0) {
+    return {
+      ...result,
+      ok: true,
+      code: 'TRAVEL_TICKET_NOT_REQUIRED',
+      message: '该传送方向不要求票券',
+    };
+  }
+
+  const needItemId = Number(ticket.needItemId);
+  if (!Number.isSafeInteger(needItemId) || needItemId <= 0) {
+    return {
+      ...result,
+      code: 'TRAVEL_TICKET_INVALID_CONFIGURATION',
+      message: '传送票券配置无效',
+    };
+  }
+
+  const requestedSkip = Number(legacySkipOneBasedIndex);
+  const skipOneBasedIndex = policy === TICKET_DEFECT_POLICY.SERVER_COMPAT
+    && Number.isSafeInteger(requestedSkip)
+    && requestedSkip > 0
+    ? requestedSkip
+    : null;
+
+  let selectedIndex = -1;
+  let selected = null;
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const itemKey = row?.item_key ?? row?.itemKey;
+    if (String(itemKey ?? '') !== String(needItemId)) continue;
+    const oneBasedIndex = index + 1;
+    if (skipOneBasedIndex !== null && oneBasedIndex === skipOneBasedIndex) {
+      skippedMatches.push(oneBasedIndex);
+      defectApplied.legacySkipOneBasedIndex = skipOneBasedIndex;
+      continue;
+    }
+    selectedIndex = index;
+    selected = row;
+    break;
+  }
+
+  if (!selected) {
+    return {
+      ...result,
+      code: 'TRAVEL_TICKET_MISSING',
+      message: `缺少传送票券 ${needItemId}`,
+    };
+  }
+
+  const normalizedSlots = Number.isSafeInteger(inventorySlots)
+    ? inventorySlots
+    : config.inventorySlots;
+  if (!hasUsableInventorySlot(selected, normalizedSlots)) {
+    return {
+      ...result,
+      inventoryItemId: selected.id ?? null,
+      code: 'TRAVEL_TICKET_SLOT_MISSING',
+      message: '票券未映射到可用的背包槽位',
+    };
+  }
+
+  if (Number(ticket.needItemType) !== 2) {
+    return {
+      ...result,
+      ok: true,
+      code: 'TRAVEL_TICKET_CHECKED_ONLY',
+      message: '票券已校验，但该物品类型不会消耗',
+      inventoryItemId: selected.id ?? null,
+    };
+  }
+
+  const quantity = Number(selected.quantity);
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 0xffff) {
+    return {
+      ...result,
+      inventoryItemId: selected.id ?? null,
+      code: 'TRAVEL_TICKET_INVALID_QUANTITY',
+      message: '票券数量无效',
+    };
+  }
+
+  if (quantity === 0) {
+    if (policy !== TICKET_DEFECT_POLICY.SERVER_COMPAT) {
+      return {
+        ...result,
+        inventoryItemId: selected.id ?? null,
+        code: 'TRAVEL_TICKET_INVALID_QUANTITY',
+        message: '票券数量不能为 0',
+      };
+    }
+    defectApplied.zeroQuantityUnderflow = true;
+    return {
+      ...result,
+      ok: true,
+      code: 'OK',
+      message: '按原版兼容缺陷将 0 数量下溢为 65535',
+      consumes: true,
+      inventoryMutated: true,
+      inventoryItemId: selected.id ?? null,
+      mutation: {
+        kind: 'underflow-quantity',
+        inventoryItemId: selected.id ?? null,
+        rowIndex: selectedIndex,
+        previousQuantity: 0,
+        resultingQuantity: TICKET_UINT16_UNDERFLOW,
+        clearsSlotMapping: false,
+      },
+    };
+  }
+
+  if (quantity === 1) {
+    return {
+      ...result,
+      ok: true,
+      code: 'OK',
+      message: '票券校验通过并消耗 1 张',
+      consumes: true,
+      inventoryMutated: true,
+      inventoryItemId: selected.id ?? null,
+      mutation: {
+        kind: 'remove-record',
+        inventoryItemId: selected.id ?? null,
+        rowIndex: selectedIndex,
+        previousQuantity: 1,
+        resultingQuantity: 0,
+        clearsSlotMapping: true,
+      },
+    };
+  }
+
+  return {
+    ...result,
+    ok: true,
+    code: 'OK',
+    message: '票券校验通过并消耗 1 张',
+    consumes: true,
+    inventoryMutated: true,
+    inventoryItemId: selected.id ?? null,
+    mutation: {
+      kind: 'decrement-quantity',
+      inventoryItemId: selected.id ?? null,
+      rowIndex: selectedIndex,
+      previousQuantity: quantity,
+      resultingQuantity: quantity - 1,
+      clearsSlotMapping: false,
+    },
+  };
+}
+
+export function resolveTravelSafepoint({
+  currentZoneId,
+  destinationZoneId = null,
+  z,
+  handoffSucceeded = false,
+  validationFailed = false,
+} = {}) {
+  const current = normalizeZoneId(currentZoneId);
+  const destination = normalizeZoneId(destinationZoneId);
+  const numericZ = z === null || z === undefined || z === ''
+    ? Number.NaN
+    : Number(z);
+  const sameDestination = Boolean(
+    current && destination && current === destination,
+  );
+  const trigger = sameDestination
+    ? 'destination-current'
+    : validationFailed
+      ? 'validation-failure'
+      : null;
+  const currentNumber = current ? Number(current) : Number.NaN;
+  const eligible = Boolean(
+    !handoffSucceeded
+      && trigger
+      && Number.isFinite(numericZ)
+      && numericZ <= TRAVEL_SAFEPOINT.zThreshold
+      && TRAVEL_SAFEPOINT.whitelist.includes(currentNumber),
+  );
+  return {
+    eligible,
+    reason: eligible ? 'safepoint' : null,
+    trigger,
+    targetZoneId: eligible ? current : null,
+    zThreshold: TRAVEL_SAFEPOINT.zThreshold,
+    z: Number.isFinite(numericZ) ? numericZ : null,
+    invalidZoneFallback: TRAVEL_SAFEPOINT.invalidZoneFallback,
+    source: 'server-safepoint-whitelist-z503',
+  };
+}
+
+export function getZone499SafepointCoordinates(nationCode) {
+  const normalized = Number(nationCode);
+  const coordinates = normalized === 2
+    ? ZONE_499_SAFEPOINT_COORDINATES.nation2
+    : normalized === 3
+      ? ZONE_499_SAFEPOINT_COORDINATES.nation3
+      : ZONE_499_SAFEPOINT_COORDINATES.other;
+  return { ...coordinates };
 }
 
 function boundsContains(outer, inner) {
@@ -432,6 +733,7 @@ function createNode(zoneId) {
     zoneId,
     numericZoneId: Number(zoneId),
     name: zone.name,
+    authority: buildZoneIdentity(zoneId),
     role: roleSpec.role,
     countryId: nation?.id ?? null,
     countryName: nation?.name ?? null,
@@ -546,13 +848,19 @@ function buildZoningPointEdge(archiveEdge) {
     webDerived: false,
     directZoningPoint: true,
     combinedZoneMapping: false,
+    authority: {
+      scope: 'active-playable-graph',
+      status: 'active',
+      availableForOnlineTravel: true,
+      source: ZONING_POINT_EDGE_SOURCE,
+    },
     ticketRequired: ticketDirections.length > 0,
     ticketDirections,
     directions,
     runtimePolicy: ticketDirections.length > 0
       ? {
           ticketEnforcement: TICKET_RUNTIME_POLICY,
-          source: TRAVEL_RULES_SOURCE,
+          source: TICKET_RUNTIME_SOURCE,
         }
       : {
           ticketEnforcement: 'not-required',
@@ -596,6 +904,12 @@ function buildCombinedZoneMappingEdge() {
     mappingBasis: 'combined-zone-membership',
     membershipBox: clone(membershipBox),
     delta: { dx: 0, dy: 0, dz: 0, dh: 0 },
+    ...(from === '410'
+      ? {
+          exitBand: COMBINED_ZONE_EXIT_BAND,
+          exitBandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
+        }
+      : {}),
     ticket: noTicketRequirement(),
   }));
   return {
@@ -609,12 +923,21 @@ function buildCombinedZoneMappingEdge() {
     webDerived: false,
     directZoningPoint: false,
     combinedZoneMapping: true,
+    authority: {
+      scope: 'active-playable-graph',
+      status: 'active-combined-mapping',
+      availableForOnlineTravel: true,
+      source: COMBINED_ZONE_EDGE_SOURCE,
+      canonicalRelationship: '499-parent-with-410-region-membership',
+    },
     ticketRequired: false,
     ticketDirections: [],
     directions,
     runtimePolicy: {
       ticketEnforcement: 'not-required',
-      transition: 'web-replica-temporary-explicit-gate',
+      transition: 'web-adaptation-combined-zone-membership-gate-v1',
+      exitBand: COMBINED_ZONE_EXIT_BAND,
+      exitBandSource: COMBINED_ZONE_EXIT_BAND_SOURCE,
     },
     evidence: {
       basis: 'combined-zone-split-mapping',
@@ -699,6 +1022,65 @@ function failure(code, message, details = {}) {
   };
 }
 
+function unavailableZoneFailure(identity, side, details = {}) {
+  const common = {
+    zoneId: identity.zoneId,
+    authorityClass: identity.authorityClass,
+    runtimeAvailability: identity.runtimeAvailability,
+    parentZoneId: identity.parentZoneId,
+    regionZoneId: identity.regionZoneId,
+    displayName: identity.displayName,
+    availableForOnlineTravel: false,
+  };
+  if (identity.isLegacyRegion) {
+    return failure(
+      'LEGACY_REGION_UNAVAILABLE',
+      side === 'current'
+        ? '当前位置属于旧版地区分片，已并入父区，不可作为当前在线旅行节点'
+        : '目标位置属于旧版地区分片，当前在线旅行图不提供直达入口',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          legacyRegionId: identity.zoneId,
+          ...common,
+        },
+      },
+    );
+  }
+  if (identity.isServerOverlay) {
+    return failure(
+      'SERVER_ONLY_OVERLAY_NOT_PLAYABLE',
+      '该区是仅服务端市场 overlay/shadow 记录，不是可传送节点',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          overlayZoneId: identity.overlayZoneId,
+          ...common,
+        },
+      },
+    );
+  }
+  if (identity.isClientNameOnly) {
+    return failure(
+      'CLIENT_NAME_ONLY_NOT_PLAYABLE',
+      '该区仅有客户端名称与尺寸占位，没有可运行服务端地图',
+      {
+        ...details,
+        side,
+        authority: {
+          source: 'map-zone-authority',
+          ...common,
+        },
+      },
+    );
+  }
+  return null;
+}
+
 export function getStarterVillages() {
   return clone(starterVillages);
 }
@@ -778,9 +1160,19 @@ export function validateTravel(
   const from = fromId ? nodeById.get(fromId) : null;
   const to = toId ? nodeById.get(toId) : null;
   if (!from) {
+    const identity = fromId ? buildZoneIdentity(fromId) : null;
+    const unavailable = identity
+      ? unavailableZoneFailure(identity, 'current')
+      : null;
+    if (unavailable) return unavailable;
     return failure('CURRENT_ZONE_NOT_PLAYABLE', '当前位置不在可传送地图网络中');
   }
   if (!to) {
+    const identity = toId ? buildZoneIdentity(toId) : null;
+    const unavailable = identity
+      ? unavailableZoneFailure(identity, 'destination', { from: clone(from) })
+      : null;
+    if (unavailable) return unavailable;
     return failure(
       'DESTINATION_ZONE_NOT_PLAYABLE',
       '目标地图当前不可前往',
@@ -847,6 +1239,7 @@ export function getTravelNetwork() {
   return {
     schemaVersion: 2,
     source: TRAVEL_EVIDENCE_SOURCE,
+    authority: getTravelZoneAuthority(),
     playableZoneCount: nodes.length,
     ticketRuntimePolicy: TICKET_RUNTIME_POLICY,
     starterVillages: getStarterVillages(),
@@ -854,9 +1247,9 @@ export function getTravelNetwork() {
     edges: clone(edges),
     caveats: [
       '原版 NewWorld.ZoningPoint 的 110 行已归档；17 个活跃 Zone 子图恢复出 17 条双向边、34 条有向记录，覆盖全部连接与触发 AABB、到达偏移及票券条件。',
-      'Zone 499↔410 不是直接 ZoningPoint 行：原版组合区 499 通过 get_player_split_zoneid 按位置映射子区 410；Web 因拆分为独立世界实例而以显式门实现该成员边界。',
-      'Zone 199→599 需票券 2031，599→199 需票券 2030；当前 Web 运行时临时允许直接通行且不强制或扣除票券，票券条件仅作为权威元数据保留，不能表述为票券玩法已恢复。',
-      `原 MySQL Portal 表仍只是目的地落点表；实体门坐标、到达点与精确触发时机仍属于 Web 实现，票券放行策略标记为 ${TRAVEL_RULES_SOURCE}。`,
+      `Zone 499↔410 不是直接 ZoningPoint 行：原版组合区 499 通过 get_player_split_zoneid 按位置映射子区 410；Web 因拆分为独立世界实例而以显式门实现该成员边界，410→499 采用 ${COMBINED_ZONE_EXIT_BAND} 单位最小可通行出口带并保留连续越界触发。`,
+      `Zone 199→599 需票券 2031，599→199 需票券 2030；Web 运行态按 ${TICKET_RUNTIME_POLICY} 先校验后消耗，扣除后 handoff 失败不退款，并移除虚构的 1500ms 计时冷却，改用 translocate 在途锁。`,
+      `原 MySQL Portal 表仍只是目的地落点表；实体门坐标、到达点与精确触发时机仍属于 Web 实现，票券放行策略标记为 ${TICKET_RUNTIME_POLICY}。`,
       '49 个客户端 Zone 中只有 17 个活跃服务端 Zone 进入当前可玩世界；29 个旧版拆分地图并入现代大区，420 仅服务端市场，1/107 仅客户端名称占位。',
       'CreateLocID 1/3/5 原位于旧 Zone 101/201/301；坐标经世界坐标投影合并到现代可玩 Zone 199/299/399。',
     ],
@@ -887,6 +1280,8 @@ export function getTravelOverview() {
           combinedZoneMapping: neighbor.edge.combinedZoneMapping,
           directionId: neighbor.direction.id,
           zpid: neighbor.direction.zpid ?? null,
+          exitBand: neighbor.direction.exitBand ?? null,
+          exitBandSource: neighbor.direction.exitBandSource ?? null,
           ticketRequired: Boolean(neighbor.direction.ticket?.required),
           ticket: clone(neighbor.direction.ticket),
         })),

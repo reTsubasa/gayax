@@ -79,6 +79,37 @@ function parseQuestProgress(raw) {
   }
 }
 
+function parseSkillCooldowns(raw) {
+  if (!raw) {
+    return {};
+  }
+  let parsed;
+  try {
+    parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {};
+  }
+  const result = {};
+  for (const [key, rawValue] of Object.entries(parsed)) {
+    const numericKey = Number(key);
+    const value = Number(rawValue);
+    if (
+      !/^[1-9]\d*$/.test(key)
+      || !Number.isSafeInteger(numericKey)
+      || numericKey < 1
+      || !Number.isFinite(value)
+      || value <= 0
+    ) {
+      continue;
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
 function mapCharacterQuest(row) {
   if (!row) {
     return null;
@@ -132,6 +163,7 @@ function mapCharacter(row) {
     gold: row.gold,
     skillPoints: row.skill_points ?? 0,
     learnedSkills: parseLearnedSkills(row.learned_skills_json),
+    skillCooldowns: parseSkillCooldowns(row.skill_cooldowns_json),
     version: row.version,
     savedAt: row.saved_at,
     createdAt: row.created_at,
@@ -206,6 +238,7 @@ export class GameDatabase {
         gold INTEGER NOT NULL DEFAULT 0,
         skill_points INTEGER NOT NULL DEFAULT 1,
         learned_skills_json TEXT NOT NULL DEFAULT '[]',
+        skill_cooldowns_json TEXT NOT NULL DEFAULT '{}',
         initial_state_json TEXT,
         version INTEGER NOT NULL DEFAULT 1,
         saved_at INTEGER NOT NULL,
@@ -275,6 +308,7 @@ export class GameDatabase {
       ['skill_xp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_xp_portion', 'INTEGER NOT NULL DEFAULT 40'],
       ['learned_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['skill_cooldowns_json', "TEXT NOT NULL DEFAULT '{}'"],
       ['initial_state_json', 'TEXT'],
     ];
     for (const [name, definition] of characterColumns) {
@@ -738,6 +772,9 @@ export class GameDatabase {
     const skillXpPortion = Number.isSafeInteger(state.skillXpPortion)
       ? Math.min(100, Math.max(0, state.skillXpPortion))
       : null;
+    const skillCooldowns = state.skillCooldowns === undefined
+      ? null
+      : JSON.stringify(parseSkillCooldowns(state.skillCooldowns));
     this.db
       .prepare(
         `UPDATE characters
@@ -745,6 +782,7 @@ export class GameDatabase {
              sp = ?, max_sp = ?, level = ?, xp = ?, gold = ?, skill_points = ?,
              skill_xp = COALESCE(?, skill_xp),
              skill_xp_portion = COALESCE(?, skill_xp_portion),
+             skill_cooldowns_json = COALESCE(?, skill_cooldowns_json),
              learned_skills_json = ?, version = version + 1, saved_at = ?
          WHERE id = ?`,
       )
@@ -764,6 +802,7 @@ export class GameDatabase {
         state.skillPoints,
         skillXp,
         skillXpPortion,
+        skillCooldowns,
         JSON.stringify(state.learnedSkills ?? []),
         Date.now(),
         characterId,
@@ -1114,6 +1153,9 @@ export class GameDatabase {
     const skillXpPortion = Number.isSafeInteger(state.skillXpPortion)
       ? Math.min(100, Math.max(0, state.skillXpPortion))
       : null;
+    const skillCooldowns = state.skillCooldowns === undefined
+      ? null
+      : JSON.stringify(parseSkillCooldowns(state.skillCooldowns));
     const result = this.db
       .prepare(
         `UPDATE characters
@@ -1121,6 +1163,7 @@ export class GameDatabase {
              sp = ?, max_sp = ?, level = ?, xp = ?, gold = ?, skill_points = ?,
              skill_xp = COALESCE(?, skill_xp),
              skill_xp_portion = COALESCE(?, skill_xp_portion),
+             skill_cooldowns_json = COALESCE(?, skill_cooldowns_json),
              learned_skills_json = ?, version = version + 1, saved_at = ?
          WHERE id = ?`,
       )
@@ -1140,6 +1183,7 @@ export class GameDatabase {
         state.skillPoints,
         skillXp,
         skillXpPortion,
+        skillCooldowns,
         JSON.stringify(state.learnedSkills ?? []),
         now,
         characterId,

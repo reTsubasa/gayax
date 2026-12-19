@@ -166,29 +166,47 @@ test('真实 etc 归档保留哈希、缺失边界、DDS 回退与 raw 非权威
   assert.deepEqual(metadata.summary, {
     packages: 3,
     packageEntries: 515,
-    sourceEntries: 94,
-    zoneNifs: 4,
+    sourceEntries: 199,
+    zoneNifs: 9,
     auxiliaryNifs: 2,
-    archivedNifs: 6,
-    archivedRaws: 3,
-    referencedSourceTextures: 85,
-    originalPngEntries: 78,
+    archivedNifs: 11,
+    archivedRaws: 8,
+    referencedSourceTextures: 180,
+    originalPngEntries: 173,
     ddsFallbackEntries: 7,
-    runtimeTextures: 85,
+    runtimeTextures: 180,
     ddsDerivedTextures: 7,
     missingOriginalPngs: 7,
     unresolvedTextureRefs: 0,
-    zones: 4,
-    zonesWithPrimitives: 4,
-    primitives: 999,
-    vertexCount: 190792,
-    triangleCount: 269208,
-    textures: 85,
-    sourceShapes: 5492,
-    sourceVertices: 266587,
-    sourceTriangles: 364757,
-    skippedShapes: 4493,
-    uvControllers: 19,
+    zones: 9,
+    zonesWithPrimitives: 9,
+    primitives: 12000,
+    vertexCount: 1048758,
+    triangleCount: 727206,
+    textures: 180,
+    sourceShapes: 37787,
+    sourceVertices: 1321506,
+    sourceTriangles: 921418,
+    skippedShapes: 25787,
+    uvControllers: 415,
+  });
+  assert.deepEqual(metadata.evidence.zoneIdentity, {
+    canonicalSceneIds: ['120', '121', '131', '220', '221', '222', '320', '321', '520'],
+    activeInteriorIds: ['120', '121', '122', '131', '220', '221', '222', '320', '321', '322', '520'],
+    aliasSceneIds: { 122: '222', 322: '222' },
+    aliasSourceRule: 'client-zone-loader: (zoneId % 100) === 0x16 -> /z222.NIF + /z222.tob + v222.raw',
+    excludedServerOnlyShadowIds: ['420'],
+    rawEntryNames: [
+      'v121.raw',
+      'v131.raw',
+      'v220.raw',
+      'v221.raw',
+      'v222.raw',
+      'v320.raw',
+      'v321.raw',
+      'v520.raw',
+    ],
+    auxiliaryNifNames: ['v220.nif', 'v520.nif'],
   });
   assert.deepEqual(
     metadata.packages.map(({ path: packagePath, bytes, sha256: hash }) => ({
@@ -223,12 +241,32 @@ test('真实 etc 归档保留哈希、缺失边界、DDS 回退与 raw 非权威
     '8f40615974af6357c6ab3c229f904ac0078992d987c10a7b1cfefe828381fe3e',
   );
   assert.equal(
+    nifHashes['/z121.NIF'],
+    'd04846e86e0c67e6e3ed1253d1500b8ea023912070ef4f0b737099c9120e4543',
+  );
+  assert.equal(
+    nifHashes['/z131.NIF'],
+    '44a74ea676f561ebd62193a898fcb9468a5b36ac2c5bb8bf90ef7210658fa869',
+  );
+  assert.equal(
     nifHashes['/z220.NIF'],
     'c0357a575cf5e1b789083fb1694bac8a99021d6ee75ac2790e0e1bd4f7201187',
   );
   assert.equal(
+    nifHashes['/z221.NIF'],
+    '4cc679a12fc644cc47eb46b69a4ec2ae17849421c439d0f2580bcd31d0cff658',
+  );
+  assert.equal(
+    nifHashes['/z222.NIF'],
+    '55e975d9cfa88653ade701ff84494105ac98b9a0f287d79fbf3d3dd08060e115',
+  );
+  assert.equal(
     nifHashes['/z320.NIF'],
     '8510e79d9e624d287ed1605607a00b048dd8aced080811b083a5855fccc3a1f0',
+  );
+  assert.equal(
+    nifHashes['/z321.NIF'],
+    'e19a2b5ebb29f99ba153d065b6e7bd87c7111a4717cf869d09c12f196cbf6289',
   );
   assert.equal(
     nifHashes['/z520.NIF'],
@@ -246,12 +284,32 @@ test('真实 etc 归档保留哈希、缺失边界、DDS 回退与 raw 非权威
     metadata.sourceAssets.raw.map((entry) => [entry.entryName, entry.sha256]),
   );
   assert.equal(
+    rawHashes['/v121.raw'],
+    '080a0709a368611c1c34a3d5d5a2c6b6bc8f5c3453d2027d03df60700f763150',
+  );
+  assert.equal(
+    rawHashes['/v131.raw'],
+    '20e108ca6a2fd6903ad4daf24bdae6fd1107c3f22ab5cea5103d795f4227244d',
+  );
+  assert.equal(
     rawHashes['/v220.raw'],
     '3aed8cd22bef7213aebeabcb1abcb08123270f5939af0a39f1bb4664454d372b',
   );
   assert.equal(
+    rawHashes['/v221.raw'],
+    'b6b1909a21dfd16cdda2d9afd070ce6cfcd9416ac90e800a1bbf72deb8a25ab4',
+  );
+  assert.equal(
+    rawHashes['/v222.raw'],
+    'fbcd6b383d7fca54c6a10f9d9c3762b325edb240f7a07915c5230a137a01309c',
+  );
+  assert.equal(
     rawHashes['/v320.raw'],
     '9370c4aa730e112de03ecca0e499155dcf49be5d635874f36dc8c991ed91e1bd',
+  );
+  assert.equal(
+    rawHashes['/v321.raw'],
+    '67e242ebcc5c772ad74e2962c70b24d1b34dd8bf56e2a818a5c0f2c4997fdc63',
   );
   assert.equal(
     rawHashes['/v520.raw'],
@@ -281,9 +339,26 @@ test('真实 etc 归档保留哈希、缺失边界、DDS 回退与 raw 非权威
     ],
   );
   assert.deepEqual(metadata.missing.unresolvedTextures, []);
+  assert.deepEqual(
+    metadata.sourceAssets.raw.map((entry) => [
+      entry.fileName,
+      entry.bytes,
+      entry.heightProbe.width,
+      entry.heightProbe.height,
+    ]),
+    [
+      ['v121.raw', 821762, 641, 641],
+      ['v131.raw', 821762, 641, 641],
+      ['v220.raw', 821762, 641, 641],
+      ['v221.raw', 3281922, 1281, 1281],
+      ['v222.raw', 821762, 641, 641],
+      ['v320.raw', 821762, 641, 641],
+      ['v321.raw', 3281922, 1281, 1281],
+      ['v520.raw', 821762, 641, 641],
+    ],
+  );
   for (const raw of metadata.sourceAssets.raw) {
-    assert.equal(raw.heightProbe.width, 641);
-    assert.equal(raw.heightProbe.height, 641);
+    assert.equal(raw.heightProbe.sampleCount, raw.heightProbe.width ** 2);
     assert.equal(raw.heightProbe.coordinateAlignment, 'unverified');
     assert.equal(raw.heightProbe.authoritativeCollision, false);
     const bytes = fs.readFileSync(path.join(projectRoot, raw.path));
@@ -319,21 +394,26 @@ test('真实 etc 归档保留哈希、缺失边界、DDS 回退与 raw 非权威
   assert.equal(manifest.output, 'imports/gayax-etc-zones.json');
   assert.equal(manifest.outputSha256, sha256(fs.readFileSync(metadataPath)));
   assert.equal(manifest.outputBytes, fs.statSync(metadataPath).size);
-  assert.equal(manifest.counts.primitives, 999);
-  assert.equal(manifest.counts.vertices, 190792);
-  assert.equal(manifest.counts.triangles, 269208);
+  assert.equal(manifest.counts.primitives, 12000);
+  assert.equal(manifest.counts.vertices, 1048758);
+  assert.equal(manifest.counts.triangles, 727206);
   assert.equal(metadata.zones.find((zone) => zone.id === 'z520').rawStatus,
     'archived-in-unverified-coordinate-space');
   assert.equal(metadata.zones.find((zone) => zone.id === 'z120').rawStatus,
     'source-entry-missing');
 });
 
-test('四个室内场景 JSON 可由现有 WebGL 网格契约解码并正确引用贴图', () => {
+test('九个室内主场景 JSON 可由现有 WebGL 网格契约解码并正确引用贴图', () => {
   const metadata = readJson(metadataPath);
   const expected = [
     ['z120', 62, 21012, 20127, 13, 15, 'NiTriShape', 4],
+    ['z121', 3189, 220398, 112087, 39, 39, 'NiTriShape', 0],
+    ['z131', 6673, 434131, 221127, 34, 34, 'NiTriShape', 0],
     ['z220', 559, 94629, 182625, 51, 53, 'NiTriStrips', 10],
+    ['z221', 517, 77735, 35900, 13, 13, 'NiTriShape', 4],
+    ['z222', 113, 13537, 12120, 6, 7, 'NiTriShape', 58],
     ['z320', 231, 58877, 54976, 5, 6, 'NiTriShape', 4],
+    ['z321', 509, 112165, 76764, 2, 2, 'NiTriShape', 334],
     ['z520', 147, 16274, 11480, 9, 11, 'NiTriShape', 1],
   ];
   for (const [
@@ -409,6 +489,14 @@ test('四个室内场景 JSON 可由现有 WebGL 网格契约解码并正确引�
     fs.readFileSync(path.join(archiveRoot, 'source', 'raw', 'v220.raw')),
     'test',
   ).nonZeroSamples, 65596);
+  const v221Probe = analyzeEtcRawHeight(
+    fs.readFileSync(path.join(archiveRoot, 'source', 'raw', 'v221.raw')),
+    'v221.raw',
+  );
+  assert.equal(v221Probe.width, 1281);
+  assert.equal(v221Probe.height, 1281);
+  assert.equal(v221Probe.sampleCount, 1281 * 1281);
+  assert.equal(v221Probe.nonZeroSamples, 137053);
 });
 
 test('etc 室内场景导入可确定性重跑且临时输出与正式归档字节一致', () => {
@@ -427,12 +515,19 @@ test('etc 室内场景导入可确定性重跑且临时输出与正式归档字�
       'imports/gayax-etc-zones.json',
       'imports/gayax-etc-zones.manifest.json',
       'imports/gayax-etc-zones/models/z120.json',
+      'imports/gayax-etc-zones/models/z121.json',
+      'imports/gayax-etc-zones/models/z131.json',
       'imports/gayax-etc-zones/models/z220.json',
+      'imports/gayax-etc-zones/models/z221.json',
+      'imports/gayax-etc-zones/models/z222.json',
       'imports/gayax-etc-zones/models/z320.json',
+      'imports/gayax-etc-zones/models/z321.json',
       'imports/gayax-etc-zones/models/z520.json',
       'imports/gayax-etc-zones/source/nif/z120.nif',
+      'imports/gayax-etc-zones/source/nif/z222.nif',
       'imports/gayax-etc-zones/source/nif/v220.nif',
       'imports/gayax-etc-zones/source/raw/v220.raw',
+      'imports/gayax-etc-zones/source/raw/v221.raw',
       'imports/gayax-etc-zones/source/png/z120_00.png',
       'imports/gayax-etc-zones/source/dds/z520_04.dds',
       'imports/gayax-etc-zones/textures/z120_00.png',
@@ -454,14 +549,21 @@ test('etc 室内场景导入可确定性重跑且临时输出与正式归档字�
 test('室内场景读取模块只返回白名单中的场景、NIF、RAW 与贴图', () => {
   const manifest = getEtcZoneAssetManifest();
   assert.equal(manifest.source, 'client-grs-etc-zone-resources');
-  assert.deepEqual(ETC_ZONE_ASSET_IDS, ['120', '220', '320', '520']);
+  assert.deepEqual(ETC_ZONE_ASSET_IDS, [
+    '120', '121', '131', '220', '221', '222', '320', '321', '520',
+  ]);
   const summary = etcZoneAssetSummary();
   assert.equal(summary.status, 'ready');
-  assert.equal(summary.summary.zones, 4);
-  assert.equal(summary.summary.primitives, 999);
+  assert.equal(summary.summary.zones, 9);
+  assert.equal(summary.summary.primitives, 12000);
   assert.equal(summary.missing.originalPngEntries.length, 7);
+  assert.deepEqual(summary.identity.activeInteriorIds, [
+    '120', '121', '122', '131', '220', '221', '222', '320', '321', '322', '520',
+  ]);
 
-  for (const id of ['120', 'z220', 'Z320.NIF', '520']) {
+  for (const id of [
+    '120', 'z220', 'Z320.NIF', '520', '121', '131', '221', '222', '321',
+  ]) {
     const scene = getEtcZoneScene(id);
     assert.ok(scene);
     assert.equal(scene.contentType, 'application/json; charset=utf-8');
@@ -473,17 +575,34 @@ test('室内场景读取模块只返回白名单中的场景、NIF、RAW 与贴�
   }
   assert.equal(getEtcZoneAuxiliaryNif('v220.nif').bytes, 200018);
   assert.equal(getEtcZoneAuxiliaryNif('/v520.NIF').bytes, 125826);
-  for (const fileName of ['v220.raw', 'v320.raw', 'v520.raw']) {
+  for (const fileName of [
+    'v121.raw',
+    'v131.raw',
+    'v220.raw',
+    'v221.raw',
+    'v222.raw',
+    'v320.raw',
+    'v321.raw',
+    'v520.raw',
+  ]) {
     const raw = getEtcZoneRaw(fileName);
     assert.ok(raw);
-    assert.equal(raw.bytes, 821762);
+    assert.equal(
+      raw.bytes,
+      ['v221.raw', 'v321.raw'].includes(fileName) ? 3281922 : 821762,
+    );
     assert.equal(raw.contentType, 'application/octet-stream');
   }
   assert.equal(getEtcZoneRaw('v120.raw'), null);
   for (const fileName of [
     'z120_00.png',
+    'z121_00.png',
+    'z131_00.png',
     'z220_52.png',
+    'z221_00.png',
+    'z222_00.png',
     'z320_05.png',
+    'z321_01.png',
     'z520_04.png',
     'Z520_10.PNG',
   ]) {
@@ -500,6 +619,8 @@ test('室内场景读取模块只返回白名单中的场景、NIF、RAW 与贴�
 
   for (const invalid of [
     '../models/z220.json',
+    '122',
+    '322',
     '420',
     'z120.json',
     null,
@@ -512,6 +633,8 @@ test('室内场景读取模块只返回白名单中的场景、NIF、RAW 与贴�
     '/z120_00.png',
     'z120_00.dds',
     'z520_99.png',
+    'z122_00.png',
+    'z322_00.png',
     'z420_00.png',
     null,
   ]) {
@@ -520,6 +643,9 @@ test('室内场景读取模块只返回白名单中的场景、NIF、RAW 与贴�
   for (const invalid of [
     '../raw/v220.raw',
     'v120.raw',
+    'v420.raw',
+    'v121s.raw',
+    'v222s.raw',
     'z220.raw',
     null,
   ]) {

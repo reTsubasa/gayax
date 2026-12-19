@@ -3508,6 +3508,32 @@ a {
   transform: translate(-50%, 0);
 }
 
+.classic-zone-title {
+  --classic-title-x: 128px;
+  --classic-title-y: 0px;
+  position: absolute;
+  z-index: 17;
+  top: 0;
+  left: 0;
+  width: calc(100% - 128px);
+  height: 100px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.classic-zone-title__text {
+  position: absolute;
+  left: var(--classic-title-x);
+  bottom: calc(100% - var(--classic-title-y));
+  display: block;
+  color: #00c800;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
 .travel-route-resume {
   position: absolute;
   z-index: 19;

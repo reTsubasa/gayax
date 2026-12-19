@@ -1,8 +1,705 @@
 {
   "schemaVersion": 1,
-  "current": "0.2.5",
+  "current": "0.4.23",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.23",
+      "date": "2026-12-19",
+      "title": "RF-W044B 原版 14 步地区标题动画浏览器接线与 20ms 队列",
+      "summary": "将原版 14 步标题参数、x/y/third/delay 与同步注册语义接入真实 HUD、DOM/CSS 和 20ms 高优先级就绪队列；支持普通旅行取消、Zone 321 抑制、重入与离场清理，完成真实 Chromium 14/14 步与三张截图见证，保留实时像素/音频/循环节拍残余。",
+      "changes": [
+        {
+          "id": "V063-01",
+          "kind": "feature",
+          "title": "接入 RF-W044 经典地区标题动画浏览器运行链",
+          "scope": ["world-map", "zone-announcement", "title-animation", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-133-RF-W044B-14步标题动画浏览器接线与20ms队列.md",
+            "gayax-web/public/rf-w044-classic-title-animation.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/index.html",
+            "gayax-web/public/game.css",
+            "gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs",
+            "gayax-web/scripts/qa-rf-w044-classic-title-animation-browser.mjs",
+            "gayax-web/test/rf-w044-classic-title-animation.test.js",
+            "gayax-web/test/rf-w044-classic-title-animation-browser.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.22",
+      "date": "2026-12-19",
+      "title": "RF-W043B W043 历史源码与浏览器见证解耦",
+      "summary": "将 W043 的 12 个历史源码与 7 个浏览器见证冻结为 20 文件 byte-exact fixture；默认历史回读只消费 fixture，当前源码差异由 --source-drift 独立报告，浏览器 --write 在删除旧见证前执行源码漂移与 RF-W044 supersession 守卫并 fail-closed。",
+      "changes": [
+        {
+          "id": "V062-01",
+          "kind": "governance",
+          "title": "冻结 RF-W043 历史源码与浏览器见证并隔离当前漂移",
+          "scope": ["world-map", "zone-announcement", "historical-fixture", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-132-RF-W043B-W043历史源码与浏览器见证解耦.md",
+            "gayax-web/fixtures/rf-w043-zone-announcement/source-observation-v1/snapshot-index.json",
+            "gayax-web/scripts/verify-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs",
+            "gayax-web/test/rf-w043-zone-announcement.test.js",
+            "gayax-web/test/rf-w043-zone-announcement-browser.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.21",
+      "date": "2026-12-19",
+      "title": "RF-W045 地形零值来源与权威一致性 QA 合同",
+      "summary": "将 120/220/320/520 的失败回退零与 Zone 410 的 code2 权威零分开，冻结来源字段、矛盾拒绝与真实函数夹具，并审计 7 个消费者中的 3 个跳跃链缺口。",
+      "changes": [
+        {
+          "id": "V061-01",
+          "kind": "feature",
+          "title": "落地 RF-W045 地形零值来源与权威一致性 QA",
+          "scope": ["world-map", "terrain", "provenance", "movement", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-129-RF-W045-地形零值来源与权威一致性QA合同.md",
+            "gayax-web/public/rf-w045-terrain-zero-provenance-contract.js",
+            "gayax-web/scripts/verify-rf-w045-terrain-zero-provenance.mjs",
+            "gayax-web/test/rf-w045-terrain-zero-provenance.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.20",
+      "date": "2026-12-19",
+      "title": "RF-W044 原版 14 步地区标题动画调度合同与最小实现",
+      "summary": "按 E123/E110 固定标题样式与 14 步 y/delay 参数，实现同步注册、GetTickCount+delay 到期语义、20ms 队列窗口合同及可取消/可重入 runner；本轮为未接浏览器 HUD 的纯模块切片。",
+      "changes": [
+        {
+          "id": "V060-01",
+          "kind": "feature",
+          "title": "落地 RF-W044 原版 14 步地区标题动画纯调度模块",
+          "scope": ["world-map", "zone-announcement", "title-animation", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-128-RF-W044-原版14步地区标题动画调度合同与最小实现.md",
+            "gayax-web/public/rf-w044-classic-title-animation.js",
+            "gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs",
+            "gayax-web/test/rf-w044-classic-title-animation.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.19",
+      "date": "2026-12-19",
+      "title": "location 最近点触发与 Zone 321 地区播报抑制运行态对齐",
+      "summary": "按原版 location.txt 47 条与 zones.txt 49 条权威数据实现服务端 authority、纯状态机与浏览器接线；普通 Zone 保持严格最近点/半径与名称变化播报，Zone 321 保留 HUD/主地图/到达反馈并抑制 0x1a 与聊天地区播报。",
+      "changes": [
+        {
+          "id": "V059-01",
+          "kind": "feature",
+          "title": "落地 RF-W043 location 触发与 Zone 321 播报抑制运行态对齐",
+          "scope": ["world-map", "zone-announcement", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-126-RF-W043-地区播报与location触发权威.md",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/rf-w043-zone-announcement-contract.js",
+            "gayax-web/public/rf-w043-zone-announcement-browser-contract.js",
+            "gayax-web/src/zone-announcement-authority.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs",
+            "gayax-web/test/rf-w043-zone-announcement.test.js",
+            "gayax-web/test/rf-w043-zone-announcement-browser.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.18",
+      "date": "2026-12-19",
+      "title": "RF-W042 历史源码与 Zone 321 播报见证冻结解耦",
+      "summary": "将 W042 的 8 个历史源码输入与 10 个浏览器见证冻结为 19 文件 byte-exact fixture；默认 unit/verifier/QA 只读历史 fixture，--source-drift 独立报告当前差异，浏览器 --write 在删除输出前执行源码漂移与 RF-W043 取代守卫并 fail-closed。",
+      "changes": [
+        {
+          "id": "V058-01",
+          "kind": "governance",
+          "title": "落地 RF-W042B 历史源码与 321 播报见证解耦",
+          "scope": ["world-map", "evidence-fixture", "source-drift", "browser-witness", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-130-RF-W042B-历史源码与321播报见证解耦.md",
+            "gayax-web/fixtures/rf-w042-zone-map-hud/source-observation-v1/snapshot-index.json",
+            "gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+            "gayax-web/test/rf-w042-zone-map-hud.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.17",
+      "date": "2026-12-19",
+      "title": "RF-W041 历史工作区源码快照与漂移诊断解耦",
+      "summary": "将 RF-W041 时点 7 个地图核心 workspace source 冻结为不可变 byte-exact fixture，默认 verifier/QA 只回读历史快照，并以独立 --source-drift 报告当前工作树差异；原 7 pins、22 项断言、12 条残余和 shadow-only 边界不变。",
+      "changes": [
+        {
+          "id": "V057-01",
+          "kind": "governance",
+          "title": "落地 RF-W041B 不可变工作区快照与源码漂移诊断",
+          "scope": ["world-map", "evidence-fixture", "source-drift", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-125-RF-W041B-历史工作区快照与源码漂移解耦.md",
+            "gayax-web/fixtures/rf-w041-map-evidence-alignment/source-observation-v1/snapshot-index.json",
+            "gayax-web/src/rf-w041-map-evidence-alignment-contract.js",
+            "gayax-web/scripts/verify-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/scripts/qa-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/test/rf-w041-map-evidence-alignment.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.16",
+      "date": "2026-12-19",
+      "title": "所在 Zone 主地图、方向箭头与地区变更播报运行态接线",
+      "summary": "按原版主地图、Direction 与 location 半径语义将 RF-W042 合同接入 game-app 的最小遥测与清理路径，完成三村初始态、移动/停止保持、离线重连、399→321 换图与唯一播报验收；保留 6 条开放残余，不宣称所有 Zone 地图资产与运行态已 1:1。",
+      "changes": [
+        {
+          "id": "V056-01",
+          "kind": "feature",
+          "title": "落地 RF-W042 所在 Zone 主地图、方向箭头与地区播报运行态对齐",
+          "scope": ["world-map", "hud", "direction", "zone-announcement", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-124-RF-W042-所在Zone主地图方向箭头与地区播报.md",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/rf-w042-zone-map-hud-contract.js",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+            "gayax-web/test/rf-w042-zone-map-hud.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.15",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 地图证据对齐与失败闭合影子合同",
+      "summary": "按 E144/E147/E148/RF-W036/RF-W038 冻结 17 Active Zone 地图变换、地形、别名、桥与资源证据，固定 13 区可用/4 区显式缺失、12,873 映射、4,558 mismatch 候选与 52 桥候选；交付未修改产品运行时的 shadow contract，保留 12 条开放残余，不宣称地图运行态或 1:1 已闭合。",
+      "changes": [
+        {
+          "id": "V055-01",
+          "kind": "governance",
+          "title": "落地 RF-W041 地图证据对齐与失败闭合合同",
+          "scope": ["world-map", "terrain", "scene-grounding", "nif", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-123-RF-W041-地图证据对齐与失败闭合合同.md",
+            "gayax-web/src/rf-w041-map-evidence-alignment-contract.js",
+            "gayax-web/scripts/qa-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/scripts/verify-rf-w041-map-evidence-alignment.mjs",
+            "gayax-web/test/rf-w041-map-evidence-alignment.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.14",
+      "date": "2026-12-19",
+      "title": "portal_1 粒子与 GrowFade 原版语义影子合同",
+      "summary": "按 E145 与 portal_1 原始 NIF/PNG/TOB 字节冻结 24 blocks、2 shapes、0 renderable 静态事实、8060 slots/1279 active 粒子记录与 GrowFade f32 1/3；交付未接线的 shadow contract，14 条残余保持 runtime-open，不宣称 Portal 粒子、GrowFade、可见性或产品运行态已实现。",
+      "changes": [
+        {
+          "id": "V054-01",
+          "kind": "governance",
+          "title": "落地 RF-W040 portal_1 粒子与 GrowFade 原版语义首切片",
+          "scope": ["world-map", "portal", "particles", "growfade", "nif", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-122-RF-W040-portal1粒子与GrowFade原版语义首切片.md",
+            "gayax-web/src/portal1-particle-contract.js",
+            "gayax-web/scripts/qa-rf-w040-portal1-particle-growfade-semantics.mjs",
+            "gayax-web/scripts/verify-rf-w040-portal1-particle-growfade-semantics.mjs",
+            "gayax-web/test/rf-w040-portal1-particle-growfade-semantics.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.13",
+      "date": "2026-12-19",
+      "title": "Portal 36 门 fail-closed 准入合同与 E145 交叉校验",
+      "summary": "按 E138/E141/E145 固定 36 门的 4 direct / 6 heuristic / 26 no-evidence 分层与 4 个 direct placement 候选，交付未接线的 shadow admission 模块；36/36 保持 blocked/visible=false，明确 portal_1 为 0 renderable primitive、8060 slots/1279 active 粒子运行态仍开放，不把准入合同宣称为产品可见传送门。",
+      "changes": [
+        {
+          "id": "V053-01",
+          "kind": "governance",
+          "title": "落地 RF-W039 Portal 运行态 fail-closed 准入首切片",
+          "scope": ["world-map", "portal", "admission", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-121-RF-W039-Portal运行态准入fail-closed首切片.md",
+            "gayax-web/src/portal-runtime-admission.js",
+            "gayax-web/scripts/qa-rf-w039-portal-runtime-admission.mjs",
+            "gayax-web/scripts/verify-rf-w039-portal-runtime-admission.mjs",
+            "gayax-web/test/rf-w039-portal-runtime-admission.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.12",
+      "date": "2026-12-19",
+      "title": "base-only code 2 权威移动接入与 17 Active Zone Chromium 闭环",
+      "summary": "按 E112 与 W035 已冻结支撑状态语义，仅将返回码 2 的基础地形高度接入服务端、客户端预测与跳跃权威链；13 个真实地形区三路一致，4 个缺失区及 33 类伪造/缺失状态严格 fail-closed，保持速度、重力、冷却与落地原值，并完成五场景 Chromium 与 10 文件 exact-set 证据。",
+      "changes": [
+        {
+          "id": "V052-01",
+          "kind": "feature",
+          "title": "落地 RF-W038 base-only code 2 权威移动接入与 Chromium 闭环",
+          "scope": ["world-map", "terrain", "movement", "prediction", "jump", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-119-RF-W038-base-only-code2权威移动接入17ActiveZone入口矩阵与Chromium闭环.md",
+            "gayax-web/public/predicted-movement.js",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/qa-rf-w038-base-only-code2-authority.mjs",
+            "gayax-web/scripts/verify-rf-w038-base-only-code2-authority.mjs",
+            "gayax-web/test/rf-w038-base-only-code2-authority.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.11",
+      "date": "2026-12-19",
+      "title": "水体材质状态、NiTriStrips 解码与 placement 裁剪诊断第二切片",
+      "summary": "按原有 27 个白名单水体 NIF 与原始 ZBuffer/material 合同启用 6 个不透明 shape 的 depth write、解码 Zone 599 的 6 个 NiTriStripsData，并保持 213 个透明 shape 的 W031 兼容深度策略与 placement 整族 fail-closed；完成四场景 9 文件 exact-set、Zone 199/399 fresh Chromium 回归和 exact-set 负例门禁。",
+      "changes": [
+        {
+          "id": "V051-01",
+          "kind": "feature",
+          "title": "落地 RF-W037 水体材质状态、NiTriStrips 解码与 placement 裁剪诊断第二切片",
+          "scope": ["world-map", "water", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-112-RF-W037-水体材质状态、NiTriStrips解码与placement裁剪诊断第二切片.md",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/scripts/qa-rf-w037-water-runtime-material-placement-browser.mjs",
+            "gayax-web/scripts/verify-rf-w037-water-runtime-material-placement.mjs",
+            "gayax-web/test/rf-w037-water-runtime-material-placement.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.10",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 场景接地分类批准矩阵与 Chromium 诊断",
+      "summary": "固定原始/映射/例外/诊断总量与类型策略表，明确 6 个已审计户外区和 11 个 null 室内区，并为 199/299/410/499 生成 fresh Chromium 固定机位证据；仅批准分类与诊断，不移动任何资产或改变默认接地策略。",
+      "changes": [
+        {
+          "id": "V050-01",
+          "kind": "governance",
+          "title": "落地 RF-W036 场景接地分类批准矩阵与运行态诊断",
+          "scope": ["world-map", "grounding-qa", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-107-RF-W036-17ActiveZone场景接地分类批准矩阵与Chromium对齐.md",
+            "gayax-web/src/environment-layout.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/scripts/qa-rf-w036-scene-grounding-browser.mjs",
+            "gayax-web/scripts/verify-rf-w036-scene-grounding-alignment.mjs",
+            "gayax-web/test/rf-w036-scene-grounding-alignment.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.9",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 支撑状态机与三探针水平扫掠第二切片",
+      "summary": "按原版常量与调用顺序落地支撑返回码 0..5、mode 3/4 降高、f/w 哨兵、100 采样、起点抬升、单侧侧滑与 float32 探针偏移；接入 base-only code 2 跳跃诊断，并以 fresh Chromium 固定场景验证。权威水平碰撞、动态黄金轨迹与静态 0x85 仍未接入。",
+      "changes": [
+        {
+          "id": "V049-01",
+          "kind": "feature",
+          "title": "落地 RF-W035 支撑状态机与三探针水平扫掠第二切片",
+          "scope": ["world-map", "terrain", "movement", "collision", "jump", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-108-RF-W035-支撑状态机与三探针水平扫掠第二切片.md",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/public/terrain-collision.js",
+            "gayax-web/src/jump-physics.js",
+            "gayax-web/scripts/qa-rf-w035-support-sweep.mjs",
+            "gayax-web/scripts/verify-rf-w035-support-sweep.mjs",
+            "gayax-web/test/rf-w035-support-sweep-contract.test.js",
+            "gayax-web/test/rf-w035-support-sweep-qa.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.8",
+      "date": "2026-12-19",
+      "title": "499/base410 地图纹理 DDS/DXT1 权威切换",
+      "summary": "按原版配置与设备能力门控接通 3D terrain base-map 的 DDS/PNG 二选一、DXT1 compressed texture array 上传和 DDS 失败 fail-closed；2D Zone 主地图继续使用 PNG，499 combined-parent 仍为 Web 组合政策。",
+      "changes": [
+        {
+          "id": "V048-01",
+          "kind": "feature",
+          "title": "落地 RF-W033 地图纹理权威与 DDS 运行态切换",
+          "scope": ["world-map", "texture", "dds", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-106-RF-W033-499-base410地图纹理权威与DDS运行态切换对齐.md",
+            "gayax-web/src/client-map.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/scripts/qa-rf-w033-map-texture-browser.mjs",
+            "gayax-web/scripts/verify-rf-w033-map-texture-authority.mjs",
+            "gayax-web/test/rf-w033-map-texture-authority.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.7",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 地形高度与移动碰撞权威首切片",
+      "summary": "冻结 17 Active Zone 地形权威覆盖（13 区真实、4 区显式缺失），补齐原版两方向诊断坡度、移动能力清单、分轴碰撞与严格落地验收；不宣称辅助面、三探针扫掠、静态代理或动态桥面黄金轨迹已完成。",
+      "changes": [
+        {
+          "id": "V047-01",
+          "kind": "feature",
+          "title": "落地 RF-W034 地形高度、诊断坡度与移动碰撞权威首切片",
+          "scope": ["world-map", "terrain", "collision", "movement", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-105-RF-W034-17ActiveZone地形高度与移动碰撞权威首切片.md",
+            "gayax-web/src/terrain-height.js",
+            "gayax-web/public/terrain-collision.js",
+            "gayax-web/scripts/qa-rf-w034-terrain-movement.mjs",
+            "gayax-web/test/rf-w034-terrain-movement-authority.test.js",
+            "gayax-web/test/rf-w034-terrain-movement-qa.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.6",
+      "date": "2026-12-19",
+      "title": "地图接缝可复算 QA 与十七区边界带诊断",
+      "summary": "从 canonical PNG、客户端地图 JSON 与运行态世界数据独立重算 legacy 29 / canonical499 32 条接缝，并在真实 Chromium 对 17 个可玩 Zone 执行边界带、GL 活动层、固定帧和 exact-set 回读；只建立 QA 基线，不修改产品源码、接缝策略或原版资产。",
+      "changes": [
+        {
+          "id": "V046-01",
+          "kind": "governance",
+          "title": "建立 RF-W032 十七 Zone 地图接缝可复算 QA 基线",
+          "scope": ["world-map", "seam-qa", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-103-RF-W032-地图接缝可复算QA与十七区边界带诊断.md",
+            "gayax-web/scripts/qa-rf-w032-map-seam-diagnostics.mjs",
+            "gayax-web/test/rf-w032-map-seam-diagnostics.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.5",
+      "date": "2026-12-19",
+      "title": "水体运行态渲染首切片",
+      "summary": "按 E103/E116/E133/E136 与 RF-W026 合同接通 27 NIF 水体目录的白名单 fetch、NIF/纹理解码、WebGL2 上传与 draw，并在真实 Chromium 验证 Zone 199/399 的可见水面与 A/B 像素差；不宣称光照雾/反射折射/透明排序/粒子、实时水位、碰撞或游泳已完成。",
+      "changes": [
+        {
+          "id": "V045-01",
+          "kind": "feature",
+          "title": "接通 RF-W031 水体运行态渲染与 Chromium 可见证据",
+          "scope": ["world-map", "water", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-100-RF-W031-水体运行态渲染首切片与Chromium可见证据.md",
+            "gayax-web/scripts/qa-rf-w031-water-runtime-browser.mjs",
+            "gayax-web/scripts/verify-rf-w031-water-runtime-renderer.mjs",
+            "gayax-web/test/rf-w031-water-runtime-renderer.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.4",
+      "date": "2026-12-19",
+      "title": "十七可玩 Zone 固定机位浏览器保真基线",
+      "summary": "建立 17 个可玩 Zone 的固定 rAF/相机/取景基线，产出 17 张 1440×900 exact-set 截图、资源/室内/水体边界诊断与只读回读门禁；不修改产品源码、地图高度、pivot 或水体规则，也不将桌面浏览器基线宣称为原版同机位像素证明。",
+      "changes": [
+        {
+          "id": "V044-01",
+          "kind": "governance",
+          "title": "完成 RF-W028 十七 Zone 固定机位 Chromium 基线与 exact-set 回读门禁",
+          "scope": ["world-map", "fixed-camera", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-97-RF-W028-十七可玩Zone固定机位浏览器保真基线.md",
+            "gayax-web/scripts/qa-rf-w028-17-zone-fixed-cameras.mjs",
+            "gayax-web/test/rf-w028-fixed-camera-baselines.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.3",
+      "date": "2026-12-19",
+      "title": "入口、三国新手村与所在 Zone 主地图接线",
+      "summary": "按 E52/E38/E134/E111/E137 修复 Portal 权威排序与重登后大陆传送网络加载，验收独立建角、大厅 3D、三国新手村、所在 Zone 主地图、离线原址恢复与逐站传送；不把未实测地图投影升级为 1:1。",
+      "changes": [
+        {
+          "id": "V043-01",
+          "kind": "bugfix",
+          "title": "对齐入口新手村、Zone 主地图、离线原位与传送网络权威接线",
+          "scope": ["world-map", "character-entry", "travel-network", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-96-RF-W030-入口三国新手村离线原址与Zone主地图验收.md",
+            "gayax-web/src/map-zone-authority.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/test/rf-w030-entry-map-authority.test.js",
+            "gayax-web/scripts/qa-rf-w030-entry-map-browser.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.2",
+      "date": "2026-12-19",
+      "title": "地图高风险接地候选 Chromium 固定取证",
+      "summary": "按 E70/E77/E80/E131 与 RF-W027 归因运行 7 个 Zone 199/299/599 高风险接地探针，产出固定机位 Chromium 证据、exact-set 截图与残余清单；不修改任何高度、pivot、碰撞或产品地图规则。",
+      "changes": [
+        {
+          "id": "V042-01",
+          "kind": "governance",
+          "title": "完成 RF-W029 高风险场景接地候选真实浏览器固定取证",
+          "scope": ["world-map", "scene-grounding", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-95-RF-W029-RF-W027高风险场景接地候选Chromium固定取证.md",
+            "gayax-web/scripts/qa-rf-w029-grounding-browser-probe.mjs",
+            "gayax-web/test/rf-w029-grounding-browser-probe.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.1",
+      "date": "2026-12-19",
+      "title": "地图水体 HTTP 接线与场景接地归因 QA",
+      "summary": "按 E94/E103/E116/E133 接通水体五条白名单 HTTP 路由与 17 个 Zone 的显式世界载荷，同时保持 renderer/realtime/runtimeVisible=0/27；按 E70/E77/E80/E131/E132 完成 12,873 个环境实例、15,075 组 NPC 与 126 条巡逻路径的接地归因 QA，不修改任何高度或 pivot。",
+      "changes": [
+        {
+          "id": "V041-01",
+          "kind": "feature",
+          "title": "接通水体白名单 HTTP 路由与显式世界载荷，保持运行态可见零边界",
+          "scope": ["world-map", "water-assets", "http", "world-payload", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-93-RF-W026-水体白名单HTTP世界载荷与运行态0-27边界.md",
+            "gayax-web/src/server.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/water-runtime-assets.js",
+            "gayax-web/src/water-runtime-wiring.js",
+            "gayax-web/test/rf-w026-water-http-world-wiring.test.js",
+            "gayax-web/scripts/verify-rf-w026-water-http-world-wiring.mjs"
+          ]
+        },
+        {
+          "id": "V041-02",
+          "kind": "governance",
+          "title": "完成场景建筑、NPC 与巡逻路径高程漂移归因 QA",
+          "scope": ["world-map", "scene-grounding", "qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-94-RF-W027-场景接地建筑与NPC高程漂移QA归因.md",
+            "gayax-web/src/scene-grounding-qa.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/test/rf-w027-scene-grounding-attribution.test.js",
+            "gayax-web/scripts/qa-rf-w027-scene-grounding.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.0",
+      "date": "2026-12-19",
+      "title": "九大室内主场景与十一活动区域接线",
+      "summary": "按 E131/E132/E133 与 RF-W023/RF-W025 接通九个 canonical 室内场景、十一个活动室内区和共享 z222 别名，排除 420 影子区，并新增只读水体目录与休眠路由适配器；水体运行态仍保持零可见。",
+      "changes": [
+        {
+          "id": "V040-01",
+          "kind": "feature",
+          "title": "接通九个室内主场景、十一个活动室内区与共享别名",
+          "scope": ["world-map", "interior-scenes", "assets", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-91-RF-W023-九主场景与十一活动室内区接线.md",
+            "gayax-web/public/etc-zone-identity.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/src/etc-zone-assets.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/scripts/qa-rf-w023-interior-zones.mjs",
+            "gayax-web/test/rf-w023-interior-wiring.test.js"
+          ]
+        },
+        {
+          "id": "V040-02",
+          "kind": "feature",
+          "title": "新增只读水体资产目录与休眠路由适配器",
+          "scope": ["world-map", "water-assets", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-90-RF-W025-只读水体资产目录与路由适配器首切片.md",
+            "gayax-web/src/water-runtime-assets.js",
+            "gayax-web/test/water-runtime-assets.test.js",
+            "gayax-web/scripts/verify-rf-w025-water-runtime-assets.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.3.1",
+      "date": "2026-12-19",
+      "title": "E128 技能施法生命周期与 ArtID 冷却闭环",
+      "summary": "按 E99/E128-C08 接入显式 ArtID、pending→cast_body→cleanup 生命周期、MP→SP 全额提交、ArtID 冷却持久化与零伤害保护；派发失败不退款，死亡、重生与断线清理待施法状态。",
+      "changes": [
+        {
+          "id": "V031-01",
+          "kind": "bugfix",
+          "title": "接入 E128 施法生命周期、资源提交、ArtID 冷却与零伤害门禁",
+          "scope": ["combat-skills", "persistence", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-88-RF-W022-技能施法生命周期、ArtID冷却与零伤害门禁.md",
+            "gayax-web/src/db.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/test/rf-w022-skill-cast-runtime.test.js",
+            "gayax-web/scripts/verify-rf-w022-skill-cast-runtime.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-19",
+      "title": "E99 技能运行时精确接线与未决效果门禁",
+      "summary": "按 E99/E83/E84 已闭合证据接入 Art 身份与 17 行物理直伤白名单、MP/SP 费用公式、施法时间、距离/朝向、活动武器组、防御/直伤随机链与 ArtID 冷却键；未登记效果在资源、冷却与随机消费前显式拒绝。",
+      "changes": [
+        {
+          "id": "V030-01",
+          "kind": "feature",
+          "title": "接入 E99 技能白名单运行时并对未决效果执行零副作用门禁",
+          "scope": ["gameplay", "combat-skills", "persistence", "ui", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-70-RF-W013-E99-技能运行时精确接线与未决效果门禁.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/e99-skill-art-data.js",
+            "gayax-web/test/rf-w013-e99-skill-fidelity.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.8",
+      "date": "2026-12-19",
+      "title": "地图传送票券、在途锁与 499↔410 组合区对齐",
+      "summary": "按 E89/E116/W014 闭合 199↔599 type-2 票券校验与扣减、失败不变与 handoff 后不退款，移除 1500ms 计时冷却并改为 translocate 在途锁，补齐 safepoint、active17 split、18 单位出口带及 base410 完整 SHA-256。",
+      "changes": [
+        {
+          "id": "V028-01",
+          "kind": "bugfix",
+          "title": "按 E89/E116 对齐传送票券事务、在途锁与 499↔410 组合区运行策略",
+          "scope": ["world-map", "portals", "travel", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-84-RF-W020-传送票券在途锁恢复与499-410组合区对齐.md",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/map-zone-authority.js",
+            "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+            "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.7",
+      "date": "2026-12-18",
+      "title": "地图 Renderer 消费 499 canonical 权威与地区定位接线",
+      "summary": "让 WebGL 底图、Zone 主地图卡与 detail 布局统一消费显式 baseMapRuntime；499 切换为 canonical 11 层并保留 raw 10 层历史基线，410 保持 standalone，420 继续不进入视觉层。",
+      "changes": [
+        {
+          "id": "V027-01",
+          "kind": "bugfix",
+          "title": "统一 renderer 消费 499 canonical 11 层并补齐主地图、接缝与浏览器运行态验收",
+          "scope": ["world-map", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-79-RF-W018-地图Renderer消费499权威与地区定位接线.md",
+            "gayax-web/src/client-map.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/public/zone-map-ux.js",
+            "gayax-web/test/rf-w018-map-renderer.test.js",
+            "gayax-web/scripts/verify-rf-w018-map-renderer.mjs"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.6",
+      "date": "2026-12-18",
+      "title": "单人击杀人物与技能经验精确对齐 E83",
+      "summary": "按 E83 原版证据替换单人击杀经验、技能经验分账、惩罚与加成的近似取整链，使用向零截断及显式 f32 常量，同时保持组队、军功和未闭合玩法边界。",
+      "changes": [
+        {
+          "id": "V026-01",
+          "kind": "bugfix",
+          "title": "按 E83 精确公式修复单人击杀人物经验与技能经验分账",
+          "scope": ["gameplay", "combat", "growth", "persistence", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-31-RR-W005B-E83-人物经验技能经验升级公式逆向.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-67-RF-W012-战斗技能双经验快捷栏物品Card与商店任务玩法差距基线.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/test/rf-w012-e83-growth-fidelity.test.js"
+          ]
+        },
+        {
+          "id": "V026-02",
+          "kind": "governance",
+          "title": "建立全 Zone 地图完整性 QA 基线并显式保留传送触发盒投影元数据",
+          "scope": ["world-map", "portals", "qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-66-RF-W011-三国新手村全Zone地图地形碰撞接缝水体与落点QA基线.md",
+            "gayax-web/scripts/zone-world-integrity-qa.mjs",
+            "gayax-web/src/worlds.js",
+            "gayax-web/test/zone-world-integrity-qa.test.js",
+            "gayax-web/test/portal-gates.test.js"
+          ]
+        },
+        {
+          "id": "V026-03",
+          "kind": "bugfix",
+          "title": "按 E84 精确公式接入主手近战、防御判定与双随机流",
+          "scope": ["gameplay", "combat", "randomness", "tests"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-32-RR-W009W011-E84-战斗公式与怪物AI精确实现逆向.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-68-RF-W012B-E84-主手近战精确结算随机流与范围边界.md",
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/e84-combat-table-data.js",
+            "gayax-web/test/rf-w012b-e84-mainhand-fidelity.test.js"
+          ]
+        },
+        {
+          "id": "V026-04",
+          "kind": "governance",
+          "title": "按 E116 校正 W011 水体 census 并补齐入口与 Zone 主地图浏览器验收",
+          "scope": ["world-map", "entry", "browser-qa", "water", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-66-RF-W011-三国新手村全Zone地图地形碰撞接缝水体与落点QA基线.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-69-RF-W011B-登录3D大厅建删角三国新手村与Zone主地图浏览器验收.md",
+            "Gayax逆向知识库/06-分析轮次/2026-12-18-64-RR-06-RR-07-E116-地图传送重连动态对象type4与水体运行态.md",
+            "gayax-web/scripts/zone-world-integrity-qa.mjs",
+            "gayax-web/scripts/w011b-entry-map-smoke.mjs",
+            "gayax-web/test/zone-world-integrity-qa.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.2.5",
       "date": "2026-12-18",
