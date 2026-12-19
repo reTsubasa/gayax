@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.20",
+  "current": "0.4.21",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.21",
+      "date": "2026-12-19",
+      "title": "RF-W045 地形零值来源与权威一致性 QA 合同",
+      "summary": "将 120/220/320/520 的失败回退零与 Zone 410 的 code2 权威零分开，冻结来源字段、矛盾拒绝与真实函数夹具，并审计 7 个消费者中的 3 个跳跃链缺口。",
+      "changes": [
+        {
+          "id": "V061-01",
+          "kind": "feature",
+          "title": "落地 RF-W045 地形零值来源与权威一致性 QA",
+          "scope": ["world-map", "terrain", "provenance", "movement", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-129-RF-W045-地形零值来源与权威一致性QA合同.md",
+            "gayax-web/public/rf-w045-terrain-zero-provenance-contract.js",
+            "gayax-web/scripts/verify-rf-w045-terrain-zero-provenance.mjs",
+            "gayax-web/test/rf-w045-terrain-zero-provenance.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.20",
       "date": "2026-12-19",
