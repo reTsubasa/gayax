@@ -4,6 +4,19 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.29] - 2026-12-19
+
+### 治理
+
+- **V069-01**：归档 E159 交易附魔预览与 `AddTradeItem`/`TakeHeld` 状态机静态闭环。冻结 32 函数、71 锚点、8 RTTI 与六类帧，锁定 `pow(exponent,1.5)`、`gemId==-1` 哨兵、除数 `10000`、`BaseCost` 清零、`FixTrade` fanout 与未初始化线上字节；252/252、14/14、五文件 exact-set，保留 `E159-R01..R08` 在线运行态、DB、客户端 UI 与端到端残余。
+- **V069-02**：归档 E160 固定函数地面材质阶段与完整 NIF 属性状态静态闭环。固定输入 `0..7→6..13`、`stage*0x20+state` 缓存键、默认仅覆盖 stage `0..7`，复核 626 资产/1,399 组件/11,270 图元并暴露 `applyMode/zBuffer/vertexColors/stencil` 导出缺口；151/151、5/5、五文件 exact-set，保留 `E160-R01..R03` GPU 像素、stage 8..13 与完整属性消费残余。
+- **V069-03**：归档 E161 怪物 rail 寻路、5000 槽队列、越界清理、巡逻端点与 `spawn-group +0x3c` 所有权静态闭环。复核 2,982 函数/301,102 条指令并确认 `path_thread` 无静态入边且 ELF 无 `pthread_create`；380/380、12/12、五文件 exact-set，保留 `E161-R01..R08` 运行态几何、并发、客户端同步与 Web 差分残余。
+- **V069-05**：归档 RF-W049 17 Active Zone 接地与地图证据对齐 QA 合同。覆盖 Active `17/17`，固定 13 区可用地形与 `120/220/320/520` 失败闭合、建筑/NPC/巡逻/路线/水体普查、52 桥候选与 `12339` 模板/实例证据；合同 27/27、测试 19 pass / 1 skip（Windows `EPERM`）、邻域回归 20/20，保留 `RF-W049-R01..R08`，不宣称地图 1:1 已闭合。
+
+### 功能
+
+- **V069-04**：将 RF-W048 战斗资源反馈模型接入 `game-app.js` 的 `handleCombatEvent`。单人事件同步更新自身 HP/MP/SP、`playerInfo` 与 peer 目标 HP；失败施法保留资源不变。相邻回归 17/17、真实 Chromium 10/10 且诊断全零；保留 `RF-W048-R01..R05` 在线 wire、原版 HUD 与端到端残余。
+
 ## [0.4.28] - 2026-12-19
 
 ### 治理

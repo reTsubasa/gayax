@@ -1,8 +1,75 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.28",
+  "current": "0.4.29",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.29",
+      "date": "2026-12-19",
+      "title": "E159–E161 静态归档与 RF-W048/RF-W049 运行态/QA 增量",
+      "summary": "将 E159 交易附魔预览、E160 固定函数地面材质、E161 怪物 rail/巡逻/重生所有权、RF-W048 战斗资源反馈接线与 RF-W049 17 Active Zone 地图证据 QA 合同映射至统一版本；静态证据、运行态接线与 QA 合同分别保留具名残余，不宣称逆向 80% 或地图运行态 1:1。",
+      "changes": [
+        {
+          "id": "V069-01",
+          "kind": "governance",
+          "title": "归档 E159 交易附魔预览与 AddTradeItem 状态机",
+          "scope": ["protocol", "trade", "enchant", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-16-E159-交易附魔预览与AddTradeItem状态机静态闭环.md",
+            "gayax-web/scripts/verify-e159-trade-enchant-preview-contract.mjs",
+            "gayax-web/test/e159-trade-enchant-preview-contract.test.js"
+          ]
+        },
+        {
+          "id": "V069-02",
+          "kind": "governance",
+          "title": "归档 E160 固定函数地面材质阶段与完整 NIF 属性状态",
+          "scope": ["world-map", "material", "nif", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-06-RR-07-RR-02-E160-固定函数地面材质阶段与完整NIF状态静态闭环.md",
+            "gayax-web/scripts/verify-e160-fixed-function-material-state.mjs",
+            "gayax-web/test/rf-e160-fixed-function-material-state.test.js"
+          ]
+        },
+        {
+          "id": "V069-03",
+          "kind": "governance",
+          "title": "归档 E161 怪物 rail、队列、巡逻与重生所有权",
+          "scope": ["world-map", "combat", "mob-ai", "pathfinding", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-11-E161-怪物rail寻路越界清理与巡逻重生所有权静态闭环.md",
+            "gayax-web/scripts/verify-e161-mob-rail-path-patrol-residuals.mjs",
+            "gayax-web/test/e161-mob-rail-path-patrol-residuals.test.js"
+          ]
+        },
+        {
+          "id": "V069-04",
+          "kind": "feature",
+          "title": "接入 RF-W048 战斗资源反馈与 HUD 同步",
+          "scope": ["combat", "resources", "hud", "browser-qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RF-W048-战斗资源反馈纯模型与W047消费缺口契约.md",
+            "gayax-web/public/combat-resource-feedback.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w048-combat-resource-feedback-browser.mjs",
+            "gayax-web/test/rf-w048-combat-resource-feedback.test.js",
+            "gayax-web/test/game-shell.test.js"
+          ]
+        },
+        {
+          "id": "V069-05",
+          "kind": "governance",
+          "title": "归档 RF-W049 17 Active Zone 接地与地图证据 QA 合同",
+          "scope": ["world-map", "grounding", "qa", "terrain", "water", "browser-qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-138-RF-W049-17ActiveZone接地与地图证据对齐QA合同.md",
+            "gayax-web/src/rf-w049-active-zone-grounding-contract.js",
+            "gayax-web/scripts/qa-rf-w049-active-zone-grounding.mjs",
+            "gayax-web/test/rf-w049-active-zone-grounding.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.28",
       "date": "2026-12-19",
