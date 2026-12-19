@@ -1,0 +1,312 @@
+{
+  "archivedAssertions": {
+    "contract": 23,
+    "failed": 0,
+    "globallyUnique": true,
+    "originalEvidence": 470,
+    "passed": 493,
+    "summary": {
+      "contract": {
+        "assertions": 23,
+        "failedAssertions": 0,
+        "passedAssertions": 23,
+        "uniqueAssertionIds": 23
+      },
+      "originalEvidence": {
+        "assertions": 470,
+        "failedAssertions": 0,
+        "passedAssertions": 470,
+        "uniqueAssertionIds": 470
+      }
+    },
+    "total": 493
+  },
+  "contractEvidenceReference": {
+    "bytes": 873040,
+    "lines": 26505,
+    "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/original-evidence.json",
+    "sha256": "4250fdcf477e3bcf10dc1cc46712301056d447884e39bb345bdbb7def99e0732"
+  },
+  "date": "2026-12-19",
+  "evidenceId": "E145",
+  "exactSet": [
+    "closure-contract.json",
+    "closure-contract.md",
+    "manifest.json",
+    "original-evidence.json"
+  ],
+  "files": {
+    "closure-contract.json": {
+      "bytes": 78495,
+      "lines": 2908,
+      "outputSetMember": true,
+      "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.json",
+      "role": "archived closure contract document",
+      "sha256": "5c64f67025f07c1d1fc3dfade09d99558a49c442c65e15ba2f42dc08f8e46d0a"
+    },
+    "closure-contract.md": {
+      "bytes": 21211,
+      "lines": 203,
+      "outputSetMember": true,
+      "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.md",
+      "role": "archived closure contract markdown",
+      "sha256": "a06cbe6a8955a100b362e6e5ab498c9fbf40d946365e23cc40be4e34e0f90a2e"
+    },
+    "manifest.json": {
+      "bytes": 19517,
+      "lines": 526,
+      "outputSetMember": false,
+      "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/manifest.json",
+      "role": "self-excluded archive manifest",
+      "sha256": "df62a8497deff5daf7388609e5169949a4876849b0d50400b604656f70a441ae"
+    },
+    "original-evidence.json": {
+      "bytes": 873040,
+      "lines": 26505,
+      "outputSetMember": true,
+      "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/original-evidence.json",
+      "role": "archived static evidence document",
+      "sha256": "4250fdcf477e3bcf10dc1cc46712301056d447884e39bb345bdbb7def99e0732"
+    }
+  },
+  "historicalGenerator": {
+    "bytes": 284219,
+    "lines": 8679,
+    "path": "gayax-web/scripts/verify-e145-portal-runtime-evidence-closure.mjs",
+    "sha256": "bec20a8a2c41c14d4d90a39f158dee4d9c0f290b5233ac48a36a80170d1167fa"
+  },
+  "issue": 114,
+  "manifest": {
+    "assertionCounts": {
+      "contract": 23,
+      "failed": 0,
+      "globallyUnique": true,
+      "originalEvidence": 470,
+      "total": 493
+    },
+    "date": "2026-12-19",
+    "deliverables": {
+      "report": {
+        "logicalPath": "Gayax逆向知识库/06-分析轮次/2026-12-19-107-RR-06-RR-07-RR-16-E145-Portal运行态可见动画碰撞与Event触发证据闭环.md",
+        "outputSetMember": false
+      },
+      "script": {
+        "logicalPath": "gayax-web/scripts/verify-e145-portal-runtime-evidence-closure.mjs",
+        "outputSetMember": false
+      },
+      "test": {
+        "logicalPath": "gayax-web/test/e145-portal-runtime-evidence-closure.test.js",
+        "outputSetMember": false
+      }
+    },
+    "evidenceId": "E145",
+    "expectedFiles": [
+      "closure-contract.json",
+      "closure-contract.md",
+      "manifest.json",
+      "original-evidence.json"
+    ],
+    "generatedAt": "2026-12-19T00:00:00.000Z",
+    "generatedBy": "gayax-web/scripts/verify-e145-portal-runtime-evidence-closure.mjs",
+    "inputsSummary": {
+      "canonicalCount": 22,
+      "tobDirectoryCount": 2,
+      "workspace": [
+        {
+          "bytes": 33415,
+          "claimedGloballyFrozen": false,
+          "lines": 1032,
+          "path": "gayax-web/src/worlds.js",
+          "role": "current-web-36-portal-gate-projection",
+          "sha256": "288502ee34d2eac170999119912fb8b82a0570202926bb350325cc479d4adc2a",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 561013,
+          "claimedGloballyFrozen": false,
+          "lines": 17718,
+          "path": "gayax-web/public/world-renderer.js",
+          "role": "current-web-portal-render-preload-draw-filters",
+          "sha256": "1f6fb8c03a24afb35e70c5ee78b76020dc9d2ccb0d6dcaa1d404ff2450b15fb0",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 3427,
+          "claimedGloballyFrozen": false,
+          "lines": 126,
+          "path": "gayax-web/src/portal-assets.js",
+          "role": "current-web-portal-asset-allowlist",
+          "sha256": "4e3ca41c757ba6be67499fef8aece374c859a614caea4bfcf46707ae077e8569",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 65960,
+          "claimedGloballyFrozen": false,
+          "lines": 2075,
+          "path": "gayax-web/src/server.js",
+          "role": "current-web-portal-routes",
+          "sha256": "4d8eb355d2107647f6fc6cae18c985bf72fe0118e4ecd10d0d1b64a718c5ff0f",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 36262,
+          "claimedGloballyFrozen": false,
+          "lines": 1074,
+          "path": "gayax-web/scripts/import-gayax-portal-assets.js",
+          "role": "current-portal-nif-importer",
+          "sha256": "afe156ee98a0f6ee4737b83a63c46970c81d1ee05aed93163a44528638b72aa1",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 35985,
+          "claimedGloballyFrozen": false,
+          "lines": 1059,
+          "path": "gayax-web/src/scene-collision.js",
+          "role": "current-scene-collision-diagnostic-boundary",
+          "sha256": "8fe24a1e98fed61c283adddf6ca8edf620ec0d5b2a569af644fdb9f635e2394a",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 36679,
+          "claimedGloballyFrozen": false,
+          "lines": 1032,
+          "path": "gayax-web/src/environment-mesh.js",
+          "role": "current-nif-collision-attribution",
+          "sha256": "13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 72067,
+          "claimedGloballyFrozen": false,
+          "lines": 2412,
+          "path": "gayax-web/src/nif-format.js",
+          "role": "current-nif-parser",
+          "sha256": "0f94e47b34ee887f133a990621e6d6528b800956bb2382185c1b167bfc3290bd",
+          "snapshotScope": "observed-current-working-tree"
+        },
+        {
+          "bytes": 8474,
+          "claimedGloballyFrozen": false,
+          "lines": 304,
+          "path": "gayax-web/scripts/legacy-mysql.js",
+          "role": "current-frm-myd-reader",
+          "sha256": "23ca97417b2141339c7cdbbfea8a3eb0330041e07300e2f9b1e0e3329de3800f",
+          "snapshotScope": "observed-current-working-tree"
+        }
+      ],
+      "workspaceCount": 9
+    },
+    "issue": 114,
+    "outputs": {
+      "closure-contract.json": {
+        "assertionCount": 23,
+        "bytes": 78495,
+        "lines": 2908,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.json",
+        "sha256": "5c64f67025f07c1d1fc3dfade09d99558a49c442c65e15ba2f42dc08f8e46d0a"
+      },
+      "closure-contract.md": {
+        "assertionCount": 493,
+        "bytes": 21211,
+        "lines": 203,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.md",
+        "sha256": "a06cbe6a8955a100b362e6e5ab498c9fbf40d946365e23cc40be4e34e0f90a2e"
+      },
+      "original-evidence.json": {
+        "assertionCount": 470,
+        "bytes": 873040,
+        "lines": 26505,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/original-evidence.json",
+        "sha256": "4250fdcf477e3bcf10dc1cc46712301056d447884e39bb345bdbb7def99e0732"
+      }
+    },
+    "readbackContract": {
+      "canonicalJsonKeys": "recursive-ascending",
+      "deterministic": true,
+      "exactSet": [
+        "closure-contract.json",
+        "closure-contract.md",
+        "manifest.json",
+        "original-evidence.json"
+      ],
+      "fixedTimestamp": "2026-12-19T00:00:00.000Z",
+      "jsonIndent": 2,
+      "liveRecomputeAfterWrite": true,
+      "manifestIncludesSelfHash": false,
+      "markdownLfOnly": true,
+      "rejectsDirectoriesAndNonRegularEntries": true,
+      "rejectsExtraEntries": true,
+      "rejectsMissingEntries": true,
+      "rejectsSymlinksAndJunctions": true,
+      "trailingLf": true
+    },
+    "round": 107,
+    "routeIds": [
+      "RR-06",
+      "RR-07",
+      "RR-16"
+    ],
+    "routeKey": "RR-06+RR-07+RR-16",
+    "runtimeClaim": false,
+    "schema": "gayax-e145-portal-runtime-evidence-closure-manifest-v1",
+    "schemaVersion": 1,
+    "script": {
+      "bytes": 284219,
+      "lines": 8679,
+      "path": "gayax-web/scripts/verify-e145-portal-runtime-evidence-closure.mjs",
+      "sha256": "bec20a8a2c41c14d4d90a39f158dee4d9c0f290b5233ac48a36a80170d1167fa"
+    },
+    "selfExcluded": "manifest.json",
+    "staticOnly": true,
+    "status": "static-runtime-evidence-closure-complete-live-open",
+    "title": "E145 Portal 36 门模型可见、动画、碰撞与 Event 运行态证据闭环"
+  },
+  "outputDirectory": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure",
+  "residuals": [
+    {
+      "detail": "36 门仅 4 门具有 TOB type6→active ZoningPoint→portal_1.NIF 直接静态绑定；6 门为 exact-anchor es_portal 启发式；32 门无直接模型绑定（含上述 6 门启发式子集与 26 门无证据子集），且 4 个直接门当前 Web 仍解析为 ge_portal。",
+      "id": "E145-R01",
+      "owner": "RR-06+RR-07",
+      "status": "open"
+    },
+    {
+      "detail": "36/36 门的原版运行态可见性未观察；当前 Web 36 门均 visible=false/visibleInWorld=false，17 区 resolvePortalRenderData=0，不能把静态位语义或 E141 的 morphExcluded 投影写为 live 可见性。",
+      "id": "E145-R02",
+      "owner": "RR-07+RR-16",
+      "status": "open"
+    },
+    {
+      "detail": "es_portal keyframe、ge_portal UV、portal_1/ge_fire02 particles+GrowFade、el_portal flip+morph+NiPixelData 只有静态负载与候选 40 B 状态布局证据；动画播放、粒子仿真、morph 求值及贴图合成运行态均未观测，el_portal 39 shapes 的 bit0 为 0，morphExcluded 仅是验证投影规则而非原版不可见证明。",
+      "id": "E145-R03",
+      "owner": "RR-07+RR-16",
+      "status": "open"
+    },
+    {
+      "detail": "m_bAppCulled 的 13 读、44 置位、37 word 清位、5 byte 清位及 collector/enqueue/loader/场景邻域读写链已静态闭合，但真实帧时序、对象实例状态及逐门可见性仍未知。",
+      "id": "E145-R04",
+      "owner": "RR-07+RR-16",
+      "status": "open"
+    },
+    {
+      "detail": "ZoningPoint AABB/combined exit band、Portal NIF 静态 shape/flags/propagate、原版 world+0xffb4/TOB 空间树分派与 Web canOccupy 必须分层；逐门权威碰撞/接触命中、DOP 与空间树运行态查询均未闭合。",
+      "id": "E145-R05",
+      "owner": "RR-06+RR-16",
+      "status": "open"
+    },
+    {
+      "detail": "Event 表归档为 0 行且 SpawnGroup/content/objects 的 EventID 全为 0；逐门 Event/skill 绑定、触发频率、事件队列实际泵出、number() RNG seed/样本与落点仍未观测。",
+      "id": "E145-R06",
+      "owner": "RR-06+RR-07",
+      "status": "open"
+    },
+    {
+      "detail": "本轮未启动原客户端、zoned、数据库、GUI、服务、VM 或网络会话，也未运行浏览器验收；live 1:1、在线落点、碰撞命中与人工观察全部开放。",
+      "id": "E145-R07",
+      "owner": "RR-06+RR-07+RR-16",
+      "status": "open"
+    }
+  ],
+  "round": 107,
+  "schema": "gayax-e150-e145-archived-artifact-pins-v1",
+  "schemaVersion": 1
+}

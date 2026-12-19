@@ -1,0 +1,347 @@
+{
+  "anchorCount": 23,
+  "e145Artifacts": {
+    "exactSet": [
+      "closure-contract.json",
+      "closure-contract.md",
+      "manifest.json",
+      "original-evidence.json"
+    ],
+    "files": {
+      "closure-contract.json": {
+        "bytes": 78495,
+        "lines": 2908,
+        "outputSetMember": true,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.json",
+        "role": "archived closure contract document",
+        "sha256": "5c64f67025f07c1d1fc3dfade09d99558a49c442c65e15ba2f42dc08f8e46d0a"
+      },
+      "closure-contract.md": {
+        "bytes": 21211,
+        "lines": 203,
+        "outputSetMember": true,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/closure-contract.md",
+        "role": "archived closure contract markdown",
+        "sha256": "a06cbe6a8955a100b362e6e5ab498c9fbf40d946365e23cc40be4e34e0f90a2e"
+      },
+      "manifest.json": {
+        "bytes": 19517,
+        "lines": 526,
+        "outputSetMember": false,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/manifest.json",
+        "role": "self-excluded archive manifest",
+        "sha256": "df62a8497deff5daf7388609e5169949a4876849b0d50400b604656f70a441ae"
+      },
+      "original-evidence.json": {
+        "bytes": 873040,
+        "lines": 26505,
+        "outputSetMember": true,
+        "path": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure/original-evidence.json",
+        "role": "archived static evidence document",
+        "sha256": "4250fdcf477e3bcf10dc1cc46712301056d447884e39bb345bdbb7def99e0732"
+      }
+    },
+    "outputDirectory": "gayax-web/output/reverse-e145-portal-runtime-evidence-closure"
+  },
+  "evidenceId": "E145",
+  "exactFileCount": 13,
+  "expectedFixtureFiles": [
+    "e145-artifacts.json",
+    "observed-facts.json",
+    "snapshot-index.json",
+    "source-anchors.json",
+    "source/gayax-web/public/world-renderer.js",
+    "source/gayax-web/scripts/import-gayax-portal-assets.js",
+    "source/gayax-web/scripts/legacy-mysql.js",
+    "source/gayax-web/src/environment-mesh.js",
+    "source/gayax-web/src/nif-format.js",
+    "source/gayax-web/src/portal-assets.js",
+    "source/gayax-web/src/scene-collision.js",
+    "source/gayax-web/src/server.js",
+    "source/gayax-web/src/worlds.js"
+  ],
+  "files": [
+    {
+      "bytes": 12031,
+      "kind": "metadata",
+      "lines": 312,
+      "path": "e145-artifacts.json",
+      "role": "frozen E145 archived output pins and generator identity",
+      "sha256": "9441bdc71a9bdd8287e73e75ed4e239da2d078773001c53a91dc0fa587e226bf"
+    },
+    {
+      "bytes": 18483,
+      "kind": "metadata",
+      "lines": 451,
+      "path": "observed-facts.json",
+      "role": "frozen E145 source observation facts",
+      "sha256": "da436d4aba5aaf851f0f49cb6f9e552093813acdac177fe698d800a1743d8010"
+    },
+    {
+      "bytes": 11822,
+      "kind": "metadata",
+      "lines": 307,
+      "path": "source-anchors.json",
+      "role": "frozen 23 E145 source anchors",
+      "sha256": "ef9d450f34d9d779a081a4d423c49f0389f10f2df8cc87c10f1e5ffee86623b1"
+    },
+    {
+      "bytes": 561013,
+      "kind": "source",
+      "lines": 17718,
+      "logicalPath": "gayax-web/public/world-renderer.js",
+      "path": "source/gayax-web/public/world-renderer.js",
+      "role": "current-web-portal-render-preload-draw-filters",
+      "sha256": "1f6fb8c03a24afb35e70c5ee78b76020dc9d2ccb0d6dcaa1d404ff2450b15fb0"
+    },
+    {
+      "bytes": 36262,
+      "kind": "source",
+      "lines": 1074,
+      "logicalPath": "gayax-web/scripts/import-gayax-portal-assets.js",
+      "path": "source/gayax-web/scripts/import-gayax-portal-assets.js",
+      "role": "current-portal-nif-importer",
+      "sha256": "afe156ee98a0f6ee4737b83a63c46970c81d1ee05aed93163a44528638b72aa1"
+    },
+    {
+      "bytes": 8474,
+      "kind": "source",
+      "lines": 304,
+      "logicalPath": "gayax-web/scripts/legacy-mysql.js",
+      "path": "source/gayax-web/scripts/legacy-mysql.js",
+      "role": "current-frm-myd-reader",
+      "sha256": "23ca97417b2141339c7cdbbfea8a3eb0330041e07300e2f9b1e0e3329de3800f"
+    },
+    {
+      "bytes": 36679,
+      "kind": "source",
+      "lines": 1032,
+      "logicalPath": "gayax-web/src/environment-mesh.js",
+      "path": "source/gayax-web/src/environment-mesh.js",
+      "role": "current-nif-collision-attribution",
+      "sha256": "13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe"
+    },
+    {
+      "bytes": 72067,
+      "kind": "source",
+      "lines": 2412,
+      "logicalPath": "gayax-web/src/nif-format.js",
+      "path": "source/gayax-web/src/nif-format.js",
+      "role": "current-nif-parser",
+      "sha256": "0f94e47b34ee887f133a990621e6d6528b800956bb2382185c1b167bfc3290bd"
+    },
+    {
+      "bytes": 3427,
+      "kind": "source",
+      "lines": 126,
+      "logicalPath": "gayax-web/src/portal-assets.js",
+      "path": "source/gayax-web/src/portal-assets.js",
+      "role": "current-web-portal-asset-allowlist",
+      "sha256": "4e3ca41c757ba6be67499fef8aece374c859a614caea4bfcf46707ae077e8569"
+    },
+    {
+      "bytes": 35985,
+      "kind": "source",
+      "lines": 1059,
+      "logicalPath": "gayax-web/src/scene-collision.js",
+      "path": "source/gayax-web/src/scene-collision.js",
+      "role": "current-scene-collision-diagnostic-boundary",
+      "sha256": "8fe24a1e98fed61c283adddf6ca8edf620ec0d5b2a569af644fdb9f635e2394a"
+    },
+    {
+      "bytes": 65960,
+      "kind": "source",
+      "lines": 2075,
+      "logicalPath": "gayax-web/src/server.js",
+      "path": "source/gayax-web/src/server.js",
+      "role": "current-web-portal-routes",
+      "sha256": "4d8eb355d2107647f6fc6cae18c985bf72fe0118e4ecd10d0d1b64a718c5ff0f"
+    },
+    {
+      "bytes": 33415,
+      "kind": "source",
+      "lines": 1032,
+      "logicalPath": "gayax-web/src/worlds.js",
+      "path": "source/gayax-web/src/worlds.js",
+      "role": "current-web-36-portal-gate-projection",
+      "sha256": "288502ee34d2eac170999119912fb8b82a0570202926bb350325cc479d4adc2a"
+    }
+  ],
+  "fixtureIdentifier": "e145-portal-runtime-evidence-closure/source-observation-v1",
+  "fixtureStatus": "immutable-historical-source-observation",
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "historicalGenerator": {
+    "bytes": 284219,
+    "lines": 8679,
+    "outputIdentitySource": "E145 manifest.script",
+    "path": "gayax-web/scripts/verify-e145-portal-runtime-evidence-closure.mjs",
+    "sha256": "bec20a8a2c41c14d4d90a39f158dee4d9c0f290b5233ac48a36a80170d1167fa"
+  },
+  "historicalSourceBoundary": {
+    "claimedGloballyFrozenAtE145": false,
+    "currentProductSourceBoundary": "drift-diagnostic-only",
+    "originalBoundary": "canonical 二进制/数据库/NIF 字节按 pin 校验；当前源码与导入元数据仅记录 working tree 观察快照，不宣称全局冻结。",
+    "originalScope": "observed-current-working-tree",
+    "originalWorkspaceFilesPreservedByteForByte": true,
+    "preservedAsImmutableFixtureByE150": true
+  },
+  "issue": 122,
+  "metadataFileCount": 4,
+  "metadataFiles": [
+    {
+      "bytes": 12031,
+      "kind": "metadata",
+      "lines": 312,
+      "path": "e145-artifacts.json",
+      "role": "frozen E145 archived output pins and generator identity",
+      "sha256": "9441bdc71a9bdd8287e73e75ed4e239da2d078773001c53a91dc0fa587e226bf"
+    },
+    {
+      "bytes": 18483,
+      "kind": "metadata",
+      "lines": 451,
+      "path": "observed-facts.json",
+      "role": "frozen E145 source observation facts",
+      "sha256": "da436d4aba5aaf851f0f49cb6f9e552093813acdac177fe698d800a1743d8010"
+    },
+    {
+      "bytes": 11822,
+      "kind": "metadata",
+      "lines": 307,
+      "path": "source-anchors.json",
+      "role": "frozen 23 E145 source anchors",
+      "sha256": "ef9d450f34d9d779a081a4d423c49f0389f10f2df8cc87c10f1e5ffee86623b1"
+    }
+  ],
+  "observationDate": "2026-12-19",
+  "recordedByWorkItem": "E150",
+  "replayFidelity": {
+    "anchorsRecomputedFromFrozenBytes": true,
+    "archivedE145AssertionCount": 493,
+    "archivedE145AssertionsExecuted": false,
+    "claimsFullE145Replay": false,
+    "currentProductModulesImported": false,
+    "full493AlgorithmReplayPerformed": false,
+    "fullWorkspaceFilesPreserved": true,
+    "historicalObservationValuesFixed": true,
+    "importerAllowlistRendererServerFactsRecomputedFromFrozenBytes": true,
+    "liveRuntimeReplayPerformed": false,
+    "mode": "frozen-observation-plus-static-source-anchor-recomputation-v1"
+  },
+  "residualIds": [
+    "E145-R01",
+    "E145-R02",
+    "E145-R03",
+    "E145-R04",
+    "E145-R05",
+    "E145-R06",
+    "E145-R07"
+  ],
+  "runtimeClaim": false,
+  "schema": "gayax-e150-e145-source-observation-snapshot-index-v1",
+  "schemaVersion": 1,
+  "selfExcluded": "snapshot-index.json",
+  "sourceFileCount": 9,
+  "staticOnly": true,
+  "workspaceSources": [
+    {
+      "bytes": 33415,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/worlds.js",
+      "key": "worlds",
+      "lines": 1032,
+      "logicalPath": "gayax-web/src/worlds.js",
+      "role": "current-web-36-portal-gate-projection",
+      "sha256": "288502ee34d2eac170999119912fb8b82a0570202926bb350325cc479d4adc2a",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 561013,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/public/world-renderer.js",
+      "key": "worldRenderer",
+      "lines": 17718,
+      "logicalPath": "gayax-web/public/world-renderer.js",
+      "role": "current-web-portal-render-preload-draw-filters",
+      "sha256": "1f6fb8c03a24afb35e70c5ee78b76020dc9d2ccb0d6dcaa1d404ff2450b15fb0",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 3427,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/portal-assets.js",
+      "key": "portalAssets",
+      "lines": 126,
+      "logicalPath": "gayax-web/src/portal-assets.js",
+      "role": "current-web-portal-asset-allowlist",
+      "sha256": "4e3ca41c757ba6be67499fef8aece374c859a614caea4bfcf46707ae077e8569",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 65960,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/server.js",
+      "key": "server",
+      "lines": 2075,
+      "logicalPath": "gayax-web/src/server.js",
+      "role": "current-web-portal-routes",
+      "sha256": "4d8eb355d2107647f6fc6cae18c985bf72fe0118e4ecd10d0d1b64a718c5ff0f",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 36262,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/scripts/import-gayax-portal-assets.js",
+      "key": "portalImporter",
+      "lines": 1074,
+      "logicalPath": "gayax-web/scripts/import-gayax-portal-assets.js",
+      "role": "current-portal-nif-importer",
+      "sha256": "afe156ee98a0f6ee4737b83a63c46970c81d1ee05aed93163a44528638b72aa1",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 35985,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/scene-collision.js",
+      "key": "sceneCollision",
+      "lines": 1059,
+      "logicalPath": "gayax-web/src/scene-collision.js",
+      "role": "current-scene-collision-diagnostic-boundary",
+      "sha256": "8fe24a1e98fed61c283adddf6ca8edf620ec0d5b2a569af644fdb9f635e2394a",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 36679,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/environment-mesh.js",
+      "key": "environmentMesh",
+      "lines": 1032,
+      "logicalPath": "gayax-web/src/environment-mesh.js",
+      "role": "current-nif-collision-attribution",
+      "sha256": "13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 72067,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/src/nif-format.js",
+      "key": "nifFormat",
+      "lines": 2412,
+      "logicalPath": "gayax-web/src/nif-format.js",
+      "role": "current-nif-parser",
+      "sha256": "0f94e47b34ee887f133a990621e6d6528b800956bb2382185c1b167bfc3290bd",
+      "snapshotScope": "observed-current-working-tree"
+    },
+    {
+      "bytes": 8474,
+      "claimedGloballyFrozen": false,
+      "fixturePath": "source/gayax-web/scripts/legacy-mysql.js",
+      "key": "legacyMysql",
+      "lines": 304,
+      "logicalPath": "gayax-web/scripts/legacy-mysql.js",
+      "role": "current-frm-myd-reader",
+      "sha256": "23ca97417b2141339c7cdbbfea8a3eb0330041e07300e2f9b1e0e3329de3800f",
+      "snapshotScope": "observed-current-working-tree"
+    }
+  ]
+}
