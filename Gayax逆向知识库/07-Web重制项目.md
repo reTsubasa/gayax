@@ -2,6 +2,9 @@
 
 目标：基于 Gayax 原客户端/服务端资源与逆向证据，复刻一款可通过 Web 浏览器游玩的 B/S 架构多人在线游戏。它是持续工程目标，但不以兼容旧服运营环境或旧二进制封包为第一优先。
 
+> [!important] 2026-12-20 最新在线发布（`v0.5.3 / V076-01`，PID `146032`）
+> 已按 E171 将 `FUN_004a5b00` 严格单面合同迁移到室外相机：`det/uNum/vNum/tNum >= +1e-5f`、`f32(uNum+vNum) <= det`、严格 `t < best`，逆线性局部方向不归一化，命中距离保持世界尺度；移除 `cullMode: 'none'` 与 `doubleSided` 求交依赖，仍保持 `presentation-only / authoritativeCollision=false / completeCollisionGeometry=false`、延长射线、安全边距与 `propagate=4` 过滤。E171 原版验证器 **88/88**、专项 **6/6**；正向相机与相邻测试 **11/11**、冻结相机 QA **13/13**、发布相关组合 **32/32**；`app-version-smoke` 桌面/移动端均识别 `0.5.3`，在线 `/api/version` 与 `/api/health` 均为 `0.5.3`、17 Worlds、`droppedSteps=0`、`resyncs=0`。部署由提交 `297acc0` 的干净导出启动，旧 PID `84452` → 新 PID `146032`；切换前在线备份 `gayax-web/data/backups/gayax-web.pre-v0.5.3-20261219-171250.sqlite`（344,064 B、`integrity_check=ok`、SHA-256 `176ed8c568680b71b74ab984280c9c323954d240f8d03be1fd599c54c2451bfe`）。E171 实机 D3D8/像素对拍仍开放；正式记分卡保持 **71.51% / 46.92% A-only**、161 证据 / 145 链路，不提前提高。
+
 > [!important] 2026-12-20 最新在线发布（`v0.5.2 / V075-01`，PID `84452`）
 > 已按 E169 将 ZPID 到达落点改为“源世界坐标 + ZPID delta”，仅在目标区域 `tinfo` 禁止时整体回退 `origin XYZ`，并保留 Zone 321 下层落点与传送后的 `origin Z`。定向验收 `release-info + E169 = 6/6`、`app-version-smoke` 桌面端/移动端均显示 `0.5.2`；在线 `/api/version` 与 `/api/health` 均为 `0.5.2`、17 Worlds、`Cache-Control:no-store`。切换前已用 SQLite 在线备份生成 `gayax-web/data/backups/gayax-web.pre-v0.5.2-20261220-004035.sqlite`（344,064 B、`integrity_check=ok`、SHA-256 `176ed8c568680b71b74ab984280c9c323954d240f8d03be1fd599c54c2451bfe`），旧 PID `59608` → 新 PID `84452`、`droppedSteps=0`、`resyncs=0`。E171 已独立复跑 **88/88**、**6/6** 并撤回 v0.5.1 的“无背面剔除”旧口径；正向迁移由 #163 跟踪，在线 v0.5.2 不包含该相机改动。E170 物品效果候选仍未提交。当前正式记分卡仍保持 **71.51% / 46.92% A-only**、161 证据 / 145 链路，不提前提高。详见 [E169](06-分析轮次/2026-12-19-150-RR-06-RR-07-RR-02-E169-ZPID传送落点tinfo回退与室内坐标链静态闭环.md) 与 [E171](06-分析轮次/2026-12-19-151-RR-06-RR-07-RR-02-E171-单面三角求交与Cull状态链纠偏.md)。
 
