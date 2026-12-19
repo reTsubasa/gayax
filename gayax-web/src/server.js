@@ -104,6 +104,7 @@ import {
   getSkillRuntimeState,
   validateEquipItem,
 } from './gameplay-engine.js';
+import { buildInventoryUsePlan } from './item-use.js';
 import { getReleaseInfo } from './release-info.js';
 import {
   WORLDS,
@@ -667,6 +668,7 @@ export function createApplication(overrides = {}) {
   function serializeInventory(characterId) {
     return database.getInventory(characterId).map((row) => {
       const itemId = Number(row.item_key);
+      const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
       return {
         id: row.id,
         characterId: row.character_id,
@@ -680,7 +682,10 @@ export function createApplication(overrides = {}) {
           : 0,
         acquiredAt: row.acquired_at,
         updatedAt: row.updated_at,
-        item: Number.isSafeInteger(itemId) ? getItem(itemId) : null,
+        usable: item
+          ? buildInventoryUsePlan({ itemId, item }).ok
+          : false,
+        item,
       };
     });
   }

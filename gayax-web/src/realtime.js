@@ -31,6 +31,7 @@ import {
   getMob,
   getSkill,
 } from './game-data.js';
+import { buildInventoryUsePlan } from './item-use.js';
 import {
   createZoneMobRuntime,
   publicMobEntity,
@@ -441,6 +442,9 @@ function serializeInventory(rows, { includeSell = false } = {}) {
         : 0,
       acquiredAt: row.acquired_at,
       updatedAt: row.updated_at,
+      usable: item
+        ? buildInventoryUsePlan({ itemId, item }).ok
+        : false,
       item,
     };
     if (!includeSell) {
@@ -1072,6 +1076,9 @@ export class GameHub {
         break;
       case 'skill.learn':
         this.handleLearnSkill(connection, payload);
+        break;
+      case 'inventory.use':
+        this.handleInventoryUse(connection, payload);
         break;
       case 'world.travel':
         this.handleTravel(connection, payload);
@@ -2223,6 +2230,155 @@ export class GameHub {
     return pending;
   }
 
+  handleInventoryUse(connection, payload = {}) {
+    if (!this.requireAlive(connection)) {
+      return;
+    }
+    const now = this.now();
+    if (!this.requireNotCasting(connection, now)) {
+      return;
+    }
+    if (connection.translocate !== null && connection.translocate !== undefined) {
+      this.sendError(connection, 'TRAVEL_IN_FLIGHT', '传送请求正在处理中，请勿重复提交');
+      return;
+    }
+    if (!this.allowCombatAction(connection, now)) {
+      return;
+    }
+    const inventoryItemId = Number(payload.inventoryItemId);
+    const expectedQuantity = payload.expectedQuantity === undefined
+      ? null
+      : Number(payload.expectedQuantity);
+    if (
+      !Number.isSafeInteger(inventoryItemId)
+      || inventoryItemId < 1
+      || (
+        expectedQuantity !== null
+        && (!Number.isSafeInteger(expectedQuantity) || expectedQuantity < 1)
+      )
+    ) {
+      this.sendError(connection, 'INVALID_INVENTORY_ITEM', '背包物品编号或数量无效');
+      return;
+    }
+    const rows = typeof this.db.getInventory === 'function'
+      ? this.db.getInventory(connection.entity.id)
+      : (connection.inventory ?? []);
+    const row = rows.find((entry) => Number(entry.id) === inventoryItemId);
+    if (!row) {
+      this.sendError(connection, 'ITEM_NOT_FOUND', '背包中不存在该物品');
+      return;
+    }
+    if (row.equipped_slot || row.equippedSlot) {
+      this.sendError(connection, 'ITEM_EQUIPPED', '已装备物品不能直接使用');
+      return;
+    }
+    if (expectedQuantity !== null && Number(row.quantity) !== expectedQuantity) {
+      this.sendError(connection, 'ITEM_CHANGED', '物品数量已变化，请刷新背包');
+      return;
+    }
+    const itemId = Number(row.item_key ?? row.itemKey);
+    const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
+    if (!item) {
+      this.sendError(connection, 'ITEM_NOT_FOUND', '物品定义不存在');
+      return;
+    }
+    const plan = buildInventoryUsePlan({ itemId, item });
+    if (!plan.ok) {
+      this.sendError(connection, plan.code, plan.message);
+      return;
+    }
+    const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
+    if (!targetRuntime) {
+      this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+      return;
+    }
+    const cooldownReadyAt = Number(
+      connection.entity.skillCooldowns?.[String(plan.artId)] ?? 0,
+    );
+    if (Number.isFinite(cooldownReadyAt) && cooldownReadyAt > now) {
+      const seconds = Math.max(1, Math.ceil((cooldownReadyAt - now) / 1000));
+      this.sendError(connection, 'ON_COOLDOWN', `法术冷却中，还需 ${seconds} 秒`);
+      return;
+    }
+    const pending = this.createPendingItemCast(connection, {
+      plan,
+      inventoryItemId,
+      expectedQuantity: expectedQuantity ?? Number(row.quantity),
+      startedAt: now,
+    });
+    if (!pending) {
+      this.sendError(connection, 'CAST_IN_PROGRESS', '当前正在施法中');
+      return;
+    }
+    this.send(connection, 'inventory.use.started', {
+      inventoryItemId,
+      itemId,
+      itemName: plan.itemName,
+      artId: plan.artId,
+      castingTimeMs: pending.castingTimeMs,
+      dueAt: pending.dueAt,
+      source: plan.source,
+    });
+    if (pending.castingTimeMs <= 0) {
+      this.completePendingSkillCast(connection, now);
+    }
+  }
+
+  createPendingItemCast(
+    connection,
+    {
+      plan,
+      inventoryItemId,
+      expectedQuantity,
+      startedAt = this.now(),
+    } = {},
+  ) {
+    if (
+      !connection?.entity
+      || !connection?.runtime
+      || !connection?.character
+      || plan?.ok !== true
+      || connection.pendingCast
+    ) {
+      return null;
+    }
+    const start = Number.isFinite(Number(startedAt))
+      ? Number(startedAt)
+      : this.now();
+    const castingTimeMs = Math.max(
+      0,
+      Number.isFinite(Number(plan.castingTimeMs))
+        ? Number(plan.castingTimeMs)
+        : 0,
+    );
+    const pending = {
+      id: randomUUID(),
+      kind: 'item-cast',
+      phase: 'pending',
+      startedAt: start,
+      dueAt: start + castingTimeMs,
+      castingTimeMs,
+      prepared: plan,
+      skill: null,
+      skillId: null,
+      artId: plan.artId,
+      targetContext: null,
+      targetId: null,
+      targetSnapshot: null,
+      artRequest: null,
+      artPlan: null,
+      runtime: connection.runtime,
+      resourcesCommitted: false,
+      resourceCommit: null,
+      inventoryItemId,
+      expectedQuantity,
+    };
+    connection.pendingCast = pending;
+    connection.castPhase = 'pending';
+    connection.entity.pendingCastId = pending.id;
+    return pending;
+  }
+
   commitPendingSkillCastResources(connection, pending, completedAt) {
     const entity = connection.entity;
     const prepared = pending.prepared;
@@ -2947,17 +3103,25 @@ export class GameHub {
     pending.phase = 'cast_body';
     connection.castPhase = 'cast_body';
     let cleanupReason = 'completed';
-    try {
-      if (
-        connection.state !== 'active'
-        || connection.runtime !== pending.runtime
-        || !connection.entity
-        || !connection.character
-        || this.isConnectionDead(connection)
-      ) {
-        cleanupReason = 'invalid_connection';
-        return false;
+    if (
+      connection.state !== 'active'
+      || connection.runtime !== pending.runtime
+      || !connection.entity
+      || !connection.character
+      || this.isConnectionDead(connection)
+    ) {
+      cleanupReason = 'invalid_connection';
+      this.cleanupPendingSkillCast(connection, cleanupReason, pending);
+      return false;
+    }
+    if (pending.kind === 'item-cast') {
+      try {
+        return this.completePendingItemCast(connection, pending, completedAt);
+      } finally {
+        this.cleanupPendingSkillCast(connection, 'completed', pending);
       }
+    }
+    try {
       const commit = this.commitPendingSkillCastResources(
         connection,
         pending,
@@ -2994,6 +3158,132 @@ export class GameHub {
     } finally {
       this.cleanupPendingSkillCast(connection, cleanupReason, pending);
     }
+  }
+
+  completePendingItemCast(connection, pending, completedAt) {
+    const plan = pending.prepared;
+    const commit = this.commitPendingSkillCastResources(
+      connection,
+      pending,
+      completedAt,
+    );
+    if (!commit.ok) {
+      this.sendError(connection, commit.code, commit.message);
+      return false;
+    }
+    try {
+      this.emitPlayerUpdate(connection);
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast resource update failed', error);
+    }
+    this.persistConnection(connection);
+    try {
+      this.db.consumeInventoryItem(
+        connection.entity.id,
+        pending.inventoryItemId,
+        1,
+        pending.expectedQuantity,
+      );
+    } catch (error) {
+      if (error instanceof AppError) {
+        this.sendError(connection, error.code, error.message);
+      } else {
+        this.logger.error?.('[realtime] item cast consume failed', error);
+        this.sendError(connection, 'ITEM_CAST_FAILED', '卷轴消耗失败');
+      }
+      return false;
+    }
+    const inventoryRows = typeof this.db.getInventory === 'function'
+      ? this.db.getInventory(connection.entity.id)
+      : [];
+    const inventoryPayload = serializeInventory(inventoryRows);
+    const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
+    if (!targetRuntime) {
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+      return false;
+    }
+    let arrival;
+    try {
+      arrival = findSafeArrivalPoint(
+        targetRuntime.world,
+        plan.arrival.x,
+        plan.arrival.y,
+        this.config.characterRadius,
+        { avoidTransitions: true },
+      );
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast arrival failed', error);
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'ITEM_CAST_FAILED', '传送落点不可用');
+      return false;
+    }
+    let character;
+    try {
+      character = typeof this.db.teleportCharacter === 'function'
+        ? this.db.teleportCharacter(connection.entity.id, {
+            worldId: plan.targetWorldId,
+            x: arrival.x,
+            y: arrival.y,
+          })
+        : {
+            ...connection.character,
+            worldId: plan.targetWorldId,
+            x: arrival.x,
+            y: arrival.y,
+          };
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast teleport persistence failed', error);
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'ITEM_CAST_FAILED', '传送落点保存失败');
+      return false;
+    }
+    const oldRuntime = connection.runtime;
+    oldRuntime.mobRuntime?.clearAggroForPlayer(connection.entity.id, completedAt);
+    oldRuntime.entities.delete(connection.entity.id);
+    connection.runtime = targetRuntime;
+    connection.character = character;
+    connection.entity.x = arrival.x;
+    connection.entity.y = arrival.y;
+    resetJumpState(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
+    connection.entity.terrainSupport = resolveEntityTerrainSupport(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
+    connection.entity.dirX = 0;
+    connection.entity.dirY = 0;
+    connection.dirX = 0;
+    connection.dirY = 0;
+    connection.lastMoveVector = '0,0';
+    this.refreshConnectionCombat(connection, character);
+    targetRuntime.entities.set(connection.entity.id, connection.entity);
+    this.ensureMobRuntime(targetRuntime);
+    this.send(
+      connection,
+      'travel.arrived',
+      this.sessionPayload(connection, targetRuntime),
+    );
+    this.send(connection, 'item.cast.completed', {
+      inventoryItemId: pending.inventoryItemId,
+      itemId: plan.itemId,
+      itemName: plan.itemName,
+      artId: plan.artId,
+      portalId: plan.portalId,
+      targetWorldId: plan.targetWorldId,
+      consumed: true,
+      castingTimeMs: pending.castingTimeMs,
+      completedAt,
+      source: plan.source,
+    });
+    this.send(connection, 'inventory.updated', { items: inventoryPayload });
+    this.broadcastSnapshot(oldRuntime);
+    this.broadcastSnapshot(targetRuntime);
+    return true;
   }
 
   processPendingSkillCasts({ runtime = null, now = this.now() } = {}) {

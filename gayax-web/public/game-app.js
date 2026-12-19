@@ -322,6 +322,7 @@ const state = {
   inventoryLoadError: null,
   inventoryMutationSeq: 0,
   inventoryLoadingSeq: 0,
+  inventoryUsePending: false,
   quests: [],
   npcDialog: null,
   npcDialogPending: false,
@@ -596,6 +597,9 @@ function createGameIconElement(iconCode, { label = '' } = {}) {
 let itemCardOverlay = null;
 
 function handleItemCardAction(action, controls = {}) {
+  if (action.kind === 'use') {
+    return useInventoryItem(action.entry, action.name);
+  }
   if (action.kind === 'discard') {
     return discardInventoryItem(action.entry, action.name);
   }
@@ -2206,6 +2210,15 @@ function handleSocketMessage(message) {
     case 'skill.learned':
       handleSkillLearned(payload);
       break;
+    case 'inventory.use.started':
+      handleInventoryUseStarted(payload);
+      break;
+    case 'item.cast.completed':
+      handleItemCastCompleted(payload);
+      break;
+    case 'inventory.updated':
+      handleInventoryUpdated(payload);
+      break;
     case 'npc.dialog':
       handleNpcDialog(payload);
       break;
@@ -3122,6 +3135,32 @@ function handleSkillLearned(payload) {
   if (isPanelOpen('skills')) renderSkillsDrawer();
 }
 
+function handleInventoryUseStarted(payload = {}) {
+  state.inventoryUsePending = true;
+  const name = payload.itemName || '物品';
+  const seconds = Math.max(0, Number(payload.castingTimeMs) / 1000);
+  const duration = seconds > 0 ? `，施放时间 ${seconds.toFixed(1)} 秒` : '';
+  showToast(`开始施放「${name}」${duration}`, 3600);
+  appendCombatMessage(`开始施放「${name}」${duration}`, 'is-skill');
+}
+
+function handleItemCastCompleted(payload = {}) {
+  state.inventoryUsePending = false;
+  const name = payload.itemName || '物品';
+  appendCombatMessage(`已使用「${name}」并抵达目标传送点`, 'is-skill');
+  showToast(`已使用「${name}」`, 3200);
+}
+
+function handleInventoryUpdated(payload = {}) {
+  if (!Array.isArray(payload.items)) {
+    if (isPanelOpen('inventory')) reloadInventoryDrawer();
+    return;
+  }
+  const items = commitInventorySnapshot(payload.items);
+  if (isPanelOpen('inventory')) renderInventoryDrawer(items);
+  if (isPanelOpen('character')) renderCharacterDrawer();
+}
+
 function normalizeQuestList(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -3849,6 +3888,10 @@ function handleServerError(payload) {
     state.pendingLearnSkillId = null;
     if (isPanelOpen('character')) renderCharacterDrawer();
   }
+  if (state.inventoryUsePending) {
+    state.inventoryUsePending = false;
+    if (isPanelOpen('inventory')) reloadInventoryDrawer();
+  }
   if (state.travelPendingId !== null) {
     state.travelPendingId = null;
     state.travelReadyAt = 0;
@@ -4508,6 +4551,7 @@ async function startGameSession(payload) {
   state.inventoryLoadSeq += 1;
   state.inventoryLoadError = null;
   state.inventoryMutationSeq += 1;
+  state.inventoryUsePending = false;
   state.quests = normalizeQuestList(payload.quests);
   state.npcDialog = null;
   state.npcDialogPending = false;
@@ -7129,8 +7173,10 @@ function drawZoneMap() {
       ctx.fillStyle = '#100f0d';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(regionImage, layout.originX, layout.originY, layout.drawWidth, layout.drawHeight);
-      const rotation = Math.atan2(arrow.x, arrow.y);
-      drawZoneMapPlayerArrow(ctx, point, { ...arrow, rotation });
+      drawZoneMapPlayerArrow(ctx, point, {
+        ...arrow,
+        rotation: arrow.rotation,
+      });
       if (zoneMap.atlas?.isConnected) updateAtlasPointer(zoneMap.atlas, world, actor, arrow);
       if (!zoneMap.showingRegion) {
         zoneMap.showingRegion = true;
@@ -7142,7 +7188,7 @@ function drawZoneMap() {
       Object.assign(canvas.dataset, {
         mapKind: 'regional-map', zoneId: zoneMap.worldId,
         zoneMapGeneration: zoneMap.generation, pointerProjection: 'regional-image',
-        pointerX: point.x, pointerY: point.y, pointerRotation: rotation,
+        pointerX: point.x, pointerY: point.y, pointerRotation: arrow.rotation,
         pointerWorldX: actor.rx ?? actor.x, pointerWorldY: actor.ry ?? actor.y,
         pointerState: arrow.isMoving ? 'moving' : 'idle',
         pointerRotationSource: arrow.hasDirection ? 'direction' : 'fallback',
@@ -7948,6 +7994,32 @@ function equipmentSlotLabel(slot) {
   return equipmentSlotLabels[slot] || slot || '未知槽位';
 }
 
+function useInventoryItem(entry, name) {
+  if (
+    state.inventoryUsePending
+    || entry.equippedSlot
+    || Number(entry.characterId) !== Number(state.selfId)
+  ) {
+    return;
+  }
+  if (!sendEnvelope('inventory.use', {
+    inventoryItemId: entry.id,
+    expectedQuantity: entry.quantity,
+  })) {
+    showToast('尚未连接到游戏世界');
+    return;
+  }
+  state.inventoryUsePending = true;
+  showToast(`正在施放「${name}」…`);
+  if (isPanelOpen('inventory')) {
+    if (Array.isArray(state.inventoryCache)) {
+      renderInventoryDrawer(state.inventoryCache);
+    } else {
+      reloadInventoryDrawer();
+    }
+  }
+}
+
 async function discardInventoryItem(entry, name) {
   if (entry.equippedSlot || Number(entry.characterId) !== Number(state.selfId)) return;
   if (!window.confirm(`确定丢弃「${name}」1 件？丢弃后将永久删除，无法找回。`)) return;
@@ -8050,6 +8122,7 @@ function renderInventoryDrawer(items) {
       context: ITEM_CARD_CONTEXTS.INVENTORY,
       entry,
       item: entry.item ?? {},
+      actionsLocked: state.inventoryUsePending,
     });
     list.append(createGameItemCardTile(model, {
       className: entry.equippedSlot
@@ -8393,8 +8466,7 @@ function updateAtlasPointer(atlas, world, self, arrow) {
   if (!point) return;
   pointer.style.left = point.x / image.naturalWidth * 100 + '%';
   pointer.style.top = point.y / image.naturalHeight * 100 + '%';
-  const rotation = Math.atan2(arrow.x, arrow.y);
-  pointer.style.transform = 'translate(-50%, -50%) rotate(' + rotation + 'rad)';
+  pointer.style.transform = 'translate(-50%, -50%) rotate(' + arrow.rotation + 'rad)';
 }
 
 function appendRegionMap(body) {
@@ -8905,6 +8977,7 @@ function cleanupGame() {
   state.inventoryLoadError = null;
   state.inventoryMutationSeq += 1;
   state.inventoryLoadingSeq += 1;
+  state.inventoryUsePending = false;
   state.quests = [];
   state.npcDialog = null;
   state.npcDialogPending = false;

@@ -1,8 +1,48 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.32",
+  "current": "0.5.0",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.0",
+      "date": "2026-12-19",
+      "title": "消耗品施放与地图方向修复",
+      "summary": "背包物品卡可施放 40 个已确认固定 Portal 的传送卷轴并按 Art 规则扣费、消耗与传送；修正区域主地图和右下角 atlas 的玩家方向箭头。",
+      "changes": [
+        {
+          "id": "V073-01",
+          "kind": "feature",
+          "title": "接通传送卷轴背包施放、消耗、施法冷却与固定 Portal 落点",
+          "scope": ["inventory", "travel", "combat"],
+          "refs": [
+            "gayax-web/src/item-use.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/server.js",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js"
+          ]
+        },
+        {
+          "id": "V073-02",
+          "kind": "bugfix",
+          "title": "修复所在 Zone 主地图与 atlas 箭头方向覆盖错误",
+          "scope": ["world-map", "hud"],
+          "refs": ["gayax-web/public/game-app.js"]
+        },
+        {
+          "id": "V073-03",
+          "kind": "governance",
+          "title": "新增 RF-W052 室内接地、桥体相机 AABB 与 Active Zone 覆盖回归 QA",
+          "scope": ["world-map", "qa", "traceability"],
+          "refs": [
+            "gayax-web/src/rf-w052-grounding-regression-qa.js",
+            "gayax-web/scripts/qa-rf-w052-grounding-regression.mjs",
+            "gayax-web/test/rf-w052-grounding-regression.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.32",
       "date": "2026-12-19",

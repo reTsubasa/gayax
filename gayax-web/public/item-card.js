@@ -241,6 +241,25 @@ export function buildItemCardModel({
         disabled: pending || actionsLocked,
       });
     } else {
+      const legacyUsableHeuristic = rawItem?.category === 'scroll'
+        && rawItem?.proc?.category === 'inventory'
+        && Number(rawItem?.proc?.id) !== 0;
+      const usableInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+        && entry?.id
+        && (
+          entry?.usable === undefined
+            ? legacyUsableHeuristic
+            : entry.usable === true
+        );
+      if (usableInventoryItem) {
+        actions.push({
+          kind: 'use',
+          entry,
+          name,
+          label: pending ? '使用中…' : '使用',
+          disabled: pending || actionsLocked,
+        });
+      }
       for (const slot of equippableSlots) {
         actions.push({
           kind: 'equip',
