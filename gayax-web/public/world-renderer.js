@@ -176,6 +176,28 @@ function finiteNullable(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function buildWaterRuntimePlacementMetrics({
+  placement,
+  eligible,
+  clippingPolicy,
+}) {
+  return {
+    overlapWidth: finiteNullable(placement?.overlapWidth),
+    overlapHeight: finiteNullable(placement?.overlapHeight),
+    overlapArea: finiteNullable(placement?.overlapArea),
+    outsideArea: finiteNullable(placement?.outsideArea),
+    outsideRatio: finiteNullable(placement?.outsideRatio),
+    outsideWidth: finiteNullable(placement?.outsideWidth),
+    outsideHeight: finiteNullable(placement?.outsideHeight),
+    boundaryContactOnly: Boolean(placement?.boundaryContactOnly),
+    boundaryToleranceApplied: Boolean(placement?.boundaryToleranceApplied),
+    requestEligible: Boolean(eligible),
+    geometryClipped: false,
+    clippingPolicy:
+      clippingPolicy ?? 'unresolved-runtime-not-implemented',
+  };
+}
+
 function normalizeWaterRuntimeBounds(bounds) {
   if (!bounds || typeof bounds !== 'object') {
     throw waterRuntimeError(
@@ -267,6 +289,7 @@ export function resolveWaterRuntimeZonePlan(world) {
       eligibleEntries: [],
       blockedEntries: [],
       bounds: null,
+      placementDiagnostics: null,
       warnings: [],
     };
   }
@@ -379,6 +402,7 @@ export function resolveWaterRuntimeZonePlan(world) {
       : asset.placement?.status !== 'within-modern-zone'
         ? `placement-${asset.placement?.status ?? 'unverified'}`
         : null;
+    const eligible = blockReason === null;
     return {
       nifId,
       family: Number(asset.family),
@@ -390,12 +414,39 @@ export function resolveWaterRuntimeZonePlan(world) {
         asset.placement?.boundaryToleranceApplied,
       ),
       localBounds: asset.placement?.localBounds ?? null,
-      eligible: blockReason === null,
+      sourceBounds: asset.bounds ?? null,
+      eligible,
       blockReason,
+      placementMetrics: buildWaterRuntimePlacementMetrics({
+        placement: asset.placement,
+        eligible,
+        clippingPolicy: placement.clippingPolicy,
+      }),
     };
   });
   const eligibleEntries = entries.filter((entry) => entry.eligible);
   const blockedEntries = entries.filter((entry) => !entry.eligible);
+  const placementDiagnostics = {
+    policy: 'whole-family-fail-closed',
+    clippingPolicy:
+      placement.clippingPolicy ?? 'unresolved-runtime-not-implemented',
+    geometryClipped: false,
+    modernZoneGeometryClippingImplemented: false,
+    eligibleEntryCount: eligibleEntries.length,
+    blockedEntryCount: blockedEntries.length,
+    blockedNifIds: blockedEntries.map((entry) => entry.nifId),
+    blockReasons: [
+      ...new Set(blockedEntries.map((entry) => entry.blockReason)),
+    ],
+    entries: entries.map((entry) => ({
+      nifId: entry.nifId,
+      eligible: entry.eligible,
+      blockReason: entry.blockReason,
+      placementStatus: entry.placementStatus,
+      boundaryToleranceApplied: entry.boundaryToleranceApplied,
+      ...entry.placementMetrics,
+    })),
+  };
   return {
     schema: WATER_RUNTIME_SCHEMA,
     applicable: true,
@@ -416,6 +467,7 @@ export function resolveWaterRuntimeZonePlan(world) {
     entries,
     eligibleEntries,
     blockedEntries,
+    placementDiagnostics,
     warnings: Array.isArray(placement.warnings) ? placement.warnings : [],
   };
 }
@@ -605,6 +657,12 @@ function createWaterNifReader(view, start, end, blockIndex) {
       offset += 4;
       return value;
     },
+    i32(label) {
+      need(4, label);
+      const value = view.getInt32(offset, true);
+      offset += 4;
+      return value;
+    },
     f32(label) {
       need(4, label);
       const value = view.getFloat32(offset, true);
@@ -620,11 +678,20 @@ function createWaterNifReader(view, start, end, blockIndex) {
       }
       return values;
     },
+    skip(length, label) {
+      need(length, label);
+      offset += length;
+    },
   };
 }
 
-function parseWaterTriShapeData(bytesView, block, expectedVertexCount = null) {
-  if (block.type !== 'NiTriShapeData') {
+function parseWaterTriGeometryHead(
+  bytesView,
+  block,
+  expectedVertexCount,
+  supportedTypes,
+) {
+  if (!supportedTypes.includes(block.type)) {
     throw waterRuntimeError(
       'WATER_NIF_GEOMETRY_TYPE_UNSUPPORTED',
       `水体几何块类型不支持：${block.type}`,
@@ -700,6 +767,26 @@ function parseWaterTriShapeData(bytesView, block, expectedVertexCount = null) {
     }
     uvSets.push(uvs);
   }
+  return {
+    reader,
+    geometry: {
+      vertexCount,
+      positions,
+      normals,
+      uvSetCount,
+      uvSets,
+    },
+  };
+}
+
+function parseWaterTriShapeData(bytesView, block, expectedVertexCount = null) {
+  const { reader, geometry } = parseWaterTriGeometryHead(
+    bytesView,
+    block,
+    expectedVertexCount,
+    ['NiTriShapeData'],
+  );
+  const { vertexCount } = geometry;
   const triangleCount = reader.u16('triangleCount');
   const trianglePointCount = reader.u32('trianglePointCount');
   if (trianglePointCount !== triangleCount * 3) {
@@ -720,14 +807,150 @@ function parseWaterTriShapeData(bytesView, block, expectedVertexCount = null) {
     indices[index] = vertexIndex;
   }
   return {
-    vertexCount,
+    ...geometry,
     triangleCount,
     trianglePointCount,
-    positions,
-    normals,
-    uvSetCount,
-    uvSets,
     indices,
+  };
+}
+
+function parseWaterTriStripsData(
+  bytesView,
+  block,
+  expectedVertexCount = null,
+  expectedStripCount = null,
+  expectedStripPointCount = null,
+) {
+  const { reader, geometry } = parseWaterTriGeometryHead(
+    bytesView,
+    block,
+    expectedVertexCount,
+    ['NiTriStripsData'],
+  );
+  const { vertexCount } = geometry;
+  const triangleCount = reader.u16('triangleCount');
+  const stripCount = reader.u16('stripCount');
+  if (
+    expectedStripCount !== null
+    && Number(expectedStripCount) !== stripCount
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_MISMATCH',
+      `水体条带数不匹配：${stripCount} != ${expectedStripCount}`,
+    );
+  }
+  const stripLengths = [];
+  let stripPointCount = 0;
+  let expectedTriangleCount = 0;
+  for (let stripIndex = 0; stripIndex < stripCount; stripIndex += 1) {
+    const stripLength = reader.u16(`stripLengths[${stripIndex}]`);
+    stripLengths.push(stripLength);
+    stripPointCount += stripLength;
+    expectedTriangleCount += Math.max(0, stripLength - 2);
+  }
+  if (
+    expectedStripPointCount !== null
+    && Number(expectedStripPointCount) !== stripPointCount
+  ) {
+    throw waterRuntimeError(
+      'WATER_NIF_GEOMETRY_MISMATCH',
+      `水体条带索引数不匹配：${stripPointCount} != ${expectedStripPointCount}`,
+    );
+  }
+  if (expectedTriangleCount !== triangleCount) {
+    throw waterRuntimeError(
+      'WATER_NIF_INVALID_GEOMETRY',
+      `水体条带展开三角数不匹配：${triangleCount} != ${expectedTriangleCount}`,
+    );
+  }
+  const stripIndices = new Uint16Array(stripPointCount);
+  for (let index = 0; index < stripPointCount; index += 1) {
+    const vertexIndex = reader.u16(`stripIndices[${index}]`);
+    if (vertexIndex >= vertexCount) {
+      throw waterRuntimeError(
+        'WATER_NIF_INVALID_GEOMETRY',
+        `水体条带索引越界：${vertexIndex} >= ${vertexCount}`,
+      );
+    }
+    stripIndices[index] = vertexIndex;
+  }
+  const trianglePointCount = triangleCount * 3;
+  const indices = new Uint16Array(trianglePointCount);
+  let outputOffset = 0;
+  let stripOffset = 0;
+  for (const stripLength of stripLengths) {
+    for (let index = 0; index + 2 < stripLength; index += 1) {
+      const first = stripIndices[stripOffset + index];
+      const second = stripIndices[stripOffset + index + 1];
+      const third = stripIndices[stripOffset + index + 2];
+      if ((index & 1) === 0) {
+        indices[outputOffset] = first;
+        indices[outputOffset + 1] = second;
+        indices[outputOffset + 2] = third;
+      } else {
+        indices[outputOffset] = first;
+        indices[outputOffset + 1] = third;
+        indices[outputOffset + 2] = second;
+      }
+      outputOffset += 3;
+    }
+    stripOffset += stripLength;
+  }
+  return {
+    ...geometry,
+    triangleCount,
+    trianglePointCount,
+    indices,
+    stripCount,
+    stripLengths,
+    stripPointCount,
+  };
+}
+
+function parseWaterZBufferProperty(bytesView, block) {
+  if (!block || block.type !== 'NiZBufferProperty') {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_MISSING',
+      `水体 ZBuffer 块缺失：${block?.index ?? 'missing'}`,
+    );
+  }
+  const view = new DataView(
+    bytesView.buffer,
+    bytesView.byteOffset,
+    bytesView.byteLength,
+  );
+  const reader = createWaterNifReader(
+    view,
+    block.bodyOffset,
+    block.endOffset,
+    block.index,
+  );
+  const nameLength = reader.u32('name.length');
+  reader.skip(nameLength, 'name');
+  reader.i32('extraDataRef');
+  reader.i32('controllerRef');
+  const flags = reader.u16('flags');
+  const functionCode = reader.u32('function');
+  if (flags !== 1 && flags !== 3) {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_FLAGS_UNSUPPORTED',
+      `水体 ZBuffer flags 不支持：${flags}`,
+    );
+  }
+  if (functionCode !== 3) {
+    throw waterRuntimeError(
+      'WATER_NIF_ZBUFFER_FUNCTION_UNSUPPORTED',
+      `水体 ZBuffer function 不支持：${functionCode}`,
+    );
+  }
+  return {
+    blockIndex: block.index,
+    flags,
+    test: (flags & 0x0001) !== 0,
+    write: (flags & 0x0002) !== 0,
+    functionCode,
+    functionName: 'LEQUAL',
+    functionEnumEvidence: 'inferred-B',
   };
 }
 
@@ -930,6 +1153,8 @@ export function buildWaterRuntimeRenderData({
   const skippedShapes = [];
   const texturesByKey = new Map();
   const residuals = new Set();
+  const zBufferCache = new Map();
+  let hasTransparentRawWrite = false;
   const unionMinimum = [
     Number.POSITIVE_INFINITY,
     Number.POSITIVE_INFINITY,
@@ -941,25 +1166,33 @@ export function buildWaterRuntimeRenderData({
     Number.NEGATIVE_INFINITY,
   ];
   const sceneShapes = Array.isArray(scene.shapes) ? scene.shapes : [];
+  const skipShape = (shapeIndex, shape, reason, extra = {}) => {
+    skippedShapes.push({
+      shapeIndex,
+      blockIndex: shape.blockIndex ?? null,
+      geometryType: shape.geometryType ?? null,
+      primitiveKind: shape.primitiveKind ?? null,
+      reason,
+      ...extra,
+    });
+    residuals.add(reason);
+  };
   for (let shapeIndex = 0; shapeIndex < sceneShapes.length; shapeIndex += 1) {
     const shape = sceneShapes[shapeIndex];
-    if (
-      shape.geometryType !== 'NiTriShapeData'
-      || shape.primitiveKind !== 'mesh'
-    ) {
+    const isTriShape = shape.geometryType === 'NiTriShapeData';
+    const isTriStrips = shape.geometryType === 'NiTriStripsData';
+    if ((!isTriShape && !isTriStrips) || shape.primitiveKind !== 'mesh') {
       const reason = shape.geometryType === 'NiRotatingParticlesData'
         ? 'particle-evaluation-deferred'
-        : shape.geometryType === 'NiTriStripsData'
-          ? 'tristrips-decode-deferred'
-          : 'unsupported-geometry-type';
-      skippedShapes.push({
-        shapeIndex,
-        blockIndex: shape.blockIndex ?? null,
-        geometryType: shape.geometryType ?? null,
-        primitiveKind: shape.primitiveKind ?? null,
-        reason,
+        : 'unsupported-geometry-type';
+      skipShape(shapeIndex, shape, reason, {
+        sourceVertexCount: finiteNullable(shape.sourceVertexCount),
+        sourceTriangleCount: finiteNullable(shape.sourceTriangleCount),
+        geometryBlockIndex: finiteNullable(shape.geometryBlockIndex),
+        controllerBlockIndexCount: Array.isArray(shape.controllerBlockIndices)
+          ? shape.controllerBlockIndices.length
+          : 0,
       });
-      residuals.add(reason);
       continue;
     }
     const geometryBlockIndex = Number(shape.geometryBlockIndex);
@@ -970,11 +1203,19 @@ export function buildWaterRuntimeRenderData({
         `水体几何块越界：${geometryBlockIndex}`,
       );
     }
-    const geometry = parseWaterTriShapeData(
-      bytesView,
-      block,
-      shape.sourceVertexCount,
-    );
+    const geometry = isTriStrips
+      ? parseWaterTriStripsData(
+        bytesView,
+        block,
+        shape.sourceVertexCount,
+        shape.stripCount,
+        shape.stripPointCount,
+      )
+      : parseWaterTriShapeData(
+        bytesView,
+        block,
+        shape.sourceVertexCount,
+      );
     if (
       Number(shape.sourceTriangleCount) !== geometry.triangleCount
       || Number(shape.uvSetCount) !== geometry.uvSetCount
@@ -984,11 +1225,6 @@ export function buildWaterRuntimeRenderData({
         `水体几何合同不匹配：${nifId}#${shape.blockIndex}`,
       );
     }
-    const transformed = transformWaterGeometryToZoneLocal(
-      geometry,
-      shape.worldMatrix,
-      bounds,
-    );
     const material = shape.material;
     const alpha = shape.alpha;
     const materialOpacity = Number(material?.alpha);
@@ -1001,37 +1237,64 @@ export function buildWaterRuntimeRenderData({
       || materialOpacity < 0
       || materialOpacity > 1
     ) {
-      skippedShapes.push({
-        shapeIndex,
-        blockIndex: shape.blockIndex ?? null,
-        geometryType: shape.geometryType,
-        primitiveKind: shape.primitiveKind,
-        reason: 'material-contract-unverified',
-      });
-      residuals.add('material-contract-unverified');
+      skipShape(shapeIndex, shape, 'material-contract-unverified');
       continue;
     }
     const sourceBlendName =
       alpha?.sourceBlendName ?? alpha?.blendSourceName ?? null;
     const destinationBlendName =
       alpha?.destinationBlendName ?? alpha?.blendDestinationName ?? null;
-    if (
-      !alpha
-      || alpha.blend !== true
-      || sourceBlendName !== 'SRC_ALPHA'
-      || destinationBlendName !== 'ONE_MINUS_SRC_ALPHA'
-      || alpha.test !== false
-    ) {
-      skippedShapes.push({
+    const isTransparent = Boolean(alpha);
+    if (isTransparent) {
+      if (
+        alpha.blend !== true
+        || sourceBlendName !== 'SRC_ALPHA'
+        || destinationBlendName !== 'ONE_MINUS_SRC_ALPHA'
+        || alpha.test !== false
+      ) {
+        skipShape(shapeIndex, shape, 'alpha-contract-unverified');
+        continue;
+      }
+    } else if (materialOpacity !== 1) {
+      skipShape(
         shapeIndex,
-        blockIndex: shape.blockIndex ?? null,
-        geometryType: shape.geometryType,
-        primitiveKind: shape.primitiveKind,
-        reason: 'alpha-contract-unverified',
-      });
-      residuals.add('alpha-contract-unverified');
+        shape,
+        'opaque-material-contract-unverified',
+      );
       continue;
     }
+    const zBufferMetadata = shape.zBuffer;
+    const zBufferBlockIndex = Number(zBufferMetadata?.blockIndex);
+    const zBufferFlags = Number(zBufferMetadata?.flags);
+    if (
+      !zBufferMetadata
+      || !Number.isInteger(zBufferBlockIndex)
+      || ![1, 3].includes(zBufferFlags)
+    ) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    let zBuffer = zBufferCache.get(zBufferBlockIndex);
+    if (!zBuffer) {
+      zBuffer = parseWaterZBufferProperty(
+        bytesView,
+        nif.blocks[zBufferBlockIndex],
+      );
+      zBufferCache.set(zBufferBlockIndex, zBuffer);
+    }
+    if (zBuffer.flags !== zBufferFlags || zBuffer.test !== true) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    if (!isTransparent && zBuffer.write !== true) {
+      skipShape(shapeIndex, shape, 'zbuffer-contract-unverified');
+      continue;
+    }
+    const transformed = transformWaterGeometryToZoneLocal(
+      geometry,
+      shape.worldMatrix,
+      bounds,
+    );
     const textureSpec = resolveWaterRuntimeBaseTexture({
       shape,
       textureWhitelist: allowedTextures,
@@ -1060,6 +1323,9 @@ export function buildWaterRuntimeRenderData({
     if (slots.some((slot) => slot?.slot === 'detail' || slot?.slot === 'dark')) {
       residuals.add('detail-and-dark-texture-stages-deferred');
     }
+    const materialKind = isTransparent ? 'alpha-blended' : 'opaque';
+    const depthWrite = !isTransparent;
+    if (isTransparent && zBuffer.write) hasTransparentRawWrite = true;
     for (let axis = 0; axis < 3; axis += 1) {
       unionMinimum[axis] = Math.min(
         unionMinimum[axis],
@@ -1074,11 +1340,14 @@ export function buildWaterRuntimeRenderData({
       shapeIndex,
       blockIndex: shape.blockIndex,
       geometryBlockIndex,
+      geometryType: shape.geometryType,
       name: shape.name ?? null,
       primitiveKind: shape.primitiveKind,
       vertexCount: geometry.vertexCount,
       triangleCount: geometry.triangleCount,
       trianglePointCount: geometry.trianglePointCount,
+      stripCount: geometry.stripCount ?? null,
+      stripPointCount: geometry.stripPointCount ?? null,
       positions: transformed.positions,
       normals: transformed.normals,
       uvs: geometry.uvSets[textureSpec.uvSet],
@@ -1100,13 +1369,30 @@ export function buildWaterRuntimeRenderData({
         opacity: materialOpacity,
       },
       alpha: {
-        flags: Number(alpha.flags),
-        blend: true,
-        sourceBlendName,
-        destinationBlendName,
+        flags: isTransparent ? Number(alpha.flags) : 0,
+        blend: isTransparent,
+        sourceBlendName: isTransparent ? sourceBlendName : null,
+        destinationBlendName: isTransparent ? destinationBlendName : null,
         test: false,
-        threshold: Number(alpha.threshold ?? 0),
-        noSorter: Boolean(alpha.noSorter),
+        threshold: isTransparent ? Number(alpha.threshold ?? 0) : 0,
+        noSorter: isTransparent ? Boolean(alpha.noSorter) : true,
+      },
+      materialState: {
+        kind: materialKind,
+        blend: isTransparent,
+        alphaTest: false,
+        opacity: materialOpacity,
+        depthTest: true,
+        depthWrite,
+        rawDepthWrite: zBuffer.write,
+        depthWritePolicy: isTransparent
+          ? 'w031-transparent-compat'
+          : 'opaque-raw-zbuffer',
+        depthFunctionCode: zBuffer.functionCode,
+        depthFunctionName: zBuffer.functionName,
+      },
+      zBuffer: {
+        ...zBuffer,
       },
       texture: textureSpec,
     });
@@ -1129,6 +1415,10 @@ export function buildWaterRuntimeRenderData({
   if (shapes.length > 0) {
     residuals.add('original-lighting-fog-reflection-refraction-deferred');
     residuals.add('transparent-sorting-deferred');
+    residuals.add('depth-function-enum-label-inferred');
+  }
+  if (hasTransparentRawWrite) {
+    residuals.add('transparent-depth-write-policy-deferred');
   }
   const hasBounds = shapes.length > 0;
   const vertexCount = shapes.reduce((sum, shape) => sum + shape.vertexCount, 0);
@@ -1136,6 +1426,22 @@ export function buildWaterRuntimeRenderData({
     (sum, shape) => sum + shape.triangleCount,
     0,
   );
+  const opaqueShapeCount = shapes.filter(
+    (shape) => shape.materialState.kind === 'opaque',
+  ).length;
+  const alphaBlendedShapeCount = shapes.length - opaqueShapeCount;
+  const depthWriteShapeCount = shapes.filter(
+    (shape) => shape.materialState.depthWrite,
+  ).length;
+  const rawDepthWriteShapeCount = shapes.filter(
+    (shape) => shape.materialState.rawDepthWrite,
+  ).length;
+  const tristripsShapeCount = shapes.filter(
+    (shape) => shape.geometryType === 'NiTriStripsData',
+  ).length;
+  const deferredParticleShapeCount = skippedShapes.filter(
+    (shape) => shape.reason === 'particle-evaluation-deferred',
+  ).length;
   return {
     schema: WATER_RUNTIME_SCHEMA,
     nifId,
@@ -1152,6 +1458,22 @@ export function buildWaterRuntimeRenderData({
       triangleCount,
       materialInstanceCount: shapes.length,
       textureCount: texturesByKey.size,
+      opaqueShapeCount,
+      alphaBlendedShapeCount,
+      depthWriteShapeCount,
+      rawDepthWriteShapeCount,
+      tristripsShapeCount,
+      deferredParticleShapeCount,
+      materialStateCounts: {
+        opaque: opaqueShapeCount,
+        alphaBlended: alphaBlendedShapeCount,
+      },
+      depthStateCounts: {
+        tested: shapes.length,
+        writeEnabled: depthWriteShapeCount,
+        writeDisabled: shapes.length - depthWriteShapeCount,
+        rawWriteRequested: rawDepthWriteShapeCount,
+      },
       bounds: hasBounds
         ? { min: unionMinimum, max: unionMaximum }
         : null,
@@ -1564,6 +1886,12 @@ export async function loadWaterRuntimeZoneAssets({
         triangleCount: 0,
         materialInstanceCount: 0,
         textureCount: 0,
+        opaqueShapeCount: 0,
+        alphaBlendedShapeCount: 0,
+        depthWriteShapeCount: 0,
+        rawDepthWriteShapeCount: 0,
+        tristripsShapeCount: 0,
+        deferredParticleShapeCount: 0,
       },
     };
   }
@@ -1593,6 +1921,12 @@ export async function loadWaterRuntimeZoneAssets({
         triangleCount: 0,
         materialInstanceCount: 0,
         textureCount: 0,
+        opaqueShapeCount: 0,
+        alphaBlendedShapeCount: 0,
+        depthWriteShapeCount: 0,
+        rawDepthWriteShapeCount: 0,
+        tristripsShapeCount: 0,
+        deferredParticleShapeCount: 0,
       },
     };
   }
@@ -1700,6 +2034,30 @@ export async function loadWaterRuntimeZoneAssets({
       ),
       materialInstanceCount: renderedShapeCount,
       textureCount: textureKeys.size,
+      opaqueShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.opaqueShapeCount,
+        0,
+      ),
+      alphaBlendedShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.alphaBlendedShapeCount,
+        0,
+      ),
+      depthWriteShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.depthWriteShapeCount,
+        0,
+      ),
+      rawDepthWriteShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.rawDepthWriteShapeCount,
+        0,
+      ),
+      tristripsShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.tristripsShapeCount,
+        0,
+      ),
+      deferredParticleShapeCount: readyEntries.reduce(
+        (sum, entry) => sum + entry.renderData.stats.deferredParticleShapeCount,
+        0,
+      ),
     },
   };
 }
@@ -1774,6 +2132,51 @@ export function buildWaterRuntimeDiagnostics({
     ?? normalizedEntries.reduce((sum, entry) => sum + Number(entry?.drawCalls ?? 0), 0),
   ) || 0;
   const drawnShapeCount = Number(draw.drawnShapeCount ?? drawCalls) || 0;
+  const entryOpaqueShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.opaqueShapeCount ?? 0,
+    ),
+    0,
+  );
+  const entryAlphaBlendedShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.alphaBlendedShapeCount ?? 0,
+    ),
+    0,
+  );
+  const materialStateCounts = {
+    opaque: Number(draw.opaqueShapeCount ?? entryOpaqueShapeCount) || 0,
+    alphaBlended: Number(
+      draw.alphaBlendedShapeCount ?? entryAlphaBlendedShapeCount,
+    ) || 0,
+  };
+  const testedDepthShapeCount =
+    materialStateCounts.opaque + materialStateCounts.alphaBlended;
+  const depthWriteShapeCount = Number(
+    draw.depthWriteShapeCount ?? materialStateCounts.opaque,
+  ) || 0;
+  const rawDepthWriteShapeCount = Number(
+    draw.rawDepthWriteShapeCount
+    ?? normalizedEntries.reduce(
+      (sum, entry) => sum + Number(
+        entry?.renderData?.stats?.rawDepthWriteShapeCount ?? 0,
+      ),
+      0,
+    ),
+  ) || 0;
+  const deferredParticleShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.deferredParticleShapeCount ?? 0,
+    ),
+    0,
+  );
+  const tristripsShapeCount = normalizedEntries.reduce(
+    (sum, entry) => sum + Number(
+      entry?.renderData?.stats?.tristripsShapeCount ?? 0,
+    ),
+    0,
+  );
+  const placementDiagnostics = plan?.placementDiagnostics ?? null;
   const rendererWired = Boolean(
     (status === 'ready' || status === 'partial')
     && gpuUploadedShapeCount > 0
@@ -1811,6 +2214,17 @@ export function buildWaterRuntimeDiagnostics({
     drawnNifIds: [...drawnNifIds],
     triangles: Number(draw.triangles ?? 0) || 0,
     vertices: Number(draw.vertices ?? 0) || 0,
+    materialStateCounts,
+    depthStateCounts: {
+      tested: testedDepthShapeCount,
+      writeEnabled: depthWriteShapeCount,
+      writeDisabled: Math.max(0, testedDepthShapeCount - depthWriteShapeCount),
+      rawWriteRequested: rawDepthWriteShapeCount,
+    },
+    deferredParticleShapeCount,
+    tristripsShapeCount,
+    placementDiagnostics,
+    geometryClipped: placementDiagnostics?.geometryClipped ?? false,
     rendererWired,
     runtimeVisible,
     runtimeVisibleCount: runtimeVisible ? drawnNifIds.length : 0,
@@ -1835,6 +2249,21 @@ export function buildWaterRuntimeDiagnostics({
       ),
       skippedShapeCount: Number(
         entry?.renderData?.stats?.skippedShapeCount ?? 0,
+      ),
+      opaqueShapeCount: Number(
+        entry?.renderData?.stats?.opaqueShapeCount ?? 0,
+      ),
+      alphaBlendedShapeCount: Number(
+        entry?.renderData?.stats?.alphaBlendedShapeCount ?? 0,
+      ),
+      depthWriteShapeCount: Number(
+        entry?.renderData?.stats?.depthWriteShapeCount ?? 0,
+      ),
+      tristripsShapeCount: Number(
+        entry?.renderData?.stats?.tristripsShapeCount ?? 0,
+      ),
+      deferredParticleShapeCount: Number(
+        entry?.renderData?.stats?.deferredParticleShapeCount ?? 0,
       ),
       error: entry?.error ?? null,
     })),
@@ -7547,9 +7976,11 @@ function createWaterRuntimeShapeGpu(gl, shape) {
       triangleCount: shape.triangleCount,
       shapeIndex: shape.shapeIndex,
       blockIndex: shape.blockIndex,
+      geometryType: shape.geometryType,
       textureKey: shape.texture.key,
       diffuse: [...shape.material.diffuse],
       opacity: shape.material.opacity,
+      materialState: { ...shape.materialState },
       name: shape.name,
     };
   } catch (error) {
@@ -7623,6 +8054,10 @@ export function drawWaterRuntimeGpu(
     drawnNifIds: [],
     drawnShapeCount: 0,
     materialCount: 0,
+    opaqueShapeCount: 0,
+    alphaBlendedShapeCount: 0,
+    depthWriteShapeCount: 0,
+    rawDepthWriteShapeCount: 0,
   };
   if (!gl || !resources?.waterProgram || !viewProjection) return stats;
   gl.useProgram(resources.waterProgram);
@@ -7646,9 +8081,14 @@ export function drawWaterRuntimeGpu(
       for (const shapeGpu of entry.gpu.shapes) {
         const texture = entry.gpu.textures.get(shapeGpu.textureKey);
         if (!texture) continue;
+        const opaque = shapeGpu.materialState?.kind === 'opaque';
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.uniform3fv(resources.waterUniforms.uDiffuse, shapeGpu.diffuse);
         gl.uniform1f(resources.waterUniforms.uOpacity, shapeGpu.opacity);
+        if (opaque) {
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+        }
         gl.bindVertexArray(shapeGpu.vao);
         gl.drawElements(
           gl.TRIANGLES,
@@ -7656,10 +8096,24 @@ export function drawWaterRuntimeGpu(
           gl.UNSIGNED_SHORT,
           0,
         );
+        if (opaque) {
+          gl.depthMask(false);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        }
         entry.drawCalls += 1;
         stats.drawCalls += 1;
         stats.drawnShapeCount += 1;
         stats.materialCount += 1;
+        if (opaque) {
+          stats.opaqueShapeCount += 1;
+          stats.depthWriteShapeCount += 1;
+        } else {
+          stats.alphaBlendedShapeCount += 1;
+        }
+        if (shapeGpu.materialState?.rawDepthWrite) {
+          stats.rawDepthWriteShapeCount += 1;
+        }
         stats.triangles += shapeGpu.triangleCount;
         stats.vertices += shapeGpu.vertexCount;
       }
@@ -8321,6 +8775,10 @@ export function createWorldRenderer({
       drawnNifIds: [],
       drawnShapeCount: 0,
       materialCount: 0,
+      opaqueShapeCount: 0,
+      alphaBlendedShapeCount: 0,
+      depthWriteShapeCount: 0,
+      rawDepthWriteShapeCount: 0,
     };
   }
 
@@ -8441,6 +8899,10 @@ export function createWorldRenderer({
       state.drawStats.vertices,
       state.drawStats.drawnNifIds.join(','),
       state.drawStats.materialCount,
+      state.drawStats.opaqueShapeCount,
+      state.drawStats.alphaBlendedShapeCount,
+      state.drawStats.depthWriteShapeCount,
+      state.drawStats.rawDepthWriteShapeCount,
       state.errors.map((error) => error?.code ?? '').join(','),
       state.residuals.join(','),
     ].join('|');

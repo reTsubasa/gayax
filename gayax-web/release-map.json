@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.10",
+  "current": "0.4.11",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.11",
+      "date": "2026-12-19",
+      "title": "水体材质状态、NiTriStrips 解码与 placement 裁剪诊断第二切片",
+      "summary": "按原有 27 个白名单水体 NIF 与原始 ZBuffer/material 合同启用 6 个不透明 shape 的 depth write、解码 Zone 599 的 6 个 NiTriStripsData，并保持 213 个透明 shape 的 W031 兼容深度策略与 placement 整族 fail-closed；完成四场景 9 文件 exact-set、Zone 199/399 fresh Chromium 回归和 exact-set 负例门禁。",
+      "changes": [
+        {
+          "id": "V051-01",
+          "kind": "feature",
+          "title": "落地 RF-W037 水体材质状态、NiTriStrips 解码与 placement 裁剪诊断第二切片",
+          "scope": ["world-map", "water", "renderer", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-112-RF-W037-水体材质状态、NiTriStrips解码与placement裁剪诊断第二切片.md",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/scripts/qa-rf-w037-water-runtime-material-placement-browser.mjs",
+            "gayax-web/scripts/verify-rf-w037-water-runtime-material-placement.mjs",
+            "gayax-web/test/rf-w037-water-runtime-material-placement.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.10",
       "date": "2026-12-19",

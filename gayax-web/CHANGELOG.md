@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.11] - 2026-12-19
+
+### 功能
+
+- **V051-01**：按 E133/E136/E140 与 RF-W031 落地 RF-W037 水体第二切片：原始 27 NIF/229 shape 闭合为 219 个可渲染 mesh（10 个粒子 deferred），6 个不透明 shape 启用原始 depth write，Zone 599 的 6 个 `NiTriStripsData` 按 canonical odd/even winding 解码为 14,065 triangles，213 个透明 shape 保留 W031 兼容深度策略与 placement 诊断；专项与 W031 回归 **15/15**、四场景 Chromium **13/13**、Zone 199/399 fresh 回归 **14/14**、9 文件 exact-set 与负例门禁通过，保留 `RF-W037-R01..R06`，不宣称原版固定管线、透明排序、实时水位、碰撞或游泳已闭合。
+
 ## [0.4.10] - 2026-12-19
 
 ### 治理
