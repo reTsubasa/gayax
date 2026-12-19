@@ -1,8 +1,115 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.23",
+  "current": "0.4.28",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.28",
+      "date": "2026-12-19",
+      "title": "E158 快捷栏独立结构边界与跨槽别名纠偏归档",
+      "summary": "将 E158 的 265/265 静态契约、8/8 专项和三文件 exact-set 映射为可追溯版本；纠偏快捷栏真实基址、itemsWeight 邻接、itemId 偏移与 macro99/craftskill 边界，保留在线 DB、客户端 UI 与端到端回放残余。",
+      "changes": [
+        {
+          "id": "V068-01",
+          "kind": "governance",
+          "title": "归档 E158 快捷栏独立结构边界与跨槽别名纠偏",
+          "scope": ["protocol", "shortcut", "abi", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-136-RR-16-E158-快捷栏独立结构边界与跨槽别名纠偏静态闭环.md",
+            "gayax-web/scripts/verify-e158-shortcut-layout-boundary.mjs",
+            "gayax-web/test/rf-e158-shortcut-layout-boundary.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.27",
+      "date": "2026-12-19",
+      "title": "E157 社交聊天公会邮件与摊位交易静态合同归档",
+      "summary": "将 E157 的 664/664、7/7 与五文件 exact-set 映射到版本；固定好友/黑名单/公会/组队/聊天/邮件/摊位交易静态边界，并将 RR-14-U07 提升为 B-partial，保留实时事务、外部邮件、跨服和 UI 残余。",
+      "changes": [
+        {
+          "id": "V067-01",
+          "kind": "governance",
+          "title": "归档 E157 社交子系统静态合同",
+          "scope": ["social", "chat", "guild", "mail", "trade", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-135-RR-14-U07-E157-社交聊天公会邮件与摊位交易静态闭环.md",
+            "gayax-web/scripts/verify-e157-social-contract.mjs",
+            "gayax-web/test/e157-social-contract.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.26",
+      "date": "2026-12-19",
+      "title": "E156B VM 恢复后 SSH 实时取证与 QST/DB 快照归档",
+      "summary": "将 E156B 的 45/45 不变量、9/9 专项与六文件 exact-set 映射到版本；记录真实 SSH 恢复后 18 Zone、306 进程、46 监听、启停回收及 QST/DB 只读快照，39 条运行态残余保持 open。",
+      "changes": [
+        {
+          "id": "V066-01",
+          "kind": "governance",
+          "title": "归档 E156B VM 恢复后实时运行态与数据库只读取证",
+          "scope": ["runtime-evidence", "ssh", "world-map", "quest", "database", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-134-RR-07-RR-14-RR-16-E156B-VM恢复后SSH实时启动与DB日志取证.md",
+            "gayax-web/scripts/verify-e156b-live-runtime-evidence.mjs",
+            "gayax-web/test/rf-e156b-live-runtime-evidence.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.25",
+      "date": "2026-12-19",
+      "title": "RF-W047 技能效果分派、资源与内部事件受限运行链接线",
+      "summary": "按 E153/E151 接入 effect 1/24/25/26/31 的受限运行链、资源变更、持久化与内部审计事件；运行态 19/19、定向 51/51、verifier 41/41，未命中与未建模路径保持 fail-closed。",
+      "changes": [
+        {
+          "id": "V065-01",
+          "kind": "feature",
+          "title": "接入 RF-W047 技能效果与资源运行链",
+          "scope": ["combat", "skill", "resources", "events", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-135-RF-W047-技能效果分派资源内部事件运行链受限接线.md",
+            "gayax-web/src/rf-w047-skill-effect-runtime.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w047-skill-effect-runtime.mjs",
+            "gayax-web/test/rf-w047-skill-effect-runtime.test.js",
+            "gayax-web/test/rf-w047-skill-effect-runtime-verifier.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.24",
+      "date": "2026-12-19",
+      "title": "RF-W046 跳跃链完整地形来源迁移与权威零回归",
+      "summary": "将跳跃、预测、移动展示与服务端快照统一迁移到完整地形来源记录，严格区分缺失地形失败回退零与 Zone 410 code 2 权威零；同时以冻结 fixture 保持 W045 历史审计可回读，verifier 20/20、测试 14/14、浏览器 6/6、三场景 parity。",
+      "changes": [
+        {
+          "id": "V064-01",
+          "kind": "bugfix",
+          "title": "迁移跳跃链地形来源、修复显式 null 折叠并冻结 W045 历史审计",
+          "scope": ["world-map", "terrain", "jump", "movement", "provenance", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-130-RF-W046-跳跃链完整地形来源与权威零回归.md",
+            "gayax-web/fixtures/rf-w045-terrain-zero-provenance/consumer-audit.json",
+            "gayax-web/public/rf-w046-jump-terrain-provenance.js",
+            "gayax-web/public/jump-prediction.js",
+            "gayax-web/public/predicted-movement.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/src/jump-physics.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w046-jump-terrain-provenance.mjs",
+            "gayax-web/scripts/qa-rf-w046-jump-terrain-provenance-browser.mjs",
+            "gayax-web/test/rf-w046-jump-terrain-provenance.test.js",
+            "gayax-web/test/rf-w046-jump-terrain-provenance-browser-qa.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.23",
       "date": "2026-12-19",

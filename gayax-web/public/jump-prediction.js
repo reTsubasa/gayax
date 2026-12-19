@@ -1,3 +1,7 @@
+import {
+  validateJumpGroundProvenance,
+} from './rf-w046-jump-terrain-provenance.js';
+
 export const JUMP_RULES_SOURCE = 'original-client-rr-w006d';
 export const JUMP_RULES_UNITS = 'world-units';
 
@@ -39,6 +43,42 @@ function nonNegativeNumber(value, fallback) {
 function safeSequence(value, fallback = 0) {
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : fallback;
+}
+
+function optionalGroundSupport(groundSupport) {
+  if (groundSupport === undefined) {
+    return {
+      provided: false,
+      ok: true,
+      record: null,
+      error: null,
+    };
+  }
+  const validation = validateJumpGroundProvenance(groundSupport);
+  return {
+    provided: true,
+    ...validation,
+  };
+}
+
+function blockedGroundSupportResult(state, validation) {
+  return {
+    blocked: true,
+    landed: false,
+    reason: 'terrain-provenance-invalid',
+    supportError: {
+      code: validation.code ?? validation.error?.code ?? null,
+      message: validation.error?.message ?? 'invalid terrain provenance',
+      details: validation.error?.details ?? null,
+    },
+    z: state.z,
+    vz: state.vz,
+    grounded: state.grounded,
+    visualZ: state.visualZ,
+    pendingSeq: state.pendingSeq,
+    groundProvenance: state.lastGroundProvenance ?? null,
+    groundAuthoritative: state.lastGroundAuthoritative === true,
+  };
 }
 
 function clamp(value, minimum, maximum) {
@@ -95,17 +135,28 @@ export function evaluateJumpTrajectory({
 }
 
 export function createJumpPredictionState({
-  z = JUMP_PREDICTION_DEFAULT_RULES.terrainFallback,
+  z = null,
   vz = 0,
   grounded = true,
   jumpSeq = 0,
   rules = {},
+  groundSupport = undefined,
   at = 0,
 } = {}) {
   const normalizedRules = normalizeJumpRules(rules);
+  const supportValidation = optionalGroundSupport(groundSupport);
+  if (!supportValidation.ok) {
+    throw supportValidation.error;
+  }
+  const resolvedSupport = supportValidation.record;
   const resolvedAt = finiteNumber(at);
   const resolvedGrounded = grounded !== false;
-  const resolvedZ = finiteNumber(z, normalizedRules.terrainFallback);
+  const explicitZ = optionalNumber(z);
+  const resolvedZ = resolvedGrounded && resolvedSupport
+    ? resolvedSupport.ground
+    : explicitZ
+      ?? resolvedSupport?.ground
+      ?? normalizedRules.terrainFallback;
   const resolvedVz = resolvedGrounded ? 0 : finiteNumber(vz);
   const resolvedSeq = safeSequence(jumpSeq);
   return {
@@ -124,6 +175,9 @@ export function createJumpPredictionState({
     startZ: resolvedZ,
     startVz: resolvedVz,
     lastGroundZ: resolvedGrounded ? resolvedZ : null,
+    lastGroundProvenance: resolvedSupport,
+    lastGroundAuthoritative:
+      resolvedSupport?.authoritativeGround === true,
     landingCooldownUntil: 0,
     landedAt: null,
     at: resolvedAt,
@@ -146,21 +200,29 @@ export function beginJumpPrediction(state, {
   timestamp = state?.at ?? 0,
   z = null,
   groundZ = null,
+  groundSupport = undefined,
   rules = null,
 } = {}) {
   const resolvedSeq = safeSequence(seq, 0);
   if (!state || resolvedSeq < 1 || !canStartJumpPrediction(state, timestamp)) {
     return null;
   }
+  const supportValidation = optionalGroundSupport(groundSupport);
+  if (!supportValidation.ok) {
+    return blockedGroundSupportResult(state, supportValidation);
+  }
+  const resolvedSupport = supportValidation.record;
   const now = finiteNumber(timestamp, state.at);
   const nextRules = rules
     ? normalizeJumpRules(rules, state.rules)
     : state.rules;
-  const startZ = optionalNumber(z)
+  const startZ = resolvedSupport?.ground
+    ?? optionalNumber(z)
     ?? optionalNumber(groundZ)
     ?? optionalNumber(state.lastGroundZ)
     ?? state.z;
-  const lastGroundZ = optionalNumber(groundZ)
+  const lastGroundZ = resolvedSupport?.ground
+    ?? optionalNumber(groundZ)
     ?? optionalNumber(state.lastGroundZ)
     ?? startZ;
   state.rules = nextRules;
@@ -179,6 +241,9 @@ export function beginJumpPrediction(state, {
   state.grounded = false;
   state.source = 'predicted';
   state.lastGroundZ = lastGroundZ;
+  state.lastGroundProvenance = resolvedSupport;
+  state.lastGroundAuthoritative =
+    resolvedSupport?.authoritativeGround === true;
   state.landingCooldownUntil = 0;
   state.landedAt = null;
   state.at = now;
@@ -191,6 +256,9 @@ export function beginJumpPrediction(state, {
     vz: state.vz,
     grounded: false,
     visualZ: state.visualZ,
+    groundProvenance: resolvedSupport,
+    groundAuthoritative:
+      resolvedSupport?.authoritativeGround === true,
   };
 }
 
@@ -254,9 +322,15 @@ function applyRulesWithContinuity(state, nextRules, timestamp) {
 export function stepJumpPrediction(state, {
   timestamp = state?.at ?? 0,
   groundZ = null,
+  groundSupport = undefined,
   rules = null,
 } = {}) {
   if (!state) return null;
+  const supportValidation = optionalGroundSupport(groundSupport);
+  if (!supportValidation.ok) {
+    return blockedGroundSupportResult(state, supportValidation);
+  }
+  const resolvedSupport = supportValidation.record;
   const now = finiteNumber(timestamp, state.at);
   const previousAt = finiteNumber(state.at, now);
   const seconds = Math.max(0, (now - previousAt) / 1000);
@@ -267,10 +341,15 @@ export function stepJumpPrediction(state, {
       now,
     );
   }
-  const sampledGround = optionalNumber(groundZ);
+  const sampledGround = resolvedSupport
+    ? resolvedSupport.ground
+    : optionalNumber(groundZ);
   if (state.grounded) {
     if (sampledGround !== null) {
       state.lastGroundZ = sampledGround;
+      state.lastGroundProvenance = resolvedSupport;
+      state.lastGroundAuthoritative =
+        resolvedSupport?.authoritativeGround === true;
       state.z = sampledGround;
       state.startZ = sampledGround;
       state.startVz = 0;
@@ -287,6 +366,9 @@ export function stepJumpPrediction(state, {
         grounded: true,
         visualZ: state.visualZ,
         pendingSeq: state.pendingSeq,
+        groundProvenance: resolvedSupport,
+        groundAuthoritative:
+          resolvedSupport?.authoritativeGround === true,
       };
     }
   }
@@ -301,6 +383,9 @@ export function stepJumpPrediction(state, {
   const knownGround = optionalNumber(state.lastGroundZ);
   const ground = sampledGround ?? knownGround ?? state.rules.terrainFallback;
   state.lastGroundZ = ground;
+  state.lastGroundProvenance = resolvedSupport;
+  state.lastGroundAuthoritative =
+    resolvedSupport?.authoritativeGround === true;
   if (ground > trajectory.z) {
     state.z = ground;
     state.vz = 0;
@@ -318,6 +403,9 @@ export function stepJumpPrediction(state, {
       grounded: true,
       visualZ: state.visualZ,
       pendingSeq: state.pendingSeq,
+      groundProvenance: resolvedSupport,
+      groundAuthoritative:
+        resolvedSupport?.authoritativeGround === true,
     };
   }
 
@@ -335,6 +423,9 @@ export function stepJumpPrediction(state, {
     grounded: false,
     visualZ: state.visualZ,
     pendingSeq: state.pendingSeq,
+    groundProvenance: resolvedSupport,
+    groundAuthoritative:
+      resolvedSupport?.authoritativeGround === true,
   };
 }
 
@@ -370,6 +461,8 @@ export function rejectJumpPrediction(state, {
   state.startZ = resolvedZ;
   state.startVz = resolvedVz;
   state.lastGroundZ = resolvedGrounded ? resolvedZ : state.lastGroundZ;
+  state.lastGroundProvenance = null;
+  state.lastGroundAuthoritative = false;
   state.at = now;
   state.visualOffset = 0;
   state.visualZ = resolvedZ;
@@ -466,6 +559,8 @@ export function reconcileJumpAck(state, {
     state.grounded = true;
     state.source = 'grounded';
     state.lastGroundZ = ackZ;
+    state.lastGroundProvenance = null;
+    state.lastGroundAuthoritative = false;
     state.visualOffset = 0;
     state.visualZ = ackZ;
     state.at = now;
@@ -499,6 +594,8 @@ export function reconcileJumpAck(state, {
     state.visualOffset = offset;
     state.visualZ = ackZ + offset;
     state.lastGroundZ = ackZ;
+    state.lastGroundProvenance = null;
+    state.lastGroundAuthoritative = false;
     state.at = now;
     return {
       accepted: true,
@@ -596,6 +693,8 @@ export function reconcileJumpSnapshot(state, {
     state.startZ = authoritativeZ;
     state.startVz = 0;
     state.lastGroundZ = authoritativeZ;
+    state.lastGroundProvenance = null;
+    state.lastGroundAuthoritative = false;
     state.visualOffset = 0;
     state.visualZ = authoritativeZ;
     if (landed) {
@@ -647,6 +746,8 @@ export function reconcileJumpSnapshot(state, {
   state.startVz = authoritativeVz;
   state.visualOffset = offset;
   state.visualZ = authoritativeZ + offset;
+  state.lastGroundProvenance = null;
+  state.lastGroundAuthoritative = false;
   state.landedAt = null;
   return {
     accepted: true,

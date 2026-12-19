@@ -91,6 +91,10 @@ import {
 import {
   createClassicTitleAnimationDomController,
 } from './rf-w044-classic-title-animation.js';
+import {
+  normalizeJumpGroundProvenance,
+  validateJumpGroundProvenance,
+} from './rf-w046-jump-terrain-provenance.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -2672,6 +2676,7 @@ function handlePlayerDied(payload = {}) {
       vz: 0,
       grounded: true,
       jumpSeq: self.jumpSeq,
+      groundSupport: self.jumpGroundProvenance,
     });
   }
   if (state.playerInfo) {
@@ -3744,7 +3749,7 @@ function terrainHeightForActor(actor, position = null) {
   return finiteNumberOrNull(state.renderer.sampleTerrainHeight(x, y));
 }
 
-function resolveActorTerrainSupport(actor, position = null) {
+function resolveActorTerrainSupport(actor, position = null, options = {}) {
   const x = finiteNumberOrNull(position?.x)
     ?? finiteNumberOrNull(actor?.prediction?.x)
     ?? finiteNumberOrNull(actor?.rx)
@@ -3753,7 +3758,9 @@ function resolveActorTerrainSupport(actor, position = null) {
     ?? finiteNumberOrNull(actor?.prediction?.y)
     ?? finiteNumberOrNull(actor?.ry)
     ?? finiteNumberOrNull(actor?.y);
-  const baseHeight = terrainHeightForActor(actor, position);
+  const baseHeight = Object.hasOwn(options, 'sampledBaseHeight')
+    ? finiteNumberOrNull(options.sampledBaseHeight)
+    : terrainHeightForActor(actor, position);
   const z = finiteNumberOrNull(position?.z)
     ?? finiteNumberOrNull(actor?.z)
     ?? finiteNumberOrNull(actor?.jumpPrediction?.z)
@@ -3824,6 +3831,16 @@ function compactTerrainSupport(support) {
 
 function jumpGroundForActor(actor, position = null) {
   const sampled = terrainHeightForActor(actor, position);
+  const resolved = resolveActorJumpGroundProvenance(
+    actor,
+    position,
+    sampled,
+  );
+  if (resolved) {
+    actor.jumpGroundProvenance = resolved.provenance;
+    actor.terrainSupport = resolved.support;
+    return resolved.provenance.ground;
+  }
   if (sampled !== null) return sampled;
   return finiteNumberOrNull(actor?.jumpPrediction?.lastGroundZ)
     ?? finiteNumberOrNull(actor?.z)
@@ -3838,6 +3855,32 @@ function syncSelfJumpRenderState(actor) {
   if (visualZ !== null) actor.rz = visualZ;
 }
 
+function resolveActorJumpGroundProvenance(
+  actor,
+  position = null,
+  sampledBaseHeight = undefined,
+) {
+  const support = resolveActorTerrainSupport(actor, position, {
+    sampledBaseHeight: sampledBaseHeight === undefined
+      ? terrainHeightForActor(actor, position)
+      : sampledBaseHeight,
+  });
+  const provenance = normalizeJumpGroundProvenance(support, {
+    zoneId: state.world?.id ?? state.world?.terrain?.id ?? null,
+    channel: 'client',
+    role: 'jump-support',
+  });
+  return { support, provenance };
+}
+
+function validateActorJumpGroundProvenance(support) {
+  return validateJumpGroundProvenance(support, {
+    zoneId: state.world?.id ?? state.world?.terrain?.id ?? null,
+    channel: 'client',
+    role: 'jump-support',
+  });
+}
+
 function resetSelfJumpPrediction(
   actor,
   at = performance.now(),
@@ -3847,12 +3890,27 @@ function resetSelfJumpPrediction(
   const rules = normalizeJumpRules(state.jumpRules ?? {});
   const authoritativeZ = finiteNumberOrNull(authoritative?.z)
     ?? terrainHeightForActor(actor);
+  const explicitGroundSupport =
+    authoritative?.groundSupport
+    ?? authoritative?.groundProvenance
+    ?? null;
+  const resolvedGround = explicitGroundSupport
+    ? null
+    : resolveActorJumpGroundProvenance(actor, authoritative);
+  const groundSupport = explicitGroundSupport
+    ?? resolvedGround?.provenance
+    ?? null;
+  if (resolvedGround) {
+    actor.jumpGroundProvenance = resolvedGround.provenance;
+    actor.terrainSupport = resolvedGround.support;
+  }
   const jump = createJumpPredictionState({
     z: authoritativeZ ?? rules.terrainFallback,
     vz: finiteNumberOrNull(authoritative?.vz) ?? 0,
     grounded: authoritative?.grounded !== false,
     jumpSeq: authoritative?.jumpSeq ?? 0,
     rules,
+    groundSupport,
     at,
   });
   actor.jumpPrediction = jump;
@@ -3923,7 +3981,13 @@ function resetSelfPrediction(
   actor.rx = actor.visual.x;
   actor.ry = actor.visual.y;
   resetSelfJumpPrediction(actor, at, position);
-  actor.terrainSupport = resolveActorTerrainSupport(actor, position);
+  const support = resolveActorTerrainSupport(actor, position);
+  actor.terrainSupport = support;
+  actor.terrainProvenance = normalizeJumpGroundProvenance(support, {
+    zoneId: state.world?.id ?? state.world?.terrain?.id ?? null,
+    channel: 'client',
+    role: 'jump-support',
+  });
 }
 
 function predictionClockTimestamp(fallback = performance.now()) {
@@ -3958,8 +4022,17 @@ function updateSelfPrediction(actor, timestamp) {
       state.world?.terrain && state.renderer?.sampleTerrainHeight
     ),
     supportRadiusClient: BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
+    fallbackGround: finiteNumberOrNull(actor.jumpPrediction?.lastGroundZ)
+      ?? finiteNumberOrNull(actor.z)
+      ?? finiteNumberOrNull(state.jumpRules?.terrainFallback)
+      ?? 0,
   });
   actor.terrainSupport = actor.prediction.supportState ?? null;
+  const groundSupportValidation = validateActorJumpGroundProvenance(
+    actor.terrainSupport,
+  );
+  const groundSupport = groundSupportValidation.record;
+  actor.jumpGroundProvenance = groundSupport;
   if (!actor.visual) {
     actor.visual = createVisualMotionState({
       x: actor.prediction.x,
@@ -3987,6 +4060,7 @@ function updateSelfPrediction(actor, timestamp) {
   stepJumpPrediction(actor.jumpPrediction, {
     timestamp,
     groundZ: terrainHeightForActor(actor),
+    groundSupport,
     rules: state.jumpRules,
   });
   syncSelfJumpRenderState(actor);
@@ -5385,11 +5459,13 @@ function sendJumpInput() {
   state.jumpSeq = seq;
   if (self) {
     const groundZ = jumpGroundForActor(self);
+    const groundSupport = self.jumpGroundProvenance;
     const started = beginJumpPrediction(self.jumpPrediction, {
       seq,
       timestamp: at,
       z: finiteNumberOrNull(self.jumpPrediction.z) ?? groundZ,
       groundZ,
+      groundSupport,
       rules: state.jumpRules,
     });
     if (started) syncSelfJumpRenderState(self);
