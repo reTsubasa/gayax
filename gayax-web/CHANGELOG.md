@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.10] - 2026-12-19
+
+### 治理
+
+- **V050-01**：按 E142/E143 与 RF-W027/W029/W033 建立 RF-W036 场景接地分类批准矩阵：精确闭合 raw/mapped/exceptions/diagnostic `13,272/12,873/23/376`、Active17 `6 audited + 11 null`、类型策略表与 Chromium 四场景诊断（`349/349`、9 文件 exact-set、82/82 回归）；保留 `RF-W036-R01..R06/R08`，`runtimeCorrectionApplied=false`、`assetRelocationApplied=0`，不把分类矩阵冒充落点修复。
+
 ## [0.4.9] - 2026-12-19
 
 ### 功能

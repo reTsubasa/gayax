@@ -1,8 +1,30 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.9",
+  "current": "0.4.10",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.10",
+      "date": "2026-12-19",
+      "title": "17 Active Zone 场景接地分类批准矩阵与 Chromium 诊断",
+      "summary": "固定原始/映射/例外/诊断总量与类型策略表，明确 6 个已审计户外区和 11 个 null 室内区，并为 199/299/410/499 生成 fresh Chromium 固定机位证据；仅批准分类与诊断，不移动任何资产或改变默认接地策略。",
+      "changes": [
+        {
+          "id": "V050-01",
+          "kind": "governance",
+          "title": "落地 RF-W036 场景接地分类批准矩阵与运行态诊断",
+          "scope": ["world-map", "grounding-qa", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-107-RF-W036-17ActiveZone场景接地分类批准矩阵与Chromium对齐.md",
+            "gayax-web/src/environment-layout.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/scripts/qa-rf-w036-scene-grounding-browser.mjs",
+            "gayax-web/scripts/verify-rf-w036-scene-grounding-alignment.mjs",
+            "gayax-web/test/rf-w036-scene-grounding-alignment.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.9",
       "date": "2026-12-19",
