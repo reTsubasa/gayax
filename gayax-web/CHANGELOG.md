@@ -4,6 +4,10 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.5.4] - 2026-12-20
+
+- **V077-01**：补齐五张原版 HUD 主地图 `map-el/ep/es/fr/ge.png`，逐字节来自客户端 `uidata.grs` 固定条目并进入发布包，修复大厅与游戏内 `/map-*.png` 404；新增离线资产校验器与专项测试，对缺失、额外、篡改、目录替代和损坏 PNG 保持 fail-closed。
+
 ## [0.5.3] - 2026-12-20
 
 - **V076-01**：按 E171 原版 `FUN_004a5b00` 合同迁移室外相机单面三角求交：使用 `+1e-5f` 行列式/重心门限、`f32(uNum+vNum) <= det`、严格 `t < best` 与未归一化逆线性局部方向；移除 `cullMode: 'none'` 与 `doubleSided` 求交依赖，保留 `presentation-only`、延长射线、安全边距与 `propagate=4` 过滤边界。

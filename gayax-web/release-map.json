@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.3",
+  "current": "0.5.4",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.4",
+      "date": "2026-12-20",
+      "title": "五个国家与地区 HUD 原图补齐",
+      "summary": "把原版 uidata.grs 中精确解码的五张 HUD 主地图纳入工作树与发布包，并以来源、字节、PNG 结构与 exact-set 校验防止再次 404 或混入非原版图片。",
+      "changes": [
+        {
+          "id": "V077-01",
+          "kind": "bugfix",
+          "title": "补齐五张原版 HUD 地图并加入发布包 fail-closed 校验",
+          "scope": ["world-map", "assets", "release", "qa"],
+          "refs": [
+            "gayax-web/public/map-el.png",
+            "gayax-web/public/map-ep.png",
+            "gayax-web/public/map-es.png",
+            "gayax-web/public/map-fr.png",
+            "gayax-web/public/map-ge.png",
+            "gayax-web/scripts/verify-zone-map-hud-assets.mjs",
+            "gayax-web/test/zone-map-hud-assets.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.3",
       "date": "2026-12-20",
