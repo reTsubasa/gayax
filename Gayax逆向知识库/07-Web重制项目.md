@@ -2,6 +2,12 @@
 
 目标：基于 Gayax 原客户端/服务端资源与逆向证据，复刻一款可通过 Web 浏览器游玩的 B/S 架构多人在线游戏。它是持续工程目标，但不以兼容旧服运营环境或旧二进制封包为第一优先。
 
+> [!important] 2026-12-20 最新在线发布（`v0.5.7 / V080-01`，PID `149216`）
+> RF-W061 修复统一 Item Card 的跨缝悬停回归：保持 `ITEM_CARD_CLOSE_DELAY_MS=140`，以透明悬停桥连接物品格与浮层，并改用不受入场缩放影响的布局尺寸恢复约 `10px` 间距，同时抑制 Escape 后焦点重开。真实 Chromium **17/17 PASS**，相关单测与回归 **32/32 PASS**，控制台/页面/请求失败/HTTP `>=400`/服务端错误均 `0/0/0/0/0`；确认消耗品可正常施放、未穿戴装备可确认永久删除、已穿戴装备先卸下后删除并受 `409 ITEM_EQUIPPED` 保护，`1761` 未闭环效果继续 fail-closed。提交 `a2456d5` 已推送；在线 `/api/version`、`/api/health` 均为 `0.5.7`、17 Worlds、`droppedSteps=0`、`resyncs=0`，切换前 SQLite 在线备份 `gayax-web.before-v0.5.7-20261220-041008.sqlite` 为 344,064 B、`integrity_check=ok`、25 用户。
+
+> [!important] 2026-12-20 本批归档与当前五槽
+> E165（Issue `#157`、`2a6f51e`）以 verifier **139/139**、专项 **4/4** 冻结 36 门矩阵：`4 direct / 6 heuristic / 26 no-evidence`，当前 Web `6 es_portal + 30 ge_portal`、渲染 `0/36`、运行态 `0/36`，六组件共 `216` 个 open/null，`E165-R01..R10` 全 open。E180（Issue `#176`、`6c365fd`）以 verifier **148/148**、专项 **8/8** 固定三行真实 NPC 徒手伤害 `94..105 / 103..111 / 103..116` 对 Web `8..8 / 8..9 / 8..9`、4 个非 bit-exact 距离向量、2 条 chase f32 偏差、`53/50 → skill26/char27` 分账与 300 行 uint32 回绕，保留 `E180-R01..R10`。RF-W060（Issue `#172`、`156720c`）以专项 **10/10** 固化成 6 Zone、883 候选、219 个 >3m 分解残余与状态字段丢失的静态 `FAIL` 筛选器，不直接改建筑高度。正式记分卡仍为 **71.51% / 46.92% A-only**、118 单元、`A/B/C/D=52/54/12/0`；共享台账并入 E178/E179/E165/E180 后为 **165 证据 / 149 链路**，`readyFor80=false`。当前五槽固定 **3 逆向 + 2 正向**：E181（`#177`，type4 scatter/loader/culling/缺失导出）、E182（`#178`，NIF descriptor/状态/219 残余）、E183（`#181`，49 Zone/分片/传送衔接）与 RF-W062（`#179`，战斗数值/EXP/反馈）、RF-W063（`#180`，真实 Chromium 建筑穿模取证与有证据子切片）。
+
 > [!important] 2026-12-20 逆向收口（E179，第 163 轮，Issue `#174`）
 > E179 已完成并归档 `238f131`：type4/specials 的 **72 行**矩阵（现代空槽 8 + active-interior 64）冻结，Web export 为 **9 模型/50 行存在、6 模型/14 行缺失**，`flags=0` 46 行；E177 failed join 纠偏为 2 行/3 条缺边。原版归档 191 entries / 190 valid NIF、DDS 618、PNG 626，15 个目标 NIF 与 26 个 DDS/PNG 对端全部存在。verifier **95/95**、专项 **11/11**、六文件 exact-set 与双写回读通过，manifest SHA-256 `56a3652606084516a2198a69330884835eac58fc979c52292746875d40ae912c`；`E179-R01..R07` 七项运行态残余保持 open，八条实现要求待后续证据闭合。释放的逆向槽已切至 E181（Issue `#177`，round 167），继续追 loader 变换、culling、specials 解析与 6 个缺失导出模型。
 
