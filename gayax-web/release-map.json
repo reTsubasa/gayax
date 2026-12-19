@@ -1,8 +1,35 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.18",
+  "current": "0.4.19",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.19",
+      "date": "2026-12-19",
+      "title": "location 最近点触发与 Zone 321 地区播报抑制运行态对齐",
+      "summary": "按原版 location.txt 47 条与 zones.txt 49 条权威数据实现服务端 authority、纯状态机与浏览器接线；普通 Zone 保持严格最近点/半径与名称变化播报，Zone 321 保留 HUD/主地图/到达反馈并抑制 0x1a 与聊天地区播报。",
+      "changes": [
+        {
+          "id": "V059-01",
+          "kind": "feature",
+          "title": "落地 RF-W043 location 触发与 Zone 321 播报抑制运行态对齐",
+          "scope": ["world-map", "zone-announcement", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-126-RF-W043-地区播报与location触发权威.md",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/rf-w043-zone-announcement-contract.js",
+            "gayax-web/public/rf-w043-zone-announcement-browser-contract.js",
+            "gayax-web/src/zone-announcement-authority.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs",
+            "gayax-web/test/rf-w043-zone-announcement.test.js",
+            "gayax-web/test/rf-w043-zone-announcement-browser.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.18",
       "date": "2026-12-19",

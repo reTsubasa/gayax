@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.19] - 2026-12-19
+
+### 功能
+
+- **V059-01**：按原版 `location.txt` 47 条与 `zones.txt` 49 条语义落地 RF-W043：实现严格最近点/半径、等距保前、ACP、bit0 七 ID 白名单与半开 Zone 回退，并由 `sessionPayload` 下发 authority；浏览器接入主地图与地区播报链，Zone 321 仅保留 HUD、主地图、generation 与到达反馈，抑制 `进入水牢地区。` 和聊天播报。独立合集测试 **32/32**、W043 verifier/QA **18/18 / 0 mismatch**、Chromium **10/10** 与 4 张截图；W042 历史 fixture **17/17 + 11/11** 回归不变。保留 `RF-W043-R03/R04`，不宣称标题动画或真实客户端像素/音频运行态已闭合。
+
 ## [0.4.18] - 2026-12-19
 
 ### 治理
