@@ -54,7 +54,7 @@ tags:
 >
 > 真实 headless Chromium + SwiftShader、`1440×900`、DPR=`1`、固定相机与冻结 rAF 时间戳 `300200 ms` 完成四场景 9 文件 exact-set：主运行 console/page/request/HTTP≥400/server 全为 `0/0/0/0/0`，6 张截图双拍均 `changedPixels=0`；Zone `499` A/B 变化 `385,844`（强变化 `371,835`），Zone `599` A/B 变化 `22,945`（强变化 `20,776`）。此前连续完整复跑得到另一组成功结果（manifest `6918837f…2586c`，`499=385532/371816`、`599=23136/20927`），证明连续运行可完成，但 SwiftShader 跨会话 PNG 与像素计数会小幅波动，故不宣称跨会话逐字节一致。
 >
-> 为补齐 Root 门禁，本轮另增 `--w031-regression`：全新 Chromium 仅内存回归 Zone `199/399`，不写截图、不改既有 9 文件目录。实测 `199=93 draws / 28,499 tris / 16,988 verts / 7 textures`，`399=27 / 7,439 / 4,814 / 7`；A/B 变化分别为 `199,420 (199,040)` 与 `19,280 (16,219)`，14/14 回归断言通过，运行前后 `manifest.sha256=a842fd38…5f9f0b` 与全部 9 文件哈希保持不变。QA 与独立 verifier 的无参默认回读及 `--verify` 均为 `0 mismatches`；缺失、额外文件、篡改、目录替换、额外目录、sibling failure artifact、junction 与普通文件输出路径八类负例全部 fail-closed。W037 专项测试 **8/8 PASS**，W031 回归 **7/7 PASS**，合计 **15/15 PASS**；9 份历史 output 摘要 **9/9 不变**。
+> 为补齐 Root 门禁，本轮另增 `--w031-regression`：全新 Chromium 仅内存回归 Zone `199/399`，不写截图、不改既有 9 文件目录。实测 `199=93 draws / 28,499 tris / 16,988 verts / 7 textures`，`399=27 / 7,439 / 4,814 / 7`；A/B 变化分别为 `199,420 (199,040)` 与 `19,280 (16,219)`，14/14 回归断言通过，运行前后 `manifest.sha256=a842fd38…5f9f0b` 与全部 9 文件哈希保持不变。QA 与独立 verifier 的无参默认回读及 `--verify` 均为 `0 mismatches`；缺失、额外文件、篡改、目录替换、额外目录、sibling failure artifact、junction 与普通文件输出路径八类负例全部 fail-closed。W037 专项测试 **8/8 PASS**，W031 回归 **7/7 PASS**，合计 **15/15 PASS**；9 份历史 output 摘要 **9/9 PASS**（其中 E144 在 W038 产品源码改动后重冻，旧 pin 保留为 provenance，当前 pin 显式迁移至重冻后的 6 文件 exact-set；其余 8 份保持不变）。
 
 ## 1. 证据口径与验收
 
@@ -110,6 +110,7 @@ tags:
 - `scripts/qa-rf-w037-water-runtime-material-placement-browser.mjs` 保留四场景 9 文件 exact-set，新增 `--w031-regression` fresh Chromium 只读取证；无参数与 `--verify` 等价，`--write` 与 `--verify`/`--w031-regression` 冲突时拒绝。
 - exact-set 校验拒绝输出目录缺失、非目录、symlink/junction、额外文件或目录、期望文件被目录或链接替换、manifest/report/PNG 字节与 SHA 篡改、report.md 非文本/不可读、A/B 像素重算不符、sibling `rf-w037-browser-failure.json` 存在。
 - 独立 verifier `scripts/verify-rf-w037-water-runtime-material-placement.mjs` 不调用 QA 产出的诊断作真值：自行扫描 NIF block、原始 ZBuffer/geometry 字节、27 scene census、六区 plan、loopback loader、PNG 像素、历史 output 树、renderer 源码漂移；无参与 `--verify` 均为只读模式。
+- E144 pin 迁移：E144 目录在 W038 产品源码改动后重冻，verifier 仅将当前 6 文件 exact-set 的 `sha256` 更新为 `8e65a1d735da4bc39070d0b6d3cd880c04ed04531f1c23b2fbc504e1290c655d`；旧值 `b5d07d0a865fcd4f0a08333bcbde3bff3bc3ed7500f39df954804083198a5661` 保留在 `previousSha256` 与迁移说明中，只作历史 provenance，不参与通过判定。
 - browser 失败路径仍只写 `gayax-web/output/rf-w037-browser-failure.json`，不覆盖既有 9 文件 exact-set；成功回归要求该 artifact 不存在且 9 文件前后逐哈希一致。
 
 ## 3. 原始 census 与 placement 结果
@@ -202,13 +203,14 @@ tags:
 | 门禁 | 结果 | 说明 |
 | --- | --- | --- |
 | `node --check` | PASS | renderer、W037 test、QA、独立 verifier |
-| RF-W037 专项测试 | **8/8 PASS** | raw census、499 opaque、599 strips、非法合同、placement、199/399、clean readback、exact-set 负例 |
+| RF-W037 专项测试 | **8/8 PASS** | raw census、499 opaque、599 strips、非法合同、placement、199/399、clean readback、exact-set 负例；E144 pin 迁移后默认复跑 `52.99s` |
 | RF-W031 回归测试 | **7/7 PASS** | 既有 raw/loader/GPU/fail-closed/diagnostics 未回退 |
 | 两者合跑 | **15/15 PASS** | `115,499 ms`，0 fail/skip |
 | QA `--verify` / 无参 | PASS | `13/13`，6 截图，manifest `a842fd38…5f9f0b` |
-| 独立 verifier `--verify` / 无参 | PASS | `mismatches=0`，raw `219/229`，zBuffer `31(27/4,f3=31)`，strips `6` |
+| 独立 verifier `--verify` / 无参 | PASS | `mismatches=0`，raw `219/229`，zBuffer `31(27/4,f3=31)`，strips `6`，`historicalOutputs=9/9` |
 | Fresh `--w031-regression` | **14/14 PASS** | 199/399，不改 exact-set |
-| 历史 output 摘要 | **9/9 PASS** | W031/W033/W036/E141/E143/E144/E145 未改写 |
+| E144 pin 迁移 | PASS | 旧 `b5d07d0a…a5661` 仅作 `previousSha256` provenance；current pin 为 6 文件 / 20,100,188 B / `8e65a1d7…c655d`，其余 8 个 pin 未动 |
+| 历史 output 摘要 | **9/9 PASS** | W031/W033/W036/E141/E143/E145 未改写；E144 由上游重冻并显式迁移 W037 当前 pin |
 
 ### 5.2 实现文件
 
@@ -217,7 +219,7 @@ tags:
 | `gayax-web/public/world-renderer.js` | 561,013 | 17,718 | `1f6fb8c03a24afb35e70c5ee78b76020dc9d2ccb0d6dcaa1d404ff2450b15fb0` |
 | `gayax-web/test/rf-w037-water-runtime-material-placement.test.js` | 31,112 | 946 | `3534fd0d5c12a2e44b2052595fecb2bdeddc1edd0ceef99f31c0a010b28013ac` |
 | `gayax-web/scripts/qa-rf-w037-water-runtime-material-placement-browser.mjs` | 115,134 | 3,443 | `7b01a5dc71194af2a23628b26017c96c497bade76e36ba5921cd3c65114fe696` |
-| `gayax-web/scripts/verify-rf-w037-water-runtime-material-placement.mjs` | 77,514 | 2,391 | `cf6902f018e3bcdcd67dedadaa6ab4923c21a93546880e2709bd1b9b4e817dfd` |
+| `gayax-web/scripts/verify-rf-w037-water-runtime-material-placement.mjs` | 78,137 | 2,410 | `f51bf22742c558f7a62d64266456f3c66e1b6c09b76e31bccc9de429892a7956` |
 
 源码哈希漂移显式记录：
 
@@ -242,7 +244,7 @@ tags:
 
 `gayax-web/output/rf-w037-browser-failure.json` 当前不存在；failure artifact 出现会被无参回读直接拒绝。
 
-### 5.4 历史 output 冻结摘要
+### 5.4 历史 output 冻结摘要与 E144 pin 迁移
 
 | 历史目录 | 文件 | 字节 | SHA-256 |
 | --- | ---: | ---: | --- |
@@ -253,8 +255,10 @@ tags:
 | `rf-w036-scene-grounding-alignment` | 9 | 4,585,845 | `2ab5ce07af1eef72584aac47d01fe69e79cf07b165a329090a96f7f5ac496f8f` |
 | `reverse-e141-portal-gates-resource-binding-closure` | 4 | 576,016 | `253f345d29c70ebbe1c38e094eb3faba72a73b0989fcf2a99cdb73b1c1f53c8a` |
 | `reverse-e143-map-loader-neighborhood-state-closure` | 6 | 713,015 | `8806a2c5a4a92ab39e8df133b885966be465d02c0bf99c4eb1d0b13336dd62e0` |
-| `reverse-e144-active-interior-grounding-baseline` | 6 | 20,100,188 | `b5d07d0a865fcd4f0a08333bcbde3bff3bc3ed7500f39df954804083198a5661` |
+| `reverse-e144-active-interior-grounding-baseline` | 6 | 20,100,188 | `8e65a1d735da4bc39070d0b6d3cd880c04ed04531f1c23b2fbc504e1290c655d` |
 | `reverse-e145-portal-runtime-evidence-closure` | 4 | 992,263 | `405545ed2631cb97d3924b53b34bd2aa620621c5d97280dfd08f1aa04cf3a860` |
+
+> E144 pin 迁移 provenance：E144 的 6 文件 exact-set 在 W038 产品源码改动后由 E144 工作流重冻。旧摘要 `b5d07d0a865fcd4f0a08333bcbde3bff3bc3ed7500f39df954804083198a5661` 保留在 verifier 的 `previousSha256` 与迁移说明中，已失效且不会作为当前值被接受；当前 pin 严格指向 `8e65a1d735da4bc39070d0b6d3cd880c04ed04531f1c23b2fbc504e1290c655d`（仍为 6 文件 / 20,100,188 B）。其余 8 个历史 output pin 未改动，W037 的 9 文件 exact-set 与 manifest `a842fd38…5f9f0b` 未改写。
 
 ## 6. 残余、边界与回退
 
@@ -265,12 +269,12 @@ tags:
 | `RF-W037-R03` | Zone `299` placement | open | `w202/w203` partial-outside 整族阻断，不做几何裁剪；需原版动态 clipping/子场景证据 |
 | `RF-W037-R04` | Zone `410` / tolerance | open | Zone `410` 8 资产保持动态验证阻断；`w104/w409/w501/w503` 仅保留 tolerance，`geometryClipped=false` |
 | `RF-W037-R05` | realtime gameplay / visual parity | open | 水位/体积、碰撞、游泳、氧气、水深、移速、服务器水体实体仍全部 `false`；当前 Web 固定机位不是原版像素 1:1，也不关闭 `W019-R06` |
-| `RF-W037-R06` | historical pinned probes | open | 历史产物渲染器 hash 不同且保持冻结；本项通过 live verifier 记录显式 source-hash drift，不改写历史目录 |
+| `RF-W037-R06` | historical pinned probes | open | 历史产物渲染器 hash 不同且保持冻结；本项通过 live verifier 记录显式 source-hash drift，不改写历史目录。E144 目录由上游在 W038 后重冻，W037 仅显式迁移当前 pin 并保留旧摘要 provenance |
 
 边界与回退：
 
-- 授权改动仅含 `gayax-web/public/world-renderer.js`、W037 专项测试/QA/独立 verifier、`gayax-web/output/rf-w037-water-runtime-material-placement/`、条件 failure artifact 与本报告 112。
-- 未修改 W031/W033/W036/E141/E143/E144/E145 历史 output、W038/E144-E146 文件、共享索引、版本文件、资产或 Git/GitHub。
+- 原始授权改动仅含 `gayax-web/public/world-renderer.js`、W037 专项测试/QA/独立 verifier、`gayax-web/output/rf-w037-water-runtime-material-placement/`、条件 failure artifact 与本报告 112；本次 E144 pin 维护仅改独立 verifier 与本报告，产品 runtime 与 9 文件 exact-set 逐字节不变。
+- 未改写 W031/W033/W036/E141/E143/E145 历史 output；E144 目录由上游在 W038 后重冻，本次只更新 W037 当前 pin 并保留旧摘要 provenance；未修改 W038/E144-E147 证据文件、E145/E149/E150、W040、共享索引、版本文件、资产或 Git/GitHub。
 - 失败立即停止，不伪造/复用截图，不覆盖既有 9 文件 exact-set；回退应仅撤销上述 W037 文件与报告，不得回退并行工作流文件。
 
 ## 7. 复跑

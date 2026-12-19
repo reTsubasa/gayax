@@ -449,7 +449,11 @@ const HISTORICAL_OUTPUT_PINS = Object.freeze([
     directory: 'reverse-e144-active-interior-grounding-baseline',
     files: 6,
     bytes: 20100188,
-    sha256: 'b5d07d0a865fcd4f0a08333bcbde3bff3bc3ed7500f39df954804083198a5661',
+    sha256: '8e65a1d735da4bc39070d0b6d3cd880c04ed04531f1c23b2fbc504e1290c655d',
+    previousSha256:
+      'b5d07d0a865fcd4f0a08333bcbde3bff3bc3ed7500f39df954804083198a5661',
+    migration:
+      'E144 was re-frozen after W038 product source changes; previousSha256 is historical provenance only and is not accepted as the current pin.',
   }),
   Object.freeze({
     directory: 'reverse-e145-portal-runtime-evidence-closure',
@@ -2211,7 +2215,22 @@ export function verifyRfW037RepositoryEvidence() {
         bytes: pin.bytes,
         sha256: pin.sha256,
       },
-      { directory: pin.directory },
+      {
+        directory: pin.directory,
+        ...(pin.previousSha256
+          ? { previousSha256: pin.previousSha256 }
+          : {}),
+      },
+    );
+    assertTrue(
+      mismatches,
+      'historical-output-previous-sha-reused',
+      pin.previousSha256 !== pin.sha256,
+      {
+        directory: pin.directory,
+        previousSha256: pin.previousSha256,
+        sha256: pin.sha256,
+      },
     );
   }
 
