@@ -229,9 +229,9 @@ export const INPUT_PINS = Object.freeze([
     role: 'E181 map scatter export gap and NIF material contract report',
     path:
       'Gayax逆向知识库/06-分析轮次/2026-12-20-167-RR-07-U06-RR-07-U03-RR-06-U06-E181-map-scatter-export-gap-and-material-contract.md',
-    bytes: 15200,
-    lines: 139,
-    sha256: '7a51ff9bf8e87e243aa6ce935365e5ccb0360720dd905c6cb9036cbc3eef80ad',
+    bytes: 15787,
+    lines: 140,
+    sha256: 'a523fd090a014b694c0774fc3035b4f0c71f474f69c042cf15f6557a385cf8ec',
   }),
   Object.freeze({
     id: 'e181-nif-contract',
@@ -254,9 +254,9 @@ export const INPUT_PINS = Object.freeze([
     role: 'E182 NIF descriptor and terrain residual contract report',
     path:
       'Gayax逆向知识库/06-分析轮次/2026-12-20-168-RR-06-RR-07-RR-02-E182-原版NIF描述符与地形残余合同收口.md',
-    bytes: 24382,
-    lines: 352,
-    sha256: '639f2ca84e0783c3fc2aa175003a2dd259cddd41d1bd7973884601c1c57a0637',
+    bytes: 25034,
+    lines: 354,
+    sha256: 'ed4eb2565bdeeb83df8b156c653214c80647923855022f5709c44544e65a46a8',
   }),
   Object.freeze({
     id: 'e182-binary-contract',
