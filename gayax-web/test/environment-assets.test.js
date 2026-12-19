@@ -2261,21 +2261,38 @@ test('环境导入器在空输出目录中保持字节级确定性', () => {
   try {
     const imported = importEnvironment({ outputProjectRoot: resolvedOutputRoot });
     assert.equal(imported.manifest.outputSha256, sha256(imported.archiveBytes));
+    assert.equal(imported.archiveSha256, imported.manifest.outputSha256);
     assert.equal(
-      imported.manifest.outputSha256,
-      getEnvironmentAssetManifest().outputSha256,
-    );
-    assert.equal(
-      sha256(imported.manifestBytes),
-      sha256(fs.readFileSync(ENVIRONMENT_ASSET_PATHS.manifest)),
+      imported.archiveSha256,
+      'a0a872591a4a82356d3b47567c85e36eed8f51493db0c25ae6868cc72b65980b',
     );
     const tempArchive = fs.readFileSync(
       path.join(resolvedOutputRoot, 'imports', 'gayax-environment.json'),
     );
-    assert.deepEqual(
-      tempArchive,
-      fs.readFileSync(ENVIRONMENT_ASSET_PATHS.archive),
+    const tempManifest = fs.readFileSync(
+      path.join(resolvedOutputRoot, 'imports', 'gayax-environment.manifest.json'),
     );
+    assert.deepEqual(tempArchive, imported.archiveBytes);
+    assert.deepEqual(tempManifest, imported.manifestBytes);
+    assert.equal(imported.archive.rawNifStateSchema, 1);
+    assert.equal(imported.archive.summary.rawNifState.groupAssets.primitiveCount, 2718);
+    assert.equal(
+      imported.archive.summary.rawNifState.groupAssets.explicitStencilPrimitives,
+      58,
+    );
+    assert.equal(
+      imported.archive.summary.rawNifState.groupAssets.missingStencilPrimitives,
+      2660,
+    );
+    assert.deepEqual(
+      imported.archive.summary.rawNifState.groupAssets.zBufferFlags,
+      { 1: 25, 3: 2693 },
+    );
+    assert.deepEqual(
+      imported.archive.summary.rawNifState.groupAssets.zBufferFunctions,
+      { 3: 2718 },
+    );
+    assert.equal(getEnvironmentAssetArchive().schema, 1);
     assert.equal(
       fs.readdirSync(
         path.join(

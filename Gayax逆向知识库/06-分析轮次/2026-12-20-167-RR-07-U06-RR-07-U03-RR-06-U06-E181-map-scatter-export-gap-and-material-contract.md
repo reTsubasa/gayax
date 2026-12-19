@@ -12,6 +12,7 @@
 ## 1. 输入身份与只读边界
 
 - `INPUT_PINS` 固定 `52` 份输入：客户端 PE32 1、原始 TOB 5、原始 GRS 3、工作区 JSON/text 3、上游证据 7、源码/反编译 12、Web 资产导出 21；全部字节数与 SHA-256 匹配且 id/path 唯一。
+- `RF-W069`（Issue `#191`）历史 pin supersession：`RF-W068` 已更新当前 `environment-mesh.js`、`import-gayax-environment.js` 等源码；本轮不把这些历史结论改写成 W068 结论，也不放宽 fail-closed。旧源码观察改由 `gayax-web/fixtures/e181-e182-source-observation-v1/` 的 `22787ee` 冻结快照复验，`snapshotScope=historical-frozen-for-E181-E182`、`supersededBy=RF-W068`、`currentSourceDriftDoesNotInvalidateHistory=true`。E181 的 exporter 行为也仅从冻结旧模块执行，6 个缺失模型的内存构建仍是旧口径的 `709/947`。
 - 客户端 `Gayax辉煌客户端/Gayax辉煌客户端/gayax.bin`：`4,337,664` B，SHA-256 `5c85049e41ebe0b73e497cb937b9ac2c3136619a639192fd844c6e1dd6b4182a`；PE32 `machine=0x0000014c`、5 sections、`optionalMagic=0x0000010b`、`imageBase=0x00400000`、`entryPointVa=0x00595bd0`。
 - 二进制固定锚点：`9` 个函数 span、`15` 个 raw anchor、`9` 个 direct-call anchor、`2` 个 table immediate 检查、`7` 份反编译文本锚点、`14` 个当前 Web 源码锚点、`7` 个 exporter 缺字段确认；全部逐字节命中。
 - `READONLY_BOUNDARY`：`verifierStaticOnly=true`、`runtimeClaim=false`、`originalArchivesReadOnly=true`；网络、服务、数据库、GUI、客户端/服务端/编译器/二进制执行、产品/共享台账/Git/GitHub 写入均为 `false`。
@@ -122,8 +123,8 @@
 
 | 源码 | 字节 | 行 | SHA-256 |
 |---|---:|---:|---|
-| `gayax-web/scripts/verify-e181-map-scatter-export-gap.mjs` | 258,610 | 6,750 | `62b86a012b1f60ddfcf54f9f9abd62dadcae9ebec63e0f1af0ba82072d3ec3af` |
-| `gayax-web/test/e181-map-scatter-export-gap.test.js` | 48,728 | 1,382 | `cb269d35d8e3719fcbbe1e46b325502180090e8bc683fe33cee8909f6c842bee` |
+| `gayax-web/scripts/verify-e181-map-scatter-export-gap.mjs` | 260,505 | 6,794 | `690b61771d5a453a8ab832343d683fe0a1dc39dd691ffce8b1f72cc4f1ec9e73` |
+| `gayax-web/test/e181-map-scatter-export-gap.test.js` | 52,793 | 1,493 | `915b2e80a1ce277e55acb0110340fe4b58a7a961919328bc3c9734a6f90d0069` |
 
 ### 复跑命令
 

@@ -11,7 +11,7 @@ import {
   buildEnvironmentMeshPackage,
   classifyEnvironmentShapeVisibility,
   describeEnvironmentShapeCollision,
-} from '../src/environment-mesh.js';
+} from '../fixtures/e181-e182-source-observation-v1/source/gayax-web/src/environment-mesh.js';
 import {
   NIF_NULL_REF,
   collectSceneLods,
@@ -32,6 +32,27 @@ export const DEFAULT_OUTPUT_DIRECTORY = path.join(
 );
 export const REPORT_RELATIVE_PATH =
   'Gayax逆向知识库/06-分析轮次/2026-12-20-167-RR-07-U06-RR-07-U03-RR-06-U06-E181-map-scatter-export-gap-and-material-contract.md';
+export const HISTORICAL_SOURCE_SNAPSHOT = Object.freeze({
+  fixtureIdentifier: 'e181-e182-source-observation-v1',
+  fixtureRoot: 'gayax-web/fixtures/e181-e182-source-observation-v1',
+  indexPath:
+    'gayax-web/fixtures/e181-e182-source-observation-v1/snapshot-index.json',
+  originCommit: '22787ee',
+  snapshotScope: 'historical-frozen-for-E181-E182',
+  supersededBy: 'RF-W068',
+  currentSourceDriftDoesNotInvalidateHistory: true,
+});
+const HISTORICAL_SOURCE_DEPENDENCY_PINS = Object.freeze([
+  Object.freeze({
+    id: 'character-mesh-format-snapshot-dependency',
+    path: 'gayax-web/public/character-mesh-format.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/public/character-mesh-format.js',
+    bytes: 8671,
+    sha256:
+      'e2fc63ab59f6e8015e8d6c23e2e152a08f67b442c25a3aaa1245120b22db6130',
+  }),
+]);
 export const OUTPUT_LOGICAL_ROOT =
   'gayax-web/output/reverse-e181-map-scatter-export-gap';
 export const OUTPUT_NAMES = Object.freeze([
@@ -281,6 +302,9 @@ const SOURCE_AND_DECOMP_PINS = Object.freeze([
   Object.freeze({
     id: 'environment-layout-source',
     path: 'gayax-web/src/environment-layout.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/src/environment-layout.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 82187,
     sha256: '63a9f4409df17dfd3ca050f4bf927351337ecd1b247a0f97da6c361a160771a0',
     role: 'current-web-tob-scatter-layout-source',
@@ -288,6 +312,9 @@ const SOURCE_AND_DECOMP_PINS = Object.freeze([
   Object.freeze({
     id: 'environment-mesh-source',
     path: 'gayax-web/src/environment-mesh.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/src/environment-mesh.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 36679,
     sha256: '13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe',
     role: 'current-web-nif-material-mesh-exporter',
@@ -295,6 +322,9 @@ const SOURCE_AND_DECOMP_PINS = Object.freeze([
   Object.freeze({
     id: 'nif-format-source',
     path: 'gayax-web/src/nif-format.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/src/nif-format.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 72067,
     sha256: '0f94e47b34ee887f133a990621e6d6528b800956bb2382185c1b167bfc3290bd',
     role: 'current-web-nif-parser',
@@ -302,6 +332,9 @@ const SOURCE_AND_DECOMP_PINS = Object.freeze([
   Object.freeze({
     id: 'environment-importer-source',
     path: 'gayax-web/scripts/import-gayax-environment.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/scripts/import-gayax-environment.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 41217,
     sha256: '661d78a5be56779e5ddbc05fd49b90d13826b6b7ca6c9a8e73a6d86fd2659dfa',
     role: 'current-web-environment-exporter-entrypoint',
@@ -788,18 +821,25 @@ export function verifyPinnedFiles(
   { rootDirectory = REPO_ROOT, errorCode = 'input-pin-mismatch' } = {},
 ) {
   return pins.map((pin) => {
-    const absolutePath = path.resolve(rootDirectory, pin.path);
+    const resolvedPin = pin.snapshotPath ?? pin.path;
+    const absolutePath = path.resolve(
+      rootDirectory,
+      ...resolvedPin.split('/'),
+    );
     let buffer;
     try {
       buffer = fs.readFileSync(absolutePath);
     } catch (error) {
-      throw new E181Error(errorCode, `${pin.path}: ${error.code ?? String(error)}`);
+      throw new E181Error(
+        errorCode,
+        `${resolvedPin}: ${error.code ?? String(error)}`,
+      );
     }
     const digest = sha256(buffer);
     if (buffer.length !== pin.bytes || digest !== pin.sha256) {
       throw new E181Error(
         errorCode,
-        `${pin.path}: expected ${pin.bytes}/${pin.sha256}, got ${buffer.length}/${digest}`,
+        `${resolvedPin}: expected ${pin.bytes}/${pin.sha256}, got ${buffer.length}/${digest}`,
       );
     }
     return {
@@ -815,10 +855,14 @@ export function verifyPinnedFiles(
 
 function loadPinnedBufferSet(rootDirectory = REPO_ROOT) {
   const pins = verifyPinnedFiles(INPUT_PINS, { rootDirectory });
+  verifyPinnedFiles(HISTORICAL_SOURCE_DEPENDENCY_PINS, { rootDirectory });
   const buffersByPath = new Map(
     INPUT_PINS.map((pin) => [
       pin.path,
-      fs.readFileSync(path.resolve(rootDirectory, pin.path)),
+      fs.readFileSync(path.resolve(
+        rootDirectory,
+        ...(pin.snapshotPath ?? pin.path).split('/'),
+      )),
     ]),
   );
   return { pins, buffersByPath };

@@ -12,6 +12,7 @@ import {
   CONTENT_OUTPUT_NAMES,
   DEFAULT_OUTPUT_DIRECTORY,
   E181Error,
+  HISTORICAL_SOURCE_SNAPSHOT,
   INPUT_PINS,
   JSON_OUTPUT_NAMES,
   MODERN_ZONE_COMPOSITIONS_EXPECTED,
@@ -382,11 +383,121 @@ test('固定身份、52 项输入 pin、PE32、PI 与只读边界均可独立复
     INPUT_PINS.every((pin) => pin.bytes > 0 && pin.sha256.length === 64),
     true,
   );
+  assert.deepEqual(HISTORICAL_SOURCE_SNAPSHOT, {
+    fixtureIdentifier: 'e181-e182-source-observation-v1',
+    fixtureRoot: 'gayax-web/fixtures/e181-e182-source-observation-v1',
+    indexPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/snapshot-index.json',
+    originCommit: '22787ee',
+    snapshotScope: 'historical-frozen-for-E181-E182',
+    supersededBy: 'RF-W068',
+    currentSourceDriftDoesNotInvalidateHistory: true,
+  });
+  const historicalPins = INPUT_PINS.filter((pin) => pin.snapshotPath);
+  assert.deepEqual(
+    historicalPins.map((pin) => pin.id).sort(),
+    [
+      'environment-importer-source',
+      'environment-layout-source',
+      'environment-mesh-source',
+      'nif-format-source',
+    ],
+  );
+  assert.equal(
+    historicalPins.every(
+      (pin) => pin.originCommit === HISTORICAL_SOURCE_SNAPSHOT.originCommit,
+    ),
+    true,
+  );
+  const snapshotIndex = JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot, ...HISTORICAL_SOURCE_SNAPSHOT.indexPath.split('/')),
+      'utf8',
+    ),
+  );
+  assert.equal(snapshotIndex.fixtureIdentifier, HISTORICAL_SOURCE_SNAPSHOT.fixtureIdentifier);
+  assert.equal(snapshotIndex.originCommit, HISTORICAL_SOURCE_SNAPSHOT.originCommit);
+  assert.equal(snapshotIndex.snapshotScope, HISTORICAL_SOURCE_SNAPSHOT.snapshotScope);
+  assert.equal(snapshotIndex.supersededBy, HISTORICAL_SOURCE_SNAPSHOT.supersededBy);
+  assert.equal(snapshotIndex.sourceFileCount, snapshotIndex.sources.length);
+  for (const source of snapshotIndex.sources) {
+    const buffer = fs.readFileSync(
+      path.join(
+        repoRoot,
+        ...HISTORICAL_SOURCE_SNAPSHOT.fixtureRoot.split('/'),
+        ...source.fixturePath.split('/'),
+      ),
+    );
+    assert.equal(buffer.length, source.bytes, source.fixturePath);
+    assert.equal(sha256(buffer), source.sha256, source.fixturePath);
+  }
+  const currentEnvironmentMesh = fs.readFileSync(
+    path.join(repoRoot, 'gayax-web', 'src', 'environment-mesh.js'),
+  );
+  assert.notEqual(
+    sha256(currentEnvironmentMesh),
+    historicalPins.find((pin) => pin.id === 'environment-mesh-source').sha256,
+  );
   assert.equal(verifyPinnedFiles(INPUT_PINS).every((pin) => pin.matched), true);
   assert.throws(
     () => verifyPinnedFiles([
       { ...INPUT_PINS[0], bytes: INPUT_PINS[0].bytes + 1 },
     ]),
+    (error) => error instanceof E181Error && error.code === 'input-pin-mismatch',
+  );
+  const pinnedCopyRoot = path.join(temporaryRoot, 'pinned-source-copy');
+  for (const pin of INPUT_PINS) {
+    const relativePath = pin.snapshotPath ?? pin.path;
+    const destination = path.join(pinnedCopyRoot, ...relativePath.split('/'));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, ...relativePath.split('/')),
+      destination,
+    );
+  }
+  for (const source of snapshotIndex.sources) {
+    const destination = path.join(
+      pinnedCopyRoot,
+      ...HISTORICAL_SOURCE_SNAPSHOT.fixtureRoot.split('/'),
+      ...source.fixturePath.split('/'),
+    );
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(
+      path.join(
+        repoRoot,
+        ...HISTORICAL_SOURCE_SNAPSHOT.fixtureRoot.split('/'),
+        ...source.fixturePath.split('/'),
+      ),
+      destination,
+    );
+  }
+  assert.equal(
+    verifyPinnedFiles(INPUT_PINS, { rootDirectory: pinnedCopyRoot })
+      .every((pin) => pin.matched),
+    true,
+  );
+  const historicalEnvironmentPin = historicalPins.find(
+    (pin) => pin.id === 'environment-mesh-source',
+  );
+  const tamperedSnapshotPath = path.join(
+    pinnedCopyRoot,
+    ...historicalEnvironmentPin.snapshotPath.split('/'),
+  );
+  const tamperedSnapshot = fs.readFileSync(tamperedSnapshotPath);
+  tamperedSnapshot[0] ^= 0x01;
+  fs.writeFileSync(tamperedSnapshotPath, tamperedSnapshot);
+  assert.throws(
+    () => verifyPinnedFiles(INPUT_PINS, { rootDirectory: pinnedCopyRoot }),
+    (error) => error instanceof E181Error && error.code === 'input-pin-mismatch',
+  );
+  assert.throws(
+    () => verifyPinnedFiles([
+      {
+        ...historicalEnvironmentPin,
+        snapshotPath:
+          'gayax-web/fixtures/e181-e182-source-observation-v1/source/missing.js',
+      },
+    ], { rootDirectory: repoRoot }),
     (error) => error instanceof E181Error && error.code === 'input-pin-mismatch',
   );
 

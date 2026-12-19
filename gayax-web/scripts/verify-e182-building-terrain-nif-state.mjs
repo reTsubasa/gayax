@@ -15,6 +15,16 @@ export const DEFAULT_OUTPUT_DIRECTORY = path.join(
 );
 export const REPORT_RELATIVE_PATH =
   'Gayax逆向知识库/06-分析轮次/2026-12-20-168-RR-06-RR-07-RR-02-E182-原版NIF描述符与地形残余合同收口.md';
+export const HISTORICAL_SOURCE_SNAPSHOT = Object.freeze({
+  fixtureIdentifier: 'e181-e182-source-observation-v1',
+  fixtureRoot: 'gayax-web/fixtures/e181-e182-source-observation-v1',
+  indexPath:
+    'gayax-web/fixtures/e181-e182-source-observation-v1/snapshot-index.json',
+  originCommit: '22787ee',
+  snapshotScope: 'historical-frozen-for-E181-E182',
+  supersededBy: 'RF-W068',
+  currentSourceDriftDoesNotInvalidateHistory: true,
+});
 export const OUTPUT_LOGICAL_ROOT =
   'gayax-web/output/reverse-e182-building-terrain-nif-state';
 export const OUTPUT_NAMES = Object.freeze([
@@ -155,6 +165,9 @@ export const INPUT_PINS = Object.freeze([
     id: 'environment-mesh',
     role: 'current Web environment NIF exporter',
     path: 'gayax-web/src/environment-mesh.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/src/environment-mesh.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 36679,
     lines: 1032,
     sha256: '13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe',
@@ -163,6 +176,9 @@ export const INPUT_PINS = Object.freeze([
     id: 'world-renderer',
     role: 'current Web scene model and environment renderer',
     path: 'gayax-web/public/world-renderer.js',
+    snapshotPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/source/gayax-web/public/world-renderer.js',
+    originCommit: HISTORICAL_SOURCE_SNAPSHOT.originCommit,
     bytes: 593495,
     lines: 18796,
     sha256: 'df176e6a977b523865b1ffbc14a59f4a2b395cb658ae94c7cf3a6da183d999ed',
@@ -203,14 +219,18 @@ function resolvePinnedPath(rootDirectory, relativePath) {
 }
 
 function readPinnedFile(rootDirectory, pin) {
-  const absolutePath = resolvePinnedPath(rootDirectory, pin.path);
+  const resolvedPath = pin.snapshotPath ?? pin.path;
+  const absolutePath = resolvePinnedPath(
+    rootDirectory,
+    resolvedPath,
+  );
   let buffer;
   try {
     buffer = fs.readFileSync(absolutePath);
   } catch (error) {
     throw new E182Error(
       'input-missing',
-      `${pin.id}: ${pin.path}: ${error?.code ?? error?.message ?? 'read-failed'}`,
+      `${pin.id}: ${resolvedPath}: ${error?.code ?? error?.message ?? 'read-failed'}`,
     );
   }
   const actualSha256 = sha256(buffer);
@@ -224,7 +244,7 @@ function readPinnedFile(rootDirectory, pin) {
       'input-pin-mismatch',
       JSON.stringify({
         id: pin.id,
-        path: pin.path,
+        path: resolvedPath,
         expectedBytes: pin.bytes,
         actualBytes: buffer.length,
         expectedLines: pin.lines,

@@ -62,8 +62,8 @@ export const RF_W065_READONLY_SOURCE_PINS = Object.freeze([
   }),
   Object.freeze({
     path: 'gayax-web/src/environment-mesh.js',
-    bytes: 36679,
-    sha256: '13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe',
+    bytes: 38148,
+    sha256: '3c19c814ec9699172302f8e5285d137863620691f09f7c6ac123330f2166c117',
   }),
   Object.freeze({
     path: 'gayax-web/src/nif-format.js',
@@ -72,8 +72,8 @@ export const RF_W065_READONLY_SOURCE_PINS = Object.freeze([
   }),
   Object.freeze({
     path: 'gayax-web/scripts/import-gayax-environment.js',
-    bytes: 41217,
-    sha256: '661d78a5be56779e5ddbc05fd49b90d13826b6b7ca6c9a8e73a6d86fd2659dfa',
+    bytes: 42961,
+    sha256: 'a50e6e52aada1e2bcbbd08e4482699792006b27061a7ec6fef77820290bd355c',
   }),
   Object.freeze({
     path: 'gayax-web/scripts/grs.js',

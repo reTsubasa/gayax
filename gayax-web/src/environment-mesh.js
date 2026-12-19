@@ -11,6 +11,11 @@ import {
   transformPoint,
 } from './nif-format.js';
 import { createClientTransformMatrix } from './environment-layout.js';
+import {
+  ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+  extractEnvironmentRawNifState,
+  summarizeEnvironmentRawNifPrimitives,
+} from '../public/environment-nif-state.js';
 
 export const ENVIRONMENT_MESH_PACKAGE_FORMAT = 'gayax-environment-mesh-v1';
 export const ENVIRONMENT_MESH_CATEGORY = 'environment';
@@ -741,6 +746,13 @@ export function buildEnvironmentMeshPackage({
           if (!texture && opacity < 1) alpha.blend = true;
           const materialOnly = !texture;
           if (materialOnly) materialColoredShapes += 1;
+          const rawNifState = extractEnvironmentRawNifState(shape);
+          const explicitDoubleSided = rawNifState.stencil
+            ? rawNifState.stencil.drawMode === 3
+            : null;
+          const doubleSidedEvidence = rawNifState.stencil
+            ? `legacy-projection:explicit-ni-stencil-drawMode=${rawNifState.stencil.drawMode}`
+            : 'unobserved:missing-ni-stencil';
           const material = {
             id: materialId,
             name: `${componentLabel}:${shape.name || primitiveId}`,
@@ -752,7 +764,8 @@ export function buildEnvironmentMeshPackage({
             emissive: shape.material?.emissive ?? [0, 0, 0],
             glossiness: shape.material?.glossiness ?? 0,
             opacity: Number.isFinite(opacity) ? opacity : 1,
-            doubleSided: true,
+            doubleSided: explicitDoubleSided,
+            doubleSidedEvidence,
             clampMode: shape.textureInfo?.base?.clampMode ?? 3,
             filterMode: shape.textureInfo?.base?.filterMode ?? 2,
             uvSet: shape.textureInfo?.base?.uvSet ?? 0,
@@ -774,11 +787,13 @@ export function buildEnvironmentMeshPackage({
             texture,
             materialOnly,
             alpha,
-            doubleSided: true,
+            doubleSided: explicitDoubleSided,
+            doubleSidedEvidence,
             uvSet: material.uvSet,
             uvFlipY: false,
             clampMode: material.clampMode,
             filterMode: material.filterMode,
+            rawNifState,
             sourceSkinned: Boolean(shape.skinned),
             sourceVertexCount: shape.geometry.vertexCount,
             sourceTriangleCount: shape.geometry.triangleCount,
@@ -900,11 +915,16 @@ export function buildEnvironmentMeshPackage({
   const resolvedFootprintRadius = hasExplicitFootprintRadius
     ? Number(footprintRadius)
     : computedFootprintRadius;
+  const rawNifStateSummary =
+    summarizeEnvironmentRawNifPrimitives(primitives);
 
   return {
     schema: CHARACTER_MESH_PACKAGE_SCHEMA,
     format: CHARACTER_MESH_PACKAGE_FORMAT,
     packageFormat: ENVIRONMENT_MESH_PACKAGE_FORMAT,
+    rawNifStateSchema: ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+    rawNifStateSummary,
+    doubleSidedFieldPolicy: 'legacy-compat-projection-only-never-defaulted',
     id: assetId,
     assetId,
     characterId: assetId,
@@ -948,6 +968,10 @@ export function buildEnvironmentMeshPackage({
       skippedVisibilityReasons: { ...skippedVisibilityReasons },
       skippedUntexturedShapes,
       skippedEmptyShapes,
+      rawNifStateAuthority: 'component-local-nif-property-blocks',
+      rawNifStateMissingStencilPolicy: 'preserve-null-no-default',
+      rawNifStateGpuApplication:
+        'deferred-open-E182-R01-R02-R03-R04-R07-R08',
     },
     coordinateSystem: {
       source: 'nif-z-up-right-handed',
@@ -995,6 +1019,7 @@ export function buildEnvironmentMeshPackage({
       outputShapes: primitives.length,
       texturedShapes: primitives.filter((primitive) => primitive.texture).length,
       materialColoredShapes,
+      rawNifState: rawNifStateSummary,
       materialColorTriangles: primitives
         .filter((primitive) => primitive.materialOnly)
         .reduce((total, primitive) => total + primitive.triangleCount, 0),
@@ -1027,6 +1052,7 @@ export function buildEnvironmentMeshPackage({
           ? '散布物与植被保留源 XZ 原点，仅将最低点归零到 Y=0，运行时再显式锚定地形。'
           : '单体模型在 WebGL 坐标下绕 XZ 居中并将最低点归零。',
       'TOB flags 非零记录保留在布局归档中并标记变换近似/未决；原始服务端 ObjectSpawn 仍独立归档，不与静态建筑混同。',
+      '每个 primitive 在 rawNifState 中保留 component-local NIF 块号下的 NiStencilProperty/NiZBufferProperty 原字段；缺失 stencil 保持 null，不补默认 descriptor。当前 GPU cull/depth/stencil 路径未应用 raw 状态，E182-R01–R04、R07、R08 继续 open。',
     ],
   };
 }

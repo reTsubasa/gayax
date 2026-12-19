@@ -26,6 +26,9 @@ import {
   decodeUint16ArrayBase64,
 } from './character-mesh-format.js';
 import {
+  analyzeEnvironmentRawNifStatePackage,
+} from './environment-nif-state.js';
+import {
   CHARACTER_FACE_RUNTIME_SOURCE,
   CHARACTER_FACE_TEXTURE_BASE_PATH,
   characterFaceTextureUrl,
@@ -7650,6 +7653,13 @@ export function buildCharacterModelRenderData(
           indexOffset,
           indexCount: sourceIndices.length,
           runtime,
+          ...(decoded.category === 'environment'
+            ? {
+              componentIndex: primitive.componentIndex ?? null,
+              componentId: primitive.componentId ?? null,
+              rawNifState: primitive.rawNifState ?? null,
+            }
+            : {}),
           materialOpacity: group.materialOpacity,
           blendSource: group.blendSource,
           blendDestination: group.blendDestination,
@@ -7717,6 +7727,12 @@ export function buildCharacterModelRenderData(
   const groups = [...new Set(
     selectedPrimitives.map((primitive) => primitive.group ?? primitive.name),
   )].sort();
+  const environmentRawNifState = decoded.category === 'environment'
+    ? analyzeEnvironmentRawNifStatePackage(decoded, {
+      allowLegacy: true,
+      batches,
+    })
+    : null;
   return {
     id: decoded.id,
     assetId: decoded.assetId ?? decoded.id,
@@ -7743,6 +7759,12 @@ export function buildCharacterModelRenderData(
     batches,
     textures: Array.from(textures.values()),
     runtimeAnimation: decoded.runtimeAnimation ?? null,
+    ...(environmentRawNifState
+      ? {
+        rawNifStateSchema: decoded.rawNifStateSchema ?? null,
+        rawNifState: environmentRawNifState,
+      }
+      : {}),
   };
 }
 
@@ -12518,6 +12540,7 @@ export function createWorldRenderer({
       placementStatus: null,
       source: null,
       recommendedScale: ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+      rawNifState: null,
       textureCount: 0,
       materialColorBatchCount: 0,
       materialColorPrimitiveCount: 0,
@@ -12598,6 +12621,7 @@ export function createWorldRenderer({
         record.summary = decoded.summary ?? null;
         record.placementStatus = decoded.placementStatus ?? null;
         record.source = decoded.source ?? null;
+        record.rawNifState = renderData.rawNifState ?? null;
         record.recommendedScale = modelScale;
         record.textureCount = renderData.textures.length;
         record.materialColorBatchCount =
@@ -13905,6 +13929,7 @@ export function createWorldRenderer({
       triangleCount: record.renderData?.triangleCount ?? 0,
       textureCount: record.renderData?.textures?.length ?? 0,
       placementStatus: record.placementStatus,
+      rawNifState: record.rawNifState ?? null,
       source: record.source,
       cameraCollisionGeometrySource:
         record.cameraCollisionGeometrySource ?? null,

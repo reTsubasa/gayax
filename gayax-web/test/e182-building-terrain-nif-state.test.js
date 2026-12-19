@@ -13,6 +13,7 @@ import {
   E182Error,
   EXPECTED_W060_FAILURE_CODES,
   GENERATED_AT,
+  HISTORICAL_SOURCE_SNAPSHOT,
   INPUT_PINS,
   OUTPUT_LOGICAL_ROOT,
   OUTPUT_NAMES,
@@ -852,23 +853,72 @@ test('E182 output validation fails closed on tamper, missing, extra and non-regu
 });
 
 test('E182 input pins, mutated invariants and secret gates reject drift', () => {
+  assert.deepEqual(HISTORICAL_SOURCE_SNAPSHOT, {
+    fixtureIdentifier: 'e181-e182-source-observation-v1',
+    fixtureRoot: 'gayax-web/fixtures/e181-e182-source-observation-v1',
+    indexPath:
+      'gayax-web/fixtures/e181-e182-source-observation-v1/snapshot-index.json',
+    originCommit: '22787ee',
+    snapshotScope: 'historical-frozen-for-E181-E182',
+    supersededBy: 'RF-W068',
+    currentSourceDriftDoesNotInvalidateHistory: true,
+  });
+  const historicalPins = INPUT_PINS.filter((pin) => pin.snapshotPath);
+  assert.deepEqual(
+    historicalPins.map((pin) => pin.id).sort(),
+    ['environment-mesh', 'world-renderer'],
+  );
+  assert.equal(
+    historicalPins.every(
+      (pin) => pin.originCommit === HISTORICAL_SOURCE_SNAPSHOT.originCommit,
+    ),
+    true,
+  );
+  const snapshotIndex = JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot, ...HISTORICAL_SOURCE_SNAPSHOT.indexPath.split('/')),
+      'utf8',
+    ),
+  );
+  assert.equal(snapshotIndex.fixtureIdentifier, HISTORICAL_SOURCE_SNAPSHOT.fixtureIdentifier);
+  assert.equal(snapshotIndex.originCommit, HISTORICAL_SOURCE_SNAPSHOT.originCommit);
+  assert.equal(snapshotIndex.snapshotScope, HISTORICAL_SOURCE_SNAPSHOT.snapshotScope);
+  assert.equal(snapshotIndex.supersededBy, HISTORICAL_SOURCE_SNAPSHOT.supersededBy);
+  assert.equal(snapshotIndex.sourceFileCount, snapshotIndex.sources.length);
+  assert.equal(snapshotIndex.supersededCurrentFilesAtW068.length, 3);
+  const currentEnvironmentMeshSha = sha256(
+    fs.readFileSync(path.join(repoRoot, 'gayax-web', 'src', 'environment-mesh.js')),
+  );
+  const currentWorldRendererSha = sha256(
+    fs.readFileSync(path.join(repoRoot, 'gayax-web', 'public', 'world-renderer.js')),
+  );
+  assert.notEqual(
+    currentEnvironmentMeshSha,
+    historicalPins.find((pin) => pin.id === 'environment-mesh').sha256,
+  );
+  assert.notEqual(
+    currentWorldRendererSha,
+    historicalPins.find((pin) => pin.id === 'world-renderer').sha256,
+  );
   const pinnedCopyRoot = path.join(temporaryRoot, 'pinned-copy');
   for (const pin of INPUT_PINS) {
+    const relativePath = pin.snapshotPath ?? pin.path;
     const destination = path.join(
       pinnedCopyRoot,
-      ...pin.path.split('/'),
+      ...relativePath.split('/'),
     );
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(repoRoot, ...pin.path.split('/')), destination);
+    fs.copyFileSync(path.join(repoRoot, ...relativePath.split('/')), destination);
   }
   const copiedPins = verifyPinnedFiles(INPUT_PINS, pinnedCopyRoot);
   assert.ok(copiedPins.every((row) => row.matched === true));
 
+  const environmentMeshPin = INPUT_PINS.find(
+    (pin) => pin.id === 'environment-mesh',
+  );
   const mutatedSourcePath = path.join(
     pinnedCopyRoot,
-    'gayax-web',
-    'src',
-    'environment-mesh.js',
+    ...environmentMeshPin.snapshotPath.split('/'),
   );
   const mutatedSource = fs.readFileSync(mutatedSourcePath);
   mutatedSource[0] ^= 0x01;
@@ -886,6 +936,24 @@ test('E182 input pins, mutated invariants and secret gates reject drift', () => 
   fs.mkdirSync(missingPinRoot);
   assert.throws(
     () => verifyPinnedFiles(INPUT_PINS, missingPinRoot),
+    (error) => error instanceof E182Error && error.code === 'input-missing',
+  );
+  const missingSnapshotRoot = path.join(temporaryRoot, 'missing-snapshot-root');
+  for (const pin of INPUT_PINS) {
+    const relativePath = pin.snapshotPath ?? pin.path;
+    const destination = path.join(
+      missingSnapshotRoot,
+      ...relativePath.split('/'),
+    );
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, ...relativePath.split('/')), destination);
+  }
+  fs.unlinkSync(path.join(
+    missingSnapshotRoot,
+    ...environmentMeshPin.snapshotPath.split('/'),
+  ));
+  assert.throws(
+    () => verifyPinnedFiles(INPUT_PINS, missingSnapshotRoot),
     (error) => error instanceof E182Error && error.code === 'input-missing',
   );
 
