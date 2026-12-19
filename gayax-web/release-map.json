@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.2",
+  "current": "0.5.3",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.3",
+      "date": "2026-12-20",
+      "title": "室外相机原版单面三角求交迁移",
+      "summary": "按 E171 合同把室外相机遮挡从旧的无背面剔除路径迁移到严格单面 Möller-Trumbore 求交，并固定非归一化局部方向、严格 best、世界距离尺度与冻结来源指纹。",
+      "changes": [
+        {
+          "id": "V076-01",
+          "kind": "bugfix",
+          "title": "按 E171 迁移室外相机严格单面三角求交与局部射线尺度",
+          "scope": ["world-map", "camera", "collision", "tests"],
+          "refs": [
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/outdoor-environment-camera-collision.test.js",
+            "gayax-web/test/e171-strict-single-sided-camera.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-151-RR-06-RR-07-RR-02-E171-单面三角求交与Cull状态链纠偏.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.2",
       "date": "2026-12-20",

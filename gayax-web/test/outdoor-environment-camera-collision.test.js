@@ -40,6 +40,7 @@ function trianglePrimitive({
   z = 10,
   xMinimum = -10,
   yMinimum = -10,
+  reverseWinding = false,
   doubleSided = false,
   alphaBlend = false,
   propagate = 0,
@@ -47,8 +48,20 @@ function trianglePrimitive({
   collision = undefined,
   nocollision = false,
 } = {}) {
+  const positions = reverseWinding
+    ? [
+      xMinimum, yMinimum, z,
+      xMinimum + 30, yMinimum, z,
+      xMinimum, yMinimum + 30, z,
+    ]
+    : [
+      xMinimum, yMinimum, z,
+      xMinimum, yMinimum + 30, z,
+      xMinimum + 30, yMinimum, z,
+    ];
+  const normalZ = reverseWinding ? 1 : -1;
   return {
-    group: `triangle-${z}`,
+    group: `triangle-${z}${reverseWinding ? '-reversed' : ''}`,
     doubleSided,
     alpha: {
       blend: alphaBlend,
@@ -60,15 +73,11 @@ function trianglePrimitive({
     ...(collision === undefined ? {} : { collision }),
     ...(nocollision ? { nocollision: true } : {}),
     geometry: {
-      positions: Float32Array.from([
-        xMinimum, yMinimum, z,
-        xMinimum + 30, yMinimum, z,
-        xMinimum, yMinimum + 30, z,
-      ]),
+      positions: Float32Array.from(positions),
       normals: Float32Array.from([
-        0, 0, 1,
-        0, 0, 1,
-        0, 0, 1,
+        0, 0, normalZ,
+        0, 0, normalZ,
+        0, 0, normalZ,
       ]),
       uvs: Float32Array.from([
         0, 0,
@@ -329,30 +338,73 @@ test('propagate=4、nocollision 与 collision=false 不参与命中，app-culled
   assert.equal(hit.effectiveDistance, 4);
 });
 
-test('室外相机求交无背面剔除并包含透明 primitive', () => {
+test('室外相机求交严格单面、忽略 doubleSided 并包含透明 primitive', () => {
   const collision = buildOutdoorEnvironmentCameraCollisionBvh({
+    primitives: [trianglePrimitive({
+      z: 10,
+      doubleSided: true,
+      alphaBlend: true,
+    })],
+  });
+  assert.equal(collision.summary.includeTransparent, true);
+  assert.equal(collision.summary.triangleCount, 1);
+  const front = resolveOutdoorEnvironmentCameraCollision({
+    target: [0, 0, 0],
+    desiredEye: [0, 0, 20],
+    instances: [instanceFor({ bvh: collision.bvh })],
+  });
+  assert.equal(front.collided, true);
+  assert.equal(front.hitDistance, 10);
+  assert.equal(front.effectiveDistance, 5);
+  assert.deepEqual(front.eye, [0, 0, 5]);
+
+  const back = resolveOutdoorEnvironmentCameraCollision({
+    target: [0, 0, 20],
+    desiredEye: [0, 0, 0],
+    instances: [instanceFor({ bvh: collision.bvh })],
+  });
+  assert.equal(back.collided, false);
+  assert.equal(back.effectiveDistance, 20);
+  assert.deepEqual(back.eye, [0, 0, 0]);
+
+  const doubleSidedDisabled = buildOutdoorEnvironmentCameraCollisionBvh({
     primitives: [trianglePrimitive({
       z: 10,
       doubleSided: false,
       alphaBlend: true,
     })],
   });
-  assert.equal(collision.summary.includeTransparent, true);
-  assert.equal(collision.summary.triangleCount, 1);
-  for (const [target, desiredEye, expectedEye] of [
-    [[0, 0, 0], [0, 0, 20], [0, 0, 5]],
-    [[0, 0, 20], [0, 0, 0], [0, 0, 15]],
-  ]) {
-    const result = resolveOutdoorEnvironmentCameraCollision({
-      target,
-      desiredEye,
-      instances: [instanceFor({ bvh: collision.bvh })],
-    });
-    assert.equal(result.collided, true);
-    assert.equal(result.hitDistance, 10);
-    assert.equal(result.effectiveDistance, 5);
-    assert.deepEqual(result.eye, expectedEye);
-  }
+  const metadataIndependent = resolveOutdoorEnvironmentCameraCollision({
+    target: [0, 0, 0],
+    desiredEye: [0, 0, 20],
+    instances: [instanceFor({ bvh: doubleSidedDisabled.bvh })],
+  });
+  assert.equal(metadataIndependent.collided, true);
+  assert.equal(metadataIndependent.hitDistance, 10);
+  assert.equal(metadataIndependent.hitGroup, 'triangle-10');
+
+  const reversed = buildOutdoorEnvironmentCameraCollisionBvh({
+    primitives: [trianglePrimitive({
+      z: 10,
+      reverseWinding: true,
+      alphaBlend: true,
+    })],
+  });
+  const reversedFront = resolveOutdoorEnvironmentCameraCollision({
+    target: [0, 0, 0],
+    desiredEye: [0, 0, 20],
+    instances: [instanceFor({ bvh: reversed.bvh })],
+  });
+  assert.equal(reversedFront.collided, false);
+  const reversedBack = resolveOutdoorEnvironmentCameraCollision({
+    target: [0, 0, 20],
+    desiredEye: [0, 0, 0],
+    instances: [instanceFor({ bvh: reversed.bvh })],
+  });
+  assert.equal(reversedBack.collided, true);
+  assert.equal(reversedBack.hitDistance, 10);
+  assert.equal(reversedBack.effectiveDistance, 5);
+  assert.deepEqual(reversedBack.eye, [0, 0, 15]);
 });
 
 test('实例矩阵的平移与非单位缩放按世界距离换算命中', () => {
@@ -457,4 +509,10 @@ test('室外相机遮挡已接入 updateCamera 并暴露诊断且不改变室内
   assert.match(source, /outdoorOcclusion,/);
   assert.match(source, /environmentCameraBvhCache = new WeakMap\(\)/);
   assert.match(source, /interior-scene-active/);
+  assert.doesNotMatch(source, /cullMode:\s*'none'/);
+  assert.match(
+    source,
+    /OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON = Math\.fround\(1e-5\)/,
+  );
+  assert.match(source, /worldToLocalOutdoorCameraDirection\(/);
 });

@@ -4,6 +4,10 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.5.3] - 2026-12-20
+
+- **V076-01**：按 E171 原版 `FUN_004a5b00` 合同迁移室外相机单面三角求交：使用 `+1e-5f` 行列式/重心门限、`f32(uNum+vNum) <= det`、严格 `t < best` 与未归一化逆线性局部方向；移除 `cullMode: 'none'` 与 `doubleSided` 求交依赖，保留 `presentation-only`、延长射线、安全边距与 `propagate=4` 过滤边界。
+
 ## [0.5.2] - 2026-12-20
 
 - **V075-01**：按 E169 对齐 ZPID 传送落点：使用源世界坐标加 ZPID delta，仅当目标区域 `tinfo` 禁止时整体回退 `origin XYZ`；保留 Zone 321 下层落点与传送后禁止区 `origin Z`，补 `89/51/91/103/45` 回归夹具。

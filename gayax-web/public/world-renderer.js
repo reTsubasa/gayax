@@ -55,7 +55,6 @@ import {
   INTERIOR_SCENE_CAMERA_SAFETY_MARGIN,
   buildInteriorSceneCameraBvh,
   interiorSceneCameraBvhSummary,
-  raycastInteriorSceneCameraBvh,
   resolveInteriorSceneCameraOrbit,
 } from './interior-scene-camera.js';
 import {
@@ -4581,6 +4580,7 @@ const OUTDOOR_ENVIRONMENT_CAMERA_IDENTITY_MATRIX = Object.freeze([
   0, 0, 0, 1,
 ]);
 const OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON = 1e-9;
+const OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON = Math.fround(1e-5);
 
 function validateOutdoorCameraPoint(point, label) {
   if (
@@ -4647,23 +4647,6 @@ function invertOutdoorCameraAffineMatrix(matrix) {
   };
 }
 
-function transformOutdoorCameraPoint(matrix, point) {
-  return [
-    matrix[0] * point[0]
-      + matrix[4] * point[1]
-      + matrix[8] * point[2]
-      + matrix[12],
-    matrix[1] * point[0]
-      + matrix[5] * point[1]
-      + matrix[9] * point[2]
-      + matrix[13],
-    matrix[2] * point[0]
-      + matrix[6] * point[1]
-      + matrix[10] * point[2]
-      + matrix[14],
-  ];
-}
-
 function worldToLocalOutdoorCameraPoint(inverse, point) {
   const deltaX = point[0] - inverse.translation[0];
   const deltaY = point[1] - inverse.translation[1];
@@ -4679,6 +4662,309 @@ function worldToLocalOutdoorCameraPoint(inverse, point) {
       + inverse.rows[7] * deltaY
       + inverse.rows[8] * deltaZ,
   ];
+}
+
+function worldToLocalOutdoorCameraDirection(inverse, direction) {
+  return [
+    inverse.rows[0] * direction[0]
+      + inverse.rows[1] * direction[1]
+      + inverse.rows[2] * direction[2],
+    inverse.rows[3] * direction[0]
+      + inverse.rows[4] * direction[1]
+      + inverse.rows[5] * direction[2],
+    inverse.rows[6] * direction[0]
+      + inverse.rows[7] * direction[1]
+      + inverse.rows[8] * direction[2],
+  ];
+}
+
+function outdoorCameraVectorDot(
+  leftX,
+  leftY,
+  leftZ,
+  rightX,
+  rightY,
+  rightZ,
+) {
+  return Math.fround(
+    Math.fround(
+      Math.fround(leftX * rightX) + Math.fround(leftY * rightY),
+    ) + Math.fround(leftZ * rightZ),
+  );
+}
+
+function intersectOutdoorCameraTriangleStrict(
+  positions,
+  triangles,
+  triangleIndex,
+  origin,
+  direction,
+  maximumDistance,
+) {
+  const offset = triangleIndex * 3;
+  const indexA = triangles[offset] * 3;
+  const indexB = triangles[offset + 1] * 3;
+  const indexC = triangles[offset + 2] * 3;
+  const vertex0X = Math.fround(positions[indexA]);
+  const vertex0Y = Math.fround(positions[indexA + 1]);
+  const vertex0Z = Math.fround(positions[indexA + 2]);
+  const vertex1X = Math.fround(positions[indexB]);
+  const vertex1Y = Math.fround(positions[indexB + 1]);
+  const vertex1Z = Math.fround(positions[indexB + 2]);
+  const vertex2X = Math.fround(positions[indexC]);
+  const vertex2Y = Math.fround(positions[indexC + 1]);
+  const vertex2Z = Math.fround(positions[indexC + 2]);
+  const edge1X = Math.fround(vertex1X - vertex0X);
+  const edge1Y = Math.fround(vertex1Y - vertex0Y);
+  const edge1Z = Math.fround(vertex1Z - vertex0Z);
+  const edge2X = Math.fround(vertex2X - vertex0X);
+  const edge2Y = Math.fround(vertex2Y - vertex0Y);
+  const edge2Z = Math.fround(vertex2Z - vertex0Z);
+  const directionX = direction[0];
+  const directionY = direction[1];
+  const directionZ = direction[2];
+  const pX = Math.fround(
+    Math.fround(directionY * edge2Z)
+      - Math.fround(directionZ * edge2Y),
+  );
+  const pY = Math.fround(
+    Math.fround(directionZ * edge2X)
+      - Math.fround(directionX * edge2Z),
+  );
+  const pZ = Math.fround(
+    Math.fround(directionX * edge2Y)
+      - Math.fround(directionY * edge2X),
+  );
+  const determinant = outdoorCameraVectorDot(
+    edge1X,
+    edge1Y,
+    edge1Z,
+    pX,
+    pY,
+    pZ,
+  );
+  if (!(determinant >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const offsetX = Math.fround(origin[0] - vertex0X);
+  const offsetY = Math.fround(origin[1] - vertex0Y);
+  const offsetZ = Math.fround(origin[2] - vertex0Z);
+  const uNumerator = outdoorCameraVectorDot(
+    offsetX,
+    offsetY,
+    offsetZ,
+    pX,
+    pY,
+    pZ,
+  );
+  if (
+    !(uNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)
+    || !(uNumerator <= determinant)
+  ) {
+    return null;
+  }
+  const qX = Math.fround(
+    Math.fround(offsetY * edge1Z)
+      - Math.fround(offsetZ * edge1Y),
+  );
+  const qY = Math.fround(
+    Math.fround(offsetZ * edge1X)
+      - Math.fround(offsetX * edge1Z),
+  );
+  const qZ = Math.fround(
+    Math.fround(offsetX * edge1Y)
+      - Math.fround(offsetY * edge1X),
+  );
+  const vNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    directionX,
+    directionY,
+    directionZ,
+  );
+  if (!(vNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const barycentricSum = Math.fround(uNumerator + vNumerator);
+  if (!(barycentricSum <= determinant)) {
+    return null;
+  }
+  const tNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    edge2X,
+    edge2Y,
+    edge2Z,
+  );
+  if (!(tNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const distance = Math.fround(tNumerator / determinant);
+  if (!(distance < maximumDistance)) {
+    return null;
+  }
+  return distance;
+}
+
+function outdoorCameraRayBoxEntry(
+  origin,
+  direction,
+  minX,
+  minY,
+  minZ,
+  maxX,
+  maxY,
+  maxZ,
+  maximumDistance,
+) {
+  let minimum = 0;
+  let maximum = maximumDistance;
+  for (const [
+    originValue,
+    directionValue,
+    minimumValue,
+    maximumValue,
+  ] of [
+    [origin[0], direction[0], minX, maxX],
+    [origin[1], direction[1], minY, maxY],
+    [origin[2], direction[2], minZ, maxZ],
+  ]) {
+    if (directionValue === 0) {
+      if (originValue < minimumValue || originValue > maximumValue) {
+        return null;
+      }
+      continue;
+    }
+    const inverseDirection = 1 / directionValue;
+    let near = (minimumValue - originValue) * inverseDirection;
+    let far = (maximumValue - originValue) * inverseDirection;
+    if (near > far) {
+      const swap = near;
+      near = far;
+      far = swap;
+    }
+    minimum = Math.max(minimum, near);
+    maximum = Math.min(maximum, far);
+    if (minimum > maximum) {
+      return null;
+    }
+  }
+  return minimum;
+}
+
+function raycastOutdoorEnvironmentCameraBvh(
+  bvh,
+  localOrigin,
+  localDirection,
+  maximumDistance,
+) {
+  if (!bvh || bvh.schemaVersion !== 1) {
+    throw new TypeError('无效的室外环境相机 BVH');
+  }
+  const origin = localOrigin.map((value) => Math.fround(value));
+  const direction = localDirection.map((value) => Math.fround(value));
+  let bestDistance = Math.fround(maximumDistance);
+  let bestTriangle = -1;
+  let testedNodes = 0;
+  let testedTriangles = 0;
+
+  if (bvh.nodeCount > 0 && bestDistance > 0) {
+    const stack = [0];
+    const stackEntries = [0];
+    while (stack.length > 0) {
+      const nodeIndex = stack.pop();
+      const nodeEntry = stackEntries.pop();
+      if (!(nodeEntry < bestDistance)) continue;
+      testedNodes += 1;
+      const leftChild = bvh.nodeLeft[nodeIndex];
+      if (leftChild < 0) {
+        const start = bvh.nodeStart[nodeIndex];
+        const count = bvh.nodeTriangleCount[nodeIndex];
+        for (let index = start; index < start + count; index += 1) {
+          const triangleIndex = bvh.triangleOrder[index];
+          testedTriangles += 1;
+          const distance = intersectOutdoorCameraTriangleStrict(
+            bvh.positions,
+            bvh.triangles,
+            triangleIndex,
+            origin,
+            direction,
+            bestDistance,
+          );
+          if (distance !== null && distance < bestDistance) {
+            bestDistance = distance;
+            bestTriangle = triangleIndex;
+          }
+        }
+        continue;
+      }
+      const rightChild = bvh.nodeRight[nodeIndex];
+      const leftEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[leftChild * 3],
+        bvh.nodeMin[leftChild * 3 + 1],
+        bvh.nodeMin[leftChild * 3 + 2],
+        bvh.nodeMax[leftChild * 3],
+        bvh.nodeMax[leftChild * 3 + 1],
+        bvh.nodeMax[leftChild * 3 + 2],
+        bestDistance,
+      );
+      const rightEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[rightChild * 3],
+        bvh.nodeMin[rightChild * 3 + 1],
+        bvh.nodeMin[rightChild * 3 + 2],
+        bvh.nodeMax[rightChild * 3],
+        bvh.nodeMax[rightChild * 3 + 1],
+        bvh.nodeMax[rightChild * 3 + 2],
+        bestDistance,
+      );
+      if (leftEntry !== null && rightEntry !== null) {
+        if (leftEntry <= rightEntry) {
+          stack.push(rightChild, leftChild);
+          stackEntries.push(rightEntry, leftEntry);
+        } else {
+          stack.push(leftChild, rightChild);
+          stackEntries.push(leftEntry, rightEntry);
+        }
+      } else if (leftEntry !== null) {
+        stack.push(leftChild);
+        stackEntries.push(leftEntry);
+      } else if (rightEntry !== null) {
+        stack.push(rightChild);
+        stackEntries.push(rightEntry);
+      }
+    }
+  }
+
+  if (bestTriangle < 0) {
+    return {
+      hit: false,
+      distance: null,
+      fraction: null,
+      point: null,
+      triangleIndex: null,
+      group: null,
+      tests: { nodes: testedNodes, triangles: testedTriangles },
+    };
+  }
+  return {
+    hit: true,
+    distance: bestDistance,
+    fraction: bestDistance / Math.fround(maximumDistance),
+    point: [
+      origin[0] + direction[0] * bestDistance,
+      origin[1] + direction[1] * bestDistance,
+      origin[2] + direction[2] * bestDistance,
+    ],
+    triangleIndex: bestTriangle,
+    group: bvh.groups[bvh.triangleGroupIndices[bestTriangle]] ?? null,
+    tests: { nodes: testedNodes, triangles: testedTriangles },
+  };
 }
 
 function createOutdoorEnvironmentCameraRay({
@@ -4887,17 +5173,17 @@ export function resolveOutdoorEnvironmentCameraCollision({
       inverse,
       ray.target,
     );
-    const localExtendedEye = worldToLocalOutdoorCameraPoint(
+    const localDirection = worldToLocalOutdoorCameraDirection(
       inverse,
-      ray.extendedEye,
+      ray.direction,
     );
     let result;
     try {
-      result = raycastInteriorSceneCameraBvh(
+      result = raycastOutdoorEnvironmentCameraBvh(
         instance.bvh,
         localOrigin,
-        localExtendedEye,
-        { cullMode: 'none' },
+        localDirection,
+        ray.extendedDistance,
       );
     } catch {
       tests.instancesSkipped += 1;
@@ -4910,15 +5196,12 @@ export function resolveOutdoorEnvironmentCameraCollision({
       continue;
     }
     tests.hits += 1;
-    const hitPoint = transformOutdoorCameraPoint(
-      instance.matrix,
-      result.point,
-    );
-    const hitDistance = (
-      (hitPoint[0] - ray.target[0]) * ray.direction[0]
-      + (hitPoint[1] - ray.target[1]) * ray.direction[1]
-      + (hitPoint[2] - ray.target[2]) * ray.direction[2]
-    );
+    const hitDistance = result.distance;
+    const hitPoint = [
+      ray.target[0] + ray.direction[0] * hitDistance,
+      ray.target[1] + ray.direction[1] * hitDistance,
+      ray.target[2] + ray.direction[2] * hitDistance,
+    ];
     if (
       !Number.isFinite(hitDistance)
       || hitDistance < 0
