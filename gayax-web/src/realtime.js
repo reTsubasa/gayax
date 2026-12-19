@@ -100,6 +100,7 @@ import {
   moveWithCollision,
   publicWorld,
 } from './worlds.js';
+import { resolveZpidArrival } from './zpid-arrival.js';
 import {
   getZoneAnnouncementAuthority,
 } from './zone-announcement-authority.js';
@@ -3935,7 +3936,22 @@ export class GameHub {
         });
         return;
       }
-      const projectedArrival = projectedTransitionArrival(
+      const zpidArrival = gate
+        && hitPoint
+        && validation.direction?.zpid !== undefined
+        && validation.direction?.zpid !== null
+        ? resolveZpidArrival({
+            sourceWorld: connection.runtime.world,
+            destinationWorld: destinationRuntime.world,
+            direction: validation.direction,
+            sourcePosition: {
+              x: hitPoint.x,
+              y: hitPoint.y,
+              z: connection.entity.z,
+            },
+          })
+        : null;
+      const projectedArrival = zpidArrival ?? projectedTransitionArrival(
         connection.runtime.world,
         destinationRuntime.world,
         validation.direction,
@@ -3946,7 +3962,7 @@ export class GameHub {
         && Number.isFinite(projectedArrival.y)
         ? projectedArrival
         : validation.to.arrival;
-      const arrival = findSafeArrivalPoint(
+      const arrival = zpidArrival ?? findSafeArrivalPoint(
         destinationRuntime.world,
         requestedArrival.x,
         requestedArrival.y,
@@ -4007,11 +4023,23 @@ export class GameHub {
       connection.character = character;
       connection.entity.x = arrival.x;
       connection.entity.y = arrival.y;
+      if (Number.isFinite(Number(arrival.z))) {
+        connection.entity.z = Number(arrival.z);
+      }
       resetJumpState(
         connection.entity,
         destinationRuntime.world,
         this.jumpPhysics,
       );
+      if (
+        zpidArrival?.usedOriginFallback === true
+        && Number.isFinite(Number(arrival.z))
+      ) {
+        const groundZ = Number(connection.entity.z);
+        const arrivalZ = Number(arrival.z);
+        connection.entity.z = arrivalZ;
+        connection.entity.grounded = Math.abs(arrivalZ - groundZ) <= 1e-6;
+      }
       connection.entity.terrainSupport = resolveEntityTerrainSupport(
         connection.entity,
         destinationRuntime.world,
