@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.12",
+  "current": "0.4.13",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.13",
+      "date": "2026-12-19",
+      "title": "Portal 36 门 fail-closed 准入合同与 E145 交叉校验",
+      "summary": "按 E138/E141/E145 固定 36 门的 4 direct / 6 heuristic / 26 no-evidence 分层与 4 个 direct placement 候选，交付未接线的 shadow admission 模块；36/36 保持 blocked/visible=false，明确 portal_1 为 0 renderable primitive、8060 slots/1279 active 粒子运行态仍开放，不把准入合同宣称为产品可见传送门。",
+      "changes": [
+        {
+          "id": "V053-01",
+          "kind": "governance",
+          "title": "落地 RF-W039 Portal 运行态 fail-closed 准入首切片",
+          "scope": ["world-map", "portal", "admission", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-121-RF-W039-Portal运行态准入fail-closed首切片.md",
+            "gayax-web/src/portal-runtime-admission.js",
+            "gayax-web/scripts/qa-rf-w039-portal-runtime-admission.mjs",
+            "gayax-web/scripts/verify-rf-w039-portal-runtime-admission.mjs",
+            "gayax-web/test/rf-w039-portal-runtime-admission.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.12",
       "date": "2026-12-19",

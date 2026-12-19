@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.13] - 2026-12-19
+
+### 治理
+
+- **V053-01**：按 E138/E141/E145 落地 RF-W039 Portal 运行态 fail-closed 准入首切片：36 门严格固定为 `4 direct / 6 heuristic / 26 no-evidence`，4 个 direct 门完成 TOB/ZPID/placement 候选对账但全部保持 `blocked / visible=false`；`portal_1` 固定为 0 renderable primitive / 0 triangle，粒子 `8060 slots / 1279 active` 与 GrowFade 运行态继续开放。专项 **7/7**、E145 回归 **493/493**、4 文件 exact-set 与 verifier **16/16 / 0 mismatch**；保留 `RF-W039-R01..R11`，本版本仅为未接线的 shadow 合同，**不宣称传送门已可见或运行态已接入产品**。
+
 ## [0.4.12] - 2026-12-19
 
 ### 功能
