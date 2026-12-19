@@ -1,7 +1,7 @@
 ---
 title: Gayax GitHub 协作与自动化规范
 date: 2026-12-20
-version: 0.43
+version: 0.44
 status: active
 repository: https://github.com/reTsubasa/gayax
 tags:
@@ -402,6 +402,7 @@ Project 名称：**Gayax 1:1 Roadmap**（[项目看板](https://github.com/users
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
+| `0.44` | 2026-12-20 | E179 独立复验并归档 `238f131`，Issue `#174` 回填 **95/95**、**11/11**、六文件 exact-set、七项残余与 9/6 模型缺口，更新 `evidence:B` 并移除 `status:in-progress`；新建 Issue `#177` 并将释放槽派给 E181（round 167）；PR `#144` 已解除草稿，E179 推送后的三项检查通过。 |
 | `0.43` | 2026-12-20 | E178 独立复验并归档 `4199567`，Issue `#173` 回填 **301/301**、**8/8**、五文件 exact-set、九项残余与 `B-partial` 边界，标签移除 `status:in-progress` 并更新 `evidence:B`；PR `#144` 三项检查通过，Issue `#164` 回填 v0.5.6 最终 PASS；新建 Issue `#175` 跟踪 RF-W061 背包回归、Issue `#176` 跟踪 E180 战斗范围/伤害/HP 数值补证，五槽恢复满编 3 逆向 + 2 正向。 |
 | `0.42` | 2026-12-20 | 同步 `v0.5.3`–`v0.5.6` 发布链至 PR `#144`、Issue `#164` 与本次新会话总控：v0.5.6 RF-W058 真实 Chromium 17/17 Zone、16/16 断言、诊断全零，PID `104308→40072`，SQLite 备份 `integrity_check=ok`；记录五槽固定为 3 逆向 + 2 正向与轮次号分配 W058=160、E178=161、E165=162、E179=163、W060=164、W061=165。 |
 | `0.41` | 2026-12-20 | 同步 `v0.5.2 / V075-01`（E169 ZPID 落点与 `tinfo` 整体回退）至 `#162` 与草稿 PR `#144`，在线 PID `59608→84452`、`/api/version` 与 `/api/health` 均为 `0.5.2`；累计版本、验证、SQLite 备份和已撤回的相机 culling 旧口径在 PR 正文中修正。记分卡保持 **71.51% / 46.92% A-only**、161 证据 / 145 链路；固定五槽为 3 逆向 + 2 正向，E170/E171/建筑矩阵证据在独立槽位继续推进。 |

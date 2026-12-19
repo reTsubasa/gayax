@@ -2,6 +2,9 @@
 
 目标：基于 Gayax 原客户端/服务端资源与逆向证据，复刻一款可通过 Web 浏览器游玩的 B/S 架构多人在线游戏。它是持续工程目标，但不以兼容旧服运营环境或旧二进制封包为第一优先。
 
+> [!important] 2026-12-20 逆向收口（E179，第 163 轮，Issue `#174`）
+> E179 已完成并归档 `238f131`：type4/specials 的 **72 行**矩阵（现代空槽 8 + active-interior 64）冻结，Web export 为 **9 模型/50 行存在、6 模型/14 行缺失**，`flags=0` 46 行；E177 failed join 纠偏为 2 行/3 条缺边。原版归档 191 entries / 190 valid NIF、DDS 618、PNG 626，15 个目标 NIF 与 26 个 DDS/PNG 对端全部存在。verifier **95/95**、专项 **11/11**、六文件 exact-set 与双写回读通过，manifest SHA-256 `56a3652606084516a2198a69330884835eac58fc979c52292746875d40ae912c`；`E179-R01..R07` 七项运行态残余保持 open，八条实现要求待后续证据闭合。释放的逆向槽已切至 E181（Issue `#177`，round 167），继续追 loader 变换、culling、specials 解析与 6 个缺失导出模型。
+
 > [!important] 2026-12-20 最新在线发布（`v0.5.6 / V079-01`，PID `40072`）
 > RF-W058 已完成九 Zone 资格集合 `199/220/299/320/399/410/499/520/599`，HUD 区域主图与地图图册/指针共用判定；真实 Chromium 覆盖 **17/17 Active Zone、27 次访问、19 张截图、16/16 断言**，五张主地图 HTTP `200`，浏览器 console/page/request/HTTP/server 诊断 `0/0/0/0/0`，`verify-match`、专项 `9/9`、核心纯测试 `116/116`、邻近回归 `36/36` 通过。线上 `/api/version`、`/api/health` 均为 `0.5.6`、17 Worlds、`droppedSteps=0`、`resyncs=0`；部署由旧 PID `104308` 切换至 PID `40072`，备份 `gayax-web.pre-v0.5.6-20261220032557.sqlite` 为 `integrity_check=ok`。PR `#144` 三项检查（PR Contract、Roadmap & Core Checks、Core pure tests）均通过，Issue `#164` 已回填最终 PASS。地图建筑/地形穿模、接缝与水体的 1:1 仍未完成，继续由 RF-W060 与后续世界 QA 跟踪。
 
