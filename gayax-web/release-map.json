@@ -1,8 +1,23 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.30",
+  "current": "0.4.31",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.31",
+      "date": "2026-12-19",
+      "title": "角色 GM 移速",
+      "summary": "按角色保存 GM 标记并同步十倍移动速度。",
+      "changes": [
+        {
+          "id": "V071-01",
+          "kind": "feature",
+          "title": "角色独立 GM 状态与十倍移速",
+          "scope": ["movement"],
+          "refs": ["gayax-web/src/db.js", "gayax-web/src/realtime.js"]
+        }
+      ]
+    },
     {
       "version": "0.4.30",
       "date": "2026-12-19",

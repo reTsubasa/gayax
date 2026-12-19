@@ -889,6 +889,7 @@ export class GameHub {
       gameplayRules: getGameplayRules(),
       movementRules: {
         source: PLAYER_MOVE_SPEED_SOURCE,
+        isGm: entity.isGm === true,
         moveSpeed: round(movementProfile.worldUnitsPerSecond),
         worldUnitsPerSecond: round(movementProfile.worldUnitsPerSecond),
         rawModSpeed: round(movementProfile.rawModSpeed),
@@ -1176,6 +1177,7 @@ export class GameHub {
         id: character.id,
         connectionId: connection.id,
         userId: user.id,
+        isGm: character.isGm === true,
         name: character.name,
         color: character.color,
         x: character.x,
@@ -1387,6 +1389,10 @@ export class GameHub {
         ? rawStrength
         : 100,
     });
+    if (entity?.isGm === true) {
+      profile.worldUnitsPerSecond *= 10;
+      profile.moveSpeed = profile.worldUnitsPerSecond;
+    }
     assignMoveSpeedProfile(entity, profile);
     return profile;
   }

@@ -141,6 +141,7 @@ function mapCharacter(row) {
   return {
     id: row.id,
     userId: row.user_id,
+    isGm: row.is_gm === 1,
     worldId: row.world_id,
     name: row.name,
     color: row.color,
@@ -305,6 +306,7 @@ export class GameDatabase {
       ['sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['max_sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_points', 'INTEGER NOT NULL DEFAULT 1'],
+      ['is_gm', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_gm IN (0, 1))'],
       ['skill_xp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_xp_portion', 'INTEGER NOT NULL DEFAULT 40'],
       ['learned_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
