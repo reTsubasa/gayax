@@ -1,8 +1,52 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.4",
+  "current": "0.5.5",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.5",
+      "date": "2026-12-20",
+      "title": "E170 重置技能卷轴与物品卡可用性",
+      "summary": "按 E170 静态合同接通 1984/50261 的 effect109 重置技能施放、消耗、保存与重连；库存法术矩阵固定为 42 可用、44 fail-closed。统一物品卡显示不可使用原因与已装备保护，未穿戴装备确认后可永久丢弃；未证明的烟花行为不回退。",
+      "changes": [
+        {
+          "id": "V078-01",
+          "kind": "feature",
+          "title": "接通 effect109 重置技能卷轴 1984/50261 并固定库存法术矩阵",
+          "scope": ["inventory", "runtime", "persistence", "tests"],
+          "refs": [
+            "gayax-web/src/item-use.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/test/e170-reset-skill-item.test.js",
+            "gayax-web/test/inventory-use-matrix.test.js"
+          ]
+        },
+        {
+          "id": "V078-02",
+          "kind": "bugfix",
+          "title": "显示消耗品不可用原因并补齐装备丢弃与已装备保护 UX",
+          "scope": ["inventory", "ui", "browser-qa"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w052-inventory-browser.mjs",
+            "gayax-web/test/rf-w052-inventory-browser.test.js",
+            "gayax-web/test/e170-item-card-availability-ux.test.js"
+          ]
+        },
+        {
+          "id": "V078-03",
+          "kind": "governance",
+          "title": "归档 E170 背包物品效果施放与区门消耗状态机静态合同",
+          "scope": ["inventory", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-152-RR-11-E170-背包物品效果施放与区门消耗状态机静态闭环.md",
+            "gayax-web/scripts/verify-e170-inventory-effects-static.mjs",
+            "gayax-web/test/e170-inventory-effects-static.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.4",
       "date": "2026-12-20",

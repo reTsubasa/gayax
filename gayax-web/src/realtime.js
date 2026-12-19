@@ -2288,10 +2288,12 @@ export class GameHub {
       this.sendError(connection, plan.code, plan.message);
       return;
     }
-    const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
-    if (!targetRuntime) {
-      this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
-      return;
+    if (plan.kind === 'teleport-scroll') {
+      const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
+      if (!targetRuntime) {
+        this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+        return;
+      }
     }
     const cooldownReadyAt = Number(
       connection.entity.skillCooldowns?.[String(plan.artId)] ?? 0,
@@ -2316,6 +2318,7 @@ export class GameHub {
       itemId,
       itemName: plan.itemName,
       artId: plan.artId,
+      effectKind: plan.kind,
       castingTimeMs: pending.castingTimeMs,
       dueAt: pending.dueAt,
       source: plan.source,
@@ -2368,6 +2371,7 @@ export class GameHub {
       targetSnapshot: null,
       artRequest: null,
       artPlan: null,
+      effectKind: plan.kind,
       runtime: connection.runtime,
       resourcesCommitted: false,
       resourceCommit: null,
@@ -3161,6 +3165,73 @@ export class GameHub {
     }
   }
 
+  applyResetSkillItemEffect(connection, plan, completedAt) {
+    const entity = connection.entity;
+    const character = connection.character;
+    const learnedSkills = [];
+    const skillPoints = Number.isSafeInteger(Number(entity.skillPoints))
+      ? Number(entity.skillPoints)
+      : Math.max(0, Number(character.skillPoints) || 0);
+    const preserved = {
+      level: entity.level,
+      exp: entity.xp,
+      hp: entity.hp,
+      mp: entity.mp,
+      sp: entity.sp,
+      gold: entity.gold,
+    };
+    const classId = character.classId
+      ?? character.initialState?.classId
+      ?? entity.classId
+      ?? null;
+    const existingSpellbook = character.initialState?.spellbook
+      ?? character.spellbook
+      ?? null;
+    const spellbook = rebuildSpellbookFromSkills({
+      classId,
+      learnedSkills,
+      existingSpellbook,
+    });
+    entity.learnedSkills = learnedSkills;
+    entity.skillPoints = skillPoints;
+    connection.character = {
+      ...character,
+      learnedSkills,
+      skillPoints,
+      initialState: character.initialState
+        ? { ...character.initialState, spellbook }
+        : character.initialState,
+    };
+    this.persistConnection(connection);
+    let persistedCharacter = connection.character;
+    if (typeof this.db.saveCharacterSpellbook === 'function') {
+      persistedCharacter = this.db.saveCharacterSpellbook(
+        entity.id,
+        spellbook,
+      ) ?? persistedCharacter;
+    }
+    connection.character = {
+      ...persistedCharacter,
+      learnedSkills,
+      skillPoints,
+      initialState: persistedCharacter.initialState
+        ? { ...persistedCharacter.initialState, spellbook }
+        : persistedCharacter.initialState,
+    };
+    entity.learnedSkills = learnedSkills;
+    entity.skillPoints = skillPoints;
+    this.emitPlayerUpdate(connection);
+    return {
+      artId: plan.artId,
+      effectId: plan.effect.effect1,
+      learnedSkills,
+      skillPoints,
+      preserved,
+      spellbook,
+      at: completedAt,
+    };
+  }
+
   completePendingItemCast(connection, pending, completedAt) {
     const plan = pending.prepared;
     const commit = this.commitPendingSkillCastResources(
@@ -3198,6 +3269,46 @@ export class GameHub {
       ? this.db.getInventory(connection.entity.id)
       : [];
     const inventoryPayload = serializeInventory(inventoryRows);
+    if (plan.kind === 'reset-skill-scroll') {
+      let resetResult;
+      try {
+        resetResult = this.applyResetSkillItemEffect(connection, plan, completedAt);
+      } catch (error) {
+        this.logger.error?.('[realtime] reset skill item effect failed', error);
+        this.send(connection, 'inventory.updated', { items: inventoryPayload });
+        this.sendError(connection, 'ITEM_CAST_FAILED', '重置技能效果保存失败');
+        return false;
+      }
+      this.send(connection, 'skill.reset', {
+        itemId: plan.itemId,
+        itemName: plan.itemName,
+        artId: plan.artId,
+        effectId: plan.effect.effect1,
+        learnedSkills: resetResult.learnedSkills,
+        skillPoints: resetResult.skillPoints,
+        preserved: resetResult.preserved,
+        spellbook: resetResult.spellbook,
+        source: plan.source,
+        at: completedAt,
+      });
+      this.send(connection, 'item.cast.completed', {
+        inventoryItemId: pending.inventoryItemId,
+        itemId: plan.itemId,
+        itemName: plan.itemName,
+        artId: plan.artId,
+        effectKind: plan.kind,
+        effectId: plan.effect.effect1,
+        consumed: true,
+        learnedSkillsAfter: resetResult.learnedSkills,
+        skillPoints: resetResult.skillPoints,
+        preserved: resetResult.preserved,
+        castingTimeMs: pending.castingTimeMs,
+        completedAt,
+        source: plan.source,
+      });
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      return true;
+    }
     const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
     if (!targetRuntime) {
       this.send(connection, 'inventory.updated', { items: inventoryPayload });

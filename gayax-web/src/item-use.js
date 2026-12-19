@@ -7,6 +7,30 @@ import { getZoneIdentity } from './map-zone-authority.js';
 import { projectLegacyWorldCoordinate } from './travel-network.js';
 
 export const ITEM_USE_SOURCE = 'zoned-do-up-item-cast-0x8335';
+export const E170_RESET_SKILL_EFFECT = 109;
+export const E170_RESET_SKILL_ENTRY_COUNT = 80;
+export const E170_RESET_SKILL_CONTRACT = Object.freeze([
+  Object.freeze({ itemId: 1984, artId: 10101 }),
+  Object.freeze({ itemId: 50261, artId: 10102 }),
+]);
+const E170_RESET_SKILL_BY_ITEM_ID = new Map(
+  E170_RESET_SKILL_CONTRACT.map((entry) => [entry.itemId, entry]),
+);
+const E170_RESET_SKILL_ART_FIELDS = Object.freeze({
+  effect1: 109,
+  effect1_min: 0,
+  effect1_max: 0,
+  effect2: 0,
+  effect3: 0,
+  effect4: 0,
+  castingtime: 30,
+  recastingtime: 0,
+  range: 0,
+  hostile: 2,
+  mpcost: 0,
+  spcost: 0,
+  zonetype: 1,
+});
 
 function positiveInteger(value) {
   const numeric = Number(value);
@@ -41,6 +65,101 @@ function failure(code, message, extra = {}) {
     message,
     source: ITEM_USE_SOURCE,
     ...extra,
+  };
+}
+
+function resetSkillContractMismatches(row, contract) {
+  const mismatches = [];
+  for (const [field, expected] of Object.entries(E170_RESET_SKILL_ART_FIELDS)) {
+    const actual = Number(row?.[field]);
+    if (actual !== expected) {
+      mismatches.push({ field, expected, actual });
+    }
+  }
+  if (!contract) {
+    mismatches.push({ field: 'contract', expected: 'registered', actual: null });
+  }
+  return mismatches;
+}
+
+function buildResetSkillPlan(item, artRecord, contract) {
+  const artId = itemProcArtId(item?.proc?.id);
+  if (
+    !artId
+    || artId !== contract.artId
+    || item?.proc?.category !== 'inventory'
+    || Number(item?.proc?.maxCharge) !== 1
+  ) {
+    return failure(
+      'ITEM_CAST_CONTRACT_MISMATCH',
+      '该物品的重置技能法术配置与合同不一致',
+      {
+        itemId: item?.id ?? null,
+        expectedArtId: contract.artId,
+        actualArtId: artId,
+      },
+    );
+  }
+  if (!artRecord) {
+    return failure('ITEM_CAST_ART_NOT_FOUND', '该物品对应的法术不存在', {
+      itemId: item.id,
+      artId,
+    });
+  }
+  const row = artRecord.row ?? artRecord;
+  if (Number(row.style) === 5) {
+    return failure('ITEM_CAST_STYLE_REJECTED', '该法术样式不能由物品施放', {
+      itemId: item.id,
+      artId,
+    });
+  }
+  const mismatches = resetSkillContractMismatches(row, contract);
+  if (mismatches.length > 0) {
+    return failure(
+      'ITEM_CAST_CONTRACT_MISMATCH',
+      '该物品的 Art 参数与已确认合同不一致',
+      {
+        itemId: item.id,
+        artId,
+        mismatches,
+      },
+    );
+  }
+  return {
+    ok: true,
+    kind: 'reset-skill-scroll',
+    effectKind: 'reset-skill',
+    source: ITEM_USE_SOURCE,
+    itemId: item.id,
+    itemName: item.name ?? null,
+    artId,
+    charge: 1,
+    castingTimeMs: Number(row.castingtime) * ART_TIMING_TICK_MS,
+    cooldownMs: Number(row.recastingtime) * ART_TIMING_TICK_MS,
+    mpCost: Number(row.mpcost),
+    spCost: Number(row.spcost),
+    zoneType: {
+      database: Number(row.zonetype),
+      runtime: 0,
+      key: 'none',
+    },
+    effect: {
+      effect1: E170_RESET_SKILL_EFFECT,
+      target: 'self-player',
+      skillEntryCount: E170_RESET_SKILL_ENTRY_COUNT,
+      learnedSkillsAfter: [],
+      skillPoints: 'preserved',
+      goldCost: 0,
+      preserved: ['level', 'exp', 'hp', 'mp', 'sp', 'gold'],
+      runtimeLifecycle: 'static-contract',
+    },
+    evidence: {
+      wave: 'E170',
+      functionName: 'do_direct_effect_resetskill',
+      address: '0x080ecb30',
+      resetFunctionName: 'reset_skill',
+      resetAddress: '0x080ff364',
+    },
   };
 }
 
@@ -122,6 +241,7 @@ function buildTeleportScrollPlan(
   return {
     ok: true,
     kind: 'teleport-scroll',
+    effectKind: 'teleport',
     source: ITEM_USE_SOURCE,
     itemId: item.id,
     itemName: item.name ?? null,
@@ -172,7 +292,7 @@ export function buildInventoryUsePlan({
   if (!resolvedItem) {
     return failure('ITEM_NOT_FOUND', '物品不存在', { itemId: numericItemId });
   }
-  if (resolvedItem.category !== 'scroll') {
+  if (resolvedItem?.proc?.category !== 'inventory') {
     return failure('ITEM_NOT_USABLE', '该物品当前不能从背包使用', {
       itemId: numericItemId,
       category: resolvedItem.category ?? null,
@@ -182,6 +302,10 @@ export function buildInventoryUsePlan({
   const artRecord = artId
     ? getCombatArtRecord(artId, { catalog: artCatalog })
     : null;
+  const resetSkillContract = E170_RESET_SKILL_BY_ITEM_ID.get(numericItemId);
+  if (resetSkillContract) {
+    return buildResetSkillPlan(resolvedItem, artRecord, resetSkillContract);
+  }
   return buildTeleportScrollPlan(resolvedItem, artRecord, {
     portalResolver,
     identityResolver,

@@ -3147,6 +3147,11 @@ function handleInventoryUseStarted(payload = {}) {
 function handleItemCastCompleted(payload = {}) {
   state.inventoryUsePending = false;
   const name = payload.itemName || '物品';
+  if (payload.effectKind === 'reset-skill-scroll') {
+    appendCombatMessage(`已使用「${name}」，技能等级已重置`, 'is-skill');
+    showToast(`已使用「${name}」，技能等级已重置`, 3200);
+    return;
+  }
   appendCombatMessage(`已使用「${name}」并抵达目标传送点`, 'is-skill');
   showToast(`已使用「${name}」`, 3200);
 }

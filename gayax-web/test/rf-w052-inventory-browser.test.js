@@ -75,19 +75,43 @@ test('RF-W052 inventory browser CLI defaults and validates options', () => {
   );
 });
 
-test('inventory fixture has one supported scroll, one unsupported scroll and one discardable equipment', () => {
+test('inventory fixture has supported teleport/reset scrolls, fail-closed firecracker and discardable equipment', () => {
   const fixture = assertInventoryFixtureContracts();
   assert.equal(fixture.scrollPlan.kind, 'teleport-scroll');
   assert.equal(
     fixture.scrollPlan.targetWorldId,
     RF_W052_INVENTORY_FIXTURE.targetWorldId,
   );
+  assert.equal(fixture.resetSkillPlan.kind, 'reset-skill-scroll');
+  assert.equal(fixture.resetSkillPlan.effectKind, 'reset-skill');
+  assert.equal(fixture.resetSkillPlan.artId, 10101);
+  assert.equal(fixture.resetSkillPlan.castingTimeMs, 3_000);
+  assert.equal(fixture.resetSkillPlan.cooldownMs, 0);
+  assert.equal(fixture.resetSkillPlan.mpCost, 0);
+  assert.equal(fixture.resetSkillPlan.spCost, 0);
+  assert.equal(fixture.resetSkillPlan.effect.effect1, 109);
+  assert.equal(fixture.resetSkillPlan.effect.target, 'self-player');
+  assert.equal(fixture.resetSkillPlan.effect.skillEntryCount, 80);
+  assert.deepEqual(fixture.resetSkillPlan.effect.learnedSkillsAfter, []);
+  assert.equal(fixture.resetSkillPlan.effect.goldCost, 0);
+  assert.equal(fixture.firecrackerPlan.ok, false);
+  assert.equal(
+    fixture.firecrackerPlan.code,
+    RF_W052_INVENTORY_FIXTURE.firecracker.code,
+  );
+  assert.equal(fixture.firecrackerPlan.artId, 10056);
+  assert.equal(fixture.firecrackerPlan.effect1, null);
+  assert.equal(Object.hasOwn(fixture.firecrackerPlan, 'feedback'), false);
+  assert.equal(Object.hasOwn(fixture.firecrackerPlan, 'castingTimeMs'), false);
+  assert.equal(Object.hasOwn(fixture.firecrackerPlan, 'kind'), false);
   assert.equal(
     fixture.unsupportedPlan.code,
     RF_W052_INVENTORY_FIXTURE.unsupportedConsumable.code,
   );
   assert.equal(fixture.scroll.id, 1692);
-  assert.equal(fixture.unsupported.id, 1761);
+  assert.equal(fixture.resetSkill.id, 1984);
+  assert.equal(fixture.firecracker.id, 1761);
+  assert.equal(fixture.unsupported.id, 1669);
   assert.equal(fixture.equipment.id, 11309);
 });
 
