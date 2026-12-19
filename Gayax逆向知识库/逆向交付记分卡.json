@@ -27,12 +27,12 @@
     "totalModuleWeight": 37,
     "statusCounts": {
       "A-closed": 52,
-      "B-partial": 53,
+      "B-partial": 54,
       "C-lead": 12,
-      "D-open": 1
+      "D-open": 0
     },
-    "deliveryScore": 0.7131,
-    "deliveryPercent": 71.31,
+    "deliveryScore": 0.7151,
+    "deliveryPercent": 71.51,
     "implementationReadiness": 0.4692,
     "implementationReadinessPercent": 46.92,
     "p0OpenUnitCount": 0,
@@ -268,12 +268,12 @@
       "unitWeightTotal": 20,
       "statusCounts": {
         "A-closed": 3,
-        "B-partial": 2,
+        "B-partial": 3,
         "C-lead": 1,
-        "D-open": 1
+        "D-open": 0
       },
-      "deliveryScore": 0.5875,
-      "deliveryPercent": 58.75,
+      "deliveryScore": 0.6625,
+      "deliveryPercent": 66.25,
       "implementationReadiness": 0.4,
       "implementationReadinessPercent": 40
     },
@@ -324,7 +324,7 @@
     ]
   },
   "blockers": [
-    "overall reverse delivery 71.31% is below 80%",
+    "overall reverse delivery 71.51% is below 80%",
     "P0 gate requires each module >=85% and no D-open: RR-01, RR-06, RR-07, RR-15, RR-16"
   ]
 }

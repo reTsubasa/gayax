@@ -101,6 +101,7 @@ test('统一 Card 模型由同一输入生成背包与角色详情和上下文�
     [
       { kind: 'equip', slot: 'weapon_L', label: '装备 · 左手武器' },
       { kind: 'equip', slot: 'weapon_R', label: '装备 · 右手武器' },
+      { kind: 'discard', slot: undefined, label: '丢弃 1 件' },
     ],
   );
   assert.equal(inventory.quantityControl, null);

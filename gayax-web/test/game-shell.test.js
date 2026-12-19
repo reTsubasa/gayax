@@ -325,7 +325,15 @@ test('游戏入口与数据工作台分离，世界摘要携带真实地形就�
       gameScript,
       /你受到 \$\{source\} \$\{payload\.damage \|\| 0\} 点\$\{critical\}伤害/,
     );
-    assert.match(gameScript, /state\.playerInfo\.hp = payload\.targetHp;/);
+    assert.match(
+      gameScript,
+      /reduceCombatResourceFeedback\(\{[\s\S]*?selfId: state\.selfId,[\s\S]*?playerInfo: state\.playerInfo,[\s\S]*?\}, payload\);/,
+    );
+    assert.match(
+      gameScript,
+      /state\.playerInfo\[field\] = reducedPlayerInfo\[field\];/,
+    );
+    assert.doesNotMatch(gameScript, /state\.playerInfo\.hp = payload\.targetHp;/);
     assert.match(gameScript, /payload\.defeated && attackerIsSelf && !targetIsSelf/);
     assert.match(gameScript, /function triggerPlayerDamageFeedback/);
     const playerDamageFeedbackBlock = gameScript.slice(

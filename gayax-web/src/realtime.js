@@ -31,6 +31,7 @@ import {
   getMob,
   getSkill,
 } from './game-data.js';
+import { buildInventoryUsePlan } from './item-use.js';
 import {
   createZoneMobRuntime,
   publicMobEntity,
@@ -72,6 +73,13 @@ import {
   stepJumpState,
 } from './jump-physics.js';
 import {
+  RF_W047_EFFECT_EVENT_TYPE,
+  RF_W047_SCHEMA,
+  buildRfW047FailureResult,
+  classifyRfW047DirectEffect,
+  resolveRfW047Effect,
+} from './rf-w047-skill-effect-runtime.js';
+import {
   baseOnlyCode2TerrainAuthorityCapability,
 } from '../public/terrain-collision.js';
 import { terrainCollisionSnapshot } from './terrain.js';
@@ -92,6 +100,7 @@ import {
   moveWithCollision,
   publicWorld,
 } from './worlds.js';
+import { resolveZpidArrival } from './zpid-arrival.js';
 import {
   getZoneAnnouncementAuthority,
 } from './zone-announcement-authority.js';
@@ -199,6 +208,17 @@ class SkillCastDispatchError extends Error {
   }
 }
 
+function preparedSkillEffectId(prepared) {
+  const raw = prepared?.effect?.effectId
+    ?? prepared?.effectId
+    ?? prepared?.artRow?.effect1;
+  if (raw === undefined || raw === null) {
+    return 31;
+  }
+  const numeric = Number(raw);
+  return Number.isSafeInteger(numeric) ? numeric : 0;
+}
+
 function findSafeArrivalPoint(world, x, y, radius, { avoidTransitions = false } = {}) {
   const isAvailable = (candidateX, candidateY) => (
     canOccupy(world, candidateX, candidateY, radius)
@@ -261,8 +281,28 @@ function publicMovementState(entity) {
   };
 }
 
-function publicTerrainSupport(support) {
+export function publicTerrainSupport(support) {
   if (!support || typeof support !== 'object') return null;
+  const terrainAvailable =
+    support.terrainAvailable === true
+    || support.state?.terrainAvailable === true;
+  const usedCode2 = support.usedCode2 === true;
+  const baseHeightWorld = Object.hasOwn(support, 'baseHeightWorld')
+    ? support.baseHeightWorld
+    : terrainAvailable
+      ? support.baseGround
+      : null;
+  const appliedBaseHeightWorld = Object.hasOwn(
+    support,
+    'appliedBaseHeightWorld',
+  )
+    ? support.appliedBaseHeightWorld
+    : usedCode2
+      ? support.baseGround
+      : null;
+  const fallbackGround = Object.hasOwn(support, 'fallbackGround')
+    ? support.fallbackGround
+    : support.baseGround;
   const residuals = Array.isArray(support.residuals)
     ? support.residuals
     : [];
@@ -285,9 +325,7 @@ function publicTerrainSupport(support) {
     source: support.source ?? null,
     functionAddress: support.functionAddress ?? null,
     scope: support.scope ?? null,
-    terrainAvailable:
-      support.terrainAvailable === true
-      || support.state?.terrainAvailable === true,
+    terrainAvailable,
     coordinates: support.coordinates ?? support.state?.coordinates ?? null,
     radiusClient: finiteOrNull(
       support.radiusClient ?? support.state?.radius,
@@ -301,21 +339,14 @@ function publicTerrainSupport(support) {
       ?? support.state?.returnCodeMeaning
       ?? null,
     supported: support.supported === true || support.usedCode2 === true,
-    usedCode2: support.usedCode2 === true,
+    usedCode2,
     appliedToMovement: support.appliedToMovement === true,
     appliedAuxiliaryOrCollision:
       support.appliedAuxiliaryOrCollision === true,
     baseGround: finiteOrNull(support.baseGround),
-    baseHeightWorld: finiteOrNull(
-      support.baseHeightWorld ?? support.baseGround,
-    ),
-    appliedBaseHeightWorld: finiteOrNull(
-      support.appliedBaseHeightWorld
-      ?? (support.usedCode2 === true ? support.baseGround : null)
-    ),
-    fallbackGround: finiteOrNull(
-      support.fallbackGround ?? support.baseGround,
-    ),
+    baseHeightWorld: finiteOrNull(baseHeightWorld),
+    appliedBaseHeightWorld: finiteOrNull(appliedBaseHeightWorld),
+    fallbackGround: finiteOrNull(fallbackGround),
     ground: finiteOrNull(support.ground),
     reason: support.reason ?? blocker?.code ?? null,
     blocker,
@@ -412,6 +443,9 @@ function serializeInventory(rows, { includeSell = false } = {}) {
         : 0,
       acquiredAt: row.acquired_at,
       updatedAt: row.updated_at,
+      usable: item
+        ? buildInventoryUsePlan({ itemId, item }).ok
+        : false,
       item,
     };
     if (!includeSell) {
@@ -443,6 +477,7 @@ export class GameHub {
       monotonicNow = () => performance.now(),
       random = Math.random,
       mobRandom = null,
+      skillEffectObserver = null,
       config: hubConfig = config,
     } = {},
   ) {
@@ -452,6 +487,9 @@ export class GameHub {
     this.now = now;
     this.monotonicNow = monotonicNow;
     this.random = random;
+    this.skillEffectObserver = typeof skillEffectObserver === 'function'
+      ? skillEffectObserver
+      : null;
     this.mobRandom = typeof mobRandom === 'function'
       ? mobRandom
       : createSeededRandom(this.now());
@@ -856,6 +894,7 @@ export class GameHub {
       gameplayRules: getGameplayRules(),
       movementRules: {
         source: PLAYER_MOVE_SPEED_SOURCE,
+        isGm: entity.isGm === true,
         moveSpeed: round(movementProfile.worldUnitsPerSecond),
         worldUnitsPerSecond: round(movementProfile.worldUnitsPerSecond),
         rawModSpeed: round(movementProfile.rawModSpeed),
@@ -1039,6 +1078,9 @@ export class GameHub {
       case 'skill.learn':
         this.handleLearnSkill(connection, payload);
         break;
+      case 'inventory.use':
+        this.handleInventoryUse(connection, payload);
+        break;
       case 'world.travel':
         this.handleTravel(connection, payload);
         break;
@@ -1143,6 +1185,7 @@ export class GameHub {
         id: character.id,
         connectionId: connection.id,
         userId: user.id,
+        isGm: character.isGm === true,
         name: character.name,
         color: character.color,
         x: character.x,
@@ -1354,6 +1397,10 @@ export class GameHub {
         ? rawStrength
         : 100,
     });
+    if (entity?.isGm === true) {
+      profile.worldUnitsPerSecond *= 10;
+      profile.moveSpeed = profile.worldUnitsPerSecond;
+    }
     assignMoveSpeedProfile(entity, profile);
     return profile;
   }
@@ -1429,6 +1476,57 @@ export class GameHub {
       player: this.playerPayload(connection),
       at: this.now(),
     });
+  }
+
+  recordSkillEffectResult(connection, result) {
+    if (
+      !connection
+      || !result
+      || result.schema !== RF_W047_SCHEMA
+      || !result.event
+      || result.event.eventType !== RF_W047_EFFECT_EVENT_TYPE
+    ) {
+      return null;
+    }
+    const previousSequence = Number.isSafeInteger(
+      connection.skillEffectEventSequence,
+    )
+      ? connection.skillEffectEventSequence
+      : 0;
+    const event = structuredClone(result.event);
+    event.sequence = previousSequence + 1;
+    const history = Array.isArray(connection.skillEffectEvents)
+      ? connection.skillEffectEvents
+      : [];
+    history.push(event);
+    if (history.length > 64) {
+      history.splice(0, history.length - 64);
+    }
+    connection.skillEffectEvents = history;
+    connection.skillEffectEventSequence = event.sequence;
+    connection.lastSkillEffectResult = event;
+    if (this.skillEffectObserver) {
+      try {
+        const observed = this.skillEffectObserver(event, {
+          connection,
+          result,
+        });
+        if (observed && typeof observed.catch === 'function') {
+          observed.catch((error) => {
+            this.logger.error?.(
+              '[realtime] async skill effect observer failed',
+              error,
+            );
+          });
+        }
+      } catch (error) {
+        this.logger.error?.(
+          '[realtime] skill effect observer failed',
+          error,
+        );
+      }
+    }
+    return event;
   }
 
   rawCharacterQuests(characterId) {
@@ -2133,6 +2231,159 @@ export class GameHub {
     return pending;
   }
 
+  handleInventoryUse(connection, payload = {}) {
+    if (!this.requireAlive(connection)) {
+      return;
+    }
+    const now = this.now();
+    if (!this.requireNotCasting(connection, now)) {
+      return;
+    }
+    if (connection.translocate !== null && connection.translocate !== undefined) {
+      this.sendError(connection, 'TRAVEL_IN_FLIGHT', '传送请求正在处理中，请勿重复提交');
+      return;
+    }
+    if (!this.allowCombatAction(connection, now)) {
+      return;
+    }
+    const inventoryItemId = Number(payload.inventoryItemId);
+    const expectedQuantity = payload.expectedQuantity === undefined
+      ? null
+      : Number(payload.expectedQuantity);
+    if (
+      !Number.isSafeInteger(inventoryItemId)
+      || inventoryItemId < 1
+      || (
+        expectedQuantity !== null
+        && (!Number.isSafeInteger(expectedQuantity) || expectedQuantity < 1)
+      )
+    ) {
+      this.sendError(connection, 'INVALID_INVENTORY_ITEM', '背包物品编号或数量无效');
+      return;
+    }
+    const rows = typeof this.db.getInventory === 'function'
+      ? this.db.getInventory(connection.entity.id)
+      : (connection.inventory ?? []);
+    const row = rows.find((entry) => Number(entry.id) === inventoryItemId);
+    if (!row) {
+      this.sendError(connection, 'ITEM_NOT_FOUND', '背包中不存在该物品');
+      return;
+    }
+    if (row.equipped_slot || row.equippedSlot) {
+      this.sendError(connection, 'ITEM_EQUIPPED', '已装备物品不能直接使用');
+      return;
+    }
+    if (expectedQuantity !== null && Number(row.quantity) !== expectedQuantity) {
+      this.sendError(connection, 'ITEM_CHANGED', '物品数量已变化，请刷新背包');
+      return;
+    }
+    const itemId = Number(row.item_key ?? row.itemKey);
+    const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
+    if (!item) {
+      this.sendError(connection, 'ITEM_NOT_FOUND', '物品定义不存在');
+      return;
+    }
+    const plan = buildInventoryUsePlan({ itemId, item });
+    if (!plan.ok) {
+      this.sendError(connection, plan.code, plan.message);
+      return;
+    }
+    if (plan.kind === 'teleport-scroll') {
+      const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
+      if (!targetRuntime) {
+        this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+        return;
+      }
+    }
+    const cooldownReadyAt = Number(
+      connection.entity.skillCooldowns?.[String(plan.artId)] ?? 0,
+    );
+    if (Number.isFinite(cooldownReadyAt) && cooldownReadyAt > now) {
+      const seconds = Math.max(1, Math.ceil((cooldownReadyAt - now) / 1000));
+      this.sendError(connection, 'ON_COOLDOWN', `法术冷却中，还需 ${seconds} 秒`);
+      return;
+    }
+    const pending = this.createPendingItemCast(connection, {
+      plan,
+      inventoryItemId,
+      expectedQuantity: expectedQuantity ?? Number(row.quantity),
+      startedAt: now,
+    });
+    if (!pending) {
+      this.sendError(connection, 'CAST_IN_PROGRESS', '当前正在施法中');
+      return;
+    }
+    this.send(connection, 'inventory.use.started', {
+      inventoryItemId,
+      itemId,
+      itemName: plan.itemName,
+      artId: plan.artId,
+      effectKind: plan.kind,
+      castingTimeMs: pending.castingTimeMs,
+      dueAt: pending.dueAt,
+      source: plan.source,
+    });
+    if (pending.castingTimeMs <= 0) {
+      this.completePendingSkillCast(connection, now);
+    }
+  }
+
+  createPendingItemCast(
+    connection,
+    {
+      plan,
+      inventoryItemId,
+      expectedQuantity,
+      startedAt = this.now(),
+    } = {},
+  ) {
+    if (
+      !connection?.entity
+      || !connection?.runtime
+      || !connection?.character
+      || plan?.ok !== true
+      || connection.pendingCast
+    ) {
+      return null;
+    }
+    const start = Number.isFinite(Number(startedAt))
+      ? Number(startedAt)
+      : this.now();
+    const castingTimeMs = Math.max(
+      0,
+      Number.isFinite(Number(plan.castingTimeMs))
+        ? Number(plan.castingTimeMs)
+        : 0,
+    );
+    const pending = {
+      id: randomUUID(),
+      kind: 'item-cast',
+      phase: 'pending',
+      startedAt: start,
+      dueAt: start + castingTimeMs,
+      castingTimeMs,
+      prepared: plan,
+      skill: null,
+      skillId: null,
+      artId: plan.artId,
+      targetContext: null,
+      targetId: null,
+      targetSnapshot: null,
+      artRequest: null,
+      artPlan: null,
+      effectKind: plan.kind,
+      runtime: connection.runtime,
+      resourcesCommitted: false,
+      resourceCommit: null,
+      inventoryItemId,
+      expectedQuantity,
+    };
+    connection.pendingCast = pending;
+    connection.castPhase = 'pending';
+    connection.entity.pendingCastId = pending.id;
+    return pending;
+  }
+
   commitPendingSkillCastResources(connection, pending, completedAt) {
     const entity = connection.entity;
     const prepared = pending.prepared;
@@ -2220,6 +2471,42 @@ export class GameHub {
     this.sendError(connection, code, message);
     const entity = connection.entity;
     const target = pending.targetSnapshot;
+    const targetHp = Math.max(0, Number(target?.hp) || 0);
+    const targetMaxHp = Math.max(
+      targetHp,
+      Number(target?.maxHp) || targetHp,
+    );
+    this.recordSkillEffectResult(
+      connection,
+      buildRfW047FailureResult({
+        effectId: preparedSkillEffectId(pending.prepared),
+        code,
+        message,
+        stage: 'dispatch',
+        reason: 1,
+        atMs: completedAt,
+        skillId: pending.skillId,
+        artId: pending.artId,
+        attackerId: entity.id,
+        targetId: target?.id ?? entity.id,
+        attackerName: entity.name,
+        targetName: target?.name ?? entity.name,
+        caster: {
+          ...entity,
+          mp: commit.mpBefore,
+          sp: commit.spBefore,
+        },
+        casterAfter: entity,
+        target: {
+          hp: targetHp,
+          maxHp: targetMaxHp,
+        },
+        targetHpBefore: targetHp,
+        targetHpAfter: targetHp,
+        targetMaxHp,
+        castResources: commit,
+      }),
+    );
     this.broadcast(connection.runtime, 'combat.event', {
       kind: 'skill',
       at: completedAt,
@@ -2264,6 +2551,289 @@ export class GameHub {
     return false;
   }
 
+  dispatchPendingRfW047SkillEffect(
+    connection,
+    pending,
+    completedAt,
+    commit,
+    effectId,
+  ) {
+    const entity = connection.entity;
+    const prepared = pending.prepared;
+    const classification = classifyRfW047DirectEffect(effectId);
+    if (classification.defaultNoop) {
+      const noop = resolveRfW047Effect({
+        effectId,
+        atMs: completedAt,
+      });
+      this.broadcast(connection.runtime, 'combat.event', {
+        kind: 'skill',
+        at: completedAt,
+        attackerId: entity.id,
+        attackerName: entity.name,
+        targetId: pending.targetSnapshot?.id ?? entity.id,
+        targetName: pending.targetSnapshot?.name ?? entity.name,
+        skillId: pending.skillId,
+        skillName: pending.skill?.name ?? prepared.skill?.name,
+        artId: pending.artId,
+        effectKind: 'noop',
+        effectId,
+        hit: false,
+        damage: 0,
+        heal: 0,
+        targetHp: pending.targetSnapshot?.hp ?? entity.hp,
+        targetMaxHp: pending.targetSnapshot?.maxHp ?? entity.maxHp,
+        stage: 'default-noop',
+        reason: 0,
+        code: noop.code,
+        zeroDamage: true,
+        defeated: false,
+        mpBefore: commit.mpBefore,
+        mpCost: commit.mpCost,
+        mpAfter: entity.mp,
+        spBefore: commit.spBefore,
+        spCost: commit.spCost,
+        spAfter: entity.sp,
+        spDebited: true,
+        cooldownKey: commit.cooldownKey,
+        nextReadyAt: commit.nextReadyAt,
+        rulesSource: noop.evidence.source,
+        lifecycle: {
+          pendingAt: pending.startedAt,
+          castBodyAt: completedAt,
+          castingTimeMs: pending.castingTimeMs,
+          cleanupAfterDispatch: true,
+        },
+      });
+      this.broadcastSnapshot(connection.runtime);
+      return true;
+    }
+    if (!classification.supported || ![1, 24, 25, 26].includes(effectId)) {
+      throw new SkillCastDispatchError(
+        classification.classification === 'unmodeled-handler'
+          ? 'RF_W047_EFFECT_NOT_MODELED'
+          : 'RF_W047_EFFECT_UNKNOWN',
+        '该技能效果尚未进入已闭合运行子集',
+      );
+    }
+    const isHeal = effectId === 1;
+    let mobRuntime = null;
+    let target = entity;
+    if (!isHeal) {
+      mobRuntime = this.ensureMobRuntime(connection.runtime);
+      target = pending.targetId === null || pending.targetId === undefined
+        ? null
+        : mobRuntime.getEntity(String(pending.targetId));
+      if (!target || Number(target.hp) <= 0) {
+        throw new SkillCastDispatchError(
+          'MOB_NOT_FOUND',
+          '目标怪物已不存在',
+        );
+      }
+      if (pending.targetSnapshot) {
+        pending.targetSnapshot.hp = Math.max(0, Number(target.hp) || 0);
+        pending.targetSnapshot.maxHp = Math.max(
+          pending.targetSnapshot.hp,
+          Number(target.maxHp) || pending.targetSnapshot.hp,
+        );
+        pending.targetSnapshot.name = target.name ?? pending.targetSnapshot.name;
+      }
+    }
+    const effectInputs = prepared.effectRuntime?.inputs
+      ?? pending.effectRuntime?.inputs
+      ?? pending.effectInputs
+      ?? {};
+    const safeEffectInputs = effectInputs
+      && typeof effectInputs === 'object'
+      && !Array.isArray(effectInputs)
+      ? effectInputs
+      : {};
+    const result = resolveRfW047Effect({
+      ...safeEffectInputs,
+      effectId,
+      atMs: completedAt,
+      skillId: pending.skillId,
+      artId: pending.artId,
+      attackerId: entity.id,
+      targetId: target.id,
+      attackerName: entity.name,
+      targetName: target.name,
+      caster: entity,
+      target,
+      targetIsCaster: isHeal ? true : safeEffectInputs.targetIsCaster === true,
+      castResources: commit,
+    });
+    if (!result.ok) {
+      throw new SkillCastDispatchError(
+        result.code || 'RF_W047_EFFECT_FAILED',
+        result.message || '技能效果结算失败',
+      );
+    }
+    const mutations = Array.isArray(result.mutations)
+      ? result.mutations
+      : [];
+    for (const mutation of mutations) {
+      const actor = mutation.scope === 'caster' ? entity : target;
+      const current = Number(actor?.[mutation.field]);
+      if (!Number.isFinite(current) || current !== mutation.before) {
+        throw new SkillCastDispatchError(
+          'RF_W047_STATE_DRIFT',
+          '技能效果结算前状态与计划不一致',
+        );
+      }
+    }
+    let damageResult = null;
+    const targetHpMutation = effectId === 26
+      ? mutations.find(
+          (mutation) => mutation.scope === 'target' && mutation.field === 'hp',
+        )
+      : null;
+    if (targetHpMutation && targetHpMutation.after < targetHpMutation.before) {
+      const requestedDamage = targetHpMutation.before - targetHpMutation.after;
+      damageResult = mobRuntime.damageEntity(
+        target.id,
+        requestedDamage,
+        completedAt,
+        entity.id,
+      );
+      if (
+        !damageResult
+        || Number(damageResult.appliedDamage) !== requestedDamage
+        || Number(target.hp) !== targetHpMutation.after
+      ) {
+        throw new SkillCastDispatchError(
+          'RF_W047_HP_DRAIN_DAMAGE_MISMATCH',
+          '生命汲取伤害回写不一致',
+        );
+      }
+    }
+    let casterChanged = false;
+    let targetChanged = targetHpMutation !== null;
+    for (const mutation of mutations) {
+      if (mutation === targetHpMutation) continue;
+      const actor = mutation.scope === 'caster' ? entity : target;
+      actor[mutation.field] = mutation.after;
+      if (actor === entity) {
+        casterChanged = true;
+      } else {
+        targetChanged = true;
+      }
+    }
+    if (casterChanged) {
+      connection.character = {
+        ...connection.character,
+        hp: entity.hp,
+        maxHp: entity.maxHp,
+        mp: entity.mp,
+        maxMp: entity.maxMp,
+        sp: entity.sp,
+        maxSp: entity.maxSp,
+      };
+      this.emitPlayerUpdate(connection);
+      this.persistConnection(connection);
+    }
+    this.recordSkillEffectResult(connection, result);
+    const outcome = result.outcome;
+    const defeated = targetChanged && Number(target.hp) <= 0;
+    const targetActor = target;
+    const resourceMetadata = effectId === 24
+      ? {
+          resource: 'mp',
+          targetMpBefore: outcome.resourceBefore,
+          targetMpAfter: outcome.resourceAfter,
+          targetMpDelta: outcome.resourceDelta,
+          notified: outcome.update?.notified === true,
+          hate: outcome.hate,
+        }
+      : effectId === 25
+        ? {
+            resource: 'sp',
+            targetSpBefore: outcome.resourceBefore,
+            targetSpAfter: outcome.resourceAfter,
+            targetSpDelta: outcome.resourceDelta,
+            notified: outcome.update?.notified === true,
+            hate: outcome.hate,
+          }
+        : effectId === 26
+          ? {
+              casterHpBefore: outcome.casterHpBefore,
+              casterHpAfter: entity.hp,
+              leech: outcome.leech,
+              resistanceResult: outcome.resistanceResult,
+              resistanceOutFlagRead: false,
+            }
+          : {};
+    this.broadcast(connection.runtime, 'combat.event', {
+      kind: 'skill',
+      at: completedAt,
+      attackerId: entity.id,
+      attackerName: entity.name,
+      targetId: targetActor.id,
+      targetName: targetActor.name,
+      ...(targetActor.mobId ? { mobId: targetActor.mobId } : {}),
+      skillId: pending.skillId,
+      skillName: pending.skill?.name ?? prepared.skill?.name,
+      artId: pending.artId,
+      effectKind: isHeal ? 'heal' : 'damage',
+      effectId,
+      handler: result.effect.handler,
+      hit: outcome.hit === true,
+      damage: Number(outcome.damage) || 0,
+      heal: Number(outcome.heal) || 0,
+      targetHp: Math.max(0, Number(targetActor.hp) || 0),
+      targetMaxHp: Math.max(0, Number(targetActor.maxHp) || 0),
+      stage: outcome.stage,
+      reason: outcome.reason,
+      code: result.code,
+      zeroDamage:
+        !(Number(outcome.damage) > 0)
+        && !(Number(outcome.heal) > 0)
+        && outcome.applied !== true,
+      defeated,
+      mpBefore: commit.mpBefore,
+      mpCost: commit.mpCost,
+      mpAfter: entity.mp,
+      spBefore: commit.spBefore,
+      spCost: commit.spCost,
+      spAfter: entity.sp,
+      spDebited: true,
+      cooldownKey: commit.cooldownKey,
+      nextReadyAt: commit.nextReadyAt,
+      ...resourceMetadata,
+      effectRuntime: {
+        schema: result.schema,
+        applied: result.applied,
+        evidenceStatus: result.evidence.evidenceStatus,
+        parityClaim: false,
+      },
+      rulesSource: result.evidence.source,
+      lifecycle: {
+        pendingAt: pending.startedAt,
+        castBodyAt: completedAt,
+        castingTimeMs: pending.castingTimeMs,
+        cleanupAfterDispatch: true,
+      },
+      ...(pending.artPlan ? { artPlan: pending.artPlan } : {}),
+    });
+    if (defeated && damageResult) {
+      try {
+        this.grantKillRewards(
+          connection,
+          targetActor,
+          pending.targetContext?.mob ?? getMob(targetActor.mobId),
+          completedAt,
+        );
+      } catch (error) {
+        this.logger.error?.(
+          '[realtime] skill effect kill reward failed',
+          error,
+        );
+      }
+    }
+    this.broadcastSnapshot(connection.runtime);
+    return true;
+  }
+
   dispatchPendingSkillCast(
     connection,
     pending,
@@ -2272,6 +2842,16 @@ export class GameHub {
   ) {
     const entity = connection.entity;
     const prepared = pending.prepared;
+    const effectId = preparedSkillEffectId(prepared);
+    if (effectId !== 31) {
+      return this.dispatchPendingRfW047SkillEffect(
+        connection,
+        pending,
+        completedAt,
+        commit,
+        effectId,
+      );
+    }
     const isHeal = prepared.kind === 'heal';
     let mobRuntime = null;
     let target = null;
@@ -2295,6 +2875,12 @@ export class GameHub {
         pending.targetSnapshot.name = target.name ?? pending.targetSnapshot.name;
       }
     }
+    const initialTargetHp = target
+      ? Math.max(0, Number(target.hp) || 0)
+      : Math.max(0, Number(entity.hp) || 0);
+    const initialTargetMaxHp = target
+      ? Math.max(initialTargetHp, Number(target.maxHp) || initialTargetHp)
+      : Math.max(initialTargetHp, Number(entity.maxHp) || initialTargetHp);
     const result = resolvePreparedSkillCast(prepared, {
       random: this.random,
     });
@@ -2342,6 +2928,55 @@ export class GameHub {
       },
       ...(pending.artPlan ? { artPlan: pending.artPlan } : {}),
     };
+    const recordPrimaryMeleeResult = ({
+      hit,
+      appliedDamage,
+      targetHpBefore,
+      targetHpAfter,
+    }) => {
+      const plan = resolveRfW047Effect({
+        effectId: 31,
+        atMs: completedAt,
+        skillId: pending.skillId,
+        artId: result.artId ?? pending.artId,
+        attackerId: entity.id,
+        targetId: targetActor.id,
+        attackerName: entity.name,
+        targetName: targetActor.name,
+        hit,
+        critical: result.critical === true,
+        stage: result.stage,
+        reason: result.reason,
+        code: result.code ?? null,
+        appliedDamage,
+        rolledDamage: result.rolledDamage,
+        rawDamage: result.rawDamage,
+        evaluatedDamage: result.evaluatedDamage,
+        numberConsumed: result.numberConsumed,
+        caster: {
+          ...entity,
+          mp: commit.mpBefore,
+          sp: commit.spBefore,
+        },
+        target: {
+          ...(targetActor.mobId ? {} : { rawKind: targetActor.rawKind }),
+          hp: targetHpAfter,
+          maxHp: initialTargetMaxHp,
+        },
+        targetHpBefore,
+        targetHpAfter,
+        targetMaxHp: initialTargetMaxHp,
+        castResources: commit,
+      });
+      if (!plan.ok) {
+        this.logger.error?.(
+          '[realtime] RF-W047 primary-melee result rejected',
+          plan.code,
+        );
+      }
+      this.recordSkillEffectResult(connection, plan);
+      return plan;
+    };
     if (isHeal) {
       const appliedHeal = result.hit === false
         ? 0
@@ -2378,12 +3013,18 @@ export class GameHub {
       && Number(result.damage) > 0;
     if (!shouldApplyDamage) {
       const missed = result.stage === 'miss';
+      recordPrimaryMeleeResult({
+        hit: false,
+        appliedDamage: 0,
+        targetHpBefore: initialTargetHp,
+        targetHpAfter: initialTargetHp,
+      });
       this.broadcast(connection.runtime, 'combat.event', {
         ...eventBase,
         hit: false,
         damage: 0,
-        targetHp: Math.max(0, Number(target.hp) || 0),
-        targetMaxHp: Math.max(0, Number(target.maxHp) || 0),
+        targetHp: initialTargetHp,
+        targetMaxHp: initialTargetMaxHp,
         distance: result.distance,
         missed,
         zeroDamage: true,
@@ -2413,12 +3054,22 @@ export class GameHub {
     const appliedDamage = Math.max(0, Number(damageResult.appliedDamage));
     const hit = appliedDamage > 0;
     const defeated = hit && damageResult.killed === true;
+    const targetHpAfter = Math.max(
+      0,
+      Number(damageResult.entity?.hp ?? target.hp) || 0,
+    );
+    recordPrimaryMeleeResult({
+      hit,
+      appliedDamage,
+      targetHpBefore: initialTargetHp,
+      targetHpAfter,
+    });
     this.broadcast(connection.runtime, 'combat.event', {
       ...eventBase,
       hit,
       damage: appliedDamage,
-      targetHp: damageResult.entity?.hp ?? 0,
-      targetMaxHp: target.maxHp,
+      targetHp: targetHpAfter,
+      targetMaxHp: initialTargetMaxHp,
       distance: result.distance,
       zeroDamage: !hit,
       defeated,
@@ -2457,17 +3108,25 @@ export class GameHub {
     pending.phase = 'cast_body';
     connection.castPhase = 'cast_body';
     let cleanupReason = 'completed';
-    try {
-      if (
-        connection.state !== 'active'
-        || connection.runtime !== pending.runtime
-        || !connection.entity
-        || !connection.character
-        || this.isConnectionDead(connection)
-      ) {
-        cleanupReason = 'invalid_connection';
-        return false;
+    if (
+      connection.state !== 'active'
+      || connection.runtime !== pending.runtime
+      || !connection.entity
+      || !connection.character
+      || this.isConnectionDead(connection)
+    ) {
+      cleanupReason = 'invalid_connection';
+      this.cleanupPendingSkillCast(connection, cleanupReason, pending);
+      return false;
+    }
+    if (pending.kind === 'item-cast') {
+      try {
+        return this.completePendingItemCast(connection, pending, completedAt);
+      } finally {
+        this.cleanupPendingSkillCast(connection, 'completed', pending);
       }
+    }
+    try {
       const commit = this.commitPendingSkillCastResources(
         connection,
         pending,
@@ -2504,6 +3163,239 @@ export class GameHub {
     } finally {
       this.cleanupPendingSkillCast(connection, cleanupReason, pending);
     }
+  }
+
+  applyResetSkillItemEffect(connection, plan, completedAt) {
+    const entity = connection.entity;
+    const character = connection.character;
+    const learnedSkills = [];
+    const skillPoints = Number.isSafeInteger(Number(entity.skillPoints))
+      ? Number(entity.skillPoints)
+      : Math.max(0, Number(character.skillPoints) || 0);
+    const preserved = {
+      level: entity.level,
+      exp: entity.xp,
+      hp: entity.hp,
+      mp: entity.mp,
+      sp: entity.sp,
+      gold: entity.gold,
+    };
+    const classId = character.classId
+      ?? character.initialState?.classId
+      ?? entity.classId
+      ?? null;
+    const existingSpellbook = character.initialState?.spellbook
+      ?? character.spellbook
+      ?? null;
+    const spellbook = rebuildSpellbookFromSkills({
+      classId,
+      learnedSkills,
+      existingSpellbook,
+    });
+    entity.learnedSkills = learnedSkills;
+    entity.skillPoints = skillPoints;
+    connection.character = {
+      ...character,
+      learnedSkills,
+      skillPoints,
+      initialState: character.initialState
+        ? { ...character.initialState, spellbook }
+        : character.initialState,
+    };
+    this.persistConnection(connection);
+    let persistedCharacter = connection.character;
+    if (typeof this.db.saveCharacterSpellbook === 'function') {
+      persistedCharacter = this.db.saveCharacterSpellbook(
+        entity.id,
+        spellbook,
+      ) ?? persistedCharacter;
+    }
+    connection.character = {
+      ...persistedCharacter,
+      learnedSkills,
+      skillPoints,
+      initialState: persistedCharacter.initialState
+        ? { ...persistedCharacter.initialState, spellbook }
+        : persistedCharacter.initialState,
+    };
+    entity.learnedSkills = learnedSkills;
+    entity.skillPoints = skillPoints;
+    this.emitPlayerUpdate(connection);
+    return {
+      artId: plan.artId,
+      effectId: plan.effect.effect1,
+      learnedSkills,
+      skillPoints,
+      preserved,
+      spellbook,
+      at: completedAt,
+    };
+  }
+
+  completePendingItemCast(connection, pending, completedAt) {
+    const plan = pending.prepared;
+    const commit = this.commitPendingSkillCastResources(
+      connection,
+      pending,
+      completedAt,
+    );
+    if (!commit.ok) {
+      this.sendError(connection, commit.code, commit.message);
+      return false;
+    }
+    try {
+      this.emitPlayerUpdate(connection);
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast resource update failed', error);
+    }
+    this.persistConnection(connection);
+    try {
+      this.db.consumeInventoryItem(
+        connection.entity.id,
+        pending.inventoryItemId,
+        1,
+        pending.expectedQuantity,
+      );
+    } catch (error) {
+      if (error instanceof AppError) {
+        this.sendError(connection, error.code, error.message);
+      } else {
+        this.logger.error?.('[realtime] item cast consume failed', error);
+        this.sendError(connection, 'ITEM_CAST_FAILED', '卷轴消耗失败');
+      }
+      return false;
+    }
+    const inventoryRows = typeof this.db.getInventory === 'function'
+      ? this.db.getInventory(connection.entity.id)
+      : [];
+    const inventoryPayload = serializeInventory(inventoryRows);
+    if (plan.kind === 'reset-skill-scroll') {
+      let resetResult;
+      try {
+        resetResult = this.applyResetSkillItemEffect(connection, plan, completedAt);
+      } catch (error) {
+        this.logger.error?.('[realtime] reset skill item effect failed', error);
+        this.send(connection, 'inventory.updated', { items: inventoryPayload });
+        this.sendError(connection, 'ITEM_CAST_FAILED', '重置技能效果保存失败');
+        return false;
+      }
+      this.send(connection, 'skill.reset', {
+        itemId: plan.itemId,
+        itemName: plan.itemName,
+        artId: plan.artId,
+        effectId: plan.effect.effect1,
+        learnedSkills: resetResult.learnedSkills,
+        skillPoints: resetResult.skillPoints,
+        preserved: resetResult.preserved,
+        spellbook: resetResult.spellbook,
+        source: plan.source,
+        at: completedAt,
+      });
+      this.send(connection, 'item.cast.completed', {
+        inventoryItemId: pending.inventoryItemId,
+        itemId: plan.itemId,
+        itemName: plan.itemName,
+        artId: plan.artId,
+        effectKind: plan.kind,
+        effectId: plan.effect.effect1,
+        consumed: true,
+        learnedSkillsAfter: resetResult.learnedSkills,
+        skillPoints: resetResult.skillPoints,
+        preserved: resetResult.preserved,
+        castingTimeMs: pending.castingTimeMs,
+        completedAt,
+        source: plan.source,
+      });
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      return true;
+    }
+    const targetRuntime = this.runtimes.get(String(plan.targetWorldId));
+    if (!targetRuntime) {
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'WORLD_UNAVAILABLE', '目标地图当前不可用');
+      return false;
+    }
+    let arrival;
+    try {
+      arrival = findSafeArrivalPoint(
+        targetRuntime.world,
+        plan.arrival.x,
+        plan.arrival.y,
+        this.config.characterRadius,
+        { avoidTransitions: true },
+      );
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast arrival failed', error);
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'ITEM_CAST_FAILED', '传送落点不可用');
+      return false;
+    }
+    let character;
+    try {
+      character = typeof this.db.teleportCharacter === 'function'
+        ? this.db.teleportCharacter(connection.entity.id, {
+            worldId: plan.targetWorldId,
+            x: arrival.x,
+            y: arrival.y,
+          })
+        : {
+            ...connection.character,
+            worldId: plan.targetWorldId,
+            x: arrival.x,
+            y: arrival.y,
+          };
+    } catch (error) {
+      this.logger.error?.('[realtime] item cast teleport persistence failed', error);
+      this.send(connection, 'inventory.updated', { items: inventoryPayload });
+      this.sendError(connection, 'ITEM_CAST_FAILED', '传送落点保存失败');
+      return false;
+    }
+    const oldRuntime = connection.runtime;
+    oldRuntime.mobRuntime?.clearAggroForPlayer(connection.entity.id, completedAt);
+    oldRuntime.entities.delete(connection.entity.id);
+    connection.runtime = targetRuntime;
+    connection.character = character;
+    connection.entity.x = arrival.x;
+    connection.entity.y = arrival.y;
+    resetJumpState(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
+    connection.entity.terrainSupport = resolveEntityTerrainSupport(
+      connection.entity,
+      targetRuntime.world,
+      this.jumpPhysics,
+    );
+    connection.entity.dirX = 0;
+    connection.entity.dirY = 0;
+    connection.dirX = 0;
+    connection.dirY = 0;
+    connection.lastMoveVector = '0,0';
+    this.refreshConnectionCombat(connection, character);
+    targetRuntime.entities.set(connection.entity.id, connection.entity);
+    this.ensureMobRuntime(targetRuntime);
+    this.send(
+      connection,
+      'travel.arrived',
+      this.sessionPayload(connection, targetRuntime),
+    );
+    this.send(connection, 'item.cast.completed', {
+      inventoryItemId: pending.inventoryItemId,
+      itemId: plan.itemId,
+      itemName: plan.itemName,
+      artId: plan.artId,
+      portalId: plan.portalId,
+      targetWorldId: plan.targetWorldId,
+      consumed: true,
+      castingTimeMs: pending.castingTimeMs,
+      completedAt,
+      source: plan.source,
+    });
+    this.send(connection, 'inventory.updated', { items: inventoryPayload });
+    this.broadcastSnapshot(oldRuntime);
+    this.broadcastSnapshot(targetRuntime);
+    return true;
   }
 
   processPendingSkillCasts({ runtime = null, now = this.now() } = {}) {
@@ -3155,7 +4047,22 @@ export class GameHub {
         });
         return;
       }
-      const projectedArrival = projectedTransitionArrival(
+      const zpidArrival = gate
+        && hitPoint
+        && validation.direction?.zpid !== undefined
+        && validation.direction?.zpid !== null
+        ? resolveZpidArrival({
+            sourceWorld: connection.runtime.world,
+            destinationWorld: destinationRuntime.world,
+            direction: validation.direction,
+            sourcePosition: {
+              x: hitPoint.x,
+              y: hitPoint.y,
+              z: connection.entity.z,
+            },
+          })
+        : null;
+      const projectedArrival = zpidArrival ?? projectedTransitionArrival(
         connection.runtime.world,
         destinationRuntime.world,
         validation.direction,
@@ -3166,7 +4073,7 @@ export class GameHub {
         && Number.isFinite(projectedArrival.y)
         ? projectedArrival
         : validation.to.arrival;
-      const arrival = findSafeArrivalPoint(
+      const arrival = zpidArrival ?? findSafeArrivalPoint(
         destinationRuntime.world,
         requestedArrival.x,
         requestedArrival.y,
@@ -3227,11 +4134,23 @@ export class GameHub {
       connection.character = character;
       connection.entity.x = arrival.x;
       connection.entity.y = arrival.y;
+      if (Number.isFinite(Number(arrival.z))) {
+        connection.entity.z = Number(arrival.z);
+      }
       resetJumpState(
         connection.entity,
         destinationRuntime.world,
         this.jumpPhysics,
       );
+      if (
+        zpidArrival?.usedOriginFallback === true
+        && Number.isFinite(Number(arrival.z))
+      ) {
+        const groundZ = Number(connection.entity.z);
+        const arrivalZ = Number(arrival.z);
+        connection.entity.z = arrivalZ;
+        connection.entity.grounded = Math.abs(arrivalZ - groundZ) <= 1e-6;
+      }
       connection.entity.terrainSupport = resolveEntityTerrainSupport(
         connection.entity,
         destinationRuntime.world,

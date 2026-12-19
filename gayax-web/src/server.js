@@ -104,6 +104,7 @@ import {
   getSkillRuntimeState,
   validateEquipItem,
 } from './gameplay-engine.js';
+import { buildInventoryUsePlan } from './item-use.js';
 import { getReleaseInfo } from './release-info.js';
 import {
   WORLDS,
@@ -667,6 +668,7 @@ export function createApplication(overrides = {}) {
   function serializeInventory(characterId) {
     return database.getInventory(characterId).map((row) => {
       const itemId = Number(row.item_key);
+      const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
       return {
         id: row.id,
         characterId: row.character_id,
@@ -680,7 +682,10 @@ export function createApplication(overrides = {}) {
           : 0,
         acquiredAt: row.acquired_at,
         updatedAt: row.updated_at,
-        item: Number.isSafeInteger(itemId) ? getItem(itemId) : null,
+        usable: item
+          ? buildInventoryUsePlan({ itemId, item }).ok
+          : false,
+        item,
       };
     });
   }
@@ -1710,6 +1715,21 @@ export function createApplication(overrides = {}) {
       sendJson(res, 200, {
         items: serializeInventory(Number(characterId)),
       });
+      return;
+    }
+
+    if (method === 'POST' && route === '/api/inventory/discard') {
+      const auth = await authenticate(req);
+      const body = await readJson(req);
+      const character = requireOwnedCharacter(auth.user.id, body.characterId);
+      const { inventoryItemId, expectedQuantity } = body;
+      if (!Number.isSafeInteger(inventoryItemId) || inventoryItemId < 1
+        || !Number.isSafeInteger(expectedQuantity) || expectedQuantity < 1) {
+        throw new AppError(400, 'INVALID_INVENTORY_ITEM', '背包物品编号或数量无效');
+      }
+      database.consumeInventoryItem(character.id, inventoryItemId, 1, expectedQuantity);
+      hub.refreshCharacterConnections(character.id);
+      sendJson(res, 200, { items: serializeInventory(character.id) });
       return;
     }
 

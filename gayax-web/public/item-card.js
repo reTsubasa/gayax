@@ -183,6 +183,12 @@ export function buildItemCardModel({
   const equippedSlotLabel = equippedSlot
     ? slotLabels?.[equippedSlot] || equippedSlot
     : null;
+  const unavailableInventoryEffect = (
+    normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+    && entry?.usable === false
+    && rawItem?.proc?.category === 'inventory'
+    && Number(rawItem?.proc?.id) > 0
+  );
   const categoryKey = typeof rawItem.category === 'string'
     ? rawItem.category.toLowerCase()
     : '';
@@ -206,6 +212,9 @@ export function buildItemCardModel({
       status.push({ label: '状态', value: '背包中 · 可装备' });
     } else {
       status.push({ label: '状态', value: '背包中' });
+    }
+    if (unavailableInventoryEffect) {
+      status.push({ label: '可用性', value: '当前不可使用' });
     }
   } else if (normalizedContext === ITEM_CARD_CONTEXTS.SHOP_BUY) {
     const price = finiteNumber(unitPrice ?? offer?.unitPrice ?? offer?.price ?? offer?.cost);
@@ -241,12 +250,38 @@ export function buildItemCardModel({
         disabled: pending || actionsLocked,
       });
     } else {
+      const legacyUsableHeuristic = rawItem?.category === 'scroll'
+        && rawItem?.proc?.category === 'inventory'
+        && Number(rawItem?.proc?.id) !== 0;
+      const usableInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+        && entry?.id
+        && (
+          entry?.usable === undefined
+            ? legacyUsableHeuristic
+            : entry.usable === true
+        );
+      if (usableInventoryItem) {
+        actions.push({
+          kind: 'use',
+          entry,
+          name,
+          label: pending ? '使用中…' : '使用',
+          disabled: pending || actionsLocked,
+        });
+      }
       for (const slot of equippableSlots) {
         actions.push({
           kind: 'equip',
           slot,
           entry,
           label: `装备 · ${slotLabels?.[slot] || slot}`,
+          disabled: pending || actionsLocked,
+        });
+      }
+      if (normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY && entry?.id) {
+        actions.push({
+          kind: 'discard', entry, name,
+          label: '丢弃 1 件',
           disabled: pending || actionsLocked,
         });
       }
@@ -277,9 +312,22 @@ export function buildItemCardModel({
 
   const notes = [];
   if (blockedReason) notes.push(blockedReason);
+  if (
+    equippedSlot
+    && (
+      normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+      || normalizedContext === ITEM_CARD_CONTEXTS.CHARACTER
+    )
+  ) {
+    notes.push('已装备：需先卸下后才能丢弃或使用。');
+  }
+  if (unavailableInventoryEffect) {
+    notes.push('该物品的使用效果暂未开放，当前无法使用；仍可丢弃。');
+  }
   if (normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
     && equippableSlots.length === 0
-    && !equippedSlot) {
+    && !equippedSlot
+    && !unavailableInventoryEffect) {
     notes.push('该物品当前不可装备。');
   }
 

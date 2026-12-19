@@ -145,8 +145,10 @@ function splitList(value) {
 }
 
 function canonicalEvidenceId(value) {
-  const match = /^E(\d+)$/i.exec(value.trim());
-  return match ? `E${String(Number(match[1])).padStart(2, '0')}` : value.trim();
+  const match = /^E(\d+)([A-Z]?)$/i.exec(value.trim());
+  return match
+    ? `E${String(Number(match[1])).padStart(2, '0')}${match[2].toUpperCase()}`
+    : value.trim();
 }
 
 const scoreRows = parseCsv(read(scoreCsvPath), scoreCsvPath);
@@ -154,7 +156,7 @@ const ledgerRows = parseCsv(read(ledgerPath), ledgerPath);
 const ledgerIds = new Set(
   ledgerRows
     .map((row) => canonicalEvidenceId(row['证据ID'] ?? ''))
-    .filter((value) => /^E\d+$/.test(value)),
+    .filter((value) => /^E\d+[A-Z]?$/.test(value)),
 );
 
 const headerLine = read(scoreCsvPath).split(/\r?\n/, 1)[0];

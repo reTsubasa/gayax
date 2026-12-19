@@ -3,6 +3,9 @@ import {
   sampleAuthoritativeGroundElevation,
   resolveTerrainBaseOnlyCode2SupportState,
 } from './terrain-height.js';
+import {
+  normalizeJumpGroundProvenance,
+} from '../public/rf-w046-jump-terrain-provenance.js';
 
 export const JUMP_PHYSICS_SOURCE = 'original-client-rr-w006d';
 export const JUMP_PHYSICS_UNITS = 'world-units';
@@ -184,7 +187,10 @@ export function resolveBaseOnlySupportState(
       : world;
   const xWorld = Number(x);
   const yWorld = Number(y);
-  const zWorld = Number(z);
+  const candidateZWorld = Number(z);
+  const zWorld = Number.isFinite(candidateZWorld)
+    ? candidateZWorld
+    : resolvedBaseGround;
   const support = resolveTerrainBaseOnlyCode2SupportState({
     terrain,
     xClient: xWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
@@ -214,7 +220,8 @@ function stepJumpResult(ground, landed, supportResolution, includeSupportState) 
   return {
     ground,
     landed,
-    supportState: supportResolution,
+    supportState: supportResolution.supportState,
+    supportProvenance: supportResolution.provenance,
     supportReturnCode: supportResolution.returnCode,
   };
 }
@@ -224,7 +231,16 @@ export function initializeJumpState(
   world,
   physics = JUMP_PHYSICS_DEFAULTS,
 ) {
-  entity.z = sampleGroundElevation(world, entity.x, entity.y, physics);
+  const support = resolveJumpTerrainSupportProvenance(
+    world,
+    entity.x,
+    entity.y,
+    entity.z,
+    physics,
+  );
+  entity.z = support.ground;
+  entity.groundProvenance = support.provenance;
+  entity.terrainSupport = support.supportState;
   entity.vz = 0;
   entity.grounded = true;
   entity.jumpSeq = 0;
@@ -243,7 +259,16 @@ export function resetJumpState(
     && entity.jumpSeq >= 0
     ? entity.jumpSeq
     : 0;
-  entity.z = sampleGroundElevation(world, entity.x, entity.y, physics);
+  const support = resolveJumpTerrainSupportProvenance(
+    world,
+    entity.x,
+    entity.y,
+    entity.z,
+    physics,
+  );
+  entity.z = support.ground;
+  entity.groundProvenance = support.provenance;
+  entity.terrainSupport = support.supportState;
   entity.vz = 0;
   entity.grounded = true;
   entity.jumpSeq = resetSequence ? 0 : previousSequence;
@@ -267,7 +292,16 @@ export function startJumpState(
   seq,
   physics = JUMP_PHYSICS_DEFAULTS,
 ) {
-  entity.z = sampleGroundElevation(world, entity.x, entity.y, physics);
+  const support = resolveJumpTerrainSupportProvenance(
+    world,
+    entity.x,
+    entity.y,
+    entity.z,
+    physics,
+  );
+  entity.z = support.ground;
+  entity.groundProvenance = support.provenance;
+  entity.terrainSupport = support.supportState;
   entity.jumpRating = resolveJumpRating(entity);
   entity.vz = jumpInitialSpeedForRating(entity.jumpRating, physics);
   entity.grounded = false;
@@ -291,7 +325,16 @@ export function stepJumpState(
     throw new Error('跳跃物理步长必须为正数');
   }
   if (!Number.isFinite(Number(entity.z))) {
-    entity.z = sampleGroundElevation(world, entity.x, entity.y, physics);
+    const support = resolveJumpTerrainSupportProvenance(
+      world,
+      entity.x,
+      entity.y,
+      entity.z,
+      physics,
+    );
+    entity.z = support.ground;
+    entity.groundProvenance = support.provenance;
+    entity.terrainSupport = support.supportState;
   }
   if (!Number.isFinite(Number(entity.vz))) {
     entity.vz = 0;
@@ -304,7 +347,7 @@ export function stepJumpState(
     if (entity.jumpCooldownTicks > 0) {
       entity.jumpCooldownTicks -= 1;
     }
-    const support = resolveBaseOnlySupportState(
+    const support = resolveJumpTerrainSupportProvenance(
       world,
       entity.x,
       entity.y,
@@ -315,6 +358,8 @@ export function stepJumpState(
     entity.z = ground;
     entity.vz = 0;
     entity.grounded = true;
+    entity.groundProvenance = support.provenance;
+    entity.terrainSupport = support.supportState;
     return stepJumpResult(
       ground,
       false,
@@ -328,7 +373,7 @@ export function stepJumpState(
   const gravity = physics.gravity;
   const nextVz = startVz - gravity * stepDt;
   const nextZ = startZ + startVz * stepDt - 0.5 * gravity * stepDt * stepDt;
-  const support = resolveBaseOnlySupportState(
+  const support = resolveJumpTerrainSupportProvenance(
     world,
     entity.x,
     entity.y,
@@ -347,6 +392,8 @@ export function stepJumpState(
     entity.vz = 0;
     entity.grounded = true;
     entity.jumpCooldownTicks = cooldownTicks;
+    entity.groundProvenance = support.provenance;
+    entity.terrainSupport = support.supportState;
     return stepJumpResult(
       ground,
       true,
@@ -357,10 +404,99 @@ export function stepJumpState(
   entity.z = nextZ;
   entity.vz = nextVz;
   entity.grounded = false;
+  entity.groundProvenance = support.provenance;
+  entity.terrainSupport = support.supportState;
   return stepJumpResult(
     ground,
     false,
     support,
     includeSupportState,
   );
+}
+
+export function resolveJumpTerrainSupportProvenance(
+  world,
+  x,
+  y,
+  z,
+  physics = JUMP_PHYSICS_DEFAULTS,
+  {
+    radiusClient = BASE_ONLY_SUPPORT_DEFAULT_RADIUS_CLIENT,
+    mode = 1,
+    baseGround = null,
+    fixtureId = null,
+    zoneId = undefined,
+    channel = 'server',
+    role = 'jump-support',
+  } = {},
+) {
+  const fallback = Number.isFinite(Number(physics?.terrainFallback))
+    ? Number(physics.terrainFallback)
+    : 0;
+  const resolvedBaseGround = baseGround === null
+    ? sampleAuthoritativeGroundElevation(world, x, y, { fallback })
+    : Number(baseGround);
+  const terrain = world
+    && typeof world === 'object'
+    && Object.prototype.hasOwnProperty.call(world, 'terrain')
+      ? world.terrain
+      : world;
+  const xWorld = Number(x);
+  const yWorld = Number(y);
+  const candidateZWorld = Number(z);
+  const zWorld = Number.isFinite(candidateZWorld)
+    ? candidateZWorld
+    : resolvedBaseGround;
+  const resolvedZoneId =
+    zoneId
+    ?? world?.id
+    ?? terrain?.id
+    ?? null;
+  const rawSupport = resolveTerrainBaseOnlyCode2SupportState({
+    terrain,
+    zoneId: resolvedZoneId,
+    xClient: xWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    yClient: yWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    zClient: zWorld * ORIGINAL_SUPPORT_CLIENT_UNITS_PER_WORLD_UNIT,
+    radius: radiusClient,
+    mode,
+    fallbackGround: resolvedBaseGround,
+  });
+  const provenance = normalizeJumpGroundProvenance(rawSupport, {
+    fixtureId,
+    zoneId: resolvedZoneId,
+    channel,
+    role,
+  });
+  const supportState = {
+    schema: rawSupport.schema,
+    source: BASE_ONLY_SUPPORT_STATE_SOURCE,
+    functionAddress: rawSupport.functionAddress,
+    scope: rawSupport.scope,
+    terrainAvailable: provenance.terrainAvailable,
+    coordinates: rawSupport.coordinates,
+    radiusClient: rawSupport.radiusClient,
+    mode: rawSupport.mode,
+    returnCode: provenance.returnCode,
+    returnCodeMeaning: rawSupport.returnCodeMeaning,
+    supported: rawSupport.supported,
+    usedCode2: provenance.usedCode2,
+    appliedToMovement: provenance.appliedToMovement,
+    appliedAuxiliaryOrCollision: false,
+    baseGround: provenance.baseGround,
+    baseHeightWorld: provenance.baseHeightWorld,
+    appliedBaseHeightWorld: provenance.appliedBaseHeightWorld,
+    fallbackGround: provenance.fallbackGround,
+    ground: provenance.ground,
+    state: rawSupport.state,
+    reason: provenance.reason,
+    blocker: provenance.blocker,
+    residuals: rawSupport.residuals,
+  };
+  return {
+    ground: provenance.ground,
+    returnCode: provenance.returnCode,
+    supportState,
+    provenance,
+  };
 }

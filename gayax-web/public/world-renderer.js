@@ -1,6 +1,7 @@
 import {
   GAYAX_CAMERA_SPEC,
   GAYAX_HORIZONTAL_FOV,
+  cameraOrbitOffset,
   clampCameraPitch,
   horizontalFovToVerticalFov,
   mat4LookAt,
@@ -2450,6 +2451,13 @@ export const ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS = 1000;
 export const ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE = 16;
 export const SCENE_SPATIAL_BUCKET_SIZE = 256;
 export const ENVIRONMENT_DRAW_DISTANCE = 650;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS = 100;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS =
+  500;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE =
+  'render-visible-triangles-fallback';
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER =
+  'presentation-only';
 export const ENTRY_FRAMING_RADIUS = ENVIRONMENT_DRAW_DISTANCE;
 export const ENTRY_FRAMING_CLUSTER_RADIUS = 180;
 export const ENTRY_FRAMING_MIN_CLUSTER_SCORE = 0.8;
@@ -4562,6 +4570,806 @@ function activeInteriorCameraOcclusion(occlusion, record) {
     error: record?.cameraOcclusionError
       ? { ...record.cameraOcclusionError }
       : null,
+  };
+}
+
+const OUTDOOR_ENVIRONMENT_CAMERA_IDENTITY_MATRIX = Object.freeze([
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1,
+]);
+const OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON = 1e-9;
+const OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON = Math.fround(1e-5);
+
+function validateOutdoorCameraPoint(point, label) {
+  if (
+    !Array.isArray(point)
+    || point.length !== 3
+    || !point.every((value) => Number.isFinite(Number(value)))
+  ) {
+    throw new TypeError(`${label}必须是含三个有限数值的数组`);
+  }
+  return point.map(Number);
+}
+
+function invertOutdoorCameraAffineMatrix(matrix) {
+  if (
+    !matrix
+    || typeof matrix.length !== 'number'
+    || matrix.length !== 16
+    || !Array.from(matrix).every((value) => Number.isFinite(Number(value)))
+  ) {
+    throw new TypeError('室外环境相机碰撞需要 16 元素有限矩阵');
+  }
+  const values = Array.from(matrix, Number);
+  if (
+    Math.abs(values[3]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[7]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[11]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[15] - 1) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+  ) {
+    throw new RangeError('室外环境相机碰撞矩阵必须是仿射变换');
+  }
+  const a = values[0];
+  const b = values[4];
+  const c = values[8];
+  const d = values[1];
+  const e = values[5];
+  const f = values[9];
+  const g = values[2];
+  const h = values[6];
+  const i = values[10];
+  const determinant =
+    a * (e * i - f * h)
+    - b * (d * i - f * g)
+    + c * (d * h - e * g);
+  if (
+    !Number.isFinite(determinant)
+    || Math.abs(determinant) <= OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+  ) {
+    throw new RangeError('室外环境相机碰撞实例矩阵不可逆');
+  }
+  const inverseDeterminant = 1 / determinant;
+  return {
+    rows: [
+      (e * i - f * h) * inverseDeterminant,
+      (c * h - b * i) * inverseDeterminant,
+      (b * f - c * e) * inverseDeterminant,
+      (f * g - d * i) * inverseDeterminant,
+      (a * i - c * g) * inverseDeterminant,
+      (c * d - a * f) * inverseDeterminant,
+      (d * h - e * g) * inverseDeterminant,
+      (b * g - a * h) * inverseDeterminant,
+      (a * e - b * d) * inverseDeterminant,
+    ],
+    translation: [values[12], values[13], values[14]],
+  };
+}
+
+function worldToLocalOutdoorCameraPoint(inverse, point) {
+  const deltaX = point[0] - inverse.translation[0];
+  const deltaY = point[1] - inverse.translation[1];
+  const deltaZ = point[2] - inverse.translation[2];
+  return [
+    inverse.rows[0] * deltaX
+      + inverse.rows[1] * deltaY
+      + inverse.rows[2] * deltaZ,
+    inverse.rows[3] * deltaX
+      + inverse.rows[4] * deltaY
+      + inverse.rows[5] * deltaZ,
+    inverse.rows[6] * deltaX
+      + inverse.rows[7] * deltaY
+      + inverse.rows[8] * deltaZ,
+  ];
+}
+
+function worldToLocalOutdoorCameraDirection(inverse, direction) {
+  return [
+    inverse.rows[0] * direction[0]
+      + inverse.rows[1] * direction[1]
+      + inverse.rows[2] * direction[2],
+    inverse.rows[3] * direction[0]
+      + inverse.rows[4] * direction[1]
+      + inverse.rows[5] * direction[2],
+    inverse.rows[6] * direction[0]
+      + inverse.rows[7] * direction[1]
+      + inverse.rows[8] * direction[2],
+  ];
+}
+
+function outdoorCameraVectorDot(
+  leftX,
+  leftY,
+  leftZ,
+  rightX,
+  rightY,
+  rightZ,
+) {
+  return Math.fround(
+    Math.fround(
+      Math.fround(leftX * rightX) + Math.fround(leftY * rightY),
+    ) + Math.fround(leftZ * rightZ),
+  );
+}
+
+function intersectOutdoorCameraTriangleStrict(
+  positions,
+  triangles,
+  triangleIndex,
+  origin,
+  direction,
+  maximumDistance,
+) {
+  const offset = triangleIndex * 3;
+  const indexA = triangles[offset] * 3;
+  const indexB = triangles[offset + 1] * 3;
+  const indexC = triangles[offset + 2] * 3;
+  const vertex0X = Math.fround(positions[indexA]);
+  const vertex0Y = Math.fround(positions[indexA + 1]);
+  const vertex0Z = Math.fround(positions[indexA + 2]);
+  const vertex1X = Math.fround(positions[indexB]);
+  const vertex1Y = Math.fround(positions[indexB + 1]);
+  const vertex1Z = Math.fround(positions[indexB + 2]);
+  const vertex2X = Math.fround(positions[indexC]);
+  const vertex2Y = Math.fround(positions[indexC + 1]);
+  const vertex2Z = Math.fround(positions[indexC + 2]);
+  const edge1X = Math.fround(vertex1X - vertex0X);
+  const edge1Y = Math.fround(vertex1Y - vertex0Y);
+  const edge1Z = Math.fround(vertex1Z - vertex0Z);
+  const edge2X = Math.fround(vertex2X - vertex0X);
+  const edge2Y = Math.fround(vertex2Y - vertex0Y);
+  const edge2Z = Math.fround(vertex2Z - vertex0Z);
+  const directionX = direction[0];
+  const directionY = direction[1];
+  const directionZ = direction[2];
+  const pX = Math.fround(
+    Math.fround(directionY * edge2Z)
+      - Math.fround(directionZ * edge2Y),
+  );
+  const pY = Math.fround(
+    Math.fround(directionZ * edge2X)
+      - Math.fround(directionX * edge2Z),
+  );
+  const pZ = Math.fround(
+    Math.fround(directionX * edge2Y)
+      - Math.fround(directionY * edge2X),
+  );
+  const determinant = outdoorCameraVectorDot(
+    edge1X,
+    edge1Y,
+    edge1Z,
+    pX,
+    pY,
+    pZ,
+  );
+  if (!(determinant >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const offsetX = Math.fround(origin[0] - vertex0X);
+  const offsetY = Math.fround(origin[1] - vertex0Y);
+  const offsetZ = Math.fround(origin[2] - vertex0Z);
+  const uNumerator = outdoorCameraVectorDot(
+    offsetX,
+    offsetY,
+    offsetZ,
+    pX,
+    pY,
+    pZ,
+  );
+  if (
+    !(uNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)
+    || !(uNumerator <= determinant)
+  ) {
+    return null;
+  }
+  const qX = Math.fround(
+    Math.fround(offsetY * edge1Z)
+      - Math.fround(offsetZ * edge1Y),
+  );
+  const qY = Math.fround(
+    Math.fround(offsetZ * edge1X)
+      - Math.fround(offsetX * edge1Z),
+  );
+  const qZ = Math.fround(
+    Math.fround(offsetX * edge1Y)
+      - Math.fround(offsetY * edge1X),
+  );
+  const vNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    directionX,
+    directionY,
+    directionZ,
+  );
+  if (!(vNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const barycentricSum = Math.fround(uNumerator + vNumerator);
+  if (!(barycentricSum <= determinant)) {
+    return null;
+  }
+  const tNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    edge2X,
+    edge2Y,
+    edge2Z,
+  );
+  if (!(tNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const distance = Math.fround(tNumerator / determinant);
+  if (!(distance < maximumDistance)) {
+    return null;
+  }
+  return distance;
+}
+
+function outdoorCameraRayBoxEntry(
+  origin,
+  direction,
+  minX,
+  minY,
+  minZ,
+  maxX,
+  maxY,
+  maxZ,
+  maximumDistance,
+) {
+  let minimum = 0;
+  let maximum = maximumDistance;
+  for (const [
+    originValue,
+    directionValue,
+    minimumValue,
+    maximumValue,
+  ] of [
+    [origin[0], direction[0], minX, maxX],
+    [origin[1], direction[1], minY, maxY],
+    [origin[2], direction[2], minZ, maxZ],
+  ]) {
+    if (directionValue === 0) {
+      if (originValue < minimumValue || originValue > maximumValue) {
+        return null;
+      }
+      continue;
+    }
+    const inverseDirection = 1 / directionValue;
+    let near = (minimumValue - originValue) * inverseDirection;
+    let far = (maximumValue - originValue) * inverseDirection;
+    if (near > far) {
+      const swap = near;
+      near = far;
+      far = swap;
+    }
+    minimum = Math.max(minimum, near);
+    maximum = Math.min(maximum, far);
+    if (minimum > maximum) {
+      return null;
+    }
+  }
+  return minimum;
+}
+
+function raycastOutdoorEnvironmentCameraBvh(
+  bvh,
+  localOrigin,
+  localDirection,
+  maximumDistance,
+) {
+  if (!bvh || bvh.schemaVersion !== 1) {
+    throw new TypeError('无效的室外环境相机 BVH');
+  }
+  const origin = localOrigin.map((value) => Math.fround(value));
+  const direction = localDirection.map((value) => Math.fround(value));
+  let bestDistance = Math.fround(maximumDistance);
+  let bestTriangle = -1;
+  let testedNodes = 0;
+  let testedTriangles = 0;
+
+  if (bvh.nodeCount > 0 && bestDistance > 0) {
+    const stack = [0];
+    const stackEntries = [0];
+    while (stack.length > 0) {
+      const nodeIndex = stack.pop();
+      const nodeEntry = stackEntries.pop();
+      if (!(nodeEntry < bestDistance)) continue;
+      testedNodes += 1;
+      const leftChild = bvh.nodeLeft[nodeIndex];
+      if (leftChild < 0) {
+        const start = bvh.nodeStart[nodeIndex];
+        const count = bvh.nodeTriangleCount[nodeIndex];
+        for (let index = start; index < start + count; index += 1) {
+          const triangleIndex = bvh.triangleOrder[index];
+          testedTriangles += 1;
+          const distance = intersectOutdoorCameraTriangleStrict(
+            bvh.positions,
+            bvh.triangles,
+            triangleIndex,
+            origin,
+            direction,
+            bestDistance,
+          );
+          if (distance !== null && distance < bestDistance) {
+            bestDistance = distance;
+            bestTriangle = triangleIndex;
+          }
+        }
+        continue;
+      }
+      const rightChild = bvh.nodeRight[nodeIndex];
+      const leftEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[leftChild * 3],
+        bvh.nodeMin[leftChild * 3 + 1],
+        bvh.nodeMin[leftChild * 3 + 2],
+        bvh.nodeMax[leftChild * 3],
+        bvh.nodeMax[leftChild * 3 + 1],
+        bvh.nodeMax[leftChild * 3 + 2],
+        bestDistance,
+      );
+      const rightEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[rightChild * 3],
+        bvh.nodeMin[rightChild * 3 + 1],
+        bvh.nodeMin[rightChild * 3 + 2],
+        bvh.nodeMax[rightChild * 3],
+        bvh.nodeMax[rightChild * 3 + 1],
+        bvh.nodeMax[rightChild * 3 + 2],
+        bestDistance,
+      );
+      if (leftEntry !== null && rightEntry !== null) {
+        if (leftEntry <= rightEntry) {
+          stack.push(rightChild, leftChild);
+          stackEntries.push(rightEntry, leftEntry);
+        } else {
+          stack.push(leftChild, rightChild);
+          stackEntries.push(leftEntry, rightEntry);
+        }
+      } else if (leftEntry !== null) {
+        stack.push(leftChild);
+        stackEntries.push(leftEntry);
+      } else if (rightEntry !== null) {
+        stack.push(rightChild);
+        stackEntries.push(rightEntry);
+      }
+    }
+  }
+
+  if (bestTriangle < 0) {
+    return {
+      hit: false,
+      distance: null,
+      fraction: null,
+      point: null,
+      triangleIndex: null,
+      group: null,
+      tests: { nodes: testedNodes, triangles: testedTriangles },
+    };
+  }
+  return {
+    hit: true,
+    distance: bestDistance,
+    fraction: bestDistance / Math.fround(maximumDistance),
+    point: [
+      origin[0] + direction[0] * bestDistance,
+      origin[1] + direction[1] * bestDistance,
+      origin[2] + direction[2] * bestDistance,
+    ],
+    triangleIndex: bestTriangle,
+    group: bvh.groups[bvh.triangleGroupIndices[bestTriangle]] ?? null,
+    tests: { nodes: testedNodes, triangles: testedTriangles },
+  };
+}
+
+function createOutdoorEnvironmentCameraRay({
+  target,
+  desiredEye,
+  safetyMargin,
+}) {
+  const safeTarget = validateOutdoorCameraPoint(target, '相机目标');
+  const safeDesiredEye = validateOutdoorCameraPoint(desiredEye, '期望相机位置');
+  const numericMargin = Number(safetyMargin);
+  if (!Number.isFinite(numericMargin)) {
+    throw new TypeError('室外环境相机碰撞安全边距必须是有限数值');
+  }
+  const safeMargin = Math.max(0, numericMargin);
+  const delta = [
+    safeDesiredEye[0] - safeTarget[0],
+    safeDesiredEye[1] - safeTarget[1],
+    safeDesiredEye[2] - safeTarget[2],
+  ];
+  const requestedDistance = Math.hypot(delta[0], delta[1], delta[2]);
+  const direction = requestedDistance > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    ? delta.map((value) => value / requestedDistance)
+    : [0, 0, 0];
+  const extendedEye = [
+    safeDesiredEye[0] + direction[0] * safeMargin,
+    safeDesiredEye[1] + direction[1] * safeMargin,
+    safeDesiredEye[2] + direction[2] * safeMargin,
+  ];
+  return {
+    target: safeTarget,
+    desiredEye: safeDesiredEye,
+    direction,
+    requestedDistance,
+    safetyMargin: safeMargin,
+    extendedEye,
+    extendedDistance: requestedDistance + safeMargin,
+  };
+}
+
+export function isOutdoorEnvironmentCameraCollisionPrimitive(primitive) {
+  if (!primitive || typeof primitive !== 'object') {
+    return false;
+  }
+  if (
+    primitive.collision === false
+    || primitive.noCollision === true
+    || primitive.nocollision === true
+    || primitive.nocollisionMarker === true
+  ) {
+    return false;
+  }
+  for (const value of [
+    primitive.collision,
+    primitive.propagate,
+    primitive.m_ePropagate,
+    primitive.effectivePropagate,
+  ]) {
+    if (
+      typeof value === 'string'
+      && ['nocollision', 'no-collision'].includes(value.trim().toLowerCase())
+    ) {
+      return false;
+    }
+  }
+  for (const value of [
+    primitive.propagate,
+    primitive.m_ePropagate,
+    primitive.effectivePropagate,
+  ]) {
+    if (value === undefined || value === null) continue;
+    const propagate = Number(value);
+    if (Number.isFinite(propagate) && Math.trunc(propagate) === 4) {
+      return false;
+    }
+  }
+  for (const key of [
+    'flags',
+    'avObjectFlags',
+    'niAvObjectFlags',
+    'sourceFlags',
+  ]) {
+    const rawValue = primitive[key];
+    if (rawValue === undefined || rawValue === null || rawValue === '') {
+      continue;
+    }
+    const flags = Number(rawValue);
+    if (
+      Number.isFinite(flags)
+      && (Math.trunc(flags) & 0x0e) === 0x08
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function buildOutdoorEnvironmentCameraCollisionBvh({
+  primitives,
+  geometrySource = OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+  collisionLayer = OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+  leafSize,
+} = {}) {
+  if (!Array.isArray(primitives)) {
+    throw new TypeError('室外环境相机碰撞需要 primitive 数组');
+  }
+  const collisionPrimitives = [];
+  let propagate4SkippedPrimitiveCount = 0;
+  for (const primitive of primitives) {
+    if (isOutdoorEnvironmentCameraCollisionPrimitive(primitive)) {
+      collisionPrimitives.push(primitive);
+    } else {
+      propagate4SkippedPrimitiveCount += 1;
+    }
+  }
+  const bvh = buildInteriorSceneCameraBvh({
+    primitives: collisionPrimitives,
+    matrix: OUTDOOR_ENVIRONMENT_CAMERA_IDENTITY_MATRIX,
+    leafSize,
+    includeTransparent: true,
+  });
+  return {
+    bvh,
+    summary: interiorSceneCameraBvhSummary(bvh),
+    sourcePrimitiveCount: primitives.length,
+    collisionCandidatePrimitiveCount: collisionPrimitives.length,
+    propagate4SkippedPrimitiveCount,
+    geometrySource,
+    collisionLayer,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+  };
+}
+
+export function resolveOutdoorEnvironmentCameraCollision({
+  target,
+  desiredEye,
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
+  safetyMargin,
+  instances = [],
+} = {}) {
+  const safeClientUnitScale = (
+    Number.isFinite(Number(clientUnitScale))
+    && Number(clientUnitScale) > 0
+  )
+    ? Number(clientUnitScale)
+    : WORLD_CLIENT_UNIT_SCALE;
+  const resolvedSafetyMargin = safetyMargin === undefined
+    ? (
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS
+      * safeClientUnitScale
+    )
+    : safetyMargin;
+  const ray = createOutdoorEnvironmentCameraRay({
+    target,
+    desiredEye,
+    safetyMargin: resolvedSafetyMargin,
+  });
+  if (!Array.isArray(instances)) {
+    throw new TypeError('室外环境相机碰撞实例必须是数组');
+  }
+  const declaredGeometrySources = Array.from(new Set(
+    instances.map((instance) => (
+      String(
+        instance?.geometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+      ).trim()
+      || OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+    )),
+  )).sort();
+  const geometrySource = declaredGeometrySources[0]
+    ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE;
+  const queryHalfExtent = (
+    OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS
+    * safeClientUnitScale
+  );
+  const queryWindow = {
+    center: [ray.extendedEye[0], ray.extendedEye[2]],
+    halfExtent: queryHalfExtent,
+    clientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS,
+  };
+  const tests = {
+    instancesTested: 0,
+    instancesSkipped: 0,
+    rays: 0,
+    nodes: 0,
+    triangles: 0,
+    hits: 0,
+  };
+  let bestHit = null;
+
+  for (const instance of instances) {
+    tests.instancesTested += 1;
+    let inverse;
+    try {
+      inverse = invertOutdoorCameraAffineMatrix(instance?.matrix);
+    } catch {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    if (!instance?.bvh || instance.bvh.schemaVersion !== 1) {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    const localOrigin = worldToLocalOutdoorCameraPoint(
+      inverse,
+      ray.target,
+    );
+    const localDirection = worldToLocalOutdoorCameraDirection(
+      inverse,
+      ray.direction,
+    );
+    let result;
+    try {
+      result = raycastOutdoorEnvironmentCameraBvh(
+        instance.bvh,
+        localOrigin,
+        localDirection,
+        ray.extendedDistance,
+      );
+    } catch {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    tests.rays += 1;
+    tests.nodes += result.tests.nodes;
+    tests.triangles += result.tests.triangles;
+    if (!result.hit || !result.point) {
+      continue;
+    }
+    tests.hits += 1;
+    const hitDistance = result.distance;
+    const hitPoint = [
+      ray.target[0] + ray.direction[0] * hitDistance,
+      ray.target[1] + ray.direction[1] * hitDistance,
+      ray.target[2] + ray.direction[2] * hitDistance,
+    ];
+    if (
+      !Number.isFinite(hitDistance)
+      || hitDistance < 0
+      || hitDistance > ray.extendedDistance
+        + OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    ) {
+      continue;
+    }
+    if (!bestHit || hitDistance < bestHit.hitDistance) {
+      bestHit = {
+        hitDistance,
+        hitPoint,
+        assetId: instance.assetId ?? null,
+        instanceId: instance.instanceId ?? null,
+        layer: instance.layer ?? instance.instanceLayer ?? null,
+        kind: instance.kind ?? null,
+        group: result.group ?? null,
+        triangleIndex: result.triangleIndex ?? null,
+        geometrySource: (
+          instance.geometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+        ),
+        collisionLayer: (
+          instance.collisionLayer
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER
+        ),
+      };
+    }
+  }
+
+  const common = {
+    active: true,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+    geometrySource,
+    geometrySources: declaredGeometrySources,
+    candidateInstanceCount: instances.length,
+    target: [...ray.target],
+    desiredEye: [...ray.desiredEye],
+    extendedEye: [...ray.extendedEye],
+    rayOrigin: [...ray.target],
+    rayTarget: [...ray.extendedEye],
+    requestedDistance: ray.requestedDistance,
+    extensionClientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS,
+    clientUnitScale: safeClientUnitScale,
+    extensionDistance: ray.safetyMargin,
+    extendedDistance: ray.extendedDistance,
+    safetyMargin: ray.safetyMargin,
+    queryWindow,
+    tests,
+    error: null,
+  };
+  if (!bestHit) {
+    return {
+      ...common,
+      collisionLayer: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+      reason: instances.length === 0
+        ? 'no-ready-outdoor-collision-candidates'
+        : null,
+      eye: [...ray.desiredEye],
+      effectiveDistance: ray.requestedDistance,
+      distance: ray.requestedDistance,
+      collided: false,
+      collisionMode: 'none',
+      hitDistance: null,
+      hitDistanceFromTarget: null,
+      hitDistanceFromEye: null,
+      hitDistanceFromExtendedEye: null,
+      hitPoint: null,
+      hitAssetId: null,
+      hitInstanceId: null,
+      hitLayer: null,
+      hitKind: null,
+      hitGroup: null,
+      hitTriangleIndex: null,
+      resolvedFraction: 1,
+    };
+  }
+
+  const resolvedDistance = (
+    Math.min(ray.extendedDistance, bestHit.hitDistance)
+    - ray.safetyMargin
+  );
+  const eye = [
+    ray.target[0] + ray.direction[0] * resolvedDistance,
+    ray.target[1] + ray.direction[1] * resolvedDistance,
+    ray.target[2] + ray.direction[2] * resolvedDistance,
+  ];
+  return {
+    ...common,
+    collisionLayer: bestHit.collisionLayer,
+    geometrySource: bestHit.geometrySource,
+    reason: null,
+    eye,
+    effectiveDistance: resolvedDistance,
+    distance: resolvedDistance,
+    collided: true,
+    collisionMode: 'extended-ray-shortened',
+    hitDistance: bestHit.hitDistance,
+    hitDistanceFromTarget: bestHit.hitDistance,
+    hitDistanceFromEye: bestHit.hitDistance - ray.requestedDistance,
+    hitDistanceFromExtendedEye: bestHit.hitDistance - ray.extendedDistance,
+    hitPoint: [...bestHit.hitPoint],
+    hitAssetId: bestHit.assetId,
+    hitInstanceId: bestHit.instanceId,
+    hitLayer: bestHit.layer,
+    hitKind: bestHit.kind,
+    hitGroup: bestHit.group,
+    hitTriangleIndex: bestHit.triangleIndex,
+    resolvedFraction: ray.requestedDistance
+      > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+      ? resolvedDistance / ray.requestedDistance
+      : 0,
+  };
+}
+
+function inactiveOutdoorEnvironmentCameraOcclusion(
+  reason = 'outdoor-environment-camera-inactive',
+) {
+  return {
+    active: false,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+    collisionLayer: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+    geometrySource: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+    geometrySources: [OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE],
+    reason,
+    candidateInstanceCount: 0,
+    target: null,
+    desiredEye: null,
+    extendedEye: null,
+    rayOrigin: null,
+    rayTarget: null,
+    eye: null,
+    requestedDistance: null,
+    extensionClientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS,
+    clientUnitScale: null,
+    extensionDistance: null,
+    extendedDistance: null,
+    effectiveDistance: null,
+    distance: null,
+    safetyMargin: null,
+    queryWindow: null,
+    collided: false,
+    collisionMode: 'none',
+    hitDistance: null,
+    hitDistanceFromTarget: null,
+    hitDistanceFromEye: null,
+    hitDistanceFromExtendedEye: null,
+    hitPoint: null,
+    hitAssetId: null,
+    hitInstanceId: null,
+    hitLayer: null,
+    hitKind: null,
+    hitGroup: null,
+    hitTriangleIndex: null,
+    resolvedFraction: 1,
+    tests: {
+      instancesTested: 0,
+      instancesSkipped: 0,
+      rays: 0,
+      nodes: 0,
+      triangles: 0,
+      hits: 0,
+    },
+    error: null,
   };
 }
 
@@ -8558,6 +9366,7 @@ export function createWorldRenderer({
   let cameraBeforeEquipmentView = null;
   let lastCameraDistance = sceneDefaultCamera.distance;
   let lastInteriorCameraOcclusion = null;
+  let lastOutdoorCameraOcclusion = null;
   let viewportCssWidth = 1;
   let viewportCssHeight = 1;
   let highlightedId = null;
@@ -8593,6 +9402,7 @@ export function createWorldRenderer({
   const portalModelCache = new Map();
   const villagePropModelCache = new Map();
   const environmentModelCache = new Map();
+  let environmentCameraBvhCache = new WeakMap();
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
   const clientBaseMapDdsCache = new Map();
@@ -11640,6 +12450,11 @@ export function createWorldRenderer({
       materialColorBatchCount: 0,
       materialColorPrimitiveCount: 0,
       drawableBatches: 0,
+      cameraCollisionPrimitives: null,
+      cameraCollisionGeometrySource:
+        OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+      cameraCollisionBvhSummary: null,
+      cameraCollisionError: null,
       gpu: null,
       error: null,
       failedAt: 0,
@@ -11658,36 +12473,40 @@ export function createWorldRenderer({
           error.code = 'ENVIRONMENT_MODEL_INVALID';
           throw error;
         }
-        const { decoded, renderData, modelScale } = await runModelDecodeJob(
-          'environment',
-          () => {
-            const decodedPackage = decodeCharacterModelPackage(rawPackage);
-            const modelRenderData = buildCharacterModelRenderData(
-              decodedPackage,
-              { includeAllPrimitives: true },
-            );
-            if (modelRenderData.batches.length === 0) {
-              const error = new Error(`${key} 没有可渲染网格`);
-              error.code = 'EMPTY_ENVIRONMENT_MODEL';
-              throw error;
-            }
-            const decodedScale = Number(
-              rawPackage.recommendedScale
-              ?? decodedPackage.recommendedScale
-              ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
-            );
-            if (!Number.isFinite(decodedScale) || decodedScale <= 0) {
-              const error = new Error(`环境模型 ${key} 缺少有效缩放`);
-              error.code = 'ENVIRONMENT_MODEL_INVALID';
-              throw error;
-            }
-            return {
-              decoded: decodedPackage,
-              renderData: modelRenderData,
-              modelScale: decodedScale,
-            };
-          },
-        );
+        const {
+          decoded,
+          renderData,
+          modelScale,
+          cameraCollisionPrimitives,
+        } = await runModelDecodeJob('environment', () => {
+          const decodedPackage = decodeCharacterModelPackage(rawPackage);
+          const modelRenderData = buildCharacterModelRenderData(
+            decodedPackage,
+            { includeAllPrimitives: true },
+          );
+          if (modelRenderData.batches.length === 0) {
+            const error = new Error(`${key} 没有可渲染网格`);
+            error.code = 'EMPTY_ENVIRONMENT_MODEL';
+            throw error;
+          }
+          const decodedScale = Number(
+            rawPackage.recommendedScale
+            ?? decodedPackage.recommendedScale
+            ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+          );
+          if (!Number.isFinite(decodedScale) || decodedScale <= 0) {
+            const error = new Error(`环境模型 ${key} 缺少有效缩放`);
+            error.code = 'ENVIRONMENT_MODEL_INVALID';
+            throw error;
+          }
+          return {
+            decoded: decodedPackage,
+            renderData: modelRenderData,
+            modelScale: decodedScale,
+            cameraCollisionPrimitives:
+              decodedPackage.lods[0]?.primitives ?? [],
+          };
+        });
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -11714,6 +12533,7 @@ export function createWorldRenderer({
         record.materialColorPrimitiveCount =
           renderData.materialOnlyPrimitiveCount ?? 0;
         record.drawableBatches = renderData.batches.length;
+        record.cameraCollisionPrimitives = cameraCollisionPrimitives;
         queueCharacterModelGpuUpload(record, {
           kind: 'environment',
           priority: 35,
@@ -11729,6 +12549,53 @@ export function createWorldRenderer({
     })();
     environmentModelCache.set(key, record);
     return record;
+  }
+
+  function getOutdoorEnvironmentCameraBvh(modelRecord) {
+    if (!modelRecord || modelRecord.status !== 'ready') {
+      return null;
+    }
+    const cached = environmentCameraBvhCache.get(modelRecord);
+    if (cached) {
+      return cached.failed ? null : cached;
+    }
+    const primitives = modelRecord.cameraCollisionPrimitives;
+    if (!Array.isArray(primitives)) {
+      const error = {
+        code: 'OUTDOOR_CAMERA_COLLISION_GEOMETRY_MISSING',
+        message: '环境模型缺少可构建相机碰撞的 primitive 几何',
+      };
+      modelRecord.cameraCollisionError = error;
+      environmentCameraBvhCache.set(modelRecord, { failed: true, error });
+      return null;
+    }
+    try {
+      const built = buildOutdoorEnvironmentCameraCollisionBvh({
+        primitives,
+        geometrySource: (
+          modelRecord.cameraCollisionGeometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+        ),
+      });
+      environmentCameraBvhCache.set(modelRecord, built);
+      modelRecord.cameraCollisionPrimitives = null;
+      modelRecord.cameraCollisionBvhSummary = { ...built.summary };
+      modelRecord.cameraCollisionError = null;
+      return built;
+    } catch (error) {
+      const failure = {
+        code: error?.code ?? 'OUTDOOR_CAMERA_COLLISION_BVH_FAILED',
+        message: error?.message ?? '室外环境相机碰撞 BVH 构建失败',
+      };
+      modelRecord.cameraCollisionPrimitives = null;
+      modelRecord.cameraCollisionBvhSummary = null;
+      modelRecord.cameraCollisionError = failure;
+      environmentCameraBvhCache.set(modelRecord, {
+        failed: true,
+        error: failure,
+      });
+      return null;
+    }
   }
 
   function applyInteriorSceneTextureRecords(record, textureRecords) {
@@ -12370,6 +13237,116 @@ export function createWorldRenderer({
     return index;
   }
 
+  function collectOutdoorEnvironmentCameraCollisionInstances(extendedEye) {
+    if (world?.interiorScene) return [];
+    const halfExtent = (
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS
+      * sceneClientUnitScale
+    );
+    const centerX = Number(extendedEye?.[0]);
+    const centerY = Number(extendedEye?.[2]);
+    if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) {
+      return [];
+    }
+    const environmentRecords = runtimeEnvironmentRecords();
+    const vegetationRecords = runtimeVegetationRecords();
+    const scatterRecords = runtimeScatterRecords();
+    const scatterFailedAssetIds = runtimeScatterFailedAssetIds();
+    const layers = [
+      {
+        name: 'environment',
+        records: environmentRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'environment',
+          environmentRecords,
+        ),
+        anchorToTerrain: false,
+      },
+      {
+        name: 'vegetation',
+        records: vegetationRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'vegetation',
+          vegetationRecords,
+        ),
+        anchorToTerrain: true,
+      },
+      {
+        name: 'scatter',
+        records: scatterRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'scatter',
+          scatterRecords,
+          scatterFailedAssetIds,
+        ),
+        anchorToTerrain: true,
+      },
+    ];
+    const instances = [];
+    for (const layer of layers) {
+      if (layer.records.length === 0 || !layer.spatialIndex) continue;
+      const nearbyEntries = [];
+      querySceneSpatialIndex(layer.spatialIndex, {
+        x: centerX,
+        y: centerY,
+        distance: halfExtent,
+        out: nearbyEntries,
+      });
+      for (const entry of nearbyEntries) {
+        const {
+          record,
+          assetId,
+          x,
+          y,
+          radius,
+        } = entry;
+        if (
+          Math.abs(x - centerX) - radius > halfExtent
+          || Math.abs(y - centerY) - radius > halfExtent
+        ) {
+          continue;
+        }
+        const elevation = layer.anchorToTerrain
+          ? sampleTerrainHeight(x, y)
+          : sceneRecordAuthoritativeElevation(record)
+            ?? sampleTerrainHeight(x, y);
+        if (!Number.isFinite(elevation)) continue;
+        const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+          ? environmentModelCache.get(assetId) ?? null
+          : null;
+        if (!modelRecord || modelRecord.status !== 'ready') continue;
+        const cameraCollision = getOutdoorEnvironmentCameraBvh(modelRecord);
+        if (!cameraCollision || cameraCollision.bvh.nodeCount === 0) {
+          continue;
+        }
+        let matrix;
+        try {
+          ({ matrix } = buildEnvironmentModelMatrix(record, {
+            elevation,
+            bounds: modelRecord.renderData?.bounds ?? null,
+            recommendedScale:
+              modelRecord.recommendedScale
+              ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+            anchorToTerrain: layer.anchorToTerrain,
+          }));
+        } catch {
+          continue;
+        }
+        instances.push({
+          bvh: cameraCollision.bvh,
+          matrix,
+          assetId,
+          instanceId: record?.instanceId ?? null,
+          kind: record?.kind ?? layer.name,
+          layer: layer.name,
+          geometrySource: cameraCollision.geometrySource,
+          collisionLayer: cameraCollision.collisionLayer,
+        });
+      }
+    }
+    return instances;
+  }
+
   function hasRuntimeEnvironmentScene() {
     return (
       runtimeEnvironmentRecords().length > 0
@@ -12853,6 +13830,14 @@ export function createWorldRenderer({
       textureCount: record.renderData?.textures?.length ?? 0,
       placementStatus: record.placementStatus,
       source: record.source,
+      cameraCollisionGeometrySource:
+        record.cameraCollisionGeometrySource ?? null,
+      cameraCollisionBvh: record.cameraCollisionBvhSummary
+        ? { ...record.cameraCollisionBvhSummary }
+        : null,
+      cameraCollisionError: record.cameraCollisionError
+        ? { ...record.cameraCollisionError }
+        : null,
       hasGpu: Boolean(record.gpu),
       failedAt: record.failedAt || null,
     }));
@@ -13423,6 +14408,51 @@ export function createWorldRenderer({
     });
     let eye = collision.eye;
     let effectiveDistance = collision.distance;
+    const outdoorDesiredEyeOffset = cameraOrbitOffset(
+      camera.yaw,
+      camera.pitch,
+      Math.max(0, camera.distance),
+      0,
+    );
+    const outdoorDesiredEye = [
+      cameraTarget[0] + outdoorDesiredEyeOffset[0],
+      cameraTarget[1] + outdoorDesiredEyeOffset[1],
+      cameraTarget[2] + outdoorDesiredEyeOffset[2],
+    ];
+    let outdoorOcclusion = inactiveOutdoorEnvironmentCameraOcclusion(
+      world?.interiorScene
+        ? 'interior-scene-active'
+        : 'outdoor-environment-camera-inactive',
+    );
+    if (!world?.interiorScene) {
+      const outdoorSafetyMargin = Math.max(
+        0,
+        Number(sceneDefaultCamera.collisionSafetyMargin) || 0,
+      );
+      const outdoorRay = createOutdoorEnvironmentCameraRay({
+        target: cameraTarget,
+        desiredEye: outdoorDesiredEye,
+        safetyMargin: outdoorSafetyMargin,
+      });
+      const outdoorInstances =
+        collectOutdoorEnvironmentCameraCollisionInstances(
+          outdoorRay.extendedEye,
+        );
+      outdoorOcclusion = resolveOutdoorEnvironmentCameraCollision({
+        target: cameraTarget,
+        desiredEye: outdoorDesiredEye,
+        clientUnitScale: sceneClientUnitScale,
+        safetyMargin: outdoorSafetyMargin,
+        instances: outdoorInstances,
+      });
+      if (
+        outdoorOcclusion.collided
+        && outdoorOcclusion.effectiveDistance < effectiveDistance
+      ) {
+        eye = outdoorOcclusion.eye;
+        effectiveDistance = outdoorOcclusion.effectiveDistance;
+      }
+    }
     let interiorOcclusion = inactiveInteriorCameraOcclusion();
     if (world?.interiorScene) {
       const interiorRecord = currentInteriorSceneRecord();
@@ -13467,6 +14497,7 @@ export function createWorldRenderer({
       }
     }
     lastInteriorCameraOcclusion = interiorOcclusion;
+    lastOutdoorCameraOcclusion = outdoorOcclusion;
     lastCameraDistance = effectiveDistance;
     lastCameraEye = eye;
     lastViewProjection = computeViewProjection(cameraTarget, eye);
@@ -13879,6 +14910,7 @@ export function createWorldRenderer({
     camera = { ...sceneDefaultCamera, yaw: entryCameraFraming.yaw };
     lastCameraDistance = camera.distance;
     lastInteriorCameraOcclusion = inactiveInteriorCameraOcclusion();
+    lastOutdoorCameraOcclusion = inactiveOutdoorEnvironmentCameraOcclusion();
     cameraInitialized = false;
     lastViewProjection = null;
     lastFrameTimestamp = null;
@@ -14163,6 +15195,49 @@ export function createWorldRenderer({
           : null,
       }
       : null;
+    const outdoorOcclusion = lastOutdoorCameraOcclusion
+      ? {
+        ...lastOutdoorCameraOcclusion,
+        geometrySources: [
+          ...(lastOutdoorCameraOcclusion.geometrySources ?? []),
+        ],
+        target: lastOutdoorCameraOcclusion.target
+          ? [...lastOutdoorCameraOcclusion.target]
+          : null,
+        desiredEye: lastOutdoorCameraOcclusion.desiredEye
+          ? [...lastOutdoorCameraOcclusion.desiredEye]
+          : null,
+        extendedEye: lastOutdoorCameraOcclusion.extendedEye
+          ? [...lastOutdoorCameraOcclusion.extendedEye]
+          : null,
+        rayOrigin: lastOutdoorCameraOcclusion.rayOrigin
+          ? [...lastOutdoorCameraOcclusion.rayOrigin]
+          : null,
+        rayTarget: lastOutdoorCameraOcclusion.rayTarget
+          ? [...lastOutdoorCameraOcclusion.rayTarget]
+          : null,
+        eye: lastOutdoorCameraOcclusion.eye
+          ? [...lastOutdoorCameraOcclusion.eye]
+          : null,
+        hitPoint: lastOutdoorCameraOcclusion.hitPoint
+          ? [...lastOutdoorCameraOcclusion.hitPoint]
+          : null,
+        queryWindow: lastOutdoorCameraOcclusion.queryWindow
+          ? {
+            ...lastOutdoorCameraOcclusion.queryWindow,
+            center: [
+              ...lastOutdoorCameraOcclusion.queryWindow.center,
+            ],
+          }
+          : null,
+        tests: lastOutdoorCameraOcclusion.tests
+          ? { ...lastOutdoorCameraOcclusion.tests }
+          : null,
+        error: lastOutdoorCameraOcclusion.error
+          ? { ...lastOutdoorCameraOcclusion.error }
+          : null,
+      }
+      : null;
     return {
       yaw: camera.yaw,
       pitch: camera.pitch,
@@ -14186,6 +15261,7 @@ export function createWorldRenderer({
         }
         : null,
       interiorOcclusion,
+      outdoorOcclusion,
       entryFraming: entryCameraFraming
         ? {
           ...entryCameraFraming,
@@ -17648,6 +18724,7 @@ export function createWorldRenderer({
     portalModelCache.clear();
     villagePropModelCache.clear();
     environmentModelCache.clear();
+    environmentCameraBvhCache = new WeakMap();
     interiorSceneModelCache.clear();
     actorAnimationCache.clear();
     actorRenderCache.clear();
@@ -17660,6 +18737,7 @@ export function createWorldRenderer({
     pendingVegetationBlendedEntries = [];
     pendingScatterBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
+    lastOutdoorCameraOcclusion = null;
     environmentPreloadPromise = null;
     environmentPreloadCursor = 0;
     environmentPreloadDiagnostics = emptyScenePreloadDiagnostics();

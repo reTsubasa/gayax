@@ -1,3 +1,9 @@
+import {
+  formatSkillActionDetail,
+  formatSkillCooldownLabel,
+  formatSkillCostLabel,
+} from './rf-w051-gameplay-state.js';
+
 function normalizeSkillId(value) {
   const skillId = Number(value);
   return Number.isSafeInteger(skillId) && skillId > 0 ? skillId : null;
@@ -73,6 +79,9 @@ export function resolveSkillPresentation(skillIdValue, {
       glyph,
       statusLabel: '主动技能',
       detailLabel: `消耗 ${effect.mpCost} MP · 冷却 ${(effect.cooldownMs / 1000).toFixed(1)} 秒`,
+      costLabel: formatSkillCostLabel(effect),
+      cooldownLabel: formatSkillCooldownLabel(effect),
+      actionDetailLabel: formatSkillActionDetail(effect),
       castLabel: '施放',
     };
   }

@@ -523,7 +523,7 @@ function localCoordinateInBounds(zone, x, y) {
     && y <= bounds.height;
 }
 
-function projectLegacyWorldCoordinate(modernZone, worldX, worldY) {
+export function projectLegacyWorldCoordinate(modernZone, worldX, worldY) {
   const origin = modernZone.server.origin;
   return {
     x: origin.localX + (worldX - origin.x),
