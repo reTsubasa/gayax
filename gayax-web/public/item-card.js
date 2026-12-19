@@ -250,6 +250,13 @@ export function buildItemCardModel({
           disabled: pending || actionsLocked,
         });
       }
+      if (normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY && entry?.id) {
+        actions.push({
+          kind: 'discard', entry, name,
+          label: '丢弃 1 件',
+          disabled: pending || actionsLocked,
+        });
+      }
     }
   } else if (normalizedContext === ITEM_CARD_CONTEXTS.SHOP_BUY) {
     actions.push({

@@ -596,6 +596,9 @@ function createGameIconElement(iconCode, { label = '' } = {}) {
 let itemCardOverlay = null;
 
 function handleItemCardAction(action, controls = {}) {
+  if (action.kind === 'discard') {
+    return discardInventoryItem(action.entry, action.name);
+  }
   if (action.kind === 'equip') {
     return equipInventoryItem(action.entry.id, action.slot, controls.button);
   }
@@ -7943,6 +7946,31 @@ function equipmentSlotsForItem(item) {
 
 function equipmentSlotLabel(slot) {
   return equipmentSlotLabels[slot] || slot || '未知槽位';
+}
+
+async function discardInventoryItem(entry, name) {
+  if (entry.equippedSlot || Number(entry.characterId) !== Number(state.selfId)) return;
+  if (!window.confirm(`确定丢弃「${name}」1 件？丢弃后将永久删除，无法找回。`)) return;
+  const mutation = createInventoryMutationToken();
+  try {
+    const result = await api('/api/inventory/discard', {
+      method: 'POST',
+      body: {
+        characterId: state.selfId,
+        inventoryItemId: entry.id,
+        expectedQuantity: entry.quantity,
+      },
+    });
+    if (!isCurrentInventoryMutation(mutation)) return;
+    const items = commitInventorySnapshot(result.items);
+    if (isPanelOpen('inventory')) renderInventoryDrawer(items);
+    if (isPanelOpen('character')) renderCharacterDrawer();
+    showToast(`已丢弃「${name}」1 件`);
+  } catch (error) {
+    if (!isCurrentInventoryMutation(mutation)) return;
+    showToast(error.message);
+    if (isPanelOpen('inventory')) await reloadInventoryDrawer();
+  }
 }
 
 async function equipInventoryItem(inventoryItemId, equipSlot, button) {

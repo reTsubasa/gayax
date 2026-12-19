@@ -1,8 +1,21 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.31",
+  "current": "0.4.32",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.32",
+      "date": "2026-12-19",
+      "title": "背包丢弃",
+      "summary": "背包卡片可确认丢弃一件物品，保护已穿戴装备。",
+      "changes": [{
+        "id": "V072-01",
+        "kind": "bugfix",
+        "title": "允许丢弃背包装备并校验角色和数量",
+        "scope": ["inventory"],
+        "refs": ["gayax-web/public/item-card.js", "gayax-web/src/server.js", "gayax-web/src/db.js"]
+      }]
+    },
     {
       "version": "0.4.31",
       "date": "2026-12-19",

@@ -1713,6 +1713,21 @@ export function createApplication(overrides = {}) {
       return;
     }
 
+    if (method === 'POST' && route === '/api/inventory/discard') {
+      const auth = await authenticate(req);
+      const body = await readJson(req);
+      const character = requireOwnedCharacter(auth.user.id, body.characterId);
+      const { inventoryItemId, expectedQuantity } = body;
+      if (!Number.isSafeInteger(inventoryItemId) || inventoryItemId < 1
+        || !Number.isSafeInteger(expectedQuantity) || expectedQuantity < 1) {
+        throw new AppError(400, 'INVALID_INVENTORY_ITEM', '背包物品编号或数量无效');
+      }
+      database.consumeInventoryItem(character.id, inventoryItemId, 1, expectedQuantity);
+      hub.refreshCharacterConnections(character.id);
+      sendJson(res, 200, { items: serializeInventory(character.id) });
+      return;
+    }
+
     if (method === 'POST' && route === '/api/inventory/equip') {
       const auth = await authenticate(req);
       const body = await readJson(req);

@@ -1522,12 +1522,12 @@ export class GameDatabase {
     }
   }
 
-  consumeInventoryItem(characterId, itemId, quantity = 1) {
+  consumeInventoryItem(characterId, itemId, quantity = 1, expectedQuantity = null) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.db
         .prepare(
-          `SELECT id, item_key, quantity
+          `SELECT id, item_key, quantity, equipped_slot
            FROM inventory_items WHERE id = ? AND character_id = ?`,
         )
         .get(itemId, characterId);
@@ -1536,6 +1536,9 @@ export class GameDatabase {
       }
       if (row.equipped_slot) {
         throw new AppError(409, 'ITEM_EQUIPPED', '已装备物品不能直接消耗');
+      }
+      if (expectedQuantity !== null && row.quantity !== expectedQuantity) {
+        throw new AppError(409, 'ITEM_CHANGED', '物品数量已变化，请刷新背包');
       }
       if (row.quantity < quantity) {
         throw new AppError(409, 'ITEM_INSUFFICIENT', '物品数量不足');
