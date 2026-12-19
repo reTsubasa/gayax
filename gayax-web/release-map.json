@@ -1,8 +1,49 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.0",
+  "current": "0.5.1",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.1",
+      "date": "2026-12-19",
+      "title": "室外相机真实三角遮挡与背包浏览器验收",
+      "summary": "按原版规则消除桥体粗 AABB 假命中并接入表现层真实三角网遮挡；固化背包装备施放、永久丢弃与已穿戴保护的真实 Chromium 见证，同时纠正 E164 物品施法费用与消费顺序静态合同。",
+      "changes": [
+        {
+          "id": "V074-01",
+          "kind": "bugfix",
+          "title": "按原版规则修复室外相机桥体假命中并接入真实三角遮挡回退",
+          "scope": ["world-map", "camera", "collision", "qa"],
+          "refs": [
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/outdoor-environment-camera-collision.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-145-RF-W054-室外相机桥体遮挡原版延长射线与表现层回退闭环.md"
+          ]
+        },
+        {
+          "id": "V074-02",
+          "kind": "governance",
+          "title": "固化背包卷轴施放与永久丢弃真实浏览器见证",
+          "scope": ["inventory", "browser-qa", "traceability"],
+          "refs": [
+            "gayax-web/scripts/qa-rf-w052-inventory-browser.mjs",
+            "gayax-web/test/rf-w052-inventory-browser.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-146-RF-W052B-背包施放与永久丢弃真实浏览器验收.md"
+          ]
+        },
+        {
+          "id": "V074-03",
+          "kind": "governance",
+          "title": "纠正 E164 物品施法费用与消费顺序静态合同",
+          "scope": ["inventory", "combat", "protocol", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-141-RR-11-E164-战斗施法伤害经验技能成长全链静态闭环.md",
+            "gayax-web/scripts/verify-e164-combat-growth-chain-static.mjs",
+            "gayax-web/test/e164-combat-growth-chain-static.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.0",
       "date": "2026-12-19",
