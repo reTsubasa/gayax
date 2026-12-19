@@ -1,8 +1,29 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.8",
+  "current": "0.5.9",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.9",
+      "date": "2026-12-20",
+      "title": "背包消耗品与装备卸下丢弃交互连续性修复",
+      "summary": "在不放宽服务端能力边界的前提下，修正卷轴/容器/未闭环消耗品说明，装备或卸下后自动续开同一 Item Card，保留角色栏重绘中的固定背包卡，并补齐同名多件丢弃剩余数量反馈；真实 Chromium、W061 回归与核心测试全部通过。",
+      "changes": [
+        {
+          "id": "V082-01",
+          "kind": "bugfix",
+          "title": "修复背包消耗品说明与装备卸下丢弃后的 Item Card 动作连续性",
+          "scope": ["inventory", "item-card", "ui", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/rf-w067-inventory-action-continuity-browser.mjs",
+            "gayax-web/test/rf-w067-inventory-action-continuity.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-173-RF-W067-背包消耗品与装备卸下丢弃动作连续性修复.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.8",
       "date": "2026-12-20",

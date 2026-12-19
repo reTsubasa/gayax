@@ -41,6 +41,6 @@ test('release info exposes the cached runtime version payload', () => {
   const first = getReleaseInfo();
   const second = getReleaseInfo();
   assert.strictEqual(first, second);
-  assert.equal(first.version, '0.5.8');
-  assert.equal(first.currentRelease.version, '0.5.8');
+  assert.equal(first.version, '0.5.9');
+  assert.equal(first.currentRelease.version, '0.5.9');
 });

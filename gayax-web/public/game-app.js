@@ -607,7 +607,11 @@ function handleItemCardAction(action, controls = {}) {
     return equipInventoryItem(action.entry.id, action.slot, controls.button);
   }
   if (action.kind === 'unequip') {
-    return unequipInventorySlot(action.slot, controls.button);
+    return unequipInventorySlot(
+      action.slot,
+      controls.button,
+      action.entry?.id ?? null,
+    );
   }
   if (action.kind === 'buy') {
     return buyFromNpc(action.offer, controls.input?.value ?? '1', controls.input);
@@ -7800,6 +7804,7 @@ function createExperienceSection(player = state.playerInfo) {
 
 function renderCharacterDrawer() {
   if (!isPanelOpen('character')) return;
+  const reopenInventoryCardId = activePinnedInventoryCardId();
   closeItemCard('render-character');
   if (state.inventoryCache === null && !state.inventoryLoadError) {
     ensureCharacterInventoryLoaded();
@@ -7863,6 +7868,9 @@ function renderCharacterDrawer() {
   body.append(createCharacterEquipmentSection(state.inventoryCache));
   body.append(createEquipmentViewSection());
   ensurePlayerSkillNames();
+  if (reopenInventoryCardId !== null) {
+    openInventoryItemCard(reopenInventoryCardId);
+  }
 }
 
 function createSkillTrainingSection() {
@@ -7999,6 +8007,54 @@ function equipmentSlotLabel(slot) {
   return equipmentSlotLabels[slot] || slot || '未知槽位';
 }
 
+function inventoryItemIdentity(entry) {
+  const itemId = Number(entry?.itemId ?? entry?.itemKey ?? entry?.item?.id);
+  return Number.isSafeInteger(itemId) && itemId > 0 ? itemId : null;
+}
+
+function remainingInventoryQuantity(items, itemId) {
+  if (!Number.isSafeInteger(itemId) || itemId <= 0 || !Array.isArray(items)) {
+    return 0;
+  }
+  return items.reduce((total, entry) => {
+    if (entry?.equippedSlot || inventoryItemIdentity(entry) !== itemId) {
+      return total;
+    }
+    const quantity = Number(entry?.quantity);
+    return total + (
+      Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 1
+    );
+  }, 0);
+}
+
+function discardInventoryToastMessage(name, remainingQuantity) {
+  const suffix = remainingQuantity > 0
+    ? `，背包内还有 ${remainingQuantity} 件`
+    : '';
+  return `已丢弃「${name}」1 件${suffix}`;
+}
+
+function activePinnedInventoryCardId() {
+  if (!itemCardOverlay?.isOpen() || !itemCardOverlay.isPinned()) return null;
+  const active = itemCardOverlay.getActive();
+  if (active?.model?.context !== ITEM_CARD_CONTEXTS.INVENTORY) return null;
+  const entryId = Number(
+    active.model?.entryId ?? active.model?.raw?.entry?.id,
+  );
+  return Number.isSafeInteger(entryId) && entryId > 0 ? entryId : null;
+}
+
+function openInventoryItemCard(inventoryItemId) {
+  if (!isPanelOpen('inventory')) return false;
+  const numericId = Number(inventoryItemId);
+  if (!Number.isSafeInteger(numericId) || numericId <= 0) return false;
+  const tile = document.querySelector(
+    `#inventoryDrawerBody .inventory-item[data-inventory-item-id="${numericId}"]`,
+  );
+  if (!tile) return false;
+  return Boolean(getItemCardOverlay()?.openTile(tile));
+}
+
 function useInventoryItem(entry, name) {
   if (
     state.inventoryUsePending
@@ -8042,7 +8098,10 @@ async function discardInventoryItem(entry, name) {
     const items = commitInventorySnapshot(result.items);
     if (isPanelOpen('inventory')) renderInventoryDrawer(items);
     if (isPanelOpen('character')) renderCharacterDrawer();
-    showToast(`已丢弃「${name}」1 件`);
+    showToast(discardInventoryToastMessage(
+      name,
+      remainingInventoryQuantity(items, inventoryItemIdentity(entry)),
+    ));
   } catch (error) {
     if (!isCurrentInventoryMutation(mutation)) return;
     showToast(error.message);
@@ -8071,13 +8130,14 @@ async function equipInventoryItem(inventoryItemId, equipSlot, button) {
     sendEnvelope('player.refresh');
     if (isPanelOpen('inventory')) renderInventoryDrawer(items);
     if (isPanelOpen('character')) renderCharacterDrawer();
+    if (isPanelOpen('inventory')) openInventoryItemCard(inventoryItemId);
   } catch (error) {
     if (isCurrentInventoryMutation(mutation)) showToast(error.message);
     setBusy(button, false);
   }
 }
 
-async function unequipInventorySlot(equipSlot, button) {
+async function unequipInventorySlot(equipSlot, button, inventoryItemId = null) {
   const mutation = createInventoryMutationToken();
   setBusy(button, true, '卸下中…');
   try {
@@ -8093,10 +8153,13 @@ async function unequipInventorySlot(equipSlot, button) {
       return;
     }
     const items = commitInventorySnapshot(result.items);
-    showToast(`已卸下${equipmentSlotLabel(equipSlot)}`);
+    showToast(
+      `已卸下${equipmentSlotLabel(equipSlot)}，已放入背包；可在背包中丢弃`,
+    );
     sendEnvelope('player.refresh');
     if (isPanelOpen('inventory')) renderInventoryDrawer(items);
     if (isPanelOpen('character')) renderCharacterDrawer();
+    if (isPanelOpen('inventory')) openInventoryItemCard(inventoryItemId);
   } catch (error) {
     if (isCurrentInventoryMutation(mutation)) showToast(error.message);
     setBusy(button, false);

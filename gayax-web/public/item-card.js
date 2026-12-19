@@ -20,9 +20,12 @@ const CATEGORY_LABELS = Object.freeze({
   weapon: '武器',
   armor: '防具',
   accessory: '饰品',
+  bag: '容器',
+  scroll: '卷轴',
   consumable: '消耗品',
   material: '材料',
   quest: '任务物品',
+  other: '其他',
   etc: '其他',
 });
 
@@ -185,15 +188,29 @@ export function buildItemCardModel({
   const equippedSlotLabel = equippedSlot
     ? slotLabels?.[equippedSlot] || equippedSlot
     : null;
+  const categoryKey = typeof rawItem.category === 'string'
+    ? rawItem.category.toLowerCase()
+    : '';
+  const legacyUsableHeuristic = categoryKey === 'scroll'
+    && rawItem?.proc?.category === 'inventory'
+    && Number(rawItem?.proc?.id) !== 0;
+  const usableInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+    && Boolean(entry?.id)
+    && (
+      entry?.usable === undefined
+        ? legacyUsableHeuristic
+        : entry.usable === true
+    );
   const unavailableInventoryEffect = (
     normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
     && entry?.usable === false
     && rawItem?.proc?.category === 'inventory'
     && Number(rawItem?.proc?.id) > 0
   );
-  const categoryKey = typeof rawItem.category === 'string'
-    ? rawItem.category.toLowerCase()
-    : '';
+  const bagInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+    && categoryKey === 'bag';
+  const scrollInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+    && categoryKey === 'scroll';
   const categoryLabel = CATEGORY_LABELS[categoryKey]
     || rawItem.category
     || (equippableSlots.length > 0 ? '装备' : '物品');
@@ -252,16 +269,6 @@ export function buildItemCardModel({
         disabled: pending || actionsLocked,
       });
     } else {
-      const legacyUsableHeuristic = rawItem?.category === 'scroll'
-        && rawItem?.proc?.category === 'inventory'
-        && Number(rawItem?.proc?.id) !== 0;
-      const usableInventoryItem = normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
-        && entry?.id
-        && (
-          entry?.usable === undefined
-            ? legacyUsableHeuristic
-            : entry.usable === true
-        );
       if (usableInventoryItem) {
         actions.push({
           kind: 'use',
@@ -325,12 +332,17 @@ export function buildItemCardModel({
   }
   if (unavailableInventoryEffect) {
     notes.push('该物品的使用效果暂未开放，当前无法使用；仍可丢弃。');
-  }
-  if (normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
+  } else if (bagInventoryItem) {
+    notes.push('该物品是容器类道具，当前不能直接使用或装备；仍可丢弃。');
+  } else if (scrollInventoryItem && !usableInventoryItem) {
+    notes.push('该物品当前不可使用；仍可丢弃。');
+  } else if (
+    normalizedContext === ITEM_CARD_CONTEXTS.INVENTORY
     && equippableSlots.length === 0
     && !equippedSlot
-    && !unavailableInventoryEffect) {
-    notes.push('该物品当前不可装备。');
+    && !usableInventoryItem
+  ) {
+    notes.push('该物品当前不能直接使用或装备；仍可丢弃。');
   }
 
   const identity = entryId ?? itemId ?? name;
@@ -566,6 +578,7 @@ export function createItemCardOverlay({
 
   let renderedElement = null;
   let suppressFocusPreview = false;
+  const tileModels = new WeakMap();
   const hoverBridge = createElement(documentRef, 'div', 'item-card-hover-bridge');
   hoverBridge.hidden = true;
   hoverBridge.setAttribute('aria-hidden', 'true');
@@ -819,6 +832,7 @@ export function createItemCardOverlay({
     tile.dataset.itemId = String(model.itemId);
     tile.dataset.itemName = model.name;
     tile.dataset.itemContext = model.context;
+    tileModels.set(tile, model);
     for (const [key, value] of Object.entries(dataset)) {
       if (value !== null && value !== undefined) tile.dataset[key] = String(value);
     }
@@ -909,6 +923,22 @@ export function createItemCardOverlay({
     return interaction.close(reason);
   }
 
+  function openTile(tile) {
+    if (!tile || !tile.isConnected) return false;
+    const model = tileModels.get(tile);
+    if (!model) return false;
+    const active = interaction.getActive();
+    if (
+      active?.anchor === tile
+      && active?.model?.key === model.key
+      && interaction.isPinned()
+    ) {
+      return true;
+    }
+    interaction.toggle(model, tile);
+    return interaction.isOpen();
+  }
+
   function destroy() {
     interaction.destroy();
     hoverBridge.remove();
@@ -923,6 +953,7 @@ export function createItemCardOverlay({
   return {
     createTile,
     close,
+    openTile,
     destroy,
     isOpen: interaction.isOpen,
     isPinned: interaction.isPinned,
