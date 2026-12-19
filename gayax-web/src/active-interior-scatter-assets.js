@@ -227,7 +227,7 @@ function resolveAssetLogicalPath({
   return null;
 }
 
-function resolveExistingPinPath(repoRoot, logicalPath) {
+function resolveExistingPinPath(repoRoot, webRoot, logicalPath) {
   if (
     typeof logicalPath !== 'string'
     || !logicalPath.startsWith(REPO_EXISTING_PREFIX)
@@ -235,9 +235,28 @@ function resolveExistingPinPath(repoRoot, logicalPath) {
     return null;
   }
   const relative = logicalPath.slice(REPO_EXISTING_PREFIX.length);
-  const existingRoot = path.join(repoRoot, 'gayax-web', 'imports', 'gayax-environment-assets');
-  const absolute = path.resolve(existingRoot, ...relative.split('/'));
-  return isWithinRoot(existingRoot, absolute) ? absolute : null;
+  const repoExistingRoot = path.join(
+    repoRoot,
+    'gayax-web',
+    'imports',
+    'gayax-environment-assets',
+  );
+  const webExistingRoot = path.join(
+    webRoot,
+    'imports',
+    'gayax-environment-assets',
+  );
+  const candidates = [
+    path.resolve(repoExistingRoot, ...relative.split('/')),
+    path.resolve(webExistingRoot, ...relative.split('/')),
+  ];
+  const allowed = [
+    isWithinRoot(repoExistingRoot, candidates[0]),
+    isWithinRoot(webExistingRoot, candidates[1]),
+  ];
+  if (!allowed[0] || !allowed[1]) return null;
+  return candidates.find((candidate) => fs.existsSync(candidate))
+    ?? candidates[0];
 }
 
 function expectedMeshLogicalPath(target) {
@@ -327,9 +346,9 @@ function verifyManifestLedger(entries, manifest) {
   );
 }
 
-function verifyExistingPins(repoRoot, bufferCache) {
+function verifyExistingPins(repoRoot, webRoot, bufferCache) {
   for (const pin of RF_W065_EXISTING_ASSET_PINS) {
-    const absolutePath = resolveExistingPinPath(repoRoot, pin.path);
+    const absolutePath = resolveExistingPinPath(repoRoot, webRoot, pin.path);
     requireAsset(absolutePath !== null, 'existing-asset-path-forbidden', pin.path);
     let buffer;
     try {
@@ -1154,7 +1173,7 @@ function loadArchiveState({
   validateRuntimeBoundaries(manifest, layout);
 
   const bufferCache = new Map();
-  verifyExistingPins(repoRoot, bufferCache);
+  verifyExistingPins(repoRoot, webRoot, bufferCache);
   const modelLedger = validateModelLedger({
     entries,
     manifest,
@@ -1276,10 +1295,16 @@ function loadArchiveState({
 export function createActiveInteriorScatterAssetStore(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? moduleRepoRoot);
   const webRoot = path.resolve(
-    options.webRoot ?? path.join(repoRoot, 'gayax-web'),
+    options.webRoot
+      ?? (
+        options.repoRoot === undefined
+          ? moduleWebRoot
+          : path.join(repoRoot, 'gayax-web')
+      ),
   );
   const outputRoot = path.resolve(
-    options.outputRoot ?? path.join(webRoot, 'imports', 'gayax-active-interior-scatter'),
+    options.outputRoot
+      ?? path.join(webRoot, 'imports', 'gayax-active-interior-scatter'),
   );
   let cachedState = null;
 

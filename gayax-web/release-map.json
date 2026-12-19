@@ -21,6 +21,17 @@
             "gayax-web/test/rf-w067-inventory-action-continuity.test.js",
             "Gayax逆向知识库/06-分析轮次/2026-12-20-173-RF-W067-背包消耗品与装备卸下丢弃动作连续性修复.md"
           ]
+        },
+        {
+          "id": "V082-02",
+          "kind": "bugfix",
+          "title": "修复 active-interior 静态资产库在独立发布导出布局下的根路径解析",
+          "scope": ["world-map", "static-assets", "release", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/active-interior-scatter-assets.js",
+            "gayax-web/test/rf-w066-active-interior-scatter-assets.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-172-RF-W066-活跃内区静态散布Web资产消费接入.md"
+          ]
         }
       ]
     },

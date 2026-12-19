@@ -624,3 +624,39 @@ test('RF-W066 默认导出与隔离归档摘要一致且不依赖预存 ignored 
     22,
   );
 });
+
+test('RF-W066 独立导出布局可从 webRoot 解析既有资产 pin', () => {
+  const standaloneRepoRoot = temporaryPath('standalone-deployment');
+  const standaloneWebRoot = path.join(
+    standaloneRepoRoot,
+    'gayax-web-v0.5.9-c531e05',
+  );
+  const standaloneOutputRoot = path.join(
+    standaloneWebRoot,
+    'imports',
+    'gayax-active-interior-scatter',
+  );
+  fs.cpSync(baselineOutputRoot, standaloneOutputRoot, { recursive: true });
+  for (const pin of RF_W065_EXISTING_ASSET_PINS) {
+    const relativePath = pin.path.replace(/^gayax-web\//u, '');
+    const destination = path.join(
+      standaloneWebRoot,
+      ...relativePath.split('/'),
+    );
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, ...pin.path.split('/')),
+      destination,
+    );
+  }
+
+  const store = createActiveInteriorScatterAssetStore({
+    repoRoot: standaloneRepoRoot,
+    webRoot: standaloneWebRoot,
+    outputRoot: standaloneOutputRoot,
+  });
+  const archive = store.getArchive();
+  assert.equal(archive.records.length, 64);
+  assert.equal(archive.models.length, 15);
+  assert.equal(archive.textures.length, 26);
+});
