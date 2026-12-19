@@ -55,6 +55,10 @@ import {
   getVegetationZoneLayout,
 } from './environment-assets.js';
 import {
+  ActiveInteriorScatterAssetIntegrityError,
+  createActiveInteriorScatterAssetStore,
+} from './active-interior-scatter-assets.js';
+import {
   buildCharacterInitialization,
   getCharacterInitOverview,
 } from './character-init.js';
@@ -625,6 +629,11 @@ export function createApplication(overrides = {}) {
   const database = new GameDatabase(settings.dbPath);
   const worlds = settings.worlds || WORLDS;
   const portalAssetOptions = settings.portalAssetOptions || {};
+  const activeInteriorScatterAssets =
+    settings.activeInteriorScatterAssetStore
+    || createActiveInteriorScatterAssetStore(
+      settings.activeInteriorScatterAssetOptions || {},
+    );
   const waterRuntime =
     settings.waterRuntime || getDefaultWaterRuntimeWiring();
   const hub = new GameHub(database, {
@@ -1218,6 +1227,88 @@ export function createApplication(overrides = {}) {
           404,
           'ENVIRONMENT_TEXTURE_NOT_FOUND',
           '环境贴图资源不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
+      return;
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD')
+      && route === '/api/active-interior-scatter-assets/manifest'
+    ) {
+      const { body, bytes } = activeInteriorScatterAssets.getManifestResponse();
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorLayoutMatch =
+      /^\/api\/active-interior-scatter-assets\/layouts\/([a-z0-9-]+)\.json$/i.exec(route);
+    if (activeInteriorLayoutMatch && (method === 'GET' || method === 'HEAD')) {
+      const layout = activeInteriorScatterAssets.getHostZoneLayout(
+        activeInteriorLayoutMatch[1],
+      );
+      if (!layout) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_LAYOUT_NOT_FOUND',
+          '活跃内区散布布局不存在',
+        );
+      }
+      const body = JSON.stringify(layout);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorMeshMatch =
+      /^\/api\/active-interior-scatter-assets\/meshes\/([a-z0-9]+(?:-[a-z0-9]+)*)\.json$/i.exec(route);
+    if (activeInteriorMeshMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = activeInteriorScatterAssets.getMeshPackage(
+        activeInteriorMeshMatch[1],
+      );
+      if (!asset) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_MESH_NOT_FOUND',
+          '活跃内区散布模型不存在',
+        );
+      }
+      const body = JSON.stringify(asset);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorTextureMatch =
+      /^\/api\/active-interior-scatter-assets\/textures\/([a-z0-9][a-z0-9_.-]*\.png)$/i.exec(route);
+    if (
+      activeInteriorTextureMatch
+      && (method === 'GET' || method === 'HEAD')
+    ) {
+      const asset = activeInteriorScatterAssets.getTexture(
+        activeInteriorTextureMatch[1],
+      );
+      if (!asset) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_TEXTURE_NOT_FOUND',
+          '活跃内区散布贴图不存在',
         );
       }
       sendCachedAsset(res, method, asset);
@@ -2015,6 +2106,15 @@ export function createApplication(overrides = {}) {
           error: {
             code: 'PORTAL_ASSET_INTEGRITY_FAILED',
             message: '传送门静态资产归档完整性校验失败',
+          },
+        });
+        return;
+      }
+      if (error instanceof ActiveInteriorScatterAssetIntegrityError) {
+        sendJson(res, 503, {
+          error: {
+            code: 'ACTIVE_INTERIOR_SCATTER_ASSET_INTEGRITY_FAILED',
+            message: '活跃内区静态散布资产归档完整性校验失败',
           },
         });
         return;
