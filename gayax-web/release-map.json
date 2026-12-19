@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.6",
+  "current": "0.5.7",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.7",
+      "date": "2026-12-20",
+      "title": "背包物品卡跨缝悬停与消耗品/丢弃交互回归修复",
+      "summary": "以结构式透明悬停桥接通物品图标与 Item Card，保持 140ms 关闭宽限并恢复 10px 间距；真实 Chromium 基于隔离 v0.5.6 备份验证消耗品施放/消耗/传送、装备确认丢弃、已穿戴保护与重连持久化。",
+      "changes": [
+        {
+          "id": "V080-01",
+          "kind": "bugfix",
+          "title": "修复物品卡跨缝悬停丢失与相邻物品误切换，补齐背包真实交互回归验收",
+          "scope": ["inventory", "item-card", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/scripts/rf-w061-inventory-regression-browser.mjs",
+            "gayax-web/test/rf-w061-inventory-interaction.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-165-RF-W061-背包消耗品与装备丢弃真实交互回归修复.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.6",
       "date": "2026-12-20",

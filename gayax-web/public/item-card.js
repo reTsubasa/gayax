@@ -1,5 +1,7 @@
 export const ITEM_CARD_SCHEMA = 1;
 export const ITEM_CARD_CLOSE_DELAY_MS = 140;
+export const ITEM_CARD_MOBILE_BREAKPOINT_PX = 620;
+export const ITEM_CARD_HOVER_BRIDGE_OVERLAP_PX = 1;
 export const ITEM_CARD_CONTEXTS = Object.freeze({
   INVENTORY: 'inventory',
   CHARACTER: 'character',
@@ -373,6 +375,40 @@ export function buildItemCardModel({
   };
 }
 
+export function computeItemCardHoverBridgeRect({
+  anchorRect = null,
+  popoverRect = null,
+  viewportWidth = 0,
+} = {}) {
+  if (!anchorRect || !popoverRect) return null;
+  if (viewportWidth > 0 && viewportWidth <= ITEM_CARD_MOBILE_BREAKPOINT_PX) {
+    return null;
+  }
+  let left;
+  let right;
+  if (popoverRect.right <= anchorRect.left) {
+    left = popoverRect.right;
+    right = anchorRect.left;
+  } else if (popoverRect.left >= anchorRect.right) {
+    left = anchorRect.right;
+    right = popoverRect.left;
+  } else {
+    return null;
+  }
+  const width = right - left;
+  const top = Math.min(anchorRect.top, popoverRect.top);
+  const height = Math.max(anchorRect.bottom, popoverRect.bottom) - top;
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+    return null;
+  }
+  return {
+    left: left - ITEM_CARD_HOVER_BRIDGE_OVERLAP_PX,
+    top: top - ITEM_CARD_HOVER_BRIDGE_OVERLAP_PX,
+    width: width + ITEM_CARD_HOVER_BRIDGE_OVERLAP_PX * 2,
+    height: height + ITEM_CARD_HOVER_BRIDGE_OVERLAP_PX * 2,
+  };
+}
+
 export function createItemCardInteraction({
   closeDelayMs = ITEM_CARD_CLOSE_DELAY_MS,
   setTimer = (callback, delay) => setTimeout(callback, delay),
@@ -529,6 +565,15 @@ export function createItemCardOverlay({
   }
 
   let renderedElement = null;
+  let suppressFocusPreview = false;
+  const hoverBridge = createElement(documentRef, 'div', 'item-card-hover-bridge');
+  hoverBridge.hidden = true;
+  hoverBridge.setAttribute('aria-hidden', 'true');
+  hoverBridge.style.position = 'fixed';
+  hoverBridge.style.zIndex = '89';
+  hoverBridge.style.pointerEvents = 'auto';
+  hoverBridge.style.background = 'transparent';
+  documentRef.body?.append(hoverBridge);
   const interaction = createItemCardInteraction({
     closeDelayMs,
     onChange: handleInteractionChange,
@@ -539,28 +584,63 @@ export function createItemCardOverlay({
     anchor.setAttribute('aria-expanded', String(Boolean(expanded)));
   }
 
+  function hideHoverBridge() {
+    hoverBridge.hidden = true;
+  }
+
+  function positionHoverBridge(anchor) {
+    if (!anchor?.isConnected || popover.hidden) {
+      hideHoverBridge();
+      return;
+    }
+    const viewportWidth = window.innerWidth
+      || documentRef.documentElement?.clientWidth
+      || 0;
+    const bridgeRect = computeItemCardHoverBridgeRect({
+      anchorRect: anchor.getBoundingClientRect(),
+      popoverRect: popover.getBoundingClientRect(),
+      viewportWidth,
+    });
+    if (!bridgeRect) {
+      hideHoverBridge();
+      return;
+    }
+    hoverBridge.style.left = `${bridgeRect.left}px`;
+    hoverBridge.style.top = `${bridgeRect.top}px`;
+    hoverBridge.style.width = `${bridgeRect.width}px`;
+    hoverBridge.style.height = `${bridgeRect.height}px`;
+    hoverBridge.hidden = false;
+  }
+
   function positionPopover(anchor) {
-    if (!anchor?.isConnected || popover.hidden) return;
+    if (!anchor?.isConnected || popover.hidden) {
+      hideHoverBridge();
+      return;
+    }
     const viewportWidth = window.innerWidth || documentRef.documentElement?.clientWidth || 0;
     const viewportHeight = window.innerHeight || documentRef.documentElement?.clientHeight || 0;
-    if (viewportWidth <= 620) {
+    if (viewportWidth <= ITEM_CARD_MOBILE_BREAKPOINT_PX) {
       popover.style.left = '';
       popover.style.top = '';
+      hideHoverBridge();
       return;
     }
     const anchorRect = anchor.getBoundingClientRect();
-    const cardRect = popover.getBoundingClientRect();
+    const measuredRect = popover.getBoundingClientRect();
+    const cardWidth = popover.offsetWidth || measuredRect.width;
+    const cardHeight = popover.offsetHeight || measuredRect.height;
     const gap = 10;
     const margin = 10;
     let left = anchorRect.right + gap;
-    if (left + cardRect.width > viewportWidth - margin) {
-      left = anchorRect.left - cardRect.width - gap;
+    if (left + cardWidth > viewportWidth - margin) {
+      left = anchorRect.left - cardWidth - gap;
     }
-    left = Math.max(margin, Math.min(left, viewportWidth - cardRect.width - margin));
-    let top = anchorRect.top + (anchorRect.height - cardRect.height) / 2;
-    top = Math.max(margin, Math.min(top, viewportHeight - cardRect.height - margin));
+    left = Math.max(margin, Math.min(left, viewportWidth - cardWidth - margin));
+    let top = anchorRect.top + (anchorRect.height - cardHeight) / 2;
+    top = Math.max(margin, Math.min(top, viewportHeight - cardHeight - margin));
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(top)}px`;
+    positionHoverBridge(anchor);
   }
 
   function renderCard(model) {
@@ -681,6 +761,7 @@ export function createItemCardOverlay({
       popover.hidden = true;
       popover.replaceChildren();
       renderedElement = null;
+      hideHoverBridge();
       return;
     }
     setExpanded(active.anchor, true);
@@ -691,7 +772,11 @@ export function createItemCardOverlay({
     const anchor = interaction.getActive()?.anchor;
     const closed = interaction.close(reason);
     if (closed && anchor?.isConnected && typeof anchor.focus === 'function') {
+      suppressFocusPreview = true;
       anchor.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        suppressFocusPreview = false;
+      });
     }
     return closed;
   }
@@ -715,6 +800,7 @@ export function createItemCardOverlay({
     interaction.closeIfDetached();
     const active = interaction.getActive();
     if (active) positionPopover(active.anchor);
+    else hideHoverBridge();
   }
 
   function createTile(model, {
@@ -785,6 +871,7 @@ export function createItemCardOverlay({
       interaction.leaveCard();
     });
     tile.addEventListener('focus', () => {
+      if (suppressFocusPreview) return;
       interaction.preview(model, tile);
     });
     tile.addEventListener('blur', (event) => {
@@ -799,6 +886,14 @@ export function createItemCardOverlay({
 
   popover.addEventListener('pointerenter', () => interaction.enterCard());
   popover.addEventListener('pointerleave', () => interaction.leaveCard());
+  hoverBridge.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'touch') return;
+    interaction.enterCard();
+  });
+  hoverBridge.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch') return;
+    interaction.leaveCard();
+  });
   popover.addEventListener('focusin', () => interaction.enterCard());
   popover.addEventListener('focusout', (event) => {
     const active = interaction.getActive();
@@ -816,6 +911,7 @@ export function createItemCardOverlay({
 
   function destroy() {
     interaction.destroy();
+    hoverBridge.remove();
     documentRef.removeEventListener('pointerdown', handleOutsidePointer, true);
     window.removeEventListener('keydown', handleEscape, true);
     window.removeEventListener('resize', handleViewportChange);
