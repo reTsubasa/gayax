@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.16] - 2026-12-19
+
+### 功能
+
+- **V056-01**：按原版主地图、Direction 与 location 半径语义落地 RF-W042：在 `game-app.js` 最小接入当前 Zone 主地图 11 项遥测与对称清理，完成三村、移动/停止保持、离线重连、`399→321` 换图与唯一地区播报；专项与相邻回归 **17/17**、主 QA/verifier **17/17 / 0 mismatch**、Chromium **11/11**、7 张截图与错误全 0。保留 `RF-W042-R01..R06`，不宣称所有 Zone 地图资产或运行态 1:1 已闭合。
+
 ## [0.4.15] - 2026-12-19
 
 ### 治理

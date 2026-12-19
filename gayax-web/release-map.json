@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.15",
+  "current": "0.4.16",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.16",
+      "date": "2026-12-19",
+      "title": "所在 Zone 主地图、方向箭头与地区变更播报运行态接线",
+      "summary": "按原版主地图、Direction 与 location 半径语义将 RF-W042 合同接入 game-app 的最小遥测与清理路径，完成三村初始态、移动/停止保持、离线重连、399→321 换图与唯一播报验收；保留 6 条开放残余，不宣称所有 Zone 地图资产与运行态已 1:1。",
+      "changes": [
+        {
+          "id": "V056-01",
+          "kind": "feature",
+          "title": "落地 RF-W042 所在 Zone 主地图、方向箭头与地区播报运行态对齐",
+          "scope": ["world-map", "hud", "direction", "zone-announcement", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-124-RF-W042-所在Zone主地图方向箭头与地区播报.md",
+            "gayax-web/public/game-app.js",
+            "gayax-web/public/rf-w042-zone-map-hud-contract.js",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/verify-rf-w042-zone-map-hud.mjs",
+            "gayax-web/scripts/qa-rf-w042-zone-map-hud-browser.mjs",
+            "gayax-web/test/rf-w042-zone-map-hud.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.15",
       "date": "2026-12-19",
