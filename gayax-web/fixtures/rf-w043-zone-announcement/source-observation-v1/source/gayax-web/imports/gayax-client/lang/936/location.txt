@@ -1,0 +1,142 @@
+肯塔城堡
+kendar castle
+-613 9195 0 0 10101
+遗忘的神殿
+Lost Temple
+-1495 9220 0 0 10102
+大地之祭坛
+Altar of Earth
+-1241 8592 0 0 10103
+图本萨
+trupenza
+-1830 8620 0 200 1101
+哈尔克
+hark
+-1180 8830 0 200 1102
+帕夫雷登
+pavredon
+-250 8740 0 200 1103
+荷雷森港口
+horaizen port
+-690 8250 0 200 1104
+米托姆
+mittom
+-730 7930 0 200 1105
+荷勒兵营
+holen camp
+-550 7070 0 200 1106
+卡尔雷斯
+kalreise
+-310 6150 0 200 1107
+辽野之国方向入口
+portal for esfargo
+-70 7610 0 0 1108
+Blitz Gate
+Blitz Gate
+-60 6320 0 0 1109
+阿曼德城堡
+Armad Castle
+-461 1767 0 0 10201
+邪教徒的门厅
+Hole of Heretic
+1063 1462 0 0 10202
+风之祭坛
+Altar of Wind
+3009 1476 0 0 10203
+维奥瓦
+viyorva
+3043 1799 0 200 1201
+拉坦纳
+latina
+2314 2332 0 200 1202
+纽毕特
+nuebida
+2695 1097 0 200 1203
+艾勒达
+elledao
+1811 451 0 200 1204
+昆那
+quna
+935 950 0 200 1205
+奎布矿山
+cubril mine
+421 1457 0 200 1206
+通往北海之国的传送点
+portal for gerenia
+1945 390 0 0 1207
+通往日出之国的传送点
+Portal for Elrunie
+1945 458 0 0 1208
+普雷欧大门
+Preo Gate
+2638 2536 0 0 1209
+浮梅罗城堡
+Fumero Castle
+5624 5446 0 0 10301
+水牢
+Water Dome
+7891 4192 0 0 10302
+湖之祭坛
+Altar of Lake
+5297 4273 0 0 10303
+兰蒂
+Randi
+5828 4236 0 200 1301
+璐塞尔
+Rosel
+5260 4960 0 200 1302
+沙维因
+Shuvin
+6639 5327 0 200 1303
+鲁佐威
+Ruzrui
+7264 4216 0 200 1304
+黎波尔
+Liber
+7766 4847 0 200 1305
+塞昂
+Ciong
+8644 4789 0 200 1306
+通往辽野之国的传送点
+Portal for Esfargo
+7325 4406 0 0 1307
+利伯特据点
+Liberte Gate
+5058 4343 0 0 1308
+布利兹大门
+Blitz Gate
+60 6340 0 0 1401
+利伯特城堡
+Blitz Castle
+480 6750 0 200 1402
+福尔克据点
+Wanderfalke Keep
+270 5160 0 200 1403
+奥格据点
+Augelhaken Keep
+610 5520 0 200 1404
+奥格据点
+Preo Gate
+2608 2665 0 0 1405
+普雷欧城堡
+Preo Castle
+2680 3000 0 200 1406
+维多据点
+Virtoria Keep
+1460 2850 0 200 1407
+普雷瑟据点
+Placer Keep
+1760 3400 0 200 1408
+利伯特大门
+Liberte Gate
+4943 4365 0 0 1409
+利伯特城堡
+Liberte Castle
+4570 4350 0 200 1410
+努伊特据点
+Nuit Keep
+4490 5370 0 200 1411
+乔尼据点
+Journee Keep
+4310 5720 0 200 1412
+$

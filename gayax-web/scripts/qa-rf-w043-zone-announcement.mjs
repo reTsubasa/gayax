@@ -5,12 +5,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
-  assertRfW043ContractInvariants,
-  assertRfW043ResidualRegisterInvariants,
-} from '../public/rf-w043-zone-announcement-contract.js';
-import {
+  RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+  RF_W043_SOURCE_OBSERVATION_BINDING,
   RF_W043_VERIFIER_ARTIFACT_NAMES,
   createRfW043Bundle,
+  getRfW043HistoricalModules,
   runRfW043VerifierCli,
   verifyRfW043BundleIntegrity,
   writeRfW043Artifacts,
@@ -33,17 +32,28 @@ function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-function createBundlePair(injectedBundle = null) {
+function createBundlePair(
+  injectedBundle = null,
+  sourceFixtureRoot = undefined,
+  rootDirectory = repoRoot,
+) {
+  const fixtureOptions = {
+    repoRoot: rootDirectory,
+    ...(sourceFixtureRoot === undefined
+      ? {}
+      : { sourceFixtureRoot }),
+  };
   if (injectedBundle) {
     const first = injectedBundle;
     const second = createRfW043Bundle({
       sourceOverrides: new Map(first.sourceBuffers),
+      ...fixtureOptions,
     });
     return { first, second };
   }
   return {
-    first: createRfW043Bundle(),
-    second: createRfW043Bundle(),
+    first: createRfW043Bundle(fixtureOptions),
+    second: createRfW043Bundle(fixtureOptions),
   };
 }
 
@@ -61,6 +71,13 @@ function assertDeterministicPair(first, second) {
 export function runRfW043LiveAudit({
   bundle = createRfW043Bundle(),
 } = {}) {
+  const historicalModules =
+    bundle.historicalModules ?? getRfW043HistoricalModules();
+  const {
+    RF_W043_ASSERTION_NAMES,
+    assertRfW043ContractInvariants,
+    assertRfW043ResidualRegisterInvariants,
+  } = historicalModules.contract;
   assertRfW043ContractInvariants(bundle.contract);
   assertRfW043ResidualRegisterInvariants(bundle.residualRegister);
   const integrity = verifyRfW043BundleIntegrity(bundle);
@@ -70,20 +87,24 @@ export function runRfW043LiveAudit({
   const { contract, residualRegister, manifest } = bundle;
   const browserWiringApplied =
     manifest.summary.browserWiringApplied === true;
+  const fixture = bundle.fixture;
   return {
     schema: RF_W043_QA_SCHEMA,
-    status: 'passed-server-authority-contract-browser-wiring-applied',
+    status:
+      'passed-historical-fixture-contract-and-source-wiring-browser-separate',
     workItem: contract.workItem,
     issue: contract.issue,
     issueNumber: contract.issueNumber,
     round: contract.round,
     scope: contract.scope,
+    historicalFixtureOnly: true,
+    sourceObservation: RF_W043_SOURCE_OBSERVATION_BINDING,
     browserRuntimeClaimedHere: false,
     browserWiringApplied,
     originalParityClaim: false,
     summary: {
       assertionsPassed: manifest.summary.assertionsPassed,
-      assertionsTotal: manifest.summary.assertionsTotal,
+      assertionsTotal: RF_W043_ASSERTION_NAMES.length,
       sourceInputCount: manifest.summary.sourceInputCount,
       locationRecordCount: manifest.summary.locationRecordCount,
       zoneRecordCount: manifest.summary.zoneRecordCount,
@@ -94,6 +115,28 @@ export function runRfW043LiveAudit({
       residualCount: manifest.summary.residualCount,
       zone321Suppressed: true,
       browserWiringApplied,
+      historicalFixtureFileCount: fixture?.exactFileSet.length ?? null,
+      historicalSourceFileCount: fixture?.sourceRows.length ?? null,
+      historicalBrowserWitnessFileCount:
+        fixture?.browserWitnesses.length ?? null,
+      browserAssertionsPassed:
+        fixture?.browserWitness.assertionsPassed ?? null,
+      browserAssertionsTotal:
+        fixture?.browserWitness.assertionsTotal ?? null,
+      browserScreenshots:
+        fixture?.browserWitness.screenshotCount ?? null,
+      browserDiagnosticsClean:
+        fixture?.browserWitness.diagnosticsClean ?? false,
+    },
+    historicalFixture: {
+      identifier:
+        fixture?.fixtureIdentifier
+        ?? RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+      exactFileCount: fixture?.exactFileSet.length ?? null,
+      sourceFileCount: fixture?.sourceRows.length ?? null,
+      browserWitnessFileCount:
+        fixture?.browserWitnesses.length ?? null,
+      browserWitnessStatus: fixture?.browserWitness.status ?? null,
     },
     authoritySummary: contract.authoritySummary,
     zone321: contract.zone321,
@@ -118,19 +161,21 @@ export function parseRfW043QaArgs(argv) {
   if (argument === '--write') return { mode: 'write' };
   if (argument === '--verify') return { mode: 'verify' };
   if (argument === '--json') return { mode: 'json' };
+  if (argument === '--source-drift') return { mode: 'source-drift' };
   if (argument === '--help' || argument === '-h') return { mode: 'help' };
   throw new Error(`未知参数：${argument}`);
 }
 
 function helpText() {
   return [
-    '用法：node scripts/qa-rf-w043-zone-announcement.mjs [--write|--verify|--json|--help]',
+    '用法：node scripts/qa-rf-w043-zone-announcement.mjs [--write|--verify|--json|--source-drift|--help]',
     '',
-    '  无参数   只读复算 RF-W043 合同与确定性摘要',
-    '  --write  确定性写入 RF-W043 4 文件 exact-set 并立即回读',
-    '  --verify 只读复核磁盘 exact-set 与实时复算结果',
-    '  --json   输出实时审计 JSON',
-    '  --help   显示帮助',
+    '  无参数         只读复算历史 fixture 中的 RF-W043 合同与确定性摘要',
+    '  --write        从历史 fixture 确定性写入 RF-W043 4 文件 exact-set 并立即回读',
+    '  --verify       只读复核磁盘 exact-set 与历史 fixture 复算结果',
+    '  --json         输出历史审计 JSON',
+    '  --source-drift 只读比较历史 fixture 与当前工作树 12 个源；漂移不改变历史退出码',
+    '  --help         显示帮助',
     '',
   ].join('\n');
 }
@@ -138,12 +183,17 @@ function helpText() {
 function liveAuditText(audit) {
   const summary = audit.summary;
   return [
-    '[qa-rf-w043-zone-announcement] live-audit-pass',
+    '[qa-rf-w043-zone-announcement] historical-audit-pass',
+    'mode=historical-fixture-only',
+    `fixture=${audit.historicalFixture.identifier}`,
+    `fixture.files=${audit.historicalFixture.exactFileCount}`,
+    `historicalSources=${audit.historicalFixture.sourceFileCount},browserWitness=${audit.historicalFixture.browserWitnessFileCount},browserAssertions=${summary.browserAssertionsPassed}/${summary.browserAssertionsTotal}`,
     `assertions=${summary.assertionsPassed}/${summary.assertionsTotal}`,
     `locations=${summary.locationRecordCount},zones=${summary.zoneRecordCount},bit0=${summary.bit0ZoneCount},whitelist=${summary.directNameWhitelistCount}`,
     `starterVillages=${summary.starterSpawnCount},zone321.suppressed=${summary.zone321Suppressed}`,
     `browser.runtimeWired=${summary.browserWiringApplied},originalParityClaim=false`,
     `residuals=${summary.residualCount}`,
+    'sourceDrift=isolated',
     '',
   ].join('\n');
 }
@@ -151,7 +201,13 @@ function liveAuditText(audit) {
 export function runRfW043QaCli(
   argv = process.argv.slice(2),
   directory = RF_W043_QA_OUTPUT_DIRECTORY,
-  { bundle: injectedBundle = null, verifierBundle = null } = {},
+  {
+    bundle: injectedBundle = null,
+    verifierBundle = null,
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+  } = {},
 ) {
   let options;
   try {
@@ -166,15 +222,34 @@ export function runRfW043QaCli(
   if (options.mode === 'help') {
     return { exitCode: 0, stdout: helpText(), stderr: '' };
   }
-  if (options.mode === 'verify') {
+  if (
+    options.mode === 'verify'
+    || options.mode === 'source-drift'
+  ) {
     return runRfW043VerifierCli(
-      ['--verify'],
+      [
+        options.mode === 'verify'
+          ? '--verify'
+          : '--source-drift',
+      ],
       directory,
-      { bundle: verifierBundle },
+      {
+        bundle: verifierBundle,
+        repoRoot: rootDirectory,
+        sourceFixtureRoot,
+        currentSourceRoot,
+      },
     );
   }
   try {
-    const { first, second } = createBundlePair(injectedBundle);
+    const resolvedFixtureRoot = sourceFixtureRoot === undefined
+      ? undefined
+      : path.resolve(rootDirectory, sourceFixtureRoot);
+    const { first, second } = createBundlePair(
+      injectedBundle,
+      resolvedFixtureRoot,
+      rootDirectory,
+    );
     assertDeterministicPair(first, second);
     const audit = runRfW043LiveAudit({ bundle: first });
     if (options.mode === 'json') {

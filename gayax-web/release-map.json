@@ -1,8 +1,31 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.21",
+  "current": "0.4.22",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.22",
+      "date": "2026-12-19",
+      "title": "RF-W043B W043 历史源码与浏览器见证解耦",
+      "summary": "将 W043 的 12 个历史源码与 7 个浏览器见证冻结为 20 文件 byte-exact fixture；默认历史回读只消费 fixture，当前源码差异由 --source-drift 独立报告，浏览器 --write 在删除旧见证前执行源码漂移与 RF-W044 supersession 守卫并 fail-closed。",
+      "changes": [
+        {
+          "id": "V062-01",
+          "kind": "governance",
+          "title": "冻结 RF-W043 历史源码与浏览器见证并隔离当前漂移",
+          "scope": ["world-map", "zone-announcement", "historical-fixture", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-132-RF-W043B-W043历史源码与浏览器见证解耦.md",
+            "gayax-web/fixtures/rf-w043-zone-announcement/source-observation-v1/snapshot-index.json",
+            "gayax-web/scripts/verify-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement.mjs",
+            "gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs",
+            "gayax-web/test/rf-w043-zone-announcement.test.js",
+            "gayax-web/test/rf-w043-zone-announcement-browser.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.21",
       "date": "2026-12-19",

@@ -1,0 +1,70 @@
+{
+  "schema": "gayax-rf-w043-zone-announcement-browser-manifest-v1",
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "workItem": "RF-W043",
+  "issue": "#130",
+  "status": "passed",
+  "exactFileSet": [
+    "manifest.json",
+    "report.json",
+    "report.md",
+    "rf-w043-zone-199-initial.png",
+    "rf-w043-zone-321-suppressed.png",
+    "rf-w043-zone-399-initial.png",
+    "rf-w043-zone-399-travel.png"
+  ],
+  "selfExcluded": "manifest.json",
+  "files": [
+    {
+      "path": "report.json",
+      "bytes": 33664,
+      "lines": 1126,
+      "sha256": "294e9e805d34446dfb9a8e5516da25df47270493b6393cbd22afd0a8795fff02"
+    },
+    {
+      "path": "report.md",
+      "bytes": 4618,
+      "lines": 66,
+      "sha256": "7faf0ecd364a2580b0396b490c98b0bc2fffcc201da04985f1d3adc7bf25c467"
+    },
+    {
+      "path": "rf-w043-zone-199-initial.png",
+      "bytes": 1358487,
+      "lines": null,
+      "sha256": "88448f21546b47adf45744b52143a35b494f790f5ee661d2b799c3a8bc56c20f"
+    },
+    {
+      "path": "rf-w043-zone-399-initial.png",
+      "bytes": 1284908,
+      "lines": null,
+      "sha256": "d14d7741de4f4e65a5040d7e95e03b473b1ea57de6fb219bd3065a45e3c9d5e2"
+    },
+    {
+      "path": "rf-w043-zone-399-travel.png",
+      "bytes": 1283765,
+      "lines": null,
+      "sha256": "9034ee09fece76bdc75d88aaa2b3bfa7b14d0893ca8ee49df9926fb1de6f9d3b"
+    },
+    {
+      "path": "rf-w043-zone-321-suppressed.png",
+      "bytes": 420081,
+      "lines": null,
+      "sha256": "45843e9a81f023aeace59ac3b0b41918b5d26db504b1bf39c9267bae030277e6"
+    }
+  ],
+  "summary": {
+    "assertionsPassed": 10,
+    "assertionsTotal": 10,
+    "screenshots": 4,
+    "browserConsoleErrors": 0,
+    "browserPageErrors": 0,
+    "requestFailures": 0,
+    "failedResponses": 0,
+    "serverErrors": 0,
+    "websocketMessages": 5
+  },
+  "repro": {
+    "write": "node scripts/qa-rf-w043-zone-announcement-browser.mjs --write",
+    "verify": "node scripts/qa-rf-w043-zone-announcement-browser.mjs --verify"
+  }
+}

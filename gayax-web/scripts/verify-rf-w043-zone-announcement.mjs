@@ -3,43 +3,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
-  RF_W043_ANNOUNCEMENT_TEMPLATE,
-  RF_W043_ASSERTION_NAMES,
-  RF_W043_BIT0_ZONE_IDS,
-  RF_W043_CONTRACT_SCHEMA,
-  RF_W043_DIRECT_NAME_WHITELIST,
-  RF_W043_GENERATED_AT,
-  RF_W043_ISSUE,
-  RF_W043_ISSUE_NUMBER,
-  RF_W043_LOCATION_SOURCE,
-  RF_W043_MESSAGE_ID,
-  RF_W043_RESIDUAL_REGISTER_SCHEMA,
-  RF_W043_RESIDUAL_SPECS,
-  RF_W043_ROUND,
-  RF_W043_SCOPE,
-  RF_W043_WORK_ITEM,
-  RF_W043_ZONE_SOURCE,
-  assertRfW043ContractInvariants,
-  assertRfW043ResidualRegisterInvariants,
-  createZoneAnnouncementState,
-  resolveClassicLocation,
-  resolveZoneRefresh,
-} from '../public/rf-w043-zone-announcement-contract.js';
-import {
-  inspectRfW043BrowserWiring,
-} from '../public/rf-w043-zone-announcement-browser-contract.js';
-import { config } from '../src/config.js';
-import { GameHub } from '../src/realtime.js';
-import {
-  createZoneAnnouncementAuthority,
-  getZoneAnnouncementAuthority,
-} from '../src/zone-announcement-authority.js';
-import { WORLDS } from '../src/worlds.js';
+  loadRfW042HistoricalFixture as loadRfW042BHistoricalFixture,
+} from './verify-rf-w042-zone-map-hud.mjs';
 
 export const RF_W043_VERIFIER_SCHEMA =
   'gayax-rf-w043-zone-announcement-verifier-v1';
@@ -72,6 +43,351 @@ export const RF_W043_SOURCE_INPUT_PATHS = Object.freeze([
   'gayax-web/test/rf-w043-zone-announcement-browser.test.js',
   'gayax-web/test/rf-w043-zone-announcement.test.js',
 ]);
+export const RF_W043_SOURCE_FIXTURE_SCHEMA =
+  'gayax-rf-w043-zone-announcement-evidence-fixture-v1';
+export const RF_W043_SOURCE_FIXTURE_IDENTIFIER =
+  'rf-w043-zone-announcement/source-observation-v1';
+export const RF_W043_SOURCE_FIXTURE_DIRECTORY =
+  `gayax-web/fixtures/${RF_W043_SOURCE_FIXTURE_IDENTIFIER}`;
+export const RF_W043_SOURCE_FIXTURE_INDEX_FILE =
+  'snapshot-index.json';
+export const RF_W043_SOURCE_FIXTURE_INDEX_PATH =
+  `${RF_W043_SOURCE_FIXTURE_DIRECTORY}/${RF_W043_SOURCE_FIXTURE_INDEX_FILE}`;
+export const RF_W043_SOURCE_FIXTURE_INDEX_PIN = Object.freeze({
+  bytes: 17_275,
+  lines: 513,
+  sha256:
+    '1ebe3f369734891020cee1a53e4bd551f3c61d503f2ad9a3a4146eb3f78525a1',
+});
+export const RF_W043_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES = 590_325;
+export const RF_W043_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES =
+  4_387_496;
+export const RF_W043_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256 =
+  '0f1d4f46d286792a6be1947a96f16a612e012c307ab9b2d687c89480ae22466f';
+export const RF_W043_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256 =
+  '06951a3423553cc842786f9deda32f2e00532120a8cb5f1142d4871d53780e23';
+export const RF_W043_SOURCE_OBSERVATION_BINDING = Object.freeze({
+  mode: 'immutable-historical-source-and-browser-witness-fixture',
+  schema: RF_W043_SOURCE_FIXTURE_SCHEMA,
+  fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+  fixtureDirectory: RF_W043_SOURCE_FIXTURE_DIRECTORY,
+  snapshotIndexPath: RF_W043_SOURCE_FIXTURE_INDEX_PATH,
+  snapshotIndexPin: RF_W043_SOURCE_FIXTURE_INDEX_PIN,
+  exactFileCount: 20,
+  sourceFileCount: 12,
+  browserWitnessFileCount: 7,
+  totalSourceBytes: RF_W043_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+  totalBrowserWitnessBytes:
+    RF_W043_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+  aggregateSourceManifestSha256:
+    RF_W043_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+  aggregateBrowserWitnessManifestSha256:
+    RF_W043_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+  fixedTimestamp: '2026-12-19T00:00:00.000Z',
+  historicalSourceBytesFrozen: true,
+  historicalBrowserWitnessFrozen: true,
+  currentWorkingTreeUsedForHistoricalReadback: false,
+  currentWorkingTreeParticipatesInHistoricalExitCode: false,
+  currentSourceDiagnosticMode: '--source-drift',
+  browserWriteFailClosedOnSourceDrift: true,
+  browserWriteFailClosedOnRfW044Supersession: true,
+});
+export const RF_W043_HISTORICAL_SOURCE_PINS = Object.freeze([
+  Object.freeze({
+    key: 'locationArchive',
+    logicalPath:
+      'gayax-web/imports/gayax-client/lang/936/location.txt',
+    fixturePath:
+      'source/gayax-web/imports/gayax-client/lang/936/location.txt',
+    role: 'w043-frozen-gbk-location-table',
+    bytes: 2_097,
+    lines: 142,
+    sha256:
+      '1a9f05233ad0cc20e3b98834a0d8fb28573ad26ad0d769b0e879301d38fe0975',
+    anchors: Object.freeze([
+      'trupenza',
+      'viyorva',
+      '-1830 8620 0 200 1101',
+    ]),
+  }),
+  Object.freeze({
+    key: 'zonesArchive',
+    logicalPath:
+      'gayax-web/imports/gayax-client/lang/936/zones.txt',
+    fixturePath:
+      'source/gayax-web/imports/gayax-client/lang/936/zones.txt',
+    role: 'w043-frozen-gbk-zone-table',
+    bytes: 2_090,
+    lines: 296,
+    sha256:
+      '6fb84a19439f8d443ea2fce9af3a9dbe620298c496007d3137838add721bacec',
+    anchors: Object.freeze([
+      '#199',
+      '#299',
+      '#321',
+      '#399',
+      '#599',
+    ]),
+  }),
+  Object.freeze({
+    key: 'gameApp',
+    logicalPath: 'gayax-web/public/game-app.js',
+    fixturePath: 'source/gayax-web/public/game-app.js',
+    role: 'w043-browser-authority-consumer-and-cleanup',
+    bytes: 275_662,
+    lines: 8_415,
+    sha256:
+      '3d067c20124e9e8cd5b1d8c7a9c896235df907c8fee367139b578e32d8ac0cc6',
+    anchors: Object.freeze([
+      "} from './rf-w043-zone-announcement-contract.js';",
+      'const authority = payload.zoneAnnouncementAuthority ?? null;',
+      'liveRegion.dataset.zoneAnnouncementSuppressed = String(',
+      'delete zoneAnnouncement.dataset.zoneAnnouncementName;',
+    ]),
+  }),
+  Object.freeze({
+    key: 'browserContract',
+    logicalPath:
+      'gayax-web/public/rf-w043-zone-announcement-browser-contract.js',
+    fixturePath:
+      'source/gayax-web/public/rf-w043-zone-announcement-browser-contract.js',
+    role: 'w043-browser-scenario-and-wiring-contract',
+    bytes: 7_147,
+    lines: 219,
+    sha256:
+      '3d03a48c2b183f0a517a40b02fe3768e91a5390e1c6b473080fed247e52c493c',
+    anchors: Object.freeze([
+      'export const RF_W043_BROWSER_STARTERS = Object.freeze([',
+      "'zone321DirectNameSuppressesClassicAnnouncement'",
+      'export function inspectRfW043BrowserWiring(sourceText) {',
+    ]),
+  }),
+  Object.freeze({
+    key: 'contract',
+    logicalPath:
+      'gayax-web/public/rf-w043-zone-announcement-contract.js',
+    fixturePath:
+      'source/gayax-web/public/rf-w043-zone-announcement-contract.js',
+    role: 'w043-location-resolver-and-state-machine-contract',
+    bytes: 21_296,
+    lines: 703,
+    sha256:
+      '1e26e1dc39c8c711b3bf4db5b295f682cbcb5b6f7dbaafc21f1e1a28867a7ed0',
+    anchors: Object.freeze([
+      'export const RF_W043_ASSERTION_NAMES = Object.freeze([',
+      'export function resolveZoneRefresh(state, authority, input = {}) {',
+      'export function assertRfW043ContractInvariants(contract) {',
+    ]),
+  }),
+  Object.freeze({
+    key: 'browserQa',
+    logicalPath:
+      'gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs',
+    fixturePath:
+      'source/gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs',
+    role: 'w043-chromium-historical-witness-runner',
+    bytes: 52_974,
+    lines: 1_449,
+    sha256:
+      '275e632e3c978f931b14c6cf831b60df54b206da1195d4ca37dbfd65d329311e',
+    anchors: Object.freeze([
+      'export async function runRfW043BrowserEvidence(',
+      'rf-w043-zone-321-suppressed',
+      'export function parseRfW043BrowserArgs(argv) {',
+    ]),
+  }),
+  Object.freeze({
+    key: 'qa',
+    logicalPath:
+      'gayax-web/scripts/qa-rf-w043-zone-announcement.mjs',
+    fixturePath:
+      'source/gayax-web/scripts/qa-rf-w043-zone-announcement.mjs',
+    role: 'w043-deterministic-bundle-qa',
+    bytes: 7_508,
+    lines: 235,
+    sha256:
+      '0669841cbd276da8354601a43936a47eb99a7e766c836d8af9d45756cb66143d',
+    anchors: Object.freeze([
+      'export function runRfW043LiveAudit(',
+      'RF_W043_VERIFIER_ARTIFACT_NAMES',
+      'writeRfW043Artifacts',
+    ]),
+  }),
+  Object.freeze({
+    key: 'verifier',
+    logicalPath:
+      'gayax-web/scripts/verify-rf-w043-zone-announcement.mjs',
+    fixturePath:
+      'source/gayax-web/scripts/verify-rf-w043-zone-announcement.mjs',
+    role: 'w043-verifier-assertions-and-exact-set',
+    bytes: 61_408,
+    lines: 1_751,
+    sha256:
+      '9f7ab21f5e9fd5076a77461fc169049b5db965554e3b1256418eb8c761ceab3e',
+    anchors: Object.freeze([
+      'RF_W043_SOURCE_INPUT_PATHS',
+      'RF_W043_ASSERTION_NAMES',
+      'gayax-rf-w043-zone-announcement-manifest-v1',
+    ]),
+  }),
+  Object.freeze({
+    key: 'realtime',
+    logicalPath: 'gayax-web/src/realtime.js',
+    fixturePath: 'source/gayax-web/src/realtime.js',
+    role: 'w043-session-payload-authority-wiring',
+    bytes: 123_133,
+    lines: 3_930,
+    sha256:
+      '5d4b891e4e5954704aa1c8265736b2d073b462bb6f1c541f698e425f4eef6240',
+    anchors: Object.freeze([
+      'getZoneAnnouncementAuthority,',
+      'zoneAnnouncementAuthority:',
+      'getZoneAnnouncementAuthority(runtime.world.id),',
+    ]),
+  }),
+  Object.freeze({
+    key: 'authority',
+    logicalPath: 'gayax-web/src/zone-announcement-authority.js',
+    fixturePath:
+      'source/gayax-web/src/zone-announcement-authority.js',
+    role: 'w043-server-authority-and-frozen-table-loader',
+    bytes: 10_033,
+    lines: 344,
+    sha256:
+      'de67bff5eb2e8949005705f5fa31541c57594b7ff66fb46b91de91870e1a9e72',
+    anchors: Object.freeze([
+      'function loadParsedArchive() {',
+      'export function getZoneAnnouncementAuthority(zoneId) {',
+      'currentZoneBounds: currentZoneServerBounds(numericZoneId),',
+    ]),
+  }),
+  Object.freeze({
+    key: 'browserTest',
+    logicalPath:
+      'gayax-web/test/rf-w043-zone-announcement-browser.test.js',
+    fixturePath:
+      'source/gayax-web/test/rf-w043-zone-announcement-browser.test.js',
+    role: 'w043-original-browser-contract-and-wiring-tests',
+    bytes: 6_424,
+    lines: 167,
+    sha256:
+      'ed19c019ef947cdb1ebd9906c38faa4d9f3570b69bb155d246de28fb58cb8ce9',
+    anchors: Object.freeze([
+      'RF-W043 browser runtime wiring is present and source-bounded',
+      'liveGameAppPath',
+      'RF_W043_BROWSER_ZONE321_SCENARIO',
+    ]),
+  }),
+  Object.freeze({
+    key: 'unitTest',
+    logicalPath:
+      'gayax-web/test/rf-w043-zone-announcement.test.js',
+    fixturePath:
+      'source/gayax-web/test/rf-w043-zone-announcement.test.js',
+    role: 'w043-original-unit-contract-and-session-tests',
+    bytes: 20_553,
+    lines: 617,
+    sha256:
+      'b795ab98919a694e5535dd2adb4a61c4507d12cf627146af8930d5f6bcfbb131',
+    anchors: Object.freeze([
+      'RF-W043 sessionPayload 随当前世界下发 authority 且保持可序列化',
+      'RF-W043 verifier 18 项断言、4 文件 exact-set 与篡改 fail-closed',
+      'getZoneAnnouncementAuthority',
+    ]),
+  }),
+]);
+export const RF_W043_HISTORICAL_BROWSER_WITNESS_PINS = Object.freeze([
+  Object.freeze({
+    key: 'manifest',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/manifest.json',
+    fixturePath: 'browser-witness/manifest.json',
+    role: 'w043-browser-artifact-exact-set-and-summary',
+    bytes: 1_973,
+    lines: 70,
+    sha256:
+      '2bcc28cd6952b3a87317a089d0c0a95f786cce86c9cf277243219bb1495c3dd2',
+  }),
+  Object.freeze({
+    key: 'reportJson',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/report.json',
+    fixturePath: 'browser-witness/report.json',
+    role: 'w043-recorded-browser-witness-facts',
+    bytes: 33_664,
+    lines: 1_126,
+    sha256:
+      '294e9e805d34446dfb9a8e5516da25df47270493b6393cbd22afd0a8795fff02',
+  }),
+  Object.freeze({
+    key: 'reportMarkdown',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/report.md',
+    fixturePath: 'browser-witness/report.md',
+    role: 'w043-recorded-browser-witness-report',
+    bytes: 4_618,
+    lines: 66,
+    sha256:
+      '7faf0ecd364a2580b0396b490c98b0bc2fffcc201da04985f1d3adc7bf25c467',
+  }),
+  Object.freeze({
+    key: 'zone199Screenshot',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/rf-w043-zone-199-initial.png',
+    fixturePath:
+      'browser-witness/rf-w043-zone-199-initial.png',
+    role: 'w043-zone199-initial-announcement',
+    bytes: 1_358_487,
+    lines: null,
+    sha256:
+      '88448f21546b47adf45744b52143a35b494f790f5ee661d2b799c3a8bc56c20f',
+  }),
+  Object.freeze({
+    key: 'zone399InitialScreenshot',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/rf-w043-zone-399-initial.png',
+    fixturePath:
+      'browser-witness/rf-w043-zone-399-initial.png',
+    role: 'w043-zone399-initial-announcement',
+    bytes: 1_284_908,
+    lines: null,
+    sha256:
+      'd14d7741de4f4e65a5040d7e95e03b473b1ea57de6fb219bd3065a45e3c9d5e2',
+  }),
+  Object.freeze({
+    key: 'zone399TravelScreenshot',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/rf-w043-zone-399-travel.png',
+    fixturePath:
+      'browser-witness/rf-w043-zone-399-travel.png',
+    role: 'w043-zone399-ordinary-travel-announcement',
+    bytes: 1_283_765,
+    lines: null,
+    sha256:
+      '9034ee09fece76bdc75d88aaa2b3bfa7b14d0893ca8ee49df9926fb1de6f9d3b',
+  }),
+  Object.freeze({
+    key: 'zone321SuppressedScreenshot',
+    logicalOutputPath:
+      'gayax-web/output/rf-w043-zone-announcement-browser/rf-w043-zone-321-suppressed.png',
+    fixturePath:
+      'browser-witness/rf-w043-zone-321-suppressed.png',
+    role: 'w043-zone321-suppressed-announcement',
+    bytes: 420_081,
+    lines: null,
+    sha256:
+      '45843e9a81f023aeace59ac3b0b41918b5d26db504b1bf39c9267bae030277e6',
+  }),
+]);
+export const RF_W043_SOURCE_FIXTURE_EXPECTED_FILES = Object.freeze([
+  RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+  ...RF_W043_HISTORICAL_SOURCE_PINS.map(
+    (entry) => entry.fixturePath,
+  ),
+  ...RF_W043_HISTORICAL_BROWSER_WITNESS_PINS.map(
+    (entry) => entry.fixturePath,
+  ),
+].sort());
 
 const scriptPath = fileURLToPath(import.meta.url);
 const scriptDirectory = path.dirname(scriptPath);
@@ -92,6 +408,126 @@ const PE_TYPE_BITS = new Map([
   [1, 2],
   [2, 6],
   [3, 4],
+]);
+const RF_W043_BROWSER_VIEWPORT = Object.freeze({
+  width: 1440,
+  height: 900,
+  deviceScaleFactor: 1,
+});
+const RF_W043_BROWSER_MIN_SCREENSHOT_BYTES = 50_000;
+const RF_W043_BROWSER_ASSERTION_NAMES = Object.freeze([
+  'threeStarterVillagesSeededFromPublicApi',
+  'websocketSessionPayloadsCarryZoneAnnouncementAuthority',
+  'zone199InitialMatchesW043Contract',
+  'zone299InitialMatchesW043Contract',
+  'zone399InitialMatchesW043Contract',
+  'ordinaryTravelToZone399AnnouncesOnce',
+  'zone321ArrivesWithFeedbackPreserved',
+  'zone321DirectNameSuppressesClassicAnnouncement',
+  'cleanupClearsAllAnnouncementTelemetry',
+  'browserNetworkAndServerDiagnosticsClean',
+]);
+const RF_W043_BROWSER_SCREENSHOT_NAMES = Object.freeze([
+  'rf-w043-zone-199-initial.png',
+  'rf-w043-zone-321-suppressed.png',
+  'rf-w043-zone-399-initial.png',
+  'rf-w043-zone-399-travel.png',
+]);
+const RF_W043_HISTORICAL_FACTS = Object.freeze({
+  workItem: 'RF-W043',
+  issueRef: '#130',
+  issueNumber: 130,
+  round: 126,
+  contractSchema: 'gayax-rf-w043-zone-announcement-contract-v1',
+  browserContractSchema:
+    'gayax-rf-w043-zone-announcement-browser-contract-v1',
+  browserReportSchema:
+    'gayax-rf-w043-zone-announcement-browser-report-v1',
+  browserManifestSchema:
+    'gayax-rf-w043-zone-announcement-browser-manifest-v1',
+  verifierAssertionsPassed: 18,
+  verifierAssertionsTotal: 18,
+  browserAssertionsPassed: 10,
+  browserAssertionsTotal: 10,
+  browserScreenshots: 4,
+  browserWebsocketMessages: 5,
+  browserDiagnosticsClean: true,
+  starterZoneIds: Object.freeze(['199', '299', '399']),
+  scenarioFacts: Object.freeze({
+    zone199Initial: Object.freeze({
+      zoneId: '199',
+      placeName: '图本萨',
+      branch: 'location-resolver',
+      changed: true,
+      suppressed: false,
+      announcement: '进入图本萨地区。',
+      nearestRecordId: 1101,
+    }),
+    zone299Initial: Object.freeze({
+      zoneId: '299',
+      placeName: '维奥瓦',
+      branch: 'location-resolver',
+      changed: true,
+      suppressed: false,
+      announcement: '进入维奥瓦地区。',
+      nearestRecordId: 1201,
+    }),
+    zone399Initial: Object.freeze({
+      zoneId: '399',
+      placeName: '兰蒂',
+      branch: 'location-resolver',
+      changed: true,
+      suppressed: false,
+      announcement: '进入兰蒂地区。',
+      nearestRecordId: 1301,
+    }),
+    zone399Travel: Object.freeze({
+      fromZoneId: '299',
+      toZoneId: '399',
+      placeName: '兰蒂',
+      branch: 'location-resolver',
+      changed: true,
+      suppressed: false,
+      announcement: '进入兰蒂地区。',
+      nearestRecordId: 1301,
+      toast: '已传送至 日出之国',
+    }),
+    zone321Travel: Object.freeze({
+      fromZoneId: '399',
+      toZoneId: '321',
+      placeName: '水牢',
+      branch: 'zone-direct-name',
+      changed: true,
+      suppressed: true,
+      announcement: null,
+      toast: '已传送至 水牢',
+    }),
+  }),
+  residualIds: Object.freeze([
+    'RF-W043-R01/R02',
+    'RF-W043-R03',
+    'location-movement-live-boundary',
+  ]),
+});
+const RF_W043_SUPERSESSION_EXISTENCE_PATHS = Object.freeze([
+  'gayax-web/public/rf-w044-classic-title-animation.js',
+  'gayax-web/test/rf-w044-classic-title-animation.test.js',
+  'gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs',
+]);
+const RF_W043_SUPERSESSION_CONTENT_PATHS = Object.freeze([
+  'gayax-web/public/game-app.js',
+  'gayax-web/src/realtime.js',
+  'gayax-web/src/zone-announcement-authority.js',
+  'gayax-web/public/rf-w043-zone-announcement-contract.js',
+  'gayax-web/public/rf-w043-zone-announcement-browser-contract.js',
+  'gayax-web/scripts/qa-rf-w043-zone-announcement.mjs',
+  'gayax-web/scripts/qa-rf-w043-zone-announcement-browser.mjs',
+  'gayax-web/scripts/verify-rf-w043-zone-announcement.mjs',
+]);
+const RF_W043_SUPERSESSION_PATTERN =
+  /RF-W044|rf-w044-classic-title-animation/;
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
 
 function sha256(buffer) {
@@ -152,6 +588,193 @@ function expectedContentSet() {
   return [...RF_W043_CONTENT_ARTIFACT_NAMES].sort();
 }
 
+function fixtureReject(code, details = {}) {
+  const suffix = Object.keys(details).length > 0
+    ? `: ${JSON.stringify(details)}`
+    : '';
+  const error = new Error(`${code}${suffix}`);
+  error.code = code;
+  error.details = details;
+  throw error;
+}
+
+function fixtureGuard(condition, code, details = {}) {
+  if (!condition) fixtureReject(code, details);
+}
+
+function fixtureEqual(actual, expected, code, details = {}) {
+  if (!isDeepStrictEqual(actual, expected)) {
+    fixtureReject(code, { actual, expected, ...details });
+  }
+}
+
+function expectedDirectoriesForFiles(files) {
+  const directories = new Set(['']);
+  for (const filePath of files) {
+    const segments = filePath.split('/');
+    segments.pop();
+    for (let index = 1; index <= segments.length; index += 1) {
+      directories.add(segments.slice(0, index).join('/'));
+    }
+  }
+  return [...directories].sort((left, right) => left.localeCompare(right));
+}
+
+function inspectFixtureTree(sourceFixtureRoot, expectedFiles) {
+  let rootStat;
+  try {
+    rootStat = fs.lstatSync(sourceFixtureRoot);
+  } catch (error) {
+    fixtureReject('source-fixture-directory-unreadable', {
+      sourceFixtureRoot,
+      reason: error?.code ?? error?.message ?? String(error),
+    });
+  }
+  fixtureGuard(
+    !rootStat.isSymbolicLink(),
+    'source-fixture-root-is-symlink-or-junction',
+    { sourceFixtureRoot },
+  );
+  fixtureGuard(
+    rootStat.isDirectory(),
+    'source-fixture-root-not-directory',
+    { sourceFixtureRoot },
+  );
+  const expectedFileSet = [...expectedFiles]
+    .sort((left, right) => left.localeCompare(right));
+  const expectedDirectorySet = expectedDirectoriesForFiles(
+    expectedFileSet,
+  );
+  const seenFiles = [];
+  const seenDirectories = [];
+  const walk = (absoluteDirectory, relativeDirectory) => {
+    seenDirectories.push(relativeDirectory);
+    const entries = fs.readdirSync(absoluteDirectory, {
+      withFileTypes: true,
+    }).map((entry) => entry.name).sort(
+      (left, right) => left.localeCompare(right),
+    );
+    for (const name of entries) {
+      const relativePath = relativeDirectory
+        ? `${relativeDirectory}/${name}`
+        : name;
+      const absolutePath = path.join(absoluteDirectory, name);
+      const entryStat = fs.lstatSync(absolutePath);
+      const scope = entryStat.isDirectory() ? 'directory' : 'leaf';
+      fixtureGuard(
+        !entryStat.isSymbolicLink(),
+        'source-fixture-entry-is-symlink-or-junction',
+        { relativePath, scope },
+      );
+      if (entryStat.isDirectory()) {
+        fixtureGuard(
+          expectedDirectorySet.includes(relativePath),
+          'source-fixture-extra-directory',
+          { relativePath },
+        );
+        walk(absolutePath, relativePath);
+        continue;
+      }
+      fixtureGuard(
+        entryStat.isFile(),
+        'source-fixture-entry-not-regular-file',
+        { relativePath },
+      );
+      fixtureGuard(
+        expectedFileSet.includes(relativePath),
+        'source-fixture-extra-file',
+        { relativePath },
+      );
+      seenFiles.push(relativePath);
+    }
+  };
+  walk(sourceFixtureRoot, '');
+  seenFiles.sort((left, right) => left.localeCompare(right));
+  seenDirectories.sort((left, right) => left.localeCompare(right));
+  fixtureEqual(
+    seenFiles,
+    expectedFileSet,
+    'source-fixture-exact-file-set-mismatch',
+  );
+  fixtureEqual(
+    seenDirectories,
+    expectedDirectorySet,
+    'source-fixture-exact-directory-set-mismatch',
+  );
+  return {
+    fileSet: seenFiles,
+    directorySet: seenDirectories,
+  };
+}
+
+function sourceAnchorMetadata(text, anchor) {
+  const firstIndex = text.indexOf(anchor);
+  return {
+    anchor,
+    occurrences: text.split(anchor).length - 1,
+    firstLine: firstIndex === -1
+      ? null
+      : text.slice(0, firstIndex).split('\n').length,
+  };
+}
+
+function aggregateManifestSha256(rows, pathKey) {
+  return sha256(Buffer.from(
+    [...rows]
+      .sort((left, right) => left[pathKey].localeCompare(right[pathKey]))
+      .map(
+        (entry) => (
+          `${entry[pathKey]}\t${entry.bytes}\t${entry.sha256}\n`
+        ),
+      )
+      .join(''),
+    'utf8',
+  ));
+}
+
+function buildExpectedHistoricalIndex({
+  sourceRows,
+  browserWitnesses,
+}) {
+  return {
+    schema: RF_W043_SOURCE_FIXTURE_SCHEMA,
+    schemaVersion: 1,
+    fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+    fixtureStatus:
+      'immutable-historical-source-and-browser-witness',
+    fixedTimestamp: '2026-12-19T00:00:00.000Z',
+    observedWorkItem: 'RF-W043',
+    observedIssue: 130,
+    observedIssueRef: '#130',
+    observedRound: 126,
+    snapshotScope: 'observed-w043-working-tree-and-browser-witness',
+    claimedGloballyFrozen: true,
+    selfExcludedFromFiles: RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+    exactFileSet: [...RF_W043_SOURCE_FIXTURE_EXPECTED_FILES],
+    sourceCount: sourceRows.length,
+    browserWitnessCount: browserWitnesses.length,
+    totalSourceBytes: RF_W043_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+    totalBrowserWitnessBytes:
+      RF_W043_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+    aggregateSourceManifestSha256:
+      RF_W043_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+    aggregateBrowserWitnessManifestSha256:
+      RF_W043_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+    sources: sourceRows,
+    browserWitnesses,
+    historicalFacts: {
+      ...RF_W043_HISTORICAL_FACTS,
+      starterZoneIds: [...RF_W043_HISTORICAL_FACTS.starterZoneIds],
+      scenarioFacts: Object.fromEntries(
+        Object.entries(RF_W043_HISTORICAL_FACTS.scenarioFacts).map(
+          ([key, value]) => [key, { ...value }],
+        ),
+      ),
+      residualIds: [...RF_W043_HISTORICAL_FACTS.residualIds],
+    },
+  };
+}
+
 function mismatch(code, details = {}) {
   return { code, ...details };
 }
@@ -166,18 +789,659 @@ function assertSame(mismatches, code, actual, expected, details = {}) {
   }
 }
 
-export function inspectRfW043SourceInputs(overrides = new Map()) {
-  const lookup = overrides instanceof Map ? overrides : new Map();
-  return new Map(RF_W043_SOURCE_INPUT_PATHS.map((relativePath) => {
-    const normalized = normalizeRelative(relativePath);
-    const override = lookup.get(normalized) ?? lookup.get(relativePath);
-    const buffer = override === undefined
-      ? fs.readFileSync(path.join(repoRoot, relativePath))
-      : Buffer.isBuffer(override)
-        ? Buffer.from(override)
-        : Buffer.from(String(override), 'utf8');
-    return [normalized, buffer];
-  }));
+function pngDimensions(buffer) {
+  if (
+    !Buffer.isBuffer(buffer)
+    || buffer.length < 24
+    || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)
+    || buffer.subarray(12, 16).toString('ascii') !== 'IHDR'
+  ) {
+    return null;
+  }
+  return {
+    width: buffer.readUInt32BE(16),
+    height: buffer.readUInt32BE(20),
+  };
+}
+
+function inspectHistoricalBrowserWitness({
+  rows,
+  buffersByKey,
+}) {
+  const mismatches = [];
+  const reject = (code, details = {}) => {
+    mismatches.push({ code, ...details });
+  };
+  const requireWitness = (condition, code, details = {}) => {
+    if (!condition) reject(code, details);
+  };
+  const rowByKey = new Map(rows.map((entry) => [entry.key, entry]));
+  const manifestRow = rowByKey.get('manifest');
+  const reportJsonRow = rowByKey.get('reportJson');
+  const reportMarkdownRow = rowByKey.get('reportMarkdown');
+  requireWitness(Boolean(manifestRow), 'manifest-row-missing');
+  requireWitness(Boolean(reportJsonRow), 'report-json-row-missing');
+  requireWitness(Boolean(reportMarkdownRow), 'report-md-row-missing');
+  if (!manifestRow || !reportJsonRow || !reportMarkdownRow) {
+    fixtureReject('source-fixture-browser-witness-invalid', {
+      mismatches,
+    });
+  }
+  const manifestBuffer = buffersByKey.get('manifest');
+  const reportJsonBuffer = buffersByKey.get('reportJson');
+  const reportMarkdownBuffer = buffersByKey.get('reportMarkdown');
+  let manifest = null;
+  let report = null;
+  try {
+    manifest = JSON.parse(manifestBuffer.toString('utf8'));
+  } catch (error) {
+    reject('manifest-invalid-json', {
+      message: error?.message ?? String(error),
+    });
+  }
+  try {
+    report = JSON.parse(reportJsonBuffer.toString('utf8'));
+  } catch (error) {
+    reject('report-invalid-json', {
+      message: error?.message ?? String(error),
+    });
+  }
+  if (!manifest || !report) {
+    fixtureReject('source-fixture-browser-witness-invalid', {
+      mismatches,
+    });
+  }
+
+  const expectedWitnessFileSet = rows
+    .map((entry) => entry.fixturePath.replace(/^browser-witness\//, ''))
+    .sort();
+  const manifestFileSet = Array.isArray(manifest.exactFileSet)
+    ? [...manifest.exactFileSet].sort()
+    : [];
+  requireWitness(
+    isDeepStrictEqual(manifestFileSet, expectedWitnessFileSet),
+    'manifest-exact-file-set-mismatch',
+    {
+      expected: expectedWitnessFileSet,
+      actual: manifestFileSet,
+    },
+  );
+  requireWitness(
+    manifest.schema === RF_W043_HISTORICAL_FACTS.browserManifestSchema,
+    'manifest-schema-mismatch',
+  );
+  requireWitness(
+    manifest.selfExcluded === 'manifest.json',
+    'manifest-self-exclusion-mismatch',
+  );
+  requireWitness(
+    manifest.generatedAt
+      === RF_W043_SOURCE_OBSERVATION_BINDING.fixedTimestamp,
+    'manifest-generated-at-mismatch',
+  );
+  requireWitness(
+    manifest.workItem === RF_W043_HISTORICAL_FACTS.workItem
+      && manifest.issue === RF_W043_HISTORICAL_FACTS.issueRef,
+    'manifest-identity-mismatch',
+  );
+  requireWitness(
+    manifest.status === 'passed',
+    'manifest-status-not-passed',
+  );
+  requireWitness(
+    !manifestBuffer.toString('utf8').includes(sha256(manifestBuffer)),
+    'manifest-self-hash-violation',
+  );
+
+  const manifestFileRecords = Array.isArray(manifest.files)
+    ? manifest.files
+    : [];
+  const expectedManifestRecords = rows.filter(
+    (entry) => entry.key !== 'manifest',
+  );
+  requireWitness(
+    manifestFileRecords.length === expectedManifestRecords.length,
+    'manifest-file-record-count-mismatch',
+    {
+      actual: manifestFileRecords.length,
+      expected: expectedManifestRecords.length,
+    },
+  );
+  const manifestRecordByPath = new Map();
+  for (const entry of expectedManifestRecords) {
+    const relativeName = entry.fixturePath.replace(
+      /^browser-witness\//,
+      '',
+    );
+    const record = manifestFileRecords.find(
+      (candidate) => candidate.path === relativeName,
+    );
+    if (!record) {
+      reject('manifest-file-record-missing', { path: relativeName });
+      continue;
+    }
+    manifestRecordByPath.set(relativeName, record);
+    requireWitness(
+      record.bytes === entry.bytes
+        && record.lines === entry.lines
+        && record.sha256 === entry.sha256,
+      'manifest-file-record-mismatch',
+      { path: relativeName },
+    );
+  }
+  requireWitness(
+    manifestFileRecords.some(
+      (entry) => entry.path === 'manifest.json',
+    ) === false,
+    'manifest-files-include-self',
+  );
+
+  for (const row of rows.filter(
+    (entry) => entry.fixturePath.endsWith('.png'),
+  )) {
+    const buffer = buffersByKey.get(row.key);
+    const dimensions = pngDimensions(buffer);
+    requireWitness(
+      Boolean(dimensions),
+      'screenshot-invalid-png',
+      { path: row.fixturePath },
+    );
+    if (dimensions) {
+      requireWitness(
+        dimensions.width === RF_W043_BROWSER_VIEWPORT.width
+          && dimensions.height === RF_W043_BROWSER_VIEWPORT.height,
+        'screenshot-dimensions-mismatch',
+        { path: row.fixturePath, dimensions },
+      );
+    }
+    requireWitness(
+      buffer.length >= RF_W043_BROWSER_MIN_SCREENSHOT_BYTES,
+      'screenshot-too-small',
+      { path: row.fixturePath, bytes: buffer.length },
+    );
+  }
+
+  const expectedBrowserSummary = {
+    assertionsPassed: RF_W043_HISTORICAL_FACTS.browserAssertionsPassed,
+    assertionsTotal: RF_W043_HISTORICAL_FACTS.browserAssertionsTotal,
+    screenshots: RF_W043_HISTORICAL_FACTS.browserScreenshots,
+    browserConsoleErrors: 0,
+    browserPageErrors: 0,
+    requestFailures: 0,
+    failedResponses: 0,
+    serverErrors: 0,
+    websocketMessages:
+      RF_W043_HISTORICAL_FACTS.browserWebsocketMessages,
+  };
+  requireWitness(
+    isDeepStrictEqual(manifest.summary, expectedBrowserSummary),
+    'manifest-summary-mismatch',
+    {
+      actual: manifest.summary,
+      expected: expectedBrowserSummary,
+    },
+  );
+  requireWitness(
+    report.schema === RF_W043_HISTORICAL_FACTS.browserReportSchema,
+    'report-schema-mismatch',
+  );
+  requireWitness(
+    report.generatedAt
+      === RF_W043_SOURCE_OBSERVATION_BINDING.fixedTimestamp,
+    'report-generated-at-mismatch',
+  );
+  requireWitness(
+    report.workItem === RF_W043_HISTORICAL_FACTS.workItem
+      && report.issue === RF_W043_HISTORICAL_FACTS.issueRef
+      && report.issueNumber === RF_W043_HISTORICAL_FACTS.issueNumber
+      && report.round === RF_W043_HISTORICAL_FACTS.round,
+    'report-identity-mismatch',
+  );
+  requireWitness(
+    report.status === 'passed',
+    'report-status-not-passed',
+  );
+  const assertionNames = Object.keys(report.assertions ?? {}).sort();
+  requireWitness(
+    isDeepStrictEqual(
+      assertionNames,
+      [...RF_W043_BROWSER_ASSERTION_NAMES].sort(),
+    ),
+    'report-assertion-set-mismatch',
+  );
+  requireWitness(
+    Object.values(report.assertions ?? {}).every(
+      (value) => value === true,
+    ),
+    'report-assertions-not-all-passed',
+  );
+  requireWitness(
+    isDeepStrictEqual(report.assertionErrors ?? {}, {}),
+    'report-assertion-errors-present',
+  );
+  requireWitness(
+    isDeepStrictEqual(report.failedAssertions ?? [], []),
+    'report-failed-assertions-present',
+  );
+  requireWitness(
+    report.diagnosticsSummary?.clean === true
+      && [
+        'consoleErrors',
+        'pageErrors',
+        'requestFailures',
+        'failedResponses',
+        'unexpectedResponses',
+        'serverErrors',
+      ].every(
+        (key) => Array.isArray(report.diagnosticsSummary?.[key])
+          && report.diagnosticsSummary[key].length === 0,
+      ),
+    'report-diagnostics-not-clean',
+  );
+  requireWitness(
+    ['consoleErrors', 'pageErrors', 'requestFailures', 'failedResponses']
+      .every(
+        (key) => Array.isArray(report.diagnostics?.[key])
+          && report.diagnostics[key].length === 0,
+      )
+      && Array.isArray(report.serverErrors)
+      && report.serverErrors.length === 0,
+    'report-raw-diagnostics-not-clean',
+  );
+  requireWitness(
+    isDeepStrictEqual(report.summary, expectedBrowserSummary),
+    'report-summary-mismatch',
+    {
+      actual: report.summary,
+      expected: expectedBrowserSummary,
+    },
+  );
+
+  const screenshotNames = (report.screenshots ?? [])
+    .map((entry) => entry.path)
+    .sort();
+  requireWitness(
+    isDeepStrictEqual(
+      screenshotNames,
+      [...RF_W043_BROWSER_SCREENSHOT_NAMES].sort(),
+    ),
+    'report-screenshot-set-mismatch',
+  );
+  for (const screenshot of report.screenshots ?? []) {
+    const row = rows.find(
+      (entry) => entry.fixturePath
+        === `browser-witness/${screenshot.path}`,
+    );
+    const manifestRecord = manifestRecordByPath.get(screenshot.path);
+    if (!row || !manifestRecord) {
+      reject('report-screenshot-row-missing', {
+        path: screenshot.path,
+      });
+      continue;
+    }
+    requireWitness(
+      screenshot.bytes === row.bytes
+        && screenshot.sha256 === row.sha256
+        && screenshot.width === RF_W043_BROWSER_VIEWPORT.width
+        && screenshot.height === RF_W043_BROWSER_VIEWPORT.height,
+      'report-screenshot-identity-mismatch',
+      { path: screenshot.path },
+    );
+    requireWitness(
+      manifestRecord.bytes === screenshot.bytes
+        && manifestRecord.sha256 === screenshot.sha256,
+      'screenshot-manifest-mismatch',
+      { path: screenshot.path },
+    );
+  }
+
+  const seededCharacters = report.steps?.seededCharacters ?? [];
+  const expectedSeededCharacters = [
+    {
+      id: '1',
+      name: 'W043图本萨',
+      zoneId: '199',
+      world: '北海之国',
+      originVillageId: 'gerania-图本萨',
+      x: 1038,
+      y: 13035.6015625,
+    },
+    {
+      id: '2',
+      name: 'W043维奥瓦',
+      zoneId: '299',
+      world: '辽野之国',
+      originVillageId: 'esfargo-维奥瓦',
+      x: 18611.5,
+      y: 8133.400390625,
+    },
+    {
+      id: '3',
+      name: 'W043兰蒂',
+      zoneId: '399',
+      world: '日出之国',
+      originVillageId: 'elrunie-兰蒂',
+      x: 3830,
+      y: 1375,
+    },
+  ];
+  requireWitness(
+    isDeepStrictEqual(seededCharacters, expectedSeededCharacters),
+    'report-seeded-characters-mismatch',
+  );
+
+  const scenarios = report.steps?.scenarios ?? {};
+  requireWitness(
+    isDeepStrictEqual(
+      Object.keys(scenarios).sort(),
+      Object.keys(RF_W043_HISTORICAL_FACTS.scenarioFacts).sort(),
+    ),
+    'report-scenario-set-mismatch',
+  );
+  const expectedDataset = (scenario, expected) => ({
+    zoneId: expected.zoneId ?? expected.toZoneId,
+    mode: scenario === 'zone399Travel' || scenario === 'zone321Travel'
+      ? 'travel'
+      : 'initial',
+    zoneAnnouncementBranch: expected.branch,
+    zoneAnnouncementChanged: String(expected.changed),
+    zoneAnnouncementSuppressed: String(expected.suppressed),
+    zoneAnnouncementName: expected.placeName,
+  });
+  const datasetPresence = Object.fromEntries(
+    [
+      'zoneId',
+      'mode',
+      'zoneAnnouncementBranch',
+      'zoneAnnouncementChanged',
+      'zoneAnnouncementSuppressed',
+      'zoneAnnouncementName',
+    ].map((key) => [key, true]),
+  );
+  for (const [scenarioKey, expected] of Object.entries(
+    RF_W043_HISTORICAL_FACTS.scenarioFacts,
+  )) {
+    const scenario = scenarios[scenarioKey];
+    if (!scenario) {
+      reject('report-scenario-missing', { scenarioKey });
+      continue;
+    }
+    const expectedReportScenario = {
+      key: scenarioKey,
+      zoneId: expected.zoneId ?? expected.toZoneId,
+      branch: expected.branch,
+      changed: expected.changed,
+      shouldAnnounce: !expected.suppressed,
+      suppressed: expected.suppressed,
+      name: expected.placeName,
+      text: expected.announcement,
+      nearestRecordId: expected.nearestRecordId ?? null,
+    };
+    requireWitness(
+      isDeepStrictEqual(scenario.expected, expectedReportScenario),
+      'report-scenario-expected-mismatch',
+      { scenarioKey },
+    );
+    const observation = scenario.observation ?? {};
+    const announcedText = expected.announcement ?? '';
+    const shouldAnnounce = !expected.suppressed;
+    const mode = scenarioKey === 'zone399Travel'
+      || scenarioKey === 'zone321Travel'
+      ? 'travel'
+      : 'initial';
+    requireWitness(
+      observation.zoneMapTitle === expected.placeName
+        && observation.announcement?.text === announcedText
+        && observation.announcement?.isVisible === shouldAnnounce
+        && isDeepStrictEqual(
+          observation.announcement?.dataset,
+          expectedDataset(scenarioKey, expected),
+        )
+        && isDeepStrictEqual(
+          observation.announcement?.datasetPresence,
+          datasetPresence,
+        )
+        && observation.chatText === announcedText,
+      'report-scenario-observation-mismatch',
+      { scenarioKey, mode },
+    );
+    requireWitness(
+      observation.canvas?.zoneId === (expected.zoneId ?? expected.toZoneId)
+        && observation.canvas?.terrainFallback === 'true',
+      'report-scenario-canvas-mismatch',
+      { scenarioKey },
+    );
+    const history = Array.isArray(observation.announcementHistory)
+      ? observation.announcementHistory
+      : [];
+    const matchingTravelEntries = history.filter(
+      (entry) => (
+        String(entry.zoneId ?? '') === (expected.zoneId ?? expected.toZoneId)
+        && entry.mode === mode
+        && entry.text === announcedText
+      ),
+    );
+    requireWitness(
+      matchingTravelEntries.length === 1,
+      'report-scenario-announcement-count-mismatch',
+      { scenarioKey, actual: matchingTravelEntries.length },
+    );
+    if (scenarioKey === 'zone199Initial') {
+      requireWitness(
+        observation.worldName === '北海之国'
+          && observation.coords === '1038, 13036'
+          && observation.canvas?.coverage === '0.625'
+          && observation.canvas?.baseMapLayers === 5
+          && observation.toast?.text === ''
+          && observation.toast?.isVisible === false,
+        'report-zone199-mismatch',
+      );
+    } else if (scenarioKey === 'zone299Initial') {
+      requireWitness(
+        observation.worldName === '辽野之国'
+          && observation.coords === '18612, 8133'
+          && observation.canvas?.coverage === '0.521'
+          && observation.canvas?.baseMapLayers === 5
+          && observation.toast?.text === ''
+          && observation.toast?.isVisible === false,
+        'report-zone299-mismatch',
+      );
+    } else if (scenarioKey === 'zone399Initial') {
+      requireWitness(
+        observation.worldName === '日出之国'
+          && observation.coords === '3830, 1375'
+          && observation.canvas?.coverage === '0.625'
+          && observation.canvas?.baseMapLayers === 5
+          && observation.toast?.text === ''
+          && observation.toast?.isVisible === false,
+        'report-zone399-initial-mismatch',
+      );
+    } else if (scenarioKey === 'zone399Travel') {
+      requireWitness(
+        observation.worldName === '日出之国'
+          && observation.coords === '3830, 1375'
+          && observation.canvas?.coverage === '0.625'
+          && observation.canvas?.baseMapLayers === 5
+          && observation.toast?.text === expected.toast
+          && observation.toast?.isVisible === true,
+        'report-zone399-travel-mismatch',
+      );
+    } else if (scenarioKey === 'zone321Travel') {
+      const forbidden = '进入水牢地区。';
+      requireWitness(
+        observation.worldName === '水牢'
+          && observation.coords === '4612, 1814'
+          && observation.canvas?.coverage === '0.000'
+          && observation.canvas?.baseMapLayers === 0
+          && observation.toast?.text === expected.toast
+          && observation.toast?.isVisible === true
+          && observation.announcement?.text === ''
+          && observation.announcement?.isVisible === false
+          && observation.chatText === ''
+          && !JSON.stringify(observation.appearance ?? null)
+            .includes(forbidden)
+          && !JSON.stringify(observation.announcement ?? {})
+            .includes(forbidden)
+          && !String(observation.chatText ?? '').includes(forbidden)
+          && !JSON.stringify(observation.toast ?? {})
+            .includes(forbidden),
+        'report-zone321-suppression-mismatch',
+      );
+      const zone321History = history.filter(
+        (entry) => String(entry.zoneId ?? '') === '321',
+      );
+      requireWitness(
+        zone321History.length === 1
+          && zone321History[0].text === ''
+          && zone321History[0].visible === false
+          && zone321History[0].mode === 'travel'
+          && zone321History[0].branch === 'zone-direct-name'
+          && zone321History[0].changed === 'true'
+          && zone321History[0].suppressed === 'true'
+          && zone321History[0].name === '水牢',
+        'report-zone321-history-mismatch',
+      );
+    }
+  }
+  requireWitness(
+    !JSON.stringify(scenarios.zone321Travel?.observation ?? {})
+      .includes('进入水牢地区。'),
+    'report-zone321-forbidden-announcement-present',
+  );
+
+  const clearedDatasetPresence = Object.fromEntries(
+    Object.keys(datasetPresence).map((key) => [key, false]),
+  );
+  for (const key of ['cleanup', 'cleanupAfter199']) {
+    const cleanup = report.steps?.[key];
+    requireWitness(
+      cleanup?.announcement?.text === ''
+        && cleanup?.announcement?.isVisible === false
+        && isDeepStrictEqual(cleanup?.announcement?.dataset, {})
+        && isDeepStrictEqual(
+          cleanup?.announcement?.datasetPresence,
+          clearedDatasetPresence,
+        ),
+      'report-cleanup-telemetry-mismatch',
+      { key },
+    );
+  }
+
+  const websocketMessages = report.steps?.websocketMessages ?? [];
+  const expectedWebsocketIdentity = [
+    ['session.ready', '199', '199', '1'],
+    ['session.ready', '399', '399', '3'],
+    ['session.ready', '299', '299', '2'],
+    ['travel.arrived', '399', '399', '2'],
+    ['travel.arrived', '321', '321', '2'],
+  ];
+  requireWitness(
+    websocketMessages.length === expectedWebsocketIdentity.length,
+    'report-websocket-count-mismatch',
+    { actual: websocketMessages.length },
+  );
+  websocketMessages.forEach((message, index) => {
+    const expected = expectedWebsocketIdentity[index];
+    requireWitness(
+      expected
+      && message.sequence === index
+      && message.type === expected[0]
+      && message.worldId === expected[1]
+      && message.authority?.schema
+        === 'gayax-rf-w043-zone-announcement-authority-v1'
+      && message.authority?.locationRecordCount === 47
+      && message.authority?.zoneRecordCount === 49
+      && message.authority?.currentZoneId === expected[2]
+      && message.selfId === expected[3],
+      'report-websocket-message-mismatch',
+      { index },
+    );
+  });
+
+  const reportResiduals = Array.isArray(report.residuals)
+    ? report.residuals
+    : [];
+  requireWitness(
+    reportResiduals.length
+      === RF_W043_HISTORICAL_FACTS.residualIds.length,
+    'report-residual-count-mismatch',
+  );
+  for (const [index, prefix] of RF_W043_HISTORICAL_FACTS.residualIds
+    .entries()) {
+    const residual = reportResiduals[index];
+    requireWitness(
+      typeof residual === 'string'
+        && (
+          index === RF_W043_HISTORICAL_FACTS.residualIds.length - 1
+            ? residual.includes('location 解析器')
+            : residual.startsWith(`${prefix}：`)
+        ),
+      'report-residual-mismatch',
+      { index },
+    );
+  }
+  requireWitness(
+    (report.boundaries ?? []).some(
+      (entry) => (
+        entry.includes('Zone 321')
+        && entry.includes('进入水牢地区。')
+      ),
+    ),
+    'report-zone321-boundary-missing',
+  );
+  const reportMarkdownText = reportMarkdownBuffer.toString('utf8');
+  requireWitness(
+    [...RF_W043_BROWSER_ASSERTION_NAMES].every(
+      (name) => reportMarkdownText.includes(`PASS \`${name}\``),
+    )
+      && reportMarkdownText.includes('399→321')
+      && reportMarkdownText.includes('进入兰蒂地区。')
+      && reportMarkdownText.includes('进入水牢地区。')
+      && reportMarkdownText.includes('RF-W043-R03'),
+    'report-markdown-content-mismatch',
+  );
+
+  if (mismatches.length > 0) {
+    fixtureReject('source-fixture-browser-witness-invalid', {
+      mismatches,
+    });
+  }
+  return {
+    schema: 'gayax-rf-w043-historical-browser-witness-v1',
+    status: 'verified',
+    fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+    manifestPin: {
+      bytes: manifestRow.bytes,
+      lines: manifestRow.lines,
+      sha256: manifestRow.sha256,
+    },
+    reportJsonPin: {
+      bytes: reportJsonRow.bytes,
+      lines: reportJsonRow.lines,
+      sha256: reportJsonRow.sha256,
+    },
+    reportMarkdownPin: {
+      bytes: reportMarkdownRow.bytes,
+      lines: reportMarkdownRow.lines,
+      sha256: reportMarkdownRow.sha256,
+    },
+    assertionsPassed: RF_W043_HISTORICAL_FACTS.browserAssertionsPassed,
+    assertionsTotal: RF_W043_HISTORICAL_FACTS.browserAssertionsTotal,
+    screenshotCount: RF_W043_HISTORICAL_FACTS.browserScreenshots,
+    diagnosticsClean:
+      RF_W043_HISTORICAL_FACTS.browserDiagnosticsClean,
+    websocketMessageCount:
+      RF_W043_HISTORICAL_FACTS.browserWebsocketMessages,
+    starterZoneIds: [...RF_W043_HISTORICAL_FACTS.starterZoneIds],
+    scenarioFacts: Object.fromEntries(
+      Object.entries(RF_W043_HISTORICAL_FACTS.scenarioFacts).map(
+        ([key, value]) => [key, { ...value }],
+      ),
+    ),
+    residualIds: [...RF_W043_HISTORICAL_FACTS.residualIds],
+    manifest,
+    report,
+  };
 }
 
 function parseLocationArchive(buffer) {
@@ -280,6 +1544,924 @@ function parseZoneArchive(buffer) {
   return records;
 }
 
+export function loadRfW043HistoricalFixture({
+  repoRoot: rootDirectory = repoRoot,
+  sourceFixtureRoot = undefined,
+  bufferOverrides = new Map(),
+} = {}) {
+  const resolvedRoot = path.resolve(
+    rootDirectory,
+    sourceFixtureRoot ?? RF_W043_SOURCE_FIXTURE_DIRECTORY,
+  );
+  const tree = inspectFixtureTree(
+    resolvedRoot,
+    RF_W043_SOURCE_FIXTURE_EXPECTED_FILES,
+  );
+  const overrides = bufferOverrides instanceof Map
+    ? bufferOverrides
+    : new Map();
+  const files = new Map();
+  for (const relativePath of tree.fileSet) {
+    const absolutePath = path.join(resolvedRoot, relativePath);
+    const diskBuffer = fs.readFileSync(absolutePath);
+    const override = overrides.get(relativePath)
+      ?? overrides.get(normalizeRelative(absolutePath));
+    files.set(
+      relativePath,
+      override === undefined
+        ? diskBuffer
+        : Buffer.isBuffer(override)
+          ? Buffer.from(override)
+          : Buffer.from(String(override), 'utf8'),
+    );
+  }
+  const indexBuffer = files.get(
+    RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+  );
+  const indexIdentity = artifactIdentity(
+    RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+    indexBuffer,
+  );
+  fixtureEqual(
+    {
+      bytes: indexIdentity.bytes,
+      lines: indexIdentity.lines,
+      sha256: indexIdentity.sha256,
+    },
+    RF_W043_SOURCE_FIXTURE_INDEX_PIN,
+    'source-fixture-index-identity-mismatch',
+  );
+  let storedIndex;
+  try {
+    storedIndex = JSON.parse(indexBuffer.toString('utf8'));
+  } catch (error) {
+    fixtureReject('source-fixture-index-invalid-json', {
+      message: error?.message ?? String(error),
+    });
+  }
+  const sourceRows = RF_W043_HISTORICAL_SOURCE_PINS.map((pin) => {
+    const buffer = files.get(pin.fixturePath);
+    const identity = {
+      bytes: buffer.length,
+      lines: countLines(buffer),
+      sha256: sha256(buffer),
+    };
+    fixtureEqual(
+      identity,
+      { bytes: pin.bytes, lines: pin.lines, sha256: pin.sha256 },
+      'source-fixture-source-identity-mismatch',
+      { path: pin.logicalPath },
+    );
+    const text = buffer.toString('utf8');
+    const anchors = pin.anchors.map(
+      (anchor) => sourceAnchorMetadata(text, anchor),
+    );
+    fixtureGuard(
+      anchors.every(
+        (entry) => entry.occurrences > 0
+          && Number.isInteger(entry.firstLine),
+      ),
+      'source-fixture-anchor-missing',
+      { path: pin.logicalPath },
+    );
+    return {
+      key: pin.key,
+      logicalPath: pin.logicalPath,
+      fixturePath: pin.fixturePath,
+      role: pin.role,
+      anchors,
+      bytes: identity.bytes,
+      lines: identity.lines,
+      sha256: identity.sha256,
+    };
+  });
+  const browserWitnesses = RF_W043_HISTORICAL_BROWSER_WITNESS_PINS.map(
+    (pin) => {
+      const buffer = files.get(pin.fixturePath);
+      const identity = {
+        bytes: buffer.length,
+        lines: pin.fixturePath.endsWith('.png')
+          ? null
+          : countLines(buffer),
+        sha256: sha256(buffer),
+      };
+      fixtureEqual(
+        identity,
+        { bytes: pin.bytes, lines: pin.lines, sha256: pin.sha256 },
+        'source-fixture-browser-witness-identity-mismatch',
+        { path: pin.logicalOutputPath },
+      );
+      return {
+        key: pin.key,
+        logicalOutputPath: pin.logicalOutputPath,
+        fixturePath: pin.fixturePath,
+        role: pin.role,
+        bytes: identity.bytes,
+        lines: identity.lines,
+        sha256: identity.sha256,
+      };
+    },
+  );
+  const totalSourceBytes = sourceRows.reduce(
+    (total, entry) => total + entry.bytes,
+    0,
+  );
+  const totalBrowserWitnessBytes = browserWitnesses.reduce(
+    (total, entry) => total + entry.bytes,
+    0,
+  );
+  fixtureEqual(
+    {
+      totalSourceBytes,
+      aggregateSourceManifestSha256:
+        aggregateManifestSha256(sourceRows, 'logicalPath'),
+      totalBrowserWitnessBytes,
+      aggregateBrowserWitnessManifestSha256:
+        aggregateManifestSha256(
+          browserWitnesses,
+          'logicalOutputPath',
+        ),
+    },
+    {
+      totalSourceBytes: RF_W043_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+      aggregateSourceManifestSha256:
+        RF_W043_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+      totalBrowserWitnessBytes:
+        RF_W043_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+      aggregateBrowserWitnessManifestSha256:
+        RF_W043_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+    },
+    'source-fixture-aggregate-mismatch',
+  );
+  const expectedIndex = buildExpectedHistoricalIndex({
+    sourceRows,
+    browserWitnesses,
+  });
+  fixtureEqual(
+    storedIndex,
+    expectedIndex,
+    'source-fixture-index-content-mismatch',
+  );
+  fixtureGuard(
+    storedIndex.selfExcludedFromFiles
+      === RF_W043_SOURCE_FIXTURE_INDEX_FILE
+      && storedIndex.exactFileSet.includes(
+        RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+      )
+      && !storedIndex.sources.some(
+        (entry) => entry.fixturePath
+          === RF_W043_SOURCE_FIXTURE_INDEX_FILE,
+      ),
+    'source-fixture-index-self-exclusion-mismatch',
+  );
+  const sourceBuffersByKey = new Map(
+    sourceRows.map(
+      (entry) => [entry.key, files.get(entry.fixturePath)],
+    ),
+  );
+  const sourceBuffersByLogicalPath = new Map(
+    sourceRows.map(
+      (entry) => [entry.logicalPath, files.get(entry.fixturePath)],
+    ),
+  );
+  const browserWitnessBuffersByKey = new Map(
+    browserWitnesses.map(
+      (entry) => [entry.key, files.get(entry.fixturePath)],
+    ),
+  );
+  const browserWitness = inspectHistoricalBrowserWitness({
+    rows: browserWitnesses,
+    buffersByKey: browserWitnessBuffersByKey,
+  });
+  return {
+    schema: RF_W043_SOURCE_FIXTURE_SCHEMA,
+    fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+    fixtureDirectory: RF_W043_SOURCE_FIXTURE_DIRECTORY,
+    resolvedRoot,
+    browserWitnessDirectory: path.join(
+      resolvedRoot,
+      'browser-witness',
+    ),
+    exactFileSet: tree.fileSet,
+    directorySet: tree.directorySet,
+    index: storedIndex,
+    indexIdentity,
+    files,
+    sourceRows,
+    sourceBuffersByKey,
+    sourceBuffersByLogicalPath,
+    browserWitnesses,
+    browserWitnessBuffersByKey,
+    browserWitness,
+  };
+}
+
+const RF_W043_HISTORICAL_GAME_DATA_MODULE_SOURCE = [
+  'const boundsByZoneId = Object.freeze({',
+  "  '199': Object.freeze({ minX: -10000, minY: 30000, maxX: 0, maxY: 50000, width: 10000, height: 20000 }),",
+  "  '299': Object.freeze({ minX: -4000, minY: 1000, maxX: 16000, maxY: 13000, width: 20000, height: 12000 }),",
+  "  '321': Object.freeze({ minX: 35000, minY: 19000, maxX: 40000, maxY: 24000, width: 5000, height: 5000 }),",
+  "  '399': Object.freeze({ minX: 25000, minY: 20000, maxX: 45000, maxY: 30000, width: 20000, height: 10000 }),",
+  '});',
+  'export function getZone(zoneId) {',
+  '  const id = Number(zoneId);',
+  '  if (!Number.isFinite(id)) return null;',
+  '  const bounds = boundsByZoneId[String(id)];',
+  '  return { id, server: bounds ? { bounds: { ...bounds } } : null };',
+  '}',
+  'export function getZoneData(zoneId) {',
+  '  return null;',
+  '}',
+].join('\n');
+const RF_W043_HISTORICAL_GAME_DATA_MODULE_URL =
+  `data:text/javascript;base64,${
+    Buffer.from(
+      RF_W043_HISTORICAL_GAME_DATA_MODULE_SOURCE,
+      'utf8',
+    ).toString('base64')
+  }`;
+const RF_W043_HISTORICAL_AUTHORITY_URLS = new Set();
+let rfW043HistoricalGameDataHookRegistered = false;
+
+function ensureRfW043HistoricalGameDataHook() {
+  if (rfW043HistoricalGameDataHookRegistered) return;
+  fixtureGuard(
+    typeof registerHooks === 'function',
+    'historical-module-hooks-unavailable',
+  );
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (
+        specifier === './game-data.js'
+        && RF_W043_HISTORICAL_AUTHORITY_URLS.has(context.parentURL)
+      ) {
+        return {
+          url: RF_W043_HISTORICAL_GAME_DATA_MODULE_URL,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  rfW043HistoricalGameDataHookRegistered = true;
+}
+
+async function loadRfW043HistoricalModules(fixture) {
+  const sourceRoot = path.join(
+    fixture.resolvedRoot,
+    'source',
+    'gayax-web',
+  );
+  const contractPath = path.join(
+    sourceRoot,
+    'public',
+    'rf-w043-zone-announcement-contract.js',
+  );
+  const browserContractPath = path.join(
+    sourceRoot,
+    'public',
+    'rf-w043-zone-announcement-browser-contract.js',
+  );
+  const authorityPath = path.join(
+    sourceRoot,
+    'src',
+    'zone-announcement-authority.js',
+  );
+  const expectedPins = new Map(
+    fixture.sourceRows.map((entry) => [entry.key, entry.sha256]),
+  );
+  for (const [key, filePath] of [
+    ['contract', contractPath],
+    ['browserContract', browserContractPath],
+    ['authority', authorityPath],
+  ]) {
+    const actualSha256 = sha256(fs.readFileSync(filePath));
+    fixtureGuard(
+      actualSha256 === expectedPins.get(key),
+      'source-fixture-module-pin-binding-mismatch',
+      { key, actualSha256, expectedSha256: expectedPins.get(key) },
+    );
+  }
+  const authorityUrl = pathToFileURL(authorityPath).href;
+  RF_W043_HISTORICAL_AUTHORITY_URLS.add(authorityUrl);
+  ensureRfW043HistoricalGameDataHook();
+  const [contract, browserContract, authority] = await Promise.all([
+    import(pathToFileURL(contractPath).href),
+    import(pathToFileURL(browserContractPath).href),
+    import(authorityUrl),
+  ]);
+  const requiredContractExports = [
+    'RF_W043_ANNOUNCEMENT_TEMPLATE',
+    'RF_W043_ASSERTION_NAMES',
+    'RF_W043_BIT0_ZONE_IDS',
+    'RF_W043_CONTRACT_SCHEMA',
+    'RF_W043_DIRECT_NAME_WHITELIST',
+    'RF_W043_GENERATED_AT',
+    'RF_W043_ISSUE',
+    'RF_W043_ISSUE_NUMBER',
+    'RF_W043_LOCATION_SOURCE',
+    'RF_W043_MESSAGE_ID',
+    'RF_W043_RESIDUAL_REGISTER_SCHEMA',
+    'RF_W043_RESIDUAL_SPECS',
+    'RF_W043_ROUND',
+    'RF_W043_SCOPE',
+    'RF_W043_WORK_ITEM',
+    'RF_W043_ZONE_SOURCE',
+    'assertRfW043ContractInvariants',
+    'assertRfW043ResidualRegisterInvariants',
+    'createZoneAnnouncementState',
+    'resolveClassicLocation',
+    'resolveZoneRefresh',
+  ];
+  fixtureGuard(
+    requiredContractExports.every(
+      (name) => contract[name] !== undefined,
+    ),
+    'source-fixture-contract-exports-mismatch',
+  );
+  fixtureGuard(
+    typeof browserContract.inspectRfW043BrowserWiring === 'function',
+    'source-fixture-browser-contract-exports-mismatch',
+  );
+  fixtureGuard(
+    typeof authority.createZoneAnnouncementAuthority === 'function'
+      && typeof authority.getZoneAnnouncementAuthority === 'function',
+    'source-fixture-authority-exports-mismatch',
+  );
+  return {
+    contract: {
+      ...contract,
+      createZoneAnnouncementAuthority:
+        authority.createZoneAnnouncementAuthority,
+      getZoneAnnouncementAuthority:
+        authority.getZoneAnnouncementAuthority,
+    },
+    browserContract,
+    authority,
+  };
+}
+
+const DEFAULT_HISTORICAL_FIXTURE =
+  loadRfW043HistoricalFixture();
+const DEFAULT_W042B_HISTORICAL_FIXTURE =
+  loadRfW042BHistoricalFixture();
+const DEFAULT_HISTORICAL_MODULES =
+  await loadRfW043HistoricalModules(DEFAULT_HISTORICAL_FIXTURE);
+const {
+  RF_W043_ANNOUNCEMENT_TEMPLATE,
+  RF_W043_ASSERTION_NAMES,
+  RF_W043_BIT0_ZONE_IDS,
+  RF_W043_CONTRACT_SCHEMA,
+  RF_W043_DIRECT_NAME_WHITELIST,
+  RF_W043_GENERATED_AT,
+  RF_W043_ISSUE,
+  RF_W043_ISSUE_NUMBER,
+  RF_W043_LOCATION_SOURCE,
+  RF_W043_MESSAGE_ID,
+  RF_W043_RESIDUAL_REGISTER_SCHEMA,
+  RF_W043_RESIDUAL_SPECS,
+  RF_W043_ROUND,
+  RF_W043_SCOPE,
+  RF_W043_WORK_ITEM,
+  RF_W043_ZONE_SOURCE,
+  assertRfW043ContractInvariants,
+  assertRfW043ResidualRegisterInvariants,
+  createZoneAnnouncementState,
+  resolveClassicLocation,
+  resolveZoneRefresh,
+} = DEFAULT_HISTORICAL_MODULES.contract;
+const {
+  inspectRfW043BrowserWiring,
+} = DEFAULT_HISTORICAL_MODULES.browserContract;
+const {
+  createZoneAnnouncementAuthority,
+} = DEFAULT_HISTORICAL_MODULES.authority;
+const historicalAuthorityCache = new Map();
+
+export function getRfW043HistoricalFixture() {
+  return DEFAULT_HISTORICAL_FIXTURE;
+}
+
+export function getRfW043HistoricalModules() {
+  return DEFAULT_HISTORICAL_MODULES;
+}
+
+export function getRfW043HistoricalAuthority(zoneId) {
+  const cacheKey = String(zoneId);
+  if (!historicalAuthorityCache.has(cacheKey)) {
+    historicalAuthorityCache.set(
+      cacheKey,
+      DEFAULT_HISTORICAL_MODULES.authority
+        .getZoneAnnouncementAuthority(zoneId),
+    );
+  }
+  return structuredClone(historicalAuthorityCache.get(cacheKey));
+}
+
+export function inspectRfW043SourceInputs(
+  overrides = new Map(),
+  fixture = DEFAULT_HISTORICAL_FIXTURE,
+) {
+  const lookup = overrides instanceof Map ? overrides : new Map();
+  return new Map(fixture.sourceRows.map((row) => {
+    const normalized = normalizeRelative(row.logicalPath);
+    const override = lookup.get(normalized) ?? lookup.get(row.logicalPath);
+    const historical = fixture.sourceBuffersByLogicalPath.get(
+      normalized,
+    );
+    const buffer = override === undefined
+      ? Buffer.from(historical)
+      : Buffer.isBuffer(override)
+        ? Buffer.from(override)
+        : Buffer.from(String(override), 'utf8');
+    return [normalized, buffer];
+  }));
+}
+
+function inspectCurrentSourceRootBoundary(currentSourceRoot) {
+  fixtureGuard(
+    typeof currentSourceRoot === 'string'
+      && currentSourceRoot.trim().length > 0,
+    'current-source-root-invalid',
+  );
+  const resolvedRoot = path.resolve(currentSourceRoot);
+  let rootStat;
+  try {
+    rootStat = fs.lstatSync(resolvedRoot);
+  } catch (error) {
+    fixtureReject('current-source-root-unreadable', {
+      currentSourceRoot: resolvedRoot,
+      reason: error?.code ?? error?.message ?? String(error),
+    });
+  }
+  fixtureGuard(
+    !rootStat.isSymbolicLink(),
+    'current-source-root-is-symlink-or-junction',
+    { currentSourceRoot: resolvedRoot },
+  );
+  fixtureGuard(
+    rootStat.isDirectory(),
+    'current-source-root-not-directory',
+    { currentSourceRoot: resolvedRoot },
+  );
+  return resolvedRoot;
+}
+
+function pathContains(root, target) {
+  const relative = path.relative(root, target);
+  return (
+    relative === ''
+    || (
+      relative !== '..'
+      && !relative.startsWith(`..${path.sep}`)
+      && !path.isAbsolute(relative)
+    )
+  );
+}
+
+function inspectCurrentSourcePathBoundary(
+  resolvedRoot,
+  logicalPath,
+) {
+  fixtureGuard(
+    typeof logicalPath === 'string' && logicalPath.length > 0,
+    'current-source-logical-path-invalid',
+    { logicalPath },
+  );
+  const normalizedPath = logicalPath.replaceAll('\\', '/');
+  fixtureGuard(
+    !path.isAbsolute(logicalPath)
+      && normalizedPath === logicalPath
+      && !normalizedPath.split('/').some(
+        (segment) => (
+          segment === ''
+          || segment === '.'
+          || segment === '..'
+        ),
+      ),
+    'current-source-logical-path-invalid',
+    { logicalPath },
+  );
+  const segments = logicalPath.split('/');
+  let cursor = resolvedRoot;
+  for (let index = 0; index < segments.length; index += 1) {
+    cursor = path.join(cursor, segments[index]);
+    fixtureGuard(
+      pathContains(resolvedRoot, cursor),
+      'current-source-path-escapes-root',
+      { logicalPath },
+    );
+    let stat;
+    try {
+      stat = fs.lstatSync(cursor);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        return {
+          target: cursor,
+          stat: null,
+          boundary: 'missing',
+        };
+      }
+      fixtureReject('current-source-path-unreadable', {
+        logicalPath,
+        reason: error?.code ?? error?.message ?? String(error),
+      });
+    }
+    if (stat.isSymbolicLink()) {
+      fixtureReject(
+        index === segments.length - 1
+          ? 'current-source-leaf-is-symlink-or-junction'
+          : 'current-source-nested-is-symlink-or-junction',
+        { logicalPath, target: cursor },
+      );
+    }
+    if (index < segments.length - 1 && !stat.isDirectory()) {
+      fixtureReject('current-source-ancestor-not-directory', {
+        logicalPath,
+        segment: segments.slice(0, index + 1).join('/'),
+      });
+    }
+    if (index === segments.length - 1) {
+      return {
+        target: cursor,
+        stat,
+        boundary: stat.isFile() ? 'regular-file' : 'non-regular',
+      };
+    }
+  }
+  fixtureReject('current-source-path-unresolved', { logicalPath });
+}
+
+export function inspectRfW043SourceDrift({
+  repoRoot: rootDirectory = repoRoot,
+  sourceFixtureRoot = undefined,
+  currentSourceRoot = rootDirectory,
+} = {}) {
+  const fixture = loadRfW043HistoricalFixture({
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+  });
+  const historicalBundle = (
+    fixture.resolvedRoot
+    === path.resolve(repoRoot, RF_W043_SOURCE_FIXTURE_DIRECTORY)
+  )
+    ? createRfW043Bundle()
+    : createRfW043Bundle({
+      repoRoot: rootDirectory,
+      sourceFixtureRoot: fixture.resolvedRoot,
+    });
+  const historicalIntegrity = verifyRfW043BundleIntegrity(
+    historicalBundle,
+  );
+  fixtureEqual(
+    historicalIntegrity.status,
+    'verified',
+    'source-drift-historical-readback-not-verified',
+    { mismatches: historicalIntegrity.mismatches },
+  );
+  const resolvedCurrentRoot = inspectCurrentSourceRootBoundary(
+    currentSourceRoot,
+  );
+  const sourceEntries = [];
+  const anchorEntries = [];
+  for (const historical of fixture.sourceRows) {
+    const boundary = inspectCurrentSourcePathBoundary(
+      resolvedCurrentRoot,
+      historical.logicalPath,
+    );
+    let status;
+    let reason = null;
+    let actual = null;
+    let currentText = null;
+    if (!boundary.stat) {
+      status = 'missing';
+      reason = 'missing';
+    } else if (!boundary.stat.isFile()) {
+      status = 'drifted';
+      reason = 'non-regular';
+    } else {
+      const buffer = fs.readFileSync(boundary.target);
+      actual = {
+        bytes: buffer.length,
+        lines: countLines(buffer),
+        sha256: sha256(buffer),
+      };
+      currentText = buffer.toString('utf8');
+      status = (
+        actual.bytes === historical.bytes
+        && actual.lines === historical.lines
+        && actual.sha256 === historical.sha256
+      )
+        ? 'unchanged'
+        : 'drifted';
+      reason = status === 'unchanged'
+        ? null
+        : 'source-identity-mismatch';
+    }
+    const currentAnchors = historical.anchors.map((anchor) => {
+      const current = typeof currentText === 'string'
+        ? sourceAnchorMetadata(currentText, anchor.anchor)
+        : {
+          anchor: anchor.anchor,
+          occurrences: 0,
+          firstLine: null,
+        };
+      const occurrenceDrift =
+        current.occurrences !== anchor.occurrences;
+      const lineDrift = current.firstLine !== anchor.firstLine;
+      const entry = {
+        sourceKey: historical.key,
+        logicalPath: historical.logicalPath,
+        anchor: anchor.anchor,
+        historicalOccurrences: anchor.occurrences,
+        currentOccurrences: current.occurrences,
+        historicalFirstLine: anchor.firstLine,
+        currentFirstLine: current.firstLine,
+        occurrenceDrift,
+        lineDrift,
+        exact: !occurrenceDrift && !lineDrift,
+      };
+      anchorEntries.push(entry);
+      return entry;
+    });
+    sourceEntries.push({
+      key: historical.key,
+      logicalPath: historical.logicalPath,
+      fixturePath: historical.fixturePath,
+      status,
+      reason,
+      boundary: boundary.boundary,
+      byteDrift: status !== 'unchanged',
+      expected: {
+        bytes: historical.bytes,
+        lines: historical.lines,
+        sha256: historical.sha256,
+      },
+      actual,
+      anchors: {
+        checkedCount: currentAnchors.length,
+        exactCount: currentAnchors.filter(
+          (entry) => entry.exact,
+        ).length,
+        driftCount: currentAnchors.filter(
+          (entry) => !entry.exact,
+        ).length,
+        entries: currentAnchors,
+      },
+    });
+  }
+  const byteDrift = {
+    sourceRootBoundary: 'current-working-tree-read-only',
+    rootLstatRegularDirectory: true,
+    nestedJunctionsRejected: true,
+    leafJunctionsRejected: true,
+    lexicalPathContainmentVerified: true,
+    checkedSourceCount: sourceEntries.length,
+    unchangedSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'unchanged',
+    ).length,
+    driftedSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'drifted',
+    ).length,
+    missingSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'missing',
+    ).length,
+    nonRegularSourceCount: sourceEntries.filter(
+      (entry) => entry.boundary === 'non-regular',
+    ).length,
+    totalHistoricalBytes: fixture.index.totalSourceBytes,
+    totalCurrentBytes: sourceEntries.reduce(
+      (total, entry) => total + (entry.actual?.bytes ?? 0),
+      0,
+    ),
+    entries: sourceEntries,
+  };
+  const anchorDrift = {
+    checkedCount: anchorEntries.length,
+    exactCount: anchorEntries.filter(
+      (entry) => entry.exact,
+    ).length,
+    driftCount: anchorEntries.filter(
+      (entry) => !entry.exact,
+    ).length,
+    entries: anchorEntries,
+  };
+  const driftDetected = (
+    byteDrift.driftedSourceCount > 0
+    || byteDrift.missingSourceCount > 0
+    || anchorDrift.driftCount > 0
+  );
+  return {
+    mode: 'source-drift',
+    workItem: 'RF-W043',
+    issue: '#130',
+    status: driftDetected ? 'drift-detected' : 'no-drift',
+    driftDetected,
+    historicalReadback: {
+      status: historicalIntegrity.status,
+      assertions:
+        historicalBundle.manifest.summary.assertionsPassed,
+      assertionsTotal:
+        historicalBundle.manifest.summary.assertionsTotal,
+      fixtureOnly: true,
+      currentWorkingTreeRead: false,
+      fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+      snapshotIndexSha256: fixture.indexIdentity.sha256,
+      browserWitnessStatus: fixture.browserWitness.status,
+    },
+    sourceFixture: {
+      schema: RF_W043_SOURCE_FIXTURE_SCHEMA,
+      fixtureIdentifier: RF_W043_SOURCE_FIXTURE_IDENTIFIER,
+      fixtureDirectory: RF_W043_SOURCE_FIXTURE_DIRECTORY,
+      snapshotIndexPin: {
+        ...RF_W043_SOURCE_FIXTURE_INDEX_PIN,
+      },
+      exactFileCount: RF_W043_SOURCE_FIXTURE_EXPECTED_FILES.length,
+      sourceFileCount: fixture.sourceRows.length,
+      browserWitnessFileCount: fixture.browserWitnesses.length,
+      totalSourceBytes:
+        RF_W043_SOURCE_FIXTURE_TOTAL_SOURCE_BYTES,
+      totalBrowserWitnessBytes:
+        RF_W043_SOURCE_FIXTURE_TOTAL_BROWSER_WITNESS_BYTES,
+      aggregateSourceManifestSha256:
+        RF_W043_SOURCE_FIXTURE_AGGREGATE_SOURCE_MANIFEST_SHA256,
+      aggregateBrowserWitnessManifestSha256:
+        RF_W043_SOURCE_FIXTURE_AGGREGATE_BROWSER_WITNESS_MANIFEST_SHA256,
+    },
+    byteDrift,
+    anchorDrift,
+    readonlyBoundary: {
+      currentProductModulesImported: false,
+      currentSourcesParticipateInHistoricalExitCode: false,
+      historicalFixtureModified: false,
+      currentSourceRoot: resolvedCurrentRoot,
+      symlinkAndJunctionPolicy:
+        'fail-closed-on-root-nested-and-leaf-links',
+    },
+  };
+}
+
+export function inspectRfW043Supersession({
+  repoRoot: rootDirectory = repoRoot,
+  currentSourceRoot = rootDirectory,
+} = {}) {
+  const resolvedRoot = inspectCurrentSourceRootBoundary(
+    currentSourceRoot,
+  );
+  const signals = [];
+  for (const logicalPath of RF_W043_SUPERSESSION_EXISTENCE_PATHS) {
+    const boundary = inspectCurrentSourcePathBoundary(
+      resolvedRoot,
+      logicalPath,
+    );
+    if (!boundary.stat) continue;
+    signals.push({
+      kind: boundary.stat.isFile()
+        ? 'rf-w044-module-present'
+        : 'rf-w044-module-non-regular',
+      path: logicalPath,
+    });
+  }
+  for (const logicalPath of RF_W043_SUPERSESSION_CONTENT_PATHS) {
+    const boundary = inspectCurrentSourcePathBoundary(
+      resolvedRoot,
+      logicalPath,
+    );
+    if (!boundary.stat) continue;
+    if (!boundary.stat.isFile()) {
+      signals.push({
+        kind: 'supersession-source-non-regular',
+        path: logicalPath,
+      });
+      continue;
+    }
+    const text = fs.readFileSync(boundary.target, 'utf8');
+    const matches = [...new Set(
+      text.match(
+        new RegExp(RF_W043_SUPERSESSION_PATTERN.source, 'g'),
+      ) ?? [],
+    )];
+    if (matches.length > 0) {
+      signals.push({
+        kind: 'rf-w044-runtime-reference',
+        path: logicalPath,
+        markers: matches,
+      });
+    }
+  }
+  return {
+    schema: 'gayax-rf-w043-rf-w044-supersession-check-v1',
+    checkedRoot: resolvedRoot,
+    superseded: signals.length > 0,
+    supersededBy: signals.length > 0 ? 'RF-W044' : null,
+    signals,
+    readonlyBoundary: {
+      writesPerformed: false,
+      rfW044FilesModified: false,
+    },
+  };
+}
+
+export function inspectRfW043BrowserWriteGuard({
+  repoRoot: rootDirectory = repoRoot,
+  sourceFixtureRoot = undefined,
+  currentSourceRoot = rootDirectory,
+  supersessionRoot = currentSourceRoot,
+} = {}) {
+  const blockingReasons = [];
+  let drift = null;
+  let supersession = null;
+  try {
+    drift = inspectRfW043SourceDrift({
+      repoRoot: rootDirectory,
+      sourceFixtureRoot,
+      currentSourceRoot,
+    });
+    if (drift.driftDetected) {
+      blockingReasons.push({
+        code: 'source-drift-detected',
+        unchanged: drift.byteDrift.unchangedSourceCount,
+        drifted: drift.byteDrift.driftedSourceCount,
+        missing: drift.byteDrift.missingSourceCount,
+        driftedPaths: drift.byteDrift.entries
+          .filter((entry) => entry.status !== 'unchanged')
+          .map((entry) => ({
+            path: entry.logicalPath,
+            status: entry.status,
+          })),
+      });
+    }
+  } catch (error) {
+    blockingReasons.push({
+      code: 'source-drift-check-failed',
+      message: error?.message ?? String(error),
+    });
+  }
+  try {
+    supersession = inspectRfW043Supersession({
+      repoRoot: rootDirectory,
+      currentSourceRoot: supersessionRoot,
+    });
+    if (supersession.superseded) {
+      blockingReasons.push({
+        code: 'rf-w044-superseded',
+        supersededBy: supersession.supersededBy,
+        signals: supersession.signals,
+      });
+    }
+  } catch (error) {
+    blockingReasons.push({
+      code: 'supersession-check-failed',
+      message: error?.message ?? String(error),
+    });
+  }
+  return {
+    schema: 'gayax-rf-w043-browser-write-guard-v1',
+    allowed: blockingReasons.length === 0,
+    blockingCodes: blockingReasons.map((entry) => entry.code),
+    blockingReasons,
+    drift,
+    supersession,
+    policy: {
+      failClosedBeforeOutputDeletion: true,
+      failClosedOnSourceDrift: true,
+      failClosedOnRfW044Supersession: true,
+      historicalFixtureWriteAllowed: false,
+      currentRuntimeObservationMustBeLabelled: true,
+    },
+  };
+}
+
+export function verifyRfW043HistoricalBrowserWitness({
+  repoRoot: rootDirectory = repoRoot,
+  sourceFixtureRoot = undefined,
+} = {}) {
+  try {
+    const fixture = loadRfW043HistoricalFixture({
+      repoRoot: rootDirectory,
+      sourceFixtureRoot,
+    });
+    return {
+      status: 'verified',
+      mismatches: [],
+      fixture,
+      witness: fixture.browserWitness,
+      sourceObservation: RF_W043_SOURCE_OBSERVATION_BINDING,
+    };
+  } catch (error) {
+    return {
+      status: 'failed',
+      mismatches: [mismatch('historical-browser-witness-invalid', {
+        code: error?.code ?? null,
+        message: error?.message ?? String(error),
+      })],
+      fixture: null,
+      witness: null,
+      sourceObservation: RF_W043_SOURCE_OBSERVATION_BINDING,
+    };
+  }
+}
+
 function localFromClassicWorld(worldX, worldY, bounds) {
   return {
     x: worldX / 20 - bounds.minX,
@@ -369,7 +2551,7 @@ function evaluateAssertions({
           .sort((left, right) => left - right),
         [0, 200],
       );
-      const authority = getZoneAnnouncementAuthority(199);
+      const authority = getRfW043HistoricalAuthority(199);
       assert.equal(authority.locationRecords.length, 47);
       assert.deepEqual(
         authority.locationRecords.map((record) => ({
@@ -401,7 +2583,7 @@ function evaluateAssertions({
     [RF_W043_ASSERTION_NAMES[2], () => {
       assert.equal(zones.length, 49);
       assert.equal(new Set(zones.map((zone) => zone.id)).size, 49);
-      const authority = getZoneAnnouncementAuthority(199);
+      const authority = getRfW043HistoricalAuthority(199);
       assert.equal(authority.zones.length, 49);
       assert.deepEqual(
         authority.zones.map((zone) => ({
@@ -463,7 +2645,7 @@ function evaluateAssertions({
       return 'bit0=11, direct whitelist=7, unlisted=107/131/420/520';
     }],
     [RF_W043_ASSERTION_NAMES[4], () => {
-      const authority = getZoneAnnouncementAuthority(321);
+      const authority = getRfW043HistoricalAuthority(321);
       const zone321 = authority.zones.find((zone) => zone.id === 321);
       assert.equal(zone321?.name, '水牢');
       assert.equal(zone321?.type, 3);
@@ -513,7 +2695,7 @@ function evaluateAssertions({
         { zoneId: '399', name: '兰蒂', x: 3830, y: 1375, id: 1301 },
       ];
       context.starterSpawns = expected.map((entry) => {
-        const authority = getZoneAnnouncementAuthority(entry.zoneId);
+        const authority = getRfW043HistoricalAuthority(entry.zoneId);
         const result = resolveZoneRefresh(
           createZoneAnnouncementState(),
           authority,
@@ -854,18 +3036,18 @@ function evaluateAssertions({
       return 'zoneId=0 first hit reuses current zone name';
     }],
     [RF_W043_ASSERTION_NAMES[13], () => {
-      const zone199 = getZoneAnnouncementAuthority(199).zones.find((zone) => zone.id === 199);
-      const zone321 = getZoneAnnouncementAuthority(321).zones.find((zone) => zone.id === 321);
+      const zone199 = getRfW043HistoricalAuthority(199).zones.find((zone) => zone.id === 199);
+      const zone321 = getRfW043HistoricalAuthority(321).zones.find((zone) => zone.id === 321);
       assert.equal(zone199?.runtimeFlags & 1, 0);
       assert.equal(zone321?.runtimeFlags & 1, 1);
       const resolver = resolveZoneRefresh(
         createZoneAnnouncementState(),
-        getZoneAnnouncementAuthority(199),
+        getRfW043HistoricalAuthority(199),
         { zoneId: '199', x: 1038, y: 13035.6015625, acp: 936 },
       );
       const direct = resolveZoneRefresh(
         createZoneAnnouncementState(),
-        getZoneAnnouncementAuthority(321),
+        getRfW043HistoricalAuthority(321),
         { zoneId: '321', x: 4611.5, y: 1814.301, acp: 936 },
       );
       assert.equal(resolver.branch, 'location-resolver');
@@ -890,7 +3072,7 @@ function evaluateAssertions({
       });
       const result = resolveZoneRefresh(
         initial,
-        getZoneAnnouncementAuthority(107),
+        getRfW043HistoricalAuthority(107),
         { zoneId: '107', x: 100, y: 100, acp: 936 },
       );
       assert.equal(result.branch, 'zone-direct-name-unlisted');
@@ -909,62 +3091,27 @@ function evaluateAssertions({
       return 'Zone 107 returns without resolver or name update';
     }],
     [RF_W043_ASSERTION_NAMES[15], () => {
-      const world = WORLDS.get('199');
-      const hub = new GameHub({
-        saveCharacterRuntime() {},
-        saveCharacterPosition() {},
-      }, {
-        worlds: new Map([[world.id, world]]),
-        now: () => 1_000_000,
-        monotonicNow: () => 0,
-        logger: { error() {} },
-        config: {
-          ...config,
-          tickRate: 20,
-          snapshotRate: 10,
-          mobAiEnabled: false,
-        },
-      });
-      const runtime = hub.runtimes.get(world.id);
-      const entity = {
-        id: 101,
-        name: 'RFW043',
-        color: '#65d6c4',
-        x: 1038,
-        y: 13035.6015625,
-        hp: 200,
-        maxHp: 200,
-        mp: 100,
-        maxMp: 100,
-        sp: 100,
-        maxSp: 100,
-        moveSpeed: 100,
-        dirX: 0,
-        dirY: 0,
-        dead: false,
-        respawnAt: null,
-        level: 1,
-      };
-      runtime.entities.set(entity.id, entity);
-      const connection = {
-        id: 'rf-w043-verifier-connection',
-        ws: { readyState: 1, send() {} },
-        state: 'active',
-        runtime,
-        entity,
-        character: { id: entity.id },
-        outSeq: 0,
-        lastClientSeq: 0,
-        lastInputSeq: 0,
-        lastJumpSeq: 0,
-        dirX: 0,
-        dirY: 0,
-      };
-      hub.visibleMobs = () => [];
-      hub.questSummaries = () => [];
-      hub.playerPayload = () => ({});
-      const session = hub.sessionPayload(connection, runtime);
-      const authority = session.zoneAnnouncementAuthority;
+      const realtimeSource = DEFAULT_HISTORICAL_FIXTURE
+        .sourceBuffersByLogicalPath
+        .get('gayax-web/src/realtime.js')
+        .toString('utf8');
+      const authoritySource = DEFAULT_HISTORICAL_FIXTURE
+        .sourceBuffersByLogicalPath
+        .get('gayax-web/src/zone-announcement-authority.js')
+        .toString('utf8');
+      assert.match(
+        realtimeSource,
+        /zoneAnnouncementAuthority:\s*getZoneAnnouncementAuthority\(runtime\.world\.id\)/,
+      );
+      assert.match(
+        realtimeSource,
+        /getZoneAnnouncementAuthority,\s*\n\}\s*from '\.\/zone-announcement-authority\.js';/,
+      );
+      assert.match(
+        authoritySource,
+        /export function getZoneAnnouncementAuthority\(zoneId\)/,
+      );
+      const authority = getRfW043HistoricalAuthority(199);
       assert.equal(authority.schema, 'gayax-rf-w043-zone-announcement-authority-v1');
       assert.equal(authority.locationRecords.length, 47);
       assert.equal(authority.zones.length, 49);
@@ -976,7 +3123,7 @@ function evaluateAssertions({
       const resolved = resolveZoneRefresh(
         createZoneAnnouncementState(),
         authority,
-        { zoneId: '199', x: entity.x, y: entity.y },
+        { zoneId: '199', x: 1038, y: 13035.6015625 },
       );
       assert.equal(resolved.name, '图本萨');
       assert.equal(resolved.shouldAnnounce, true);
@@ -1231,8 +3378,19 @@ export function renderRfW043Report(contract, residualRegister) {
   return lines.join('\n');
 }
 
-export function createRfW043Bundle({ sourceOverrides = new Map() } = {}) {
-  const sourceBuffers = inspectRfW043SourceInputs(sourceOverrides);
+export function createRfW043Bundle({
+  repoRoot: rootDirectory = repoRoot,
+  sourceFixtureRoot = undefined,
+  sourceOverrides = new Map(),
+} = {}) {
+  const fixture = loadRfW043HistoricalFixture({
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+  });
+  const sourceBuffers = inspectRfW043SourceInputs(
+    sourceOverrides,
+    fixture,
+  );
   const sourceInputs = [...sourceBuffers.entries()]
     .map(([relativePath, buffer]) => (
       sourceIdentity(relativePath, buffer)
@@ -1248,15 +3406,17 @@ export function createRfW043Bundle({ sourceOverrides = new Map() } = {}) {
   );
   const locationRecords = parseLocationArchive(locationBuffer);
   const zones = parseZoneArchive(zonesBuffer);
-  const gameAppBuffer = fs.readFileSync(
-    path.join(webRoot, 'public', 'game-app.js'),
+  const gameAppBuffer = sourceBuffers.get(
+    'gayax-web/public/game-app.js',
   );
-  const w042ContractBuffer = fs.readFileSync(
-    path.join(webRoot, 'public', 'rf-w042-zone-map-hud-contract.js'),
-  );
-  const w042TestBuffer = fs.readFileSync(
-    path.join(webRoot, 'test', 'rf-w042-zone-map-hud.test.js'),
-  );
+  const w042ContractBuffer =
+    DEFAULT_W042B_HISTORICAL_FIXTURE.sourceBuffersByLogicalPath.get(
+      'gayax-web/public/rf-w042-zone-map-hud-contract.js',
+    );
+  const w042TestBuffer =
+    DEFAULT_W042B_HISTORICAL_FIXTURE.sourceBuffersByLogicalPath.get(
+      'gayax-web/test/rf-w042-zone-map-hud.test.js',
+    );
   const { assertions, context } = evaluateAssertions({
     locationBuffer,
     zonesBuffer,
@@ -1330,6 +3490,8 @@ export function createRfW043Bundle({ sourceOverrides = new Map() } = {}) {
     files: orderedFiles,
     sourceBuffers,
     sourceInputs,
+    fixture,
+    historicalModules: DEFAULT_HISTORICAL_MODULES,
   };
 }
 
@@ -1641,18 +3803,40 @@ export function parseRfW043VerifierArgs(argv) {
   if (argv.length !== 1) throw new Error('一次只能指定一个参数');
   const [argument] = argv;
   if (argument === '--verify') return { mode: 'verify' };
+  if (argument === '--source-drift') return { mode: 'source-drift' };
   if (argument === '--help' || argument === '-h') return { mode: 'help' };
   throw new Error(`未知参数：${argument}`);
 }
 
 function helpText() {
   return [
-    '用法：node scripts/verify-rf-w043-zone-announcement.mjs [--verify|--help]',
+    '用法：node scripts/verify-rf-w043-zone-announcement.mjs [--verify|--source-drift|--help]',
     '',
-    '  --verify  只读复算 RF-W043 原表/状态机/会话合同，并校验 4 文件 exact-set',
-    '  --help    显示帮助',
+    '  --verify        只读回读 RF-W043 历史 fixture 与 4 文件 exact-set',
+    '  --source-drift  只读比较历史 fixture 与当前工作树 12 个源；漂移不改变历史退出码',
+    '  --help          显示帮助',
     '',
-    '无参数等价于 --verify；缺失、额外、目录/普通文件、链接或篡改均 fail-closed。',
+    '无参数等价于 --verify；fixture 缺失、额外、目录/普通文件、链接或篡改均 fail-closed。',
+    '',
+  ].join('\n');
+}
+
+function sourceDriftText(result) {
+  const byteDrift = result.byteDrift;
+  const anchorDrift = result.anchorDrift;
+  return [
+    '[verify-rf-w043-zone-announcement] source-drift',
+    `status=${result.status}`,
+    `driftDetected=${result.driftDetected}`,
+    `historicalReadback=${result.historicalReadback.status}`,
+    `assertions=${result.historicalReadback.assertions}/${result.historicalReadback.assertionsTotal}`,
+    `browserWitness=${result.historicalReadback.browserWitnessStatus}`,
+    `sources=${byteDrift.checkedSourceCount},unchanged:${byteDrift.unchangedSourceCount},drifted:${byteDrift.driftedSourceCount},missing:${byteDrift.missingSourceCount}`,
+    `anchors=${anchorDrift.checkedCount},exact:${anchorDrift.exactCount},drifted:${anchorDrift.driftCount}`,
+    ...byteDrift.entries.map((entry) => (
+      `source.${entry.key}[${entry.logicalPath}]=${entry.status},reason:${entry.reason ?? 'none'},bytes:${entry.actual?.bytes ?? 'null'},sha256:${entry.actual?.sha256 ?? 'null'}`
+    )),
+    'currentSourcesParticipateInHistoricalExitCode=false',
     '',
   ].join('\n');
 }
@@ -1660,7 +3844,12 @@ function helpText() {
 export function runRfW043VerifierCli(
   argv = process.argv.slice(2),
   directory = RF_W043_OUTPUT_DIRECTORY,
-  { bundle: injectedBundle = null } = {},
+  {
+    bundle: injectedBundle = null,
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+  } = {},
 ) {
   let options;
   try {
@@ -1676,12 +3865,32 @@ export function runRfW043VerifierCli(
     return { exitCode: 0, stdout: helpText(), stderr: '' };
   }
   try {
-    const bundle = injectedBundle ?? createRfW043Bundle();
+    if (options.mode === 'source-drift') {
+      const drift = inspectRfW043SourceDrift({
+        repoRoot: rootDirectory,
+        sourceFixtureRoot,
+        currentSourceRoot,
+      });
+      return {
+        exitCode: 0,
+        stdout: sourceDriftText(drift),
+        stderr: '',
+      };
+    }
+    const fixtureOptions = {
+      repoRoot: rootDirectory,
+      ...(sourceFixtureRoot === undefined
+        ? {}
+        : { sourceFixtureRoot }),
+    };
+    const bundle = injectedBundle
+      ?? createRfW043Bundle(fixtureOptions);
     const second = injectedBundle
       ? createRfW043Bundle({
           sourceOverrides: new Map(bundle.sourceBuffers),
+          ...fixtureOptions,
         })
-      : createRfW043Bundle();
+      : createRfW043Bundle(fixtureOptions);
     const mismatches = [];
     for (const name of RF_W043_VERIFIER_ARTIFACT_NAMES) {
       if (!bundle.files.get(name)?.equals(second.files.get(name))) {
@@ -1718,6 +3927,10 @@ export function runRfW043VerifierCli(
         `residuals=${summary.residualCount}`,
         `location.sha256=${summary.locationSha256}`,
         `zones.sha256=${summary.zonesSha256}`,
+        `fixture.identifier=${bundle.fixture.fixtureIdentifier}`,
+        `fixture.files=${bundle.fixture.exactFileSet.length}`,
+        `historicalSources=${bundle.fixture.sourceRows.length}/12,sourceDrift=isolated`,
+        `browserWitness=${bundle.fixture.browserWitness.status}`,
         `manifest.sha256=${sha256(manifestBuffer)}`,
         '',
       ].join('\n'),

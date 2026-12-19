@@ -6,31 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { chromium } from 'file:///C:/Users/hyc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core/index.mjs';
-
 import {
-  createZoneAnnouncementState,
-  resolveZoneRefresh,
-} from '../public/rf-w043-zone-announcement-contract.js';
-import {
-  RF_W043_BROWSER_ALL_DATASET_KEYS,
-  RF_W043_BROWSER_ASSERTION_NAMES,
-  RF_W043_BROWSER_GENERATED_AT,
-  RF_W043_BROWSER_ISSUE,
-  RF_W043_BROWSER_ISSUE_NUMBER,
-  RF_W043_BROWSER_MANIFEST_SCHEMA,
-  RF_W043_BROWSER_ORDINARY_TRAVEL_SCENARIO,
-  RF_W043_BROWSER_REPORT_SCHEMA,
-  RF_W043_BROWSER_ROUND,
-  RF_W043_BROWSER_STARTERS,
-  RF_W043_BROWSER_STARTER_SCENARIOS,
-  RF_W043_BROWSER_WORK_ITEM,
-  RF_W043_BROWSER_ZONE321_SCENARIO,
-  assertRfW043BrowserContractInvariants,
-  buildExpectedAnnouncementDataset,
-} from '../public/rf-w043-zone-announcement-browser-contract.js';
-import { getZoneAnnouncementAuthority } from '../src/zone-announcement-authority.js';
-import { createApplication } from '../src/server.js';
+  getRfW043HistoricalAuthority,
+  getRfW043HistoricalModules,
+  inspectRfW043BrowserWriteGuard,
+  verifyRfW043HistoricalBrowserWitness,
+} from './verify-rf-w043-zone-announcement.mjs';
 
 export const RF_W043_BROWSER_VIEWPORT = Object.freeze({
   width: 1440,
@@ -39,14 +20,18 @@ export const RF_W043_BROWSER_VIEWPORT = Object.freeze({
 });
 export const RF_W043_CHROME_PATH =
   'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PLAYWRIGHT_MODULE_URL =
+  'file:///C:/Users/hyc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core/index.mjs';
 
 const scriptPath = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(scriptPath), '..');
+const repoRoot = path.resolve(projectRoot, '..');
 export const RF_W043_BROWSER_OUTPUT_DIRECTORY = path.join(
   projectRoot,
   'output',
   'rf-w043-zone-announcement-browser',
 );
+const defaultOutputDirectory = RF_W043_BROWSER_OUTPUT_DIRECTORY;
 const REPORT_JSON = 'report.json';
 const REPORT_MARKDOWN = 'report.md';
 const MANIFEST_JSON = 'manifest.json';
@@ -62,6 +47,29 @@ const characterNames = Object.freeze({
   '299': 'W043维奥瓦',
   '399': 'W043兰蒂',
 });
+const historicalModules = getRfW043HistoricalModules();
+const {
+  createZoneAnnouncementState,
+  resolveZoneRefresh,
+} = historicalModules.contract;
+const {
+  RF_W043_BROWSER_ALL_DATASET_KEYS,
+  RF_W043_BROWSER_ASSERTION_NAMES,
+  RF_W043_BROWSER_GENERATED_AT,
+  RF_W043_BROWSER_ISSUE,
+  RF_W043_BROWSER_ISSUE_NUMBER,
+  RF_W043_BROWSER_MANIFEST_SCHEMA,
+  RF_W043_BROWSER_ORDINARY_TRAVEL_SCENARIO,
+  RF_W043_BROWSER_REPORT_SCHEMA,
+  RF_W043_BROWSER_ROUND,
+  RF_W043_BROWSER_STARTERS,
+  RF_W043_BROWSER_STARTER_SCENARIOS,
+  RF_W043_BROWSER_WORK_ITEM,
+  RF_W043_BROWSER_ZONE321_SCENARIO,
+  assertRfW043BrowserContractInvariants,
+  buildExpectedAnnouncementDataset,
+} = historicalModules.browserContract;
+const getZoneAnnouncementAuthority = getRfW043HistoricalAuthority;
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -796,8 +804,48 @@ function prepareOutputDirectory(outputDirectory) {
 }
 
 export async function runRfW043BrowserEvidence(
-  outputDirectory = RF_W043_BROWSER_OUTPUT_DIRECTORY,
+  outputDirectory = defaultOutputDirectory,
+  {
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+    supersessionRoot = currentSourceRoot,
+  } = {},
 ) {
+  const guardOptions = {
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+    currentSourceRoot,
+    supersessionRoot,
+  };
+  const writeGuard = inspectRfW043BrowserWriteGuard(guardOptions);
+  if (!writeGuard.allowed) {
+    const error = new Error(JSON.stringify({
+      code: 'browser-write-blocked-before-output-deletion',
+      blockingReasons: writeGuard.blockingReasons,
+    }));
+    error.code = 'browser-write-blocked-before-output-deletion';
+    error.guard = writeGuard;
+    throw error;
+  }
+  const [
+    { chromium },
+    { createApplication },
+  ] = await Promise.all([
+    import(PLAYWRIGHT_MODULE_URL),
+    import('../src/server.js'),
+  ]);
+  const postImportGuard =
+    inspectRfW043BrowserWriteGuard(guardOptions);
+  if (!postImportGuard.allowed) {
+    const error = new Error(JSON.stringify({
+      code: 'browser-write-blocked-after-runtime-import',
+      blockingReasons: postImportGuard.blockingReasons,
+    }));
+    error.code = 'browser-write-blocked-after-runtime-import';
+    error.guard = postImportGuard;
+    throw error;
+  }
   prepareOutputDirectory(outputDirectory);
   const report = createInitialReport();
   const expectations = report.contractProof;
@@ -1352,88 +1400,149 @@ function helpText() {
   return [
     '用法：node scripts/qa-rf-w043-zone-announcement-browser.mjs [--write|--verify|--help]',
     '',
-    '  --write   运行 Chromium 三村、普通旅行与 Zone321 抑制验收并写产物',
-    '  --verify  只读回读既有产物 exact-set、PNG 尺寸与 SHA-256（默认）',
+    '  --write   先检查 12 源 source drift 与 RF-W044 supersession；任一命中即 fail-closed，不删除旧见证',
+    '  --verify  只读回读不可变历史 fixture 中 10/10 断言、4 张 1440×900 PNG 与零诊断见证（默认）',
     '  --help    显示帮助',
     '',
   ].join('\n');
 }
 
-async function main() {
-  const options = parseRfW043BrowserArgs(process.argv.slice(2));
-  if (options.mode === 'help') {
-    process.stdout.write(helpText());
-    return;
+function historicalVerifyText(result) {
+  const { fixture, witness } = result;
+  return [
+    '[qa-rf-w043-zone-announcement-browser] historical-witness-readback-match',
+    'source=immutable-historical-fixture',
+    `fixture=${fixture.fixtureIdentifier}`,
+    `fixture.files=${fixture.exactFileSet.length}`,
+    `status=${witness.report.status}`,
+    `assertions=${witness.assertionsPassed}/${witness.assertionsTotal}`,
+    `screenshots=${witness.screenshotCount}`,
+    'diagnostics=0/0/0/0/0',
+    'zone399->321,suppressedAnnouncement=进入水牢地区。',
+    `manifest.sha256=${witness.manifestPin.sha256}`,
+    '',
+  ].join('\n');
+}
+
+export async function runRfW043BrowserCli(
+  argv = process.argv.slice(2),
+  outputDirectory = defaultOutputDirectory,
+  {
+    repoRoot: rootDirectory = repoRoot,
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = rootDirectory,
+    supersessionRoot = currentSourceRoot,
+  } = {},
+) {
+  let options;
+  try {
+    options = parseRfW043BrowserArgs(argv);
+  } catch (error) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: `${error.message}\n`,
+    };
   }
-  if (options.mode === 'write') {
-    let runError = null;
-    try {
-      await runRfW043BrowserEvidence(RF_W043_BROWSER_OUTPUT_DIRECTORY);
-    } catch (error) {
-      runError = error;
+  if (options.mode === 'help') {
+    return { exitCode: 0, stdout: helpText(), stderr: '' };
+  }
+  if (options.mode === 'verify') {
+    const historical = verifyRfW043HistoricalBrowserWitness({
+      repoRoot: rootDirectory,
+      sourceFixtureRoot,
+    });
+    if (historical.status !== 'verified') {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: [
+          '[qa-rf-w043-zone-announcement-browser] historical-verify-failed',
+          JSON.stringify(historical.mismatches),
+          '',
+        ].join('\n'),
+      };
     }
-    const integrity = verifyRfW043BrowserArtifacts(
-      RF_W043_BROWSER_OUTPUT_DIRECTORY,
-      { requirePassed: false },
+    return {
+      exitCode: 0,
+      stdout: historicalVerifyText(historical),
+      stderr: '',
+    };
+  }
+  const guardOptions = {
+    repoRoot: rootDirectory,
+    sourceFixtureRoot,
+    currentSourceRoot,
+    supersessionRoot,
+  };
+  const preGuard = inspectRfW043BrowserWriteGuard(guardOptions);
+  if (!preGuard.allowed) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: [
+        '[qa-rf-w043-zone-announcement-browser] write-blocked',
+        `blockingCodes=${preGuard.blockingCodes.join(',')}`,
+        'outputDeletionPerformed=false',
+        JSON.stringify(preGuard.blockingReasons, null, 2),
+        '',
+      ].join('\n'),
+    };
+  }
+  try {
+    const report = await runRfW043BrowserEvidence(
+      outputDirectory,
+      guardOptions,
     );
-    if (integrity.status !== 'verified') {
-      process.stderr.write(`${JSON.stringify(integrity.mismatches, null, 2)}\n`);
-      process.exitCode = 1;
-      return;
+    const mismatches = verifyRfW043BrowserArtifacts(outputDirectory);
+    if (mismatches.length > 0) {
+      throw new Error(JSON.stringify(mismatches, null, 2));
     }
-    const reportPath = path.join(
-      RF_W043_BROWSER_OUTPUT_DIRECTORY,
-      REPORT_JSON,
-    );
-    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
     const manifestText = fs.readFileSync(
-      path.join(RF_W043_BROWSER_OUTPUT_DIRECTORY, MANIFEST_JSON),
+      path.join(outputDirectory, MANIFEST_JSON),
       'utf8',
     );
-    const stream = report.status === 'passed'
-      ? process.stdout
-      : process.stderr;
-    stream.write(`${[
-      `[qa-rf-w043-zone-announcement-browser] ${report.status}`,
-      `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
-      `failed=${report.failedAssertions.join(',') || '-'}`,
-      `screenshots=${report.summary.screenshots}`,
-      `diagnostics=${report.summary.browserConsoleErrors}/${report.summary.browserPageErrors}/${report.summary.requestFailures}/${report.summary.failedResponses}/${report.summary.serverErrors}`,
-      `exactFiles=${report.summary.screenshots + 3}`,
-      `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
-      `directory=${path.relative(projectRoot, RF_W043_BROWSER_OUTPUT_DIRECTORY).replaceAll('\\', '/')}`,
-      '',
-    ].join('\n')}`);
-    if (runError) {
-      process.stderr.write(`${runError?.stack || runError}\n`);
-    }
-    if (report.status !== 'passed') process.exitCode = 1;
-    return;
+    return {
+      exitCode: 0,
+      stdout: [
+        '[qa-rf-w043-zone-announcement-browser] written',
+        'sourceObservation=guarded-current-runtime',
+        'sourceDrift=verified',
+        'rfW044Supersession=clear',
+        `status=${report.status}`,
+        `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
+        `screenshots=${report.summary.screenshots}`,
+        `diagnostics=${report.summary.browserConsoleErrors}/${report.summary.browserPageErrors}/${report.summary.requestFailures}/${report.summary.failedResponses}/${report.summary.serverErrors}`,
+        `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
+        '',
+      ].join('\n'),
+      stderr: '',
+    };
+  } catch (error) {
+    const guardBlocked = (
+      error?.code === 'browser-write-blocked-before-output-deletion'
+      || error?.code === 'browser-write-blocked-after-runtime-import'
+    );
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: [
+        guardBlocked
+          ? '[qa-rf-w043-zone-announcement-browser] write-blocked'
+          : '[qa-rf-w043-zone-announcement-browser] write-failed',
+        ...(guardBlocked ? ['outputDeletionPerformed=false'] : []),
+        error?.stack || error?.message || String(error),
+        '',
+      ].join('\n'),
+    };
   }
-  const integrity = verifyRfW043BrowserArtifacts(
-    RF_W043_BROWSER_OUTPUT_DIRECTORY,
-  );
-  if (integrity.status !== 'verified') {
-    process.stderr.write(`${JSON.stringify(integrity.mismatches, null, 2)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  const report = JSON.parse(fs.readFileSync(
-    path.join(RF_W043_BROWSER_OUTPUT_DIRECTORY, REPORT_JSON),
-    'utf8',
-  ));
-  const manifestText = fs.readFileSync(
-    path.join(RF_W043_BROWSER_OUTPUT_DIRECTORY, MANIFEST_JSON),
-    'utf8',
-  );
-  process.stdout.write(`${[
-    '[qa-rf-w043-zone-announcement-browser] readback-match',
-    `status=${report.status}`,
-    `assertions=${report.summary.assertionsPassed}/${report.summary.assertionsTotal}`,
-    `screenshots=${report.summary.screenshots}`,
-    `manifest.sha256=${sha256(Buffer.from(manifestText))}`,
-    '',
-  ].join('\n')}`);
+}
+
+async function main() {
+  const result = await runRfW043BrowserCli();
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.exitCode !== 0) process.exitCode = result.exitCode;
 }
 
 const invokedDirectly = process.argv[1]

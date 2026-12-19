@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.22] - 2026-12-19
+
+### 治理
+
+- **V062-01**：落地 RF-W043B 历史源码与浏览器见证解耦：冻结 20 文件 byte-exact fixture（1 个索引、12 个 W043 源码、7 个浏览器见证），默认 verifier/QA/unit/browser `--verify` 只回读历史 fixture，独立 `--source-drift` 报告当前 `7 unchanged / 5 drifted / 0 missing`；browser `--write` 在删除前因源码漂移与 RF-W044 supersession fail-closed。专项 W043 **16/16**、相邻 W042 **10/10**、历史回读 **18/18**、浏览器 **10/10**；保留 `RF-W043-R03/R04`，不把历史见证冒充当前运行结果。
+
 ## [0.4.21] - 2026-12-19
 
 ### 功能
