@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.18] - 2026-12-19
+
+### 治理
+
+- **V058-01**：落地 RF-W042B 历史源码与 Zone 321 播报见证解耦：冻结 8 个 W042 源码输入与 10 个浏览器见证为 19 文件 exact-set fixture；专项与相邻回归 **21/21**、历史回读 **17/17 / 0 mismatch**、浏览器历史见证 **11/11**、`--source-drift` 准确报告 4/4 差异；浏览器 `--write` 在删除任何输出前因源码漂移与 RF-W043 取代而 fail-closed，sentinel 哈希保持不变。保留历史 Zone 321 播报事实与 `RF-W042-R01..R06`，不把历史见证冒充当前运行结果。
+
 ## [0.4.17] - 2026-12-19
 
 ### 治理
