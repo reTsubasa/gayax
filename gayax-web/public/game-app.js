@@ -81,6 +81,9 @@ import {
   worldRectToZoneMapCanvasRect,
   worldToZoneMapCanvasPoint,
 } from './zone-map-ux.js';
+import {
+  resolveZoneMapPointerTelemetry,
+} from './rf-w042-zone-map-hud-contract.js';
 
 const $ = (selector) => document.querySelector(selector);
 const storageKey = 'gayax-web-session-v1';
@@ -6750,7 +6753,27 @@ function drawZoneMap() {
       moving: Boolean(self.isMoving),
     });
     if (arrow.hasDirection) zoneMap.selfRotation = arrow.rotation;
-    drawZoneMapPlayerArrow(ctx, toMap(self), arrow);
+    const point = toMap(self);
+    const telemetry = resolveZoneMapPointerTelemetry({
+      zoneId: zoneMap.worldId,
+      generation: zoneMap.generation,
+      actor: self,
+      point,
+      arrow,
+      fallbackRotation: zoneMap.selfRotation,
+    });
+    canvas.dataset.mapKind = telemetry.mapKind;
+    canvas.dataset.zoneId = telemetry.zoneId;
+    canvas.dataset.zoneMapGeneration = String(telemetry.generation);
+    canvas.dataset.pointerProjection = telemetry.projectionKind;
+    canvas.dataset.pointerX = String(telemetry.point.x);
+    canvas.dataset.pointerY = String(telemetry.point.y);
+    canvas.dataset.pointerWorldX = String(telemetry.world.x);
+    canvas.dataset.pointerWorldY = String(telemetry.world.y);
+    canvas.dataset.pointerRotation = String(telemetry.rotation);
+    canvas.dataset.pointerState = telemetry.state;
+    canvas.dataset.pointerRotationSource = telemetry.rotationSource;
+    drawZoneMapPlayerArrow(ctx, point, arrow);
   }
 }
 
@@ -8204,6 +8227,20 @@ function cleanupGame() {
   state.lastZoneMapAt = 0;
   state.lastZoneAnnouncementKey = null;
   state.pendingZoneEntryMode = null;
+  const canvas = $('#zoneMapCanvas');
+  if (canvas) {
+    delete canvas.dataset.mapKind;
+    delete canvas.dataset.zoneId;
+    delete canvas.dataset.zoneMapGeneration;
+    delete canvas.dataset.pointerProjection;
+    delete canvas.dataset.pointerX;
+    delete canvas.dataset.pointerY;
+    delete canvas.dataset.pointerWorldX;
+    delete canvas.dataset.pointerWorldY;
+    delete canvas.dataset.pointerRotation;
+    delete canvas.dataset.pointerState;
+    delete canvas.dataset.pointerRotationSource;
+  }
   clearTimeout(state.zoneAnnouncementTimer);
   state.zoneAnnouncementTimer = null;
   const zoneAnnouncement = $('#zoneAnnouncement');
