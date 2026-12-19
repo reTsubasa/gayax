@@ -1,8 +1,28 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.19",
+  "current": "0.4.20",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.4.20",
+      "date": "2026-12-19",
+      "title": "RF-W044 原版 14 步地区标题动画调度合同与最小实现",
+      "summary": "按 E123/E110 固定标题样式与 14 步 y/delay 参数，实现同步注册、GetTickCount+delay 到期语义、20ms 队列窗口合同及可取消/可重入 runner；本轮为未接浏览器 HUD 的纯模块切片。",
+      "changes": [
+        {
+          "id": "V060-01",
+          "kind": "feature",
+          "title": "落地 RF-W044 原版 14 步地区标题动画纯调度模块",
+          "scope": ["world-map", "zone-announcement", "title-animation", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-128-RF-W044-原版14步地区标题动画调度合同与最小实现.md",
+            "gayax-web/public/rf-w044-classic-title-animation.js",
+            "gayax-web/scripts/verify-rf-w044-classic-title-animation.mjs",
+            "gayax-web/test/rf-w044-classic-title-animation.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.19",
       "date": "2026-12-19",

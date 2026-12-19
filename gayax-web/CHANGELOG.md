@@ -4,6 +4,12 @@
 [`release-map.json`](release-map.json) 为准，规则见
 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
+## [0.4.20] - 2026-12-19
+
+### 功能
+
+- **V060-01**：按 E123/E110 落地 RF-W044 原版 14 步地区标题动画纯模块：冻结 Arial/700、`0x14`、`0xff00c800`、14 个 y 与 delay 参数，按每次注册独立计算 `due=GetTickCount()+delayArgument`，并实现可取消、重入取代、旧回调丢弃与调度异常清理的 runner。专项 **9/9**、verifier **18/18**、4 文件 exact-set；保留 `RF-W044-R01` 浏览器接线、`R02` 实时像素/音频与 `R03` W043 历史 pin 解耦，不宣称 HUD 或原版运行态已闭合。
+
 ## [0.4.19] - 2026-12-19
 
 ### 功能
