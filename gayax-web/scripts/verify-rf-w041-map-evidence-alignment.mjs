@@ -19,6 +19,9 @@ import {
   RF_W041_RESIDUAL_REGISTER_SCHEMA,
   RF_W041_RESIDUAL_SPECS,
   RF_W041_ROUND,
+  RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+  RF_W041_SOURCE_OBSERVATION_BINDING,
   RF_W041_WORK_ITEM,
   RF_W041_WORK_RECORD,
   RF_W041_WORK_RECORD_PATH,
@@ -26,6 +29,7 @@ import {
   assertRfW041ResidualRegisterInvariants,
   buildRfW041Contract,
   buildRfW041ResidualRegister,
+  inspectRfW041SourceDrift as inspectRfW041SourceDriftFromFixture,
   loadRfW041FrozenInputs,
   stableJson,
 } from '../src/rf-w041-map-evidence-alignment-contract.js';
@@ -50,6 +54,10 @@ export const RF_W041_TEST_RELATIVE_PATH =
   'gayax-web/test/rf-w041-map-evidence-alignment.test.js';
 export const RF_W041_QA_RELATIVE_PATH =
   'gayax-web/scripts/qa-rf-w041-map-evidence-alignment.mjs';
+export const RF_W041_SOURCE_FIXTURE_RELATIVE_PATH =
+  RF_W041_SOURCE_FIXTURE_DIRECTORY;
+export const RF_W041B_ROUND_REPORT_RELATIVE_PATH =
+  'Gayax逆向知识库/06-分析轮次/2026-12-19-125-RF-W041B-历史工作区快照与源码漂移解耦.md';
 
 export const RF_W041_ASSERTION_NAMES = Object.freeze([
   'contract-schema-shadow-boundary-and-work-record',
@@ -227,8 +235,10 @@ function renderReportMarkdown(contract, residualRegister) {
     '',
     `- Work item：\`${contract.workItem}\`；Issue：\`${contract.issue}\`；Round：\`${contract.round}\`；日期：\`${contract.date}\`。`,
     `- 状态：\`${contract.status}\`；shadowOnly=\`${contract.shadowOnly}\`；runtimeExecutionClaim=\`${contract.runtimeExecutionClaim}\`；originalParityClaim=\`${contract.originalParityClaim}\`。`,
-    `- 冻结输入：\`${inputs.exactFileCount}\` 个 exact-set 文件、\`${inputs.aggregateBytes}\` B，聚合 SHA-256 \`${inputs.aggregateManifestSha256}\`；另 pin \`${inputs.workspaceSourceCount}\` 个 live workspace source，并将可变的 \`game-app.js\` 仅记录为证据时间点 observation（不进入 frozenInputs）。`,
+    `- 冻结输入：\`${inputs.exactFileCount}\` 个 exact-set 文件、\`${inputs.aggregateBytes}\` B，聚合 SHA-256 \`${inputs.aggregateManifestSha256}\`；\`${inputs.workspaceSourceCount}\` 个历史 workspace source 从不可变 fixture 字节读取，原 W041 pins 保持不变，当前工作树不参与历史合同。`,
+    `- 历史源码 fixture：\`${inputs.sourceObservation.fixtureDirectory}/\`，\`${inputs.sourceObservation.exactFileCount}\` 个 exact-set 文件（7 完整源码 + \`snapshot-index.json\`），源码合计 \`${inputs.sourceObservation.totalSourceBytes}\` B；index ${inputs.sourceObservation.snapshotIndexPin.bytes} B / ${inputs.sourceObservation.snapshotIndexPin.lines} 行 / SHA-256 \`${inputs.sourceObservation.snapshotIndexPin.sha256}\`。`,
     `- 证据时间点 observation：\`${evidenceTimeObservation.logicalPath}\`，bytes=\`${evidenceTimeObservation.evidenceTimeBytes}\`，SHA-256=\`${evidenceTimeObservation.evidenceTimeSha256}\`，anchor=\`${evidenceTimeObservation.anchor}\`；\`excludedFromFrozenInputs=true\`，避免与后续产品接线形成冻结级联。`,
+    '- 默认 verifier/QA 只回读历史 fixture 与既有证据，不读取当前 7 个产品源；当前源码仅由独立只读 `--source-drift` 诊断，漂移不改变默认历史退出码。',
     '- 本切片只读对齐 E144/E147/E148/RF-W036/RF-W038；未修改产品运行时、碰撞、资产、地形、数据库、共享索引、版本、Git 或既有证据。',
     '',
     '## Active17 与失败闭合',
@@ -274,6 +284,7 @@ function renderReportMarkdown(contract, residualRegister) {
     'node --test test/rf-w041-map-evidence-alignment.test.js',
     'node scripts/qa-rf-w041-map-evidence-alignment.mjs --write',
     'node scripts/verify-rf-w041-map-evidence-alignment.mjs --verify',
+    'node scripts/verify-rf-w041-map-evidence-alignment.mjs --source-drift',
     '```',
     '',
   ];
@@ -324,6 +335,10 @@ function collectAssertions({
     ],
   );
   assert.equal(contract.inputs.workspaceSourceCount, 7);
+  assert.deepEqual(
+    contract.inputs.sourceObservation,
+    RF_W041_SOURCE_OBSERVATION_BINDING,
+  );
   assert.equal(contract.summary.presentTerrainZoneCount, 13);
   assert.equal(contract.summary.missingTerrainZoneCount, 4);
   const zoneById = new Map(
@@ -557,6 +572,12 @@ function buildManifest({
         ),
       exactInputFileCount: contract.inputs.exactFileCount,
       workspaceSourceCount: contract.inputs.workspaceSourceCount,
+      sourceFixtureFileCount:
+        contract.inputs.sourceObservation.exactFileCount,
+      sourceFixtureBytes:
+        contract.inputs.sourceObservation.totalSourceBytes,
+      sourceFixtureIndexSha256:
+        contract.inputs.sourceObservation.snapshotIndexPin.sha256,
     },
     assertions: RF_W041_ASSERTION_NAMES.map((id) => ({
       id,
@@ -570,7 +591,9 @@ function buildManifest({
       test: RF_W041_TEST_RELATIVE_PATH,
       qa: RF_W041_QA_RELATIVE_PATH,
       report: RF_W041_WORK_RECORD_PATH,
+      roundReport: RF_W041B_ROUND_REPORT_RELATIVE_PATH,
       runReport: `${RF_W041_OUTPUT_DIRECTORY_RELATIVE}/report.md`,
+      sourceFixture: RF_W041_SOURCE_FIXTURE_RELATIVE_PATH,
     },
     readbackContract: {
       deterministic: true,
@@ -588,10 +611,16 @@ function buildManifest({
       liveRecomputeAfterWrite: true,
       verifiesWorkRecordMetadataAndFourRequiredSections: true,
       independentBundleReassembly: true,
+      historicalWorkspaceSourcesFromImmutableFixture: true,
+      currentWorkingTreeUsedForHistoricalReadback: false,
+      currentSourceDiagnosticMode: '--source-drift',
+      sourceDriftParticipatesInDefaultExitCode: false,
     },
     readonlyBoundary: {
       productFilesModified: [],
+      productSourceFilesModified: [],
       frozenInputFilesModified: [],
+      sourceFixtureModified: false,
       priorEvidenceFilesModified: [],
       sharedIndexOrVersionModified: false,
       databaseWritePerformed: false,
@@ -611,6 +640,8 @@ function buildManifest({
         'node scripts/qa-rf-w041-map-evidence-alignment.mjs --write',
       verify:
         'node scripts/verify-rf-w041-map-evidence-alignment.mjs --verify',
+      sourceDrift:
+        'node scripts/verify-rf-w041-map-evidence-alignment.mjs --source-drift',
     },
   };
 }
@@ -649,6 +680,13 @@ export function verifyRfW041BundleIntegrity(bundle) {
     mismatches.push(mismatch('bundle-contract-invariant-failed', {
       message: error?.message ?? String(error),
     }));
+  }
+  if (mismatches.length > 0) {
+    return {
+      status: 'failed',
+      mismatches,
+      reassembled: null,
+    };
   }
   const reassembledReport = Buffer.from(
     renderReportMarkdown(parsedContract, parsedResiduals),
@@ -715,20 +753,28 @@ export function verifyRfW041BundleIntegrity(bundle) {
 }
 
 export function createRfW041Bundle({
-  frozenInputs = loadRfW041FrozenInputs(),
+  frozenInputs = null,
+  sourceFixtureRoot = undefined,
   contract = null,
   residualRegister = null,
   workRecord = null,
 } = {}) {
+  const liveFrozenInputs = frozenInputs ?? loadRfW041FrozenInputs(
+    sourceFixtureRoot === undefined
+      ? {}
+      : { sourceFixtureRoot },
+  );
   const liveWorkRecord = workRecord ?? inspectRfW041WorkRecord();
   if (liveWorkRecord.mismatches.length > 0) {
     throw new Error(JSON.stringify(liveWorkRecord.mismatches));
   }
-  const liveContract = contract ?? buildRfW041Contract({ frozenInputs });
+  const liveContract = contract ?? buildRfW041Contract({
+    frozenInputs: liveFrozenInputs,
+  });
   assertRfW041ContractInvariants(liveContract);
   const liveResiduals = residualRegister
     ?? buildRfW041ResidualRegister({
-      frozenInputs,
+      frozenInputs: liveFrozenInputs,
       contract: liveContract,
     });
   assertRfW041ResidualRegisterInvariants(liveResiduals);
@@ -1024,11 +1070,20 @@ export function writeRfW041Artifacts(
   return readback;
 }
 
-export function verifyRfW041RepositoryEvidence() {
-  const frozenInputs = loadRfW041FrozenInputs();
-  const bundle = createRfW041Bundle({ frozenInputs });
+export function verifyRfW041RepositoryEvidence({
+  frozenInputs = null,
+  sourceFixtureRoot = undefined,
+} = {}) {
+  const liveFrozenInputs = frozenInputs ?? loadRfW041FrozenInputs(
+    sourceFixtureRoot === undefined
+      ? {}
+      : { sourceFixtureRoot },
+  );
+  const bundle = createRfW041Bundle({
+    frozenInputs: liveFrozenInputs,
+  });
   const second = createRfW041Bundle({
-    frozenInputs,
+    frozenInputs: liveFrozenInputs,
     contract: structuredClone(bundle.contract),
     residualRegister: structuredClone(bundle.residualRegister),
     workRecord: bundle.workRecord,
@@ -1227,6 +1282,50 @@ export function runRfW041OutputMutationChecks(
   }
 }
 
+export function inspectRfW041SourceDrift({
+  sourceFixtureRoot = undefined,
+  currentSourceRoot = repoRoot,
+  frozenInputs = null,
+} = {}) {
+  const repository = verifyRfW041RepositoryEvidence({
+    frozenInputs,
+    sourceFixtureRoot,
+  });
+  const drift = inspectRfW041SourceDriftFromFixture({
+    ...(sourceFixtureRoot === undefined
+      ? {}
+      : { sourceFixtureRoot }),
+    currentSourceRoot,
+  });
+  const historicalVerified = repository.mismatches.length === 0;
+  return {
+    ...drift,
+    status: historicalVerified
+      ? drift.status
+      : 'historical-readback-failed',
+    historicalVerified,
+    historicalReadback: {
+      status: historicalVerified ? 'verified' : 'failed',
+      assertions: RF_W041_ASSERTION_NAMES.length,
+      assertionsCount: RF_W041_ASSERTION_NAMES.length,
+      mismatches: repository.mismatches,
+      currentWorkingTreeRead: false,
+      fixtureOnly: true,
+      outputDirectoryChecked: false,
+      exactFileCount:
+        repository.bundle.contract.inputs.exactFileCount,
+      workspaceSourceCount:
+        repository.bundle.contract.inputs.workspaceSourceCount,
+      sourceFixtureFileCount:
+        repository.bundle.contract.inputs.sourceObservation
+          .exactFileCount,
+      fixtureIdentifier:
+        RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+    },
+    currentSourcesParticipateInHistoricalExitCode: false,
+  };
+}
+
 export function parseRfW041VerifierArgs(argv) {
   if (argv.length === 0) return { mode: 'verify' };
   if (argv.length !== 1) {
@@ -1234,18 +1333,41 @@ export function parseRfW041VerifierArgs(argv) {
   }
   const [argument] = argv;
   if (argument === '--verify') return { mode: 'verify' };
+  if (argument === '--source-drift') {
+    return { mode: 'source-drift' };
+  }
   if (argument === '--help' || argument === '-h') return { mode: 'help' };
   throw new Error(`未知参数：${argument}`);
 }
 
 function helpText() {
   return [
-    '用法：node scripts/verify-rf-w041-map-evidence-alignment.mjs [--verify|--help]',
+    '用法：node scripts/verify-rf-w041-map-evidence-alignment.mjs [--verify|--source-drift|--help]',
     '',
-    '  --verify  只读复算 RF-W041 5 组冻结输入、工作记录与 4 文件 exact-set',
-    '  --help    显示帮助',
+    '  --verify        只读回读 RF-W041 历史 fixture、5 组冻结输入、工作记录与 4 文件 exact-set',
+    '  --source-drift  只读比较历史 fixture 与当前工作树 7 个产品源；漂移不改变默认历史退出码',
+    '  --help          显示帮助',
     '',
-    '无参数等价于 --verify；任何缺失、额外、目录/普通文件、符号链接/junction、篡改或伪造对齐均 fail-closed。',
+    '无参数等价于 --verify；历史 fixture 任何缺失、额外、目录/普通文件、符号链接/junction、篡改或伪造对齐均 fail-closed。',
+    '',
+  ].join('\n');
+}
+
+function sourceDriftText(result) {
+  const byteDrift = result.byteDrift;
+  const anchorDrift = result.anchorDrift;
+  return [
+    '[verify-rf-w041-map-evidence-alignment] source-drift',
+    `status=${result.status}`,
+    `driftDetected=${result.driftDetected}`,
+    `historicalReadback=${result.historicalReadback.status}`,
+    `assertions=${result.historicalReadback.assertions}/${RF_W041_ASSERTION_NAMES.length}`,
+    `sources=${byteDrift.checkedSourceCount},unchanged:${byteDrift.unchangedSourceCount},drifted:${byteDrift.driftedSourceCount},missing:${byteDrift.missingSourceCount}`,
+    `anchors=${anchorDrift.checkedCount},exact:${anchorDrift.exactCount},drifted:${anchorDrift.driftCount}`,
+    ...byteDrift.entries.map((entry) => (
+      `source.${entry.key}[${entry.logicalPath}]=${entry.status},reason:${entry.reason ?? 'none'},bytes:${entry.actual?.bytes ?? 'null'},sha256:${entry.actual?.sha256 ?? 'null'}`
+    )),
+    'currentSourcesParticipateInHistoricalExitCode=false',
     '',
   ].join('\n');
 }
@@ -1253,6 +1375,10 @@ function helpText() {
 export function runRfW041VerifierCli(
   argv = process.argv.slice(2),
   directory = RF_W041_OUTPUT_DIRECTORY,
+  {
+    sourceFixtureRoot = undefined,
+    currentSourceRoot = repoRoot,
+  } = {},
 ) {
   let options;
   try {
@@ -1268,7 +1394,31 @@ export function runRfW041VerifierCli(
     return { exitCode: 0, stdout: helpText(), stderr: '' };
   }
   try {
-    const repository = verifyRfW041RepositoryEvidence();
+    if (options.mode === 'source-drift') {
+      const drift = inspectRfW041SourceDrift({
+        sourceFixtureRoot,
+        currentSourceRoot,
+      });
+      if (!drift.historicalVerified) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: [
+            '[verify-rf-w041-map-evidence-alignment] source-drift-failed',
+            JSON.stringify(drift.historicalReadback.mismatches),
+            '',
+          ].join('\n'),
+        };
+      }
+      return {
+        exitCode: 0,
+        stdout: sourceDriftText(drift),
+        stderr: '',
+      };
+    }
+    const repository = verifyRfW041RepositoryEvidence({
+      sourceFixtureRoot,
+    });
     const readback = verifyRfW041OutputDirectory(directory, {
       bundle: repository.bundle,
     });
@@ -1302,6 +1452,7 @@ export function runRfW041VerifierCli(
         `assertions=${RF_W041_ASSERTION_NAMES.length}/${RF_W041_ASSERTION_NAMES.length}`,
         `inputs=game:${contract.inputs.exactFileCount},workspace:${contract.inputs.workspaceSourceCount},bytes:${contract.inputs.aggregateBytes}`,
         `inputs.sha256=${contract.inputs.aggregateManifestSha256}`,
+        `sourceFixture=historical:${contract.inputs.sourceObservation.exactFileCount},sourceBytes:${contract.inputs.sourceObservation.totalSourceBytes},indexSha256:${contract.inputs.sourceObservation.snapshotIndexPin.sha256}`,
         `active=17,outdoor:6,interior:11,canonical:9,aliases:2,shadow420:excluded`,
         `terrain=present:13,missing:4,fallbackZero:4,authoritativeZero:1`,
         `mapping=rows:12873,candidates:4558,anchored:3675,source:883`,

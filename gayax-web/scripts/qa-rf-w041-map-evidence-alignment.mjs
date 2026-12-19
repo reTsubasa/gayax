@@ -68,6 +68,12 @@ export function runRfW041LiveAudit({
       evidenceTimeObservationCount:
         contract.transformAlignment.shippedPolicy.workspaceSources
           .evidenceTimeObservationCount,
+      sourceFixtureFileCount:
+        contract.inputs.sourceObservation.exactFileCount,
+      sourceFixtureBytes:
+        contract.inputs.sourceObservation.totalSourceBytes,
+      sourceFixtureIndexSha256:
+        contract.inputs.sourceObservation.snapshotIndexPin.sha256,
     },
     activeSet: contract.activeSet,
     terrainAlignment: contract.terrainAlignment,
@@ -96,6 +102,7 @@ export function runRfW041LiveAudit({
     runtimeBoundary: contract.runtimeBoundary,
     residuals: residualRegister.residuals,
     inputs: contract.inputs,
+    sourceObservation: contract.inputs.sourceObservation,
     workRecord: contract.workRecord,
   };
 }
@@ -108,6 +115,9 @@ export function parseRfW041QaArgs(argv) {
   const [argument] = argv;
   if (argument === '--write') return { mode: 'write' };
   if (argument === '--verify') return { mode: 'verify' };
+  if (argument === '--source-drift') {
+    return { mode: 'source-drift' };
+  }
   if (argument === '--json') return { mode: 'json' };
   if (argument === '--help' || argument === '-h') return { mode: 'help' };
   throw new Error(`未知参数：${argument}`);
@@ -115,13 +125,14 @@ export function parseRfW041QaArgs(argv) {
 
 function helpText() {
   return [
-    '用法：node scripts/qa-rf-w041-map-evidence-alignment.mjs [--write|--verify|--json|--help]',
+    '用法：node scripts/qa-rf-w041-map-evidence-alignment.mjs [--write|--verify|--source-drift|--json|--help]',
     '',
-    '  无参数   只读复算 RF-W041 跨证据对齐、失败闭合与具名残余',
-    '  --write  确定性写入 RF-W041 4 文件 exact-set 并立即回读',
-    '  --verify 只读复核磁盘 exact-set 与实时复算结果',
-    '  --json   输出实时审计 JSON',
-    '  --help   显示帮助',
+    '  无参数          只读复算 RF-W041 历史 fixture、跨证据对齐与具名残余',
+    '  --write         确定性写入 RF-W041 4 文件 exact-set 并立即回读',
+    '  --verify        只读复核磁盘 exact-set 与历史 fixture 复算结果',
+    '  --source-drift  只读比较历史 fixture 与当前工作树 7 个产品源',
+    '  --json          输出历史审计 JSON',
+    '  --help          显示帮助',
     '',
   ].join('\n');
 }
@@ -133,6 +144,7 @@ function liveAuditText(audit) {
     `assertions=${summary.assertionsPassed}/${RF_W041_ASSERTION_NAMES.length}`,
     `inputs=game:${summary.inputFileCount},workspace:${summary.workspaceSourceCount},observations:${summary.evidenceTimeObservationCount},bytes:${summary.inputBytes}`,
     `inputs.sha256=${summary.inputAggregateSha256}`,
+    `sourceFixture=historical:${summary.sourceFixtureFileCount},sourceBytes:${summary.sourceFixtureBytes},indexSha256:${summary.sourceFixtureIndexSha256}`,
     `active=17,outdoor:6,interior:11,canonical:9,aliases:2,shadow420:excluded`,
     `terrain=present:13,missing:4,e147HeightOnly:2,clientTerrainPackages:0`,
     `zero=fallback:4,authoritative410:1`,
@@ -147,6 +159,7 @@ function liveAuditText(audit) {
 export function runRfW041QaCli(
   argv = process.argv.slice(2),
   directory = RF_W041_QA_OUTPUT_DIRECTORY,
+  cliOptions = {},
 ) {
   let options;
   try {
@@ -162,11 +175,28 @@ export function runRfW041QaCli(
     return { exitCode: 0, stdout: helpText(), stderr: '' };
   }
   if (options.mode === 'verify') {
-    return runRfW041VerifierCli(['--verify'], directory);
+    return runRfW041VerifierCli(
+      ['--verify'],
+      directory,
+      cliOptions,
+    );
+  }
+  if (options.mode === 'source-drift') {
+    return runRfW041VerifierCli(
+      ['--source-drift'],
+      directory,
+      cliOptions,
+    );
   }
   try {
-    const first = createRfW041Bundle();
+    const bundleOptions = (
+      cliOptions.sourceFixtureRoot === undefined
+        ? {}
+        : { sourceFixtureRoot: cliOptions.sourceFixtureRoot }
+    );
+    const first = createRfW041Bundle(bundleOptions);
     const second = createRfW041Bundle({
+      ...bundleOptions,
       contract: structuredClone(first.contract),
       residualRegister: structuredClone(first.residualRegister),
       workRecord: first.workRecord,

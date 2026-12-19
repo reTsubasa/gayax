@@ -16,6 +16,13 @@ import {
   RF_W041_RESIDUAL_REGISTER_SCHEMA,
   RF_W041_RESIDUAL_SPECS,
   RF_W041_ROTATION_FIXTURE_IDS,
+  RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  RF_W041_SOURCE_FIXTURE_EXPECTED_FILES,
+  RF_W041_SOURCE_FIXTURE_INDEX_PATH,
+  RF_W041_SOURCE_FIXTURE_INDEX_PIN,
+  RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+  RF_W041_SOURCE_OBSERVATION_BINDING,
+  RF_W041_WORKSPACE_SOURCE_PINS,
   RF_W041_WORK_RECORD_PATH,
   assertRfW041ContractInvariants,
   assertRfW041ResidualRegisterInvariants,
@@ -23,7 +30,9 @@ import {
   buildRfW041Contract,
   buildRfW041ResidualRegister,
   clientRotationFromTrig,
+  inspectRfW041SourceDrift as inspectRfW041SourceDriftFromFixture,
   loadRfW041FrozenInputs,
+  loadRfW041SourceFixture,
   rebuildRfW041ContractFromDocuments,
   recomputeEnvironmentGroundOffset,
   recomputeEnvironmentModelMatrix,
@@ -34,8 +43,10 @@ import {
   RF_W041_ASSERTION_NAMES,
   RF_W041_MANIFEST_SCHEMA,
   RF_W041_OUTPUT_DIRECTORY_RELATIVE,
+  RF_W041_SOURCE_FIXTURE_RELATIVE_PATH,
   RF_W041_VERIFIER_ARTIFACT_NAMES,
   createRfW041Bundle,
+  inspectRfW041SourceDrift,
   inspectRfW041WorkRecord,
   parseRfW041VerifierArgs,
   runRfW041OutputMutationChecks,
@@ -60,6 +71,10 @@ const e148ContractPath = path.resolve(
   'output',
   'reverse-e148-original-transform-elevation-bridge-closure',
   'original-transform-elevation-contract.json',
+);
+const sourceFixturePath = path.resolve(
+  repoRoot,
+  RF_W041_SOURCE_FIXTURE_DIRECTORY,
 );
 
 let liveInputs;
@@ -219,6 +234,9 @@ function assertFrozenInputFailure(mutator, pattern = /RF-W041/) {
     ...liveInputs,
     groups: structuredClone(liveInputs.groups),
     workspaceSources: structuredClone(liveInputs.workspaceSources),
+    sourceObservation: structuredClone(
+      liveInputs.sourceObservation,
+    ),
   };
   mutator(frozenInputs);
   assert.throws(
@@ -327,6 +345,60 @@ function buildPinnedFixture() {
   return { root, groups };
 }
 
+function copySourceFixture(prefix = 'gayax-rf-w041-fixture-') {
+  const root = makeTempDirectory(prefix);
+  const destination = path.join(root, 'fixture');
+  fs.cpSync(sourceFixturePath, destination, { recursive: true });
+  return destination;
+}
+
+function makeCurrentSourceTree(
+  prefix = 'gayax-rf-w041-current-',
+) {
+  const root = makeTempDirectory(prefix);
+  fs.cpSync(
+    path.join(sourceFixturePath, 'source'),
+    root,
+    { recursive: true },
+  );
+  return root;
+}
+
+function hashPathTree(root) {
+  const entries = [];
+  const walk = (directory, relativeDirectory) => {
+    for (const entry of fs.readdirSync(directory, {
+      withFileTypes: true,
+    }).sort((left, right) => left.name.localeCompare(right.name))) {
+      const absolutePath = path.join(directory, entry.name);
+      const relativePath = relativeDirectory
+        ? `${relativeDirectory}/${entry.name}`
+        : entry.name;
+      const stat = fs.lstatSync(absolutePath);
+      if (stat.isSymbolicLink()) {
+        entries.push({
+          path: relativePath,
+          kind: 'symlink',
+          target: fs.readlinkSync(absolutePath),
+        });
+      } else if (stat.isDirectory()) {
+        entries.push({ path: relativePath, kind: 'directory' });
+        walk(absolutePath, relativePath);
+      } else {
+        const buffer = fs.readFileSync(absolutePath);
+        entries.push({
+          path: relativePath,
+          kind: 'file',
+          bytes: buffer.length,
+          sha256: sha256(buffer),
+        });
+      }
+    }
+  };
+  walk(root, '');
+  return entries;
+}
+
 test('RF-W041 真实跨证据事实：37 输入、Active17、13/4 地形与 4558/5426 候选', () => {
   assert.equal(liveContract.schema, RF_W041_CONTRACT_SCHEMA);
   assert.equal(liveContract.workItem, 'RF-W041');
@@ -388,6 +460,22 @@ test('RF-W041 真实跨证据事实：37 输入、Active17、13/4 地形与 4558
     ],
   );
   assert.equal(liveContract.inputs.workspaceSourceCount, 7);
+  assert.deepEqual(
+    liveContract.inputs.sourceObservation,
+    RF_W041_SOURCE_OBSERVATION_BINDING,
+  );
+  assert.equal(
+    liveContract.inputs.sourceObservation.fixtureDirectory,
+    RF_W041_SOURCE_FIXTURE_RELATIVE_PATH,
+  );
+  assert.equal(
+    liveContract.inputs.sourceObservation.snapshotIndexPin.sha256,
+    RF_W041_SOURCE_FIXTURE_INDEX_PIN.sha256,
+  );
+  assert.equal(
+    liveContract.inputs.sourceObservation.totalSourceBytes,
+    RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+  );
   assert.equal(
     liveContract.inputs.workspaceSources.some(
       (entry) => entry.logicalPath
@@ -1241,6 +1329,13 @@ test('RF-W041 容差、冻结输入 identity 与 residual areas 全部 fail-clos
     },
     /frozen-input-workspace-sources-digest-mismatch/,
   );
+  assertFrozenInputFailure(
+    (frozenInputs) => {
+      frozenInputs.sourceObservation.fixtureDirectory =
+        'gayax-web/fixtures/forged';
+    },
+    /frozen-input-source-observation-mismatch/,
+  );
   assert.throws(
     () => buildRfW041ResidualRegister({
       frozenInputs: {
@@ -1275,6 +1370,13 @@ test('RF-W041 容差、冻结输入 identity 与 residual areas 全部 fail-clos
 });
 
 test('RF-W041 输出合同深字段 mutation 均被独立校验或摘要拒绝', () => {
+  assertContractFailure(
+    (contract) => {
+      contract.inputs.sourceObservation.snapshotIndexPin.sha256 =
+        '0'.repeat(64);
+    },
+    /contract-source-observation-binding-mismatch/,
+  );
   assertContractFailure(
     (contract) => {
       contract.inputs.groups[0].files[0].sha256 = '0'.repeat(64);
@@ -1830,4 +1932,510 @@ test('RF-W041 QA 与 verifier CLI：--json、确定性 --write、严格回读与
   const failed = runRfW041VerifierCli(['--verify'], directory);
   assert.equal(failed.exitCode, 1);
   assert.match(failed.stderr, /verify-failed/);
+});
+
+test('RF-W041B 冻结源码 fixture：byte-exact、manifest 与 exact-set 负例', () => {
+  const fixture = loadRfW041SourceFixture();
+  assert.equal(
+    fixture.schema,
+    'gayax-rf-w041-source-observation-fixture-v1',
+  );
+  assert.equal(fixture.fixtureIdentifier, RF_W041_SOURCE_OBSERVATION_BINDING.fixtureIdentifier);
+  assert.deepEqual(
+    fixture.exactFileSet,
+    [...RF_W041_SOURCE_FIXTURE_EXPECTED_FILES],
+  );
+  assert.equal(
+    fixture.indexIdentity.logicalPath,
+    RF_W041_SOURCE_FIXTURE_INDEX_PATH,
+  );
+  assert.deepEqual(
+    {
+      bytes: fixture.indexIdentity.bytes,
+      lines: fixture.indexIdentity.lines,
+      sha256: fixture.indexIdentity.sha256,
+    },
+    RF_W041_SOURCE_FIXTURE_INDEX_PIN,
+  );
+  assert.equal(fixture.sourceRows.length, 7);
+  assert.equal(
+    fixture.sourceRows.reduce(
+      (total, entry) => total + entry.bytes,
+      0,
+    ),
+    RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+  );
+  assert.deepEqual(
+    fixture.workspaceSources,
+    liveInputs.workspaceSources,
+  );
+  assert.deepEqual(
+    fixture.index,
+    JSON.parse(
+      fs.readFileSync(
+        path.join(sourceFixturePath, 'snapshot-index.json'),
+        'utf8',
+      ),
+    ),
+  );
+  for (const [key, pin] of Object.entries(
+    RF_W041_WORKSPACE_SOURCE_PINS,
+  )) {
+    const row = fixture.sourceRows.find(
+      (entry) => entry.key === key,
+    );
+    assert.ok(row);
+    assert.equal(row.logicalPath, pin.logicalPath);
+    assert.equal(row.fixturePath, `source/${pin.logicalPath}`);
+    assert.equal(row.bytes, pin.bytes);
+    assert.equal(row.sha256, pin.sha256);
+    const buffer = fs.readFileSync(
+      path.join(
+        sourceFixturePath,
+        ...row.fixturePath.split('/'),
+      ),
+    );
+    assert.equal(buffer.length, pin.bytes);
+    assert.equal(sha256(buffer), pin.sha256);
+    assert.equal(
+      row.anchors.every((entry) => (
+        entry.occurrences >= 1 && entry.firstLine >= 1
+      )),
+      true,
+    );
+  }
+
+  const rejectFixture = (fixtureRoot, pattern) => {
+    assert.throws(
+      () => loadRfW041SourceFixture({
+        sourceFixtureRoot: fixtureRoot,
+      }),
+      pattern,
+    );
+  };
+
+  const missing = copySourceFixture();
+  fs.rmSync(
+    path.join(
+      missing,
+      'source',
+      'gayax-web',
+      'src',
+      'jump-physics.js',
+    ),
+  );
+  rejectFixture(
+    missing,
+    /source-fixture-exact-file-set-mismatch/,
+  );
+
+  const extraFile = copySourceFixture();
+  fs.writeFileSync(path.join(extraFile, 'extra.txt'), 'extra\n');
+  rejectFixture(extraFile, /source-fixture-extra-file/);
+
+  const extraDirectory = copySourceFixture();
+  fs.mkdirSync(path.join(extraDirectory, 'extra-directory'));
+  rejectFixture(
+    extraDirectory,
+    /source-fixture-extra-directory/,
+  );
+
+  const tamperedSource = copySourceFixture();
+  fs.appendFileSync(
+    path.join(
+      tamperedSource,
+      'source',
+      'gayax-web',
+      'public',
+      'world-renderer.js',
+    ),
+    '\n// drift\n',
+  );
+  rejectFixture(
+    tamperedSource,
+    /source-fixture-source-identity-mismatch/,
+  );
+  const tamperedOut = path.join(
+    makeTempDirectory('gayax-rf-w041-fixture-cli-'),
+    'out',
+  );
+  const tamperedVerifier = runRfW041VerifierCli(
+    ['--verify'],
+    tamperedOut,
+    { sourceFixtureRoot: tamperedSource },
+  );
+  assert.equal(tamperedVerifier.exitCode, 1);
+  assert.match(
+    tamperedVerifier.stderr,
+    /source-fixture-source-identity-mismatch/,
+  );
+  const tamperedQa = runRfW041QaCli(
+    ['--json'],
+    tamperedOut,
+    { sourceFixtureRoot: tamperedSource },
+  );
+  assert.equal(tamperedQa.exitCode, 1);
+  assert.match(
+    tamperedQa.stderr,
+    /source-fixture-source-identity-mismatch/,
+  );
+
+  const tamperedIndex = copySourceFixture();
+  fs.appendFileSync(
+    path.join(tamperedIndex, 'snapshot-index.json'),
+    '\n',
+  );
+  rejectFixture(
+    tamperedIndex,
+    /source-fixture-index-identity-mismatch/,
+  );
+
+  const fileReplacedByDirectory = copySourceFixture();
+  const predictedPath = path.join(
+    fileReplacedByDirectory,
+    'source',
+    'gayax-web',
+    'public',
+    'predicted-movement.js',
+  );
+  fs.rmSync(predictedPath);
+  fs.mkdirSync(predictedPath);
+  rejectFixture(
+    fileReplacedByDirectory,
+    /source-fixture-extra-directory/,
+  );
+
+  const directoryReplacedByFile = copySourceFixture();
+  const publicDirectory = path.join(
+    directoryReplacedByFile,
+    'source',
+    'gayax-web',
+    'public',
+  );
+  fs.rmSync(publicDirectory, { recursive: true });
+  fs.writeFileSync(publicDirectory, 'not a directory\n');
+  rejectFixture(
+    directoryReplacedByFile,
+    /source-fixture-extra-file/,
+  );
+
+  const rootAsFile = path.join(
+    makeTempDirectory('gayax-rf-w041-fixture-root-file-'),
+    'fixture',
+  );
+  fs.writeFileSync(rootAsFile, 'not a directory\n');
+  rejectFixture(
+    rootAsFile,
+    /source-fixture-root-not-directory/,
+  );
+
+  const rootJunctionParent = makeTempDirectory(
+    'gayax-rf-w041-fixture-root-junction-',
+  );
+  const rootJunction = path.join(rootJunctionParent, 'fixture-link');
+  try {
+    fs.symlinkSync(sourceFixturePath, rootJunction, 'junction');
+    rejectFixture(
+      rootJunction,
+      /source-fixture-root-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  const nestedJunction = copySourceFixture();
+  const nestedTarget = path.join(
+    path.dirname(nestedJunction),
+    'relocated-public',
+  );
+  const nestedSource = path.join(
+    nestedJunction,
+    'source',
+    'gayax-web',
+    'public',
+  );
+  fs.renameSync(nestedSource, nestedTarget);
+  try {
+    fs.symlinkSync(nestedTarget, nestedSource, 'junction');
+    rejectFixture(
+      nestedJunction,
+      /source-fixture-entry-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  const leafSymlink = copySourceFixture();
+  const leafTarget = path.join(
+    path.dirname(leafSymlink),
+    'external-world-renderer.js',
+  );
+  const leafSource = path.join(
+    leafSymlink,
+    'source',
+    'gayax-web',
+    'public',
+    'world-renderer.js',
+  );
+  fs.renameSync(leafSource, leafTarget);
+  try {
+    fs.symlinkSync(leafTarget, leafSource, 'file');
+    rejectFixture(
+      leafSymlink,
+      /source-fixture-entry-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+});
+
+test('RF-W041B 默认历史回读与当前 source drift 严格分层', () => {
+  const fixtureBefore = hashPathTree(sourceFixturePath);
+  const baselineFingerprint = Object.fromEntries(
+    RF_W041_VERIFIER_ARTIFACT_NAMES.map((name) => [
+      name,
+      sha256(liveBundle.files.get(name)),
+    ]),
+  );
+
+  const cleanCurrent = makeCurrentSourceTree();
+  const cleanDrift = inspectRfW041SourceDriftFromFixture({
+    currentSourceRoot: cleanCurrent,
+  });
+  assert.equal(cleanDrift.status, 'no-drift');
+  assert.equal(cleanDrift.driftDetected, false);
+  assert.equal(cleanDrift.byteDrift.unchangedSourceCount, 7);
+  assert.equal(cleanDrift.byteDrift.driftedSourceCount, 0);
+  assert.equal(cleanDrift.byteDrift.missingSourceCount, 0);
+  assert.equal(cleanDrift.anchorDrift.checkedCount, 21);
+  assert.equal(cleanDrift.anchorDrift.driftCount, 0);
+  assert.equal(
+    cleanDrift.readonlyBoundary
+      .currentSourcesParticipateInHistoricalExitCode,
+    false,
+  );
+
+  const driftedCurrent = makeCurrentSourceTree();
+  fs.appendFileSync(
+    path.join(driftedCurrent, 'gayax-web', 'public', 'world-renderer.js'),
+    '\n// append-only source drift\n',
+  );
+  const layoutPath = path.join(
+    driftedCurrent,
+    'gayax-web',
+    'src',
+    'environment-layout.js',
+  );
+  fs.writeFileSync(
+    layoutPath,
+    `// prepended source drift\n${fs.readFileSync(layoutPath, 'utf8')}`,
+  );
+  fs.rmSync(
+    path.join(
+      driftedCurrent,
+      'gayax-web',
+      'src',
+      'jump-physics.js',
+    ),
+  );
+  const drift = inspectRfW041SourceDriftFromFixture({
+    currentSourceRoot: driftedCurrent,
+  });
+  assert.equal(drift.status, 'drift-detected');
+  assert.equal(drift.driftDetected, true);
+  assert.equal(drift.byteDrift.unchangedSourceCount, 4);
+  assert.equal(drift.byteDrift.driftedSourceCount, 2);
+  assert.equal(drift.byteDrift.missingSourceCount, 1);
+  assert.equal(drift.anchorDrift.checkedCount, 21);
+  assert.ok(drift.anchorDrift.driftCount >= 5);
+  const sourceByKey = new Map(
+    drift.byteDrift.entries.map((entry) => [entry.key, entry]),
+  );
+  assert.equal(sourceByKey.get('worldRenderer').status, 'drifted');
+  assert.equal(sourceByKey.get('worldRenderer').byteDrift, true);
+  assert.equal(
+    sourceByKey.get('worldRenderer').anchors.driftCount,
+    0,
+  );
+  assert.equal(
+    sourceByKey.get('environmentLayout').status,
+    'drifted',
+  );
+  assert.ok(
+    sourceByKey.get('environmentLayout').anchors.driftCount > 0,
+  );
+  assert.equal(sourceByKey.get('jumpPhysics').status, 'missing');
+  assert.equal(sourceByKey.get('jumpPhysics').actual, null);
+  for (const key of [
+    'sceneGroundingAttribution',
+    'terrainCollision',
+    'terrainHeight',
+    'predictedMovement',
+  ]) {
+    assert.equal(sourceByKey.get(key).status, 'unchanged');
+  }
+
+  const historicalDrift = inspectRfW041SourceDrift({
+    currentSourceRoot: driftedCurrent,
+  });
+  assert.equal(historicalDrift.status, 'drift-detected');
+  assert.equal(historicalDrift.historicalVerified, true);
+  assert.equal(
+    historicalDrift.historicalReadback.status,
+    'verified',
+  );
+  assert.equal(historicalDrift.historicalReadback.assertions, 22);
+  assert.equal(
+    historicalDrift.historicalReadback.currentWorkingTreeRead,
+    false,
+  );
+  assert.equal(
+    historicalDrift.historicalReadback.fixtureOnly,
+    true,
+  );
+
+  const rebuilt = createRfW041Bundle();
+  assert.deepEqual(
+    Object.fromEntries(
+      RF_W041_VERIFIER_ARTIFACT_NAMES.map((name) => [
+        name,
+        sha256(rebuilt.files.get(name)),
+      ]),
+    ),
+    baselineFingerprint,
+  );
+  assert.deepEqual(hashPathTree(sourceFixturePath), fixtureBefore);
+
+  const rootJunctionParent = makeTempDirectory(
+    'gayax-rf-w041-current-root-junction-',
+  );
+  const rootJunction = path.join(rootJunctionParent, 'current-link');
+  try {
+    fs.symlinkSync(cleanCurrent, rootJunction, 'junction');
+    assert.throws(
+      () => inspectRfW041SourceDriftFromFixture({
+        currentSourceRoot: rootJunction,
+      }),
+      /current-source-root-is-symlink-or-junction/,
+    );
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      throw error;
+    }
+  }
+});
+
+test('RF-W041B verifier/QA --source-drift：漂移独立于默认历史出口与只读边界', () => {
+  assert.deepEqual(
+    parseRfW041VerifierArgs(['--source-drift']),
+    { mode: 'source-drift' },
+  );
+  assert.deepEqual(
+    parseRfW041QaArgs(['--source-drift']),
+    { mode: 'source-drift' },
+  );
+  assert.throws(
+    () => parseRfW041VerifierArgs([
+      '--source-drift',
+      '--verify',
+    ]),
+    /一次/,
+  );
+  assert.throws(
+    () => parseRfW041QaArgs(['--source-drift', '--write']),
+    /一次/,
+  );
+
+  const root = makeTempDirectory('gayax-rf-w041b-cli-');
+  const directory = path.join(root, 'out');
+  const written = runRfW041QaCli(['--write'], directory);
+  assert.equal(written.exitCode, 0);
+  const outputBefore = hashPathTree(directory);
+  const fixtureBefore = hashPathTree(sourceFixturePath);
+
+  const driftedCurrent = makeCurrentSourceTree();
+  fs.appendFileSync(
+    path.join(
+      driftedCurrent,
+      'gayax-web',
+      'public',
+      'predicted-movement.js',
+    ),
+    '\n// independent drift\n',
+  );
+  const currentBefore = hashPathTree(driftedCurrent);
+  const driftOptions = { currentSourceRoot: driftedCurrent };
+  const verifierDrift = runRfW041VerifierCli(
+    ['--source-drift'],
+    directory,
+    driftOptions,
+  );
+  assert.equal(verifierDrift.exitCode, 0);
+  assert.match(verifierDrift.stdout, /status=drift-detected/);
+  assert.match(verifierDrift.stdout, /historicalReadback=verified/);
+  assert.match(verifierDrift.stdout, /drifted:1/);
+  assert.match(verifierDrift.stdout, /missing:0/);
+  assert.match(
+    verifierDrift.stdout,
+    /currentSourcesParticipateInHistoricalExitCode=false/,
+  );
+  const qaDrift = runRfW041QaCli(
+    ['--source-drift'],
+    directory,
+    driftOptions,
+  );
+  assert.equal(qaDrift.exitCode, 0);
+  assert.equal(qaDrift.stdout, verifierDrift.stdout);
+
+  const defaultVerify = runRfW041VerifierCli(
+    [],
+    directory,
+    driftOptions,
+  );
+  assert.equal(defaultVerify.exitCode, 0);
+  assert.match(defaultVerify.stdout, /readback-match/);
+  assert.match(defaultVerify.stdout, /mismatches=0/);
+  const explicitVerify = runRfW041VerifierCli(
+    ['--verify'],
+    directory,
+    driftOptions,
+  );
+  assert.equal(explicitVerify.exitCode, 0);
+  assert.match(explicitVerify.stdout, /assertions=22\/22/);
+  const qaVerify = runRfW041QaCli(
+    ['--verify'],
+    directory,
+    driftOptions,
+  );
+  assert.equal(qaVerify.exitCode, 0);
+  assert.match(qaVerify.stdout, /readback-match/);
+
+  const cleanCurrent = makeCurrentSourceTree();
+  const cleanDrift = runRfW041VerifierCli(
+    ['--source-drift'],
+    directory,
+    { currentSourceRoot: cleanCurrent },
+  );
+  assert.equal(cleanDrift.exitCode, 0);
+  assert.match(cleanDrift.stdout, /status=no-drift/);
+  assert.match(cleanDrift.stdout, /unchanged:7/);
+  assert.match(cleanDrift.stdout, /driftDetected=false/);
+
+  assert.deepEqual(hashPathTree(directory), outputBefore);
+  assert.deepEqual(hashPathTree(sourceFixturePath), fixtureBefore);
+  assert.deepEqual(hashPathTree(driftedCurrent), currentBefore);
+
+  const help = runRfW041VerifierCli(
+    ['--help'],
+    directory,
+  );
+  const qaHelp = runRfW041QaCli(['--help'], directory);
+  assert.match(help.stdout, /--source-drift/);
+  assert.match(qaHelp.stdout, /--source-drift/);
 });

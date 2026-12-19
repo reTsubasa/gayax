@@ -401,6 +401,64 @@ export const RF_W041_WORKSPACE_SOURCE_PINS = Object.freeze({
   }),
 });
 
+export const RF_W041_SOURCE_FIXTURE_SCHEMA =
+  'gayax-rf-w041-source-observation-fixture-v1';
+export const RF_W041_SOURCE_FIXTURE_IDENTIFIER =
+  'rf-w041-map-evidence-alignment/source-observation-v1';
+export const RF_W041_SOURCE_FIXTURE_DIRECTORY =
+  'gayax-web/fixtures/rf-w041-map-evidence-alignment/source-observation-v1';
+export const RF_W041_SOURCE_FIXTURE_INDEX_FILE =
+  'snapshot-index.json';
+export const RF_W041_SOURCE_FIXTURE_INDEX_PATH =
+  `${RF_W041_SOURCE_FIXTURE_DIRECTORY}/${RF_W041_SOURCE_FIXTURE_INDEX_FILE}`;
+export const RF_W041_SOURCE_FIXTURE_INDEX_PIN = Object.freeze({
+  bytes: 6_547,
+  lines: 208,
+  sha256:
+    '0a231b3f0b51e817ef7b93e0c6f5fab24643ff0068013d87b8d512a501b6fe58',
+});
+export const RF_W041_SOURCE_FIXTURE_EXPECTED_FILES = Object.freeze([
+  'snapshot-index.json',
+  'source/gayax-web/public/predicted-movement.js',
+  'source/gayax-web/public/terrain-collision.js',
+  'source/gayax-web/public/world-renderer.js',
+  'source/gayax-web/src/environment-layout.js',
+  'source/gayax-web/src/jump-physics.js',
+  'source/gayax-web/src/scene-grounding-attribution-qa.js',
+  'source/gayax-web/src/terrain-height.js',
+]);
+export const RF_W041_SOURCE_FIXTURE_TOTAL_BYTES = 877_988;
+export const RF_W041_SOURCE_FIXTURE_AGGREGATE_MANIFEST_SHA256 =
+  '6f6d78c04006c8619a2704b79214f6977b607fb9a9ddb6c164c1830852116354';
+export const RF_W041_SOURCE_FIXTURE_SOURCE_LINES = Object.freeze({
+  worldRenderer: 17_718,
+  environmentLayout: 2_430,
+  sceneGroundingAttribution: 2_810,
+  terrainCollision: 1_277,
+  terrainHeight: 1_390,
+  predictedMovement: 1_410,
+  jumpPhysics: 366,
+});
+export const RF_W041_SOURCE_OBSERVATION_BINDING = Object.freeze({
+  mode: 'immutable-historical-source-fixture',
+  schema: RF_W041_SOURCE_FIXTURE_SCHEMA,
+  fixtureIdentifier: RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+  fixtureDirectory: RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  snapshotIndexPath: RF_W041_SOURCE_FIXTURE_INDEX_PATH,
+  snapshotIndexPin: RF_W041_SOURCE_FIXTURE_INDEX_PIN,
+  exactFileCount: RF_W041_SOURCE_FIXTURE_EXPECTED_FILES.length,
+  sourceFileCount: 7,
+  totalSourceBytes: RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+  aggregateSourceManifestSha256:
+    RF_W041_SOURCE_FIXTURE_AGGREGATE_MANIFEST_SHA256,
+  fixedTimestamp: RF_W041_GENERATED_AT,
+  historicalBytesFrozen: true,
+  originalWorkspacePinsUnchanged: true,
+  currentWorkingTreeUsedForHistoricalReadback: false,
+  currentWorkingTreeParticipatesInHistoricalExitCode: false,
+  currentSourceDiagnosticMode: '--source-drift',
+});
+
 export const RF_W041_GAME_APP_EVIDENCE_TIME_SNAPSHOT =
   Object.freeze({
     logicalPath: 'gayax-web/public/game-app.js',
@@ -1509,10 +1567,364 @@ function parseJsonBuffer(buffer, logicalPath) {
   }
 }
 
+function sourceFixturePathFor(logicalPath) {
+  return `source/${logicalPath}`;
+}
+
+function expectedSourceFixtureDirectories() {
+  const directories = new Set(['']);
+  for (const filePath of RF_W041_SOURCE_FIXTURE_EXPECTED_FILES) {
+    const segments = filePath.split('/');
+    segments.pop();
+    for (let index = 1; index <= segments.length; index += 1) {
+      directories.add(segments.slice(0, index).join('/'));
+    }
+  }
+  return [...directories].sort(
+    (left, right) => left.localeCompare(right),
+  );
+}
+
+function inspectSourceFixtureTree(sourceFixtureRoot) {
+  let rootStat;
+  try {
+    rootStat = fs.lstatSync(sourceFixtureRoot);
+  } catch (error) {
+    reject('source-fixture-directory-unreadable', {
+      sourceFixtureRoot,
+      reason: error?.code ?? error?.message ?? String(error),
+    });
+  }
+  guard(
+    !rootStat.isSymbolicLink(),
+    'source-fixture-root-is-symlink-or-junction',
+    { sourceFixtureRoot },
+  );
+  guard(
+    rootStat.isDirectory(),
+    'source-fixture-root-not-directory',
+    { sourceFixtureRoot },
+  );
+
+  const expectedFiles = [
+    ...RF_W041_SOURCE_FIXTURE_EXPECTED_FILES,
+  ].sort((left, right) => left.localeCompare(right));
+  const expectedDirectories = expectedSourceFixtureDirectories();
+  const seenFiles = [];
+  const seenDirectories = [];
+
+  const walk = (absoluteDirectory, relativeDirectory) => {
+    seenDirectories.push(relativeDirectory);
+    const entries = fs.readdirSync(absoluteDirectory, {
+      withFileTypes: true,
+    }).map((entry) => entry.name).sort(
+      (left, right) => left.localeCompare(right),
+    );
+    for (const name of entries) {
+      const relativePath = relativeDirectory
+        ? `${relativeDirectory}/${name}`
+        : name;
+      const absolutePath = path.join(absoluteDirectory, name);
+      const entryStat = fs.lstatSync(absolutePath);
+      const scope = entryStat.isDirectory()
+        ? 'directory'
+        : 'leaf';
+      guard(
+        !entryStat.isSymbolicLink(),
+        'source-fixture-entry-is-symlink-or-junction',
+        { relativePath, scope },
+      );
+      if (entryStat.isDirectory()) {
+        guard(
+          expectedDirectories.includes(relativePath),
+          'source-fixture-extra-directory',
+          { relativePath },
+        );
+        walk(absolutePath, relativePath);
+        continue;
+      }
+      guard(
+        entryStat.isFile(),
+        'source-fixture-entry-not-regular-file',
+        { relativePath },
+      );
+      guard(
+        expectedFiles.includes(relativePath),
+        'source-fixture-extra-file',
+        { relativePath },
+      );
+      seenFiles.push(relativePath);
+    }
+  };
+
+  walk(sourceFixtureRoot, '');
+  seenFiles.sort((left, right) => left.localeCompare(right));
+  seenDirectories.sort((left, right) => left.localeCompare(right));
+  requireEqual(
+    seenFiles,
+    expectedFiles,
+    'source-fixture-exact-file-set-mismatch',
+    'fixture files',
+  );
+  requireEqual(
+    seenDirectories,
+    expectedDirectories,
+    'source-fixture-exact-directory-set-mismatch',
+    'fixture directories',
+  );
+  return {
+    fileSet: seenFiles,
+    directorySet: seenDirectories,
+  };
+}
+
+function sourceAnchorMetadata(text, anchor) {
+  const firstIndex = text.indexOf(anchor);
+  return {
+    anchor,
+    occurrences: text.split(anchor).length - 1,
+    firstLine: firstIndex === -1
+      ? null
+      : text.slice(0, firstIndex).split('\n').length,
+  };
+}
+
+export function loadRfW041SourceFixture({
+  repoRoot = REPO_PATH,
+  sourceFixtureRoot = path.join(
+    path.resolve(repoRoot),
+    RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  ),
+  workspaceSourcePins = RF_W041_WORKSPACE_SOURCE_PINS,
+  bufferOverrides = new Map(),
+} = {}) {
+  requireEqual(
+    workspaceSourcePins,
+    RF_W041_WORKSPACE_SOURCE_PINS,
+    'source-fixture-pins-mismatch',
+    'workspace source pins',
+  );
+  guard(
+    typeof sourceFixtureRoot === 'string'
+      && sourceFixtureRoot.trim().length > 0,
+    'source-fixture-root-invalid',
+    'sourceFixtureRoot must be a non-empty string',
+  );
+  const resolvedSourceFixtureRoot = path.resolve(
+    sourceFixtureRoot,
+  );
+  const tree = inspectSourceFixtureTree(
+    resolvedSourceFixtureRoot,
+  );
+  const indexPath = path.join(
+    resolvedSourceFixtureRoot,
+    RF_W041_SOURCE_FIXTURE_INDEX_FILE,
+  );
+  const indexStat = fs.lstatSync(indexPath);
+  guard(
+    !indexStat.isSymbolicLink() && indexStat.isFile(),
+    'source-fixture-index-not-regular-file',
+    { indexPath },
+  );
+  const diskIndexBuffer = fs.readFileSync(indexPath);
+  const indexOverride = bufferOverrides?.has(
+    RF_W041_SOURCE_FIXTURE_INDEX_PATH,
+  )
+    ? Buffer.from(
+      bufferOverrides.get(RF_W041_SOURCE_FIXTURE_INDEX_PATH),
+    )
+    : null;
+  const indexBuffer = indexOverride ?? diskIndexBuffer;
+  const indexIdentity = {
+    logicalPath: RF_W041_SOURCE_FIXTURE_INDEX_PATH,
+    bytes: indexBuffer.length,
+    lines: countLines(indexBuffer),
+    sha256: sha256(indexBuffer),
+  };
+  requireEqual(
+    {
+      bytes: indexIdentity.bytes,
+      lines: indexIdentity.lines,
+      sha256: indexIdentity.sha256,
+    },
+    RF_W041_SOURCE_FIXTURE_INDEX_PIN,
+    'source-fixture-index-identity-mismatch',
+    'fixture index',
+  );
+  let storedIndex;
+  try {
+    storedIndex = JSON.parse(indexBuffer.toString('utf8'));
+  } catch (error) {
+    reject('source-fixture-index-invalid', {
+      message: error?.message ?? String(error),
+    });
+  }
+
+  const sourceRows = [];
+  const workspaceSources = [];
+  const sourceBuffersByKey = new Map();
+  const sourceManifestHashRows = [];
+  for (const [key, pin] of Object.entries(
+    RF_W041_WORKSPACE_SOURCE_PINS,
+  )) {
+    const fixturePath = sourceFixturePathFor(pin.logicalPath);
+    const absolutePath = path.join(
+      resolvedSourceFixtureRoot,
+      ...fixturePath.split('/'),
+    );
+    const entryStat = fs.lstatSync(absolutePath);
+    guard(
+      !entryStat.isSymbolicLink() && entryStat.isFile(),
+      'source-fixture-source-not-regular-file',
+      { key, fixturePath },
+    );
+    const diskBuffer = fs.readFileSync(absolutePath);
+    const overrideBuffer = bufferOverrides?.has(fixturePath)
+      ? Buffer.from(bufferOverrides.get(fixturePath))
+      : (
+        bufferOverrides?.has(pin.logicalPath)
+          ? Buffer.from(bufferOverrides.get(pin.logicalPath))
+          : null
+      );
+    const buffer = overrideBuffer ?? diskBuffer;
+    const actualLines = countLines(buffer);
+    const actualSha256 = sha256(buffer);
+    const expectedLines =
+      RF_W041_SOURCE_FIXTURE_SOURCE_LINES[key];
+    guard(
+      buffer.length === pin.bytes
+        && actualLines === expectedLines
+        && actualSha256 === pin.sha256,
+      'source-fixture-source-identity-mismatch',
+      {
+        key,
+        logicalPath: pin.logicalPath,
+        fixturePath,
+        actualBytes: buffer.length,
+        expectedBytes: pin.bytes,
+        actualLines,
+        expectedLines,
+        actualSha256,
+        expectedSha256: pin.sha256,
+      },
+    );
+    const text = buffer.toString('utf8');
+    const detailedAnchors = pin.anchors.map((anchor) => (
+      sourceAnchorMetadata(text, anchor)
+    ));
+    const missingAnchors = detailedAnchors.filter(
+      (entry) => entry.occurrences === 0,
+    );
+    guard(
+      missingAnchors.length === 0,
+      'source-fixture-anchor-mismatch',
+      {
+        key,
+        logicalPath: pin.logicalPath,
+        missing: missingAnchors.map((entry) => entry.anchor),
+      },
+    );
+    sourceRows.push({
+      key,
+      logicalPath: pin.logicalPath,
+      fixturePath,
+      role: pin.role,
+      bytes: buffer.length,
+      lines: actualLines,
+      sha256: actualSha256,
+      anchors: detailedAnchors,
+    });
+    workspaceSources.push({
+      key,
+      logicalPath: pin.logicalPath,
+      role: pin.role,
+      bytes: buffer.length,
+      lines: actualLines,
+      sha256: actualSha256,
+      anchors: detailedAnchors.map((entry) => ({
+        anchor: entry.anchor,
+        occurrences: entry.occurrences,
+        matched: true,
+      })),
+    });
+    sourceBuffersByKey.set(key, buffer);
+    sourceManifestHashRows.push(
+      `${pin.logicalPath}\t${buffer.length}\t${actualSha256}\n`,
+    );
+  }
+  const totalSourceBytes = sourceRows.reduce(
+    (total, entry) => total + entry.bytes,
+    0,
+  );
+  const aggregateSourceManifestSha256 = sha256(
+    Buffer.from(sourceManifestHashRows.join(''), 'utf8'),
+  );
+  requireEqual(
+    {
+      totalSourceBytes,
+      aggregateSourceManifestSha256,
+    },
+    {
+      totalSourceBytes: RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+      aggregateSourceManifestSha256:
+        RF_W041_SOURCE_FIXTURE_AGGREGATE_MANIFEST_SHA256,
+    },
+    'source-fixture-aggregate-mismatch',
+    'fixture aggregate',
+  );
+  const expectedIndex = {
+    schema: RF_W041_SOURCE_FIXTURE_SCHEMA,
+    schemaVersion: 1,
+    fixtureIdentifier: RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+    fixedTimestamp: RF_W041_GENERATED_AT,
+    observedWorkItem: RF_W041_WORK_ITEM,
+    observedIssue: RF_W041_ISSUE_NUMBER,
+    observedRound: RF_W041_ROUND,
+    snapshotScope: 'observed-w041-working-tree',
+    claimedGloballyFrozen: true,
+    sourceCount: 7,
+    totalBytes: totalSourceBytes,
+    aggregateSourceManifestSha256,
+    exactFileSet: [
+      ...RF_W041_SOURCE_FIXTURE_EXPECTED_FILES,
+    ],
+    sources: sourceRows,
+  };
+  requireEqual(
+    storedIndex,
+    expectedIndex,
+    'source-fixture-index-content-mismatch',
+    'fixture index content',
+  );
+  requireCanonicalDigest(
+    workspaceSources,
+    RF_W041_WORKSPACE_SOURCES_CANONICAL_SHA256,
+    'source-fixture-workspace-sources-digest-mismatch',
+    'fixture workspace sources',
+  );
+  return {
+    schema: RF_W041_SOURCE_FIXTURE_SCHEMA,
+    fixtureIdentifier: RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+    fixtureDirectory: RF_W041_SOURCE_FIXTURE_DIRECTORY,
+    resolvedSourceFixtureRoot,
+    exactFileSet: tree.fileSet,
+    directorySet: tree.directorySet,
+    index: storedIndex,
+    indexIdentity,
+    sourceRows,
+    workspaceSources,
+    sourceBuffersByKey,
+  };
+}
+
 export function loadRfW041FrozenInputs({
   repoRoot = REPO_PATH,
   pins = RF_W041_FROZEN_INPUTS,
   workspaceSourcePins = RF_W041_WORKSPACE_SOURCE_PINS,
+  sourceFixtureRoot = path.join(
+    path.resolve(repoRoot),
+    RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  ),
   bufferOverrides = new Map(),
 } = {}) {
   const groups = [];
@@ -1552,41 +1964,38 @@ export function loadRfW041FrozenInputs({
     });
   }
 
-  const workspaceSources = [];
-  for (const [key, pin] of Object.entries(workspaceSourcePins)) {
-    const read = readPinnedBuffer(
-      path.join(repoRoot, pin.logicalPath),
-      pin.logicalPath,
-      pin,
+  const hasWorkspaceSources = (
+    Object.keys(workspaceSourcePins).length > 0
+  );
+  const sourceFixture = hasWorkspaceSources
+    ? loadRfW041SourceFixture({
+      repoRoot,
+      sourceFixtureRoot,
+      workspaceSourcePins,
       bufferOverrides,
+    })
+    : null;
+  const workspaceSources = sourceFixture
+    ? sourceFixture.workspaceSources
+    : [];
+  if (sourceFixture) {
+    const pinsByKey = new Map(
+      sourceFixture.sourceRows.map((entry) => [entry.key, entry]),
     );
-    const text = read.buffer.toString('utf8');
-    const anchors = pin.anchors.map((anchor) => ({
-      anchor,
-      occurrences: text.split(anchor).length - 1,
-      matched: text.includes(anchor),
-    }));
-    guard(
-      anchors.every((entry) => entry.matched),
-      'workspace-source-anchor-missing',
-      {
-        key,
-        logicalPath: pin.logicalPath,
-        missing: anchors
-          .filter((entry) => !entry.matched)
-          .map((entry) => entry.anchor),
-      },
-    );
-    const identity = {
-      key,
-      logicalPath: pin.logicalPath,
-      role: pin.role,
-      ...read.identity,
-      anchors,
-    };
-    workspaceSources.push(identity);
-    fileIdentities.set(pin.logicalPath, identity);
-    buffersByKey.set(`source/${key}`, read.buffer);
+    for (const identity of workspaceSources) {
+      const sourceRow = pinsByKey.get(identity.key);
+      fileIdentities.set(identity.logicalPath, identity);
+      buffersByKey.set(
+        `source/${identity.key}`,
+        sourceFixture.sourceBuffersByKey.get(identity.key),
+      );
+      guard(
+        Boolean(sourceRow)
+          && sourceRow.sha256 === identity.sha256,
+        'source-fixture-workspace-source-link-mismatch',
+        { key: identity.key },
+      );
+    }
   }
 
   const parse = (key) => parseJsonBuffer(buffersByKey.get(key), key);
@@ -1639,9 +2048,304 @@ export function loadRfW041FrozenInputs({
     repoRoot,
     groups,
     workspaceSources,
+    sourceFixture,
+    sourceObservation: sourceFixture
+      ? RF_W041_SOURCE_OBSERVATION_BINDING
+      : null,
     fileIdentities,
     buffersByKey,
     documents,
+  };
+}
+
+function inspectCurrentSourceRootBoundary(currentSourceRoot) {
+  guard(
+    typeof currentSourceRoot === 'string'
+      && currentSourceRoot.trim().length > 0,
+    'current-source-root-invalid',
+    'currentSourceRoot must be a non-empty string',
+  );
+  const resolvedRoot = path.resolve(currentSourceRoot);
+  let rootStat;
+  try {
+    rootStat = fs.lstatSync(resolvedRoot);
+  } catch (error) {
+    reject('current-source-root-unreadable', {
+      currentSourceRoot: resolvedRoot,
+      reason: error?.code ?? error?.message ?? String(error),
+    });
+  }
+  guard(
+    !rootStat.isSymbolicLink(),
+    'current-source-root-is-symlink-or-junction',
+    { currentSourceRoot: resolvedRoot },
+  );
+  guard(
+    rootStat.isDirectory(),
+    'current-source-root-not-directory',
+    { currentSourceRoot: resolvedRoot },
+  );
+  return resolvedRoot;
+}
+
+function pathContains(root, target) {
+  const relative = path.relative(root, target);
+  return (
+    relative === ''
+    || (
+      relative !== '..'
+      && !relative.startsWith(`..${path.sep}`)
+      && !path.isAbsolute(relative)
+    )
+  );
+}
+
+function inspectCurrentSourcePathBoundary(
+  resolvedRoot,
+  logicalPath,
+) {
+  guard(
+    typeof logicalPath === 'string'
+      && logicalPath.length > 0,
+    'current-source-logical-path-invalid',
+    { logicalPath },
+  );
+  const normalizedPath = logicalPath.replaceAll('\\', '/');
+  guard(
+    !path.isAbsolute(logicalPath)
+      && normalizedPath === logicalPath
+      && !normalizedPath.split('/').some(
+        (segment) => segment === '' || segment === '.' || segment === '..',
+      ),
+    'current-source-logical-path-invalid',
+    { logicalPath },
+  );
+  const segments = logicalPath.split('/');
+  let cursor = resolvedRoot;
+  for (let index = 0; index < segments.length; index += 1) {
+    cursor = path.join(cursor, segments[index]);
+    guard(
+      pathContains(resolvedRoot, cursor),
+      'current-source-path-escapes-root',
+      { logicalPath },
+    );
+    let stat;
+    try {
+      stat = fs.lstatSync(cursor);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        return {
+          target: cursor,
+          stat: null,
+          boundary: 'missing',
+        };
+      }
+      reject('current-source-path-unreadable', {
+        logicalPath,
+        reason: error?.code ?? error?.message ?? String(error),
+      });
+    }
+    if (stat.isSymbolicLink()) {
+      reject(
+        index === segments.length - 1
+          ? 'current-source-leaf-is-symlink-or-junction'
+          : 'current-source-nested-is-symlink-or-junction',
+        { logicalPath, target: cursor },
+      );
+    }
+    if (index < segments.length - 1 && !stat.isDirectory()) {
+      reject('current-source-ancestor-not-directory', {
+        logicalPath,
+        segment: segments.slice(0, index + 1).join('/'),
+      });
+    }
+    if (index === segments.length - 1) {
+      return {
+        target: cursor,
+        stat,
+        boundary: stat.isFile() ? 'regular-file' : 'non-regular',
+      };
+    }
+  }
+  reject('current-source-path-unresolved', { logicalPath });
+}
+
+export function inspectRfW041SourceDrift({
+  repoRoot = REPO_PATH,
+  sourceFixtureRoot = path.join(
+    path.resolve(repoRoot),
+    RF_W041_SOURCE_FIXTURE_DIRECTORY,
+  ),
+  currentSourceRoot = repoRoot,
+  workspaceSourcePins = RF_W041_WORKSPACE_SOURCE_PINS,
+  bufferOverrides = new Map(),
+} = {}) {
+  const fixture = loadRfW041SourceFixture({
+    repoRoot,
+    sourceFixtureRoot,
+    workspaceSourcePins,
+    bufferOverrides,
+  });
+  const resolvedCurrentRoot = inspectCurrentSourceRootBoundary(
+    currentSourceRoot,
+  );
+  const sourceEntries = [];
+  const anchorEntries = [];
+  for (const historical of fixture.sourceRows) {
+    const boundary = inspectCurrentSourcePathBoundary(
+      resolvedCurrentRoot,
+      historical.logicalPath,
+    );
+    let status;
+    let reason = null;
+    let actual = null;
+    let currentText = null;
+    if (!boundary.stat) {
+      status = 'missing';
+      reason = 'missing';
+    } else if (!boundary.stat.isFile()) {
+      status = 'drifted';
+      reason = 'non-regular';
+    } else {
+      const buffer = fs.readFileSync(boundary.target);
+      actual = {
+        bytes: buffer.length,
+        lines: countLines(buffer),
+        sha256: sha256(buffer),
+      };
+      currentText = buffer.toString('utf8');
+      status = (
+        actual.bytes === historical.bytes
+        && actual.lines === historical.lines
+        && actual.sha256 === historical.sha256
+      )
+        ? 'unchanged'
+        : 'drifted';
+      reason = status === 'unchanged'
+        ? null
+        : 'source-identity-mismatch';
+    }
+    const sourceAnchors = historical.anchors.map((anchor) => {
+      const current = typeof currentText === 'string'
+        ? sourceAnchorMetadata(currentText, anchor.anchor)
+        : {
+          anchor: anchor.anchor,
+          occurrences: 0,
+          firstLine: null,
+        };
+      const occurrenceDrift = (
+        current.occurrences !== anchor.occurrences
+      );
+      const lineDrift = current.firstLine !== anchor.firstLine;
+      const entry = {
+        sourceKey: historical.key,
+        logicalPath: historical.logicalPath,
+        anchor: anchor.anchor,
+        historicalOccurrences: anchor.occurrences,
+        currentOccurrences: current.occurrences,
+        historicalFirstLine: anchor.firstLine,
+        currentFirstLine: current.firstLine,
+        occurrenceDrift,
+        lineDrift,
+        exact: !occurrenceDrift && !lineDrift,
+      };
+      anchorEntries.push(entry);
+      return entry;
+    });
+    sourceEntries.push({
+      key: historical.key,
+      logicalPath: historical.logicalPath,
+      fixturePath: historical.fixturePath,
+      status,
+      reason,
+      byteDrift: status !== 'unchanged',
+      expected: {
+        bytes: historical.bytes,
+        lines: historical.lines,
+        sha256: historical.sha256,
+      },
+      actual,
+      anchors: {
+        checkedCount: sourceAnchors.length,
+        exactCount: sourceAnchors.filter(
+          (entry) => entry.exact,
+        ).length,
+        driftCount: sourceAnchors.filter(
+          (entry) => !entry.exact,
+        ).length,
+        entries: sourceAnchors,
+      },
+    });
+  }
+  const byteDrift = {
+    sourceRootBoundary: 'current-working-tree-read-only',
+    rootLstatRegularDirectory: true,
+    nestedJunctionsRejected: true,
+    leafJunctionsRejected: true,
+    lexicalPathContainmentVerified: true,
+    checkedSourceCount: sourceEntries.length,
+    unchangedSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'unchanged',
+    ).length,
+    driftedSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'drifted',
+    ).length,
+    missingSourceCount: sourceEntries.filter(
+      (entry) => entry.status === 'missing',
+    ).length,
+    totalHistoricalBytes: fixture.index.totalBytes,
+    totalCurrentBytes: sourceEntries.reduce(
+      (total, entry) => total + (entry.actual?.bytes ?? 0),
+      0,
+    ),
+    entries: sourceEntries,
+  };
+  const anchorDrift = {
+    checkedCount: anchorEntries.length,
+    exactCount: anchorEntries.filter(
+      (entry) => entry.exact,
+    ).length,
+    driftCount: anchorEntries.filter(
+      (entry) => !entry.exact,
+    ).length,
+    entries: anchorEntries,
+  };
+  const driftDetected = (
+    byteDrift.driftedSourceCount > 0
+    || byteDrift.missingSourceCount > 0
+    || anchorDrift.driftCount > 0
+  );
+  return {
+    mode: 'source-drift',
+    workItem: RF_W041_WORK_ITEM,
+    issue: RF_W041_ISSUE,
+    sourceDriftIssue: '#129',
+    status: driftDetected ? 'drift-detected' : 'no-drift',
+    driftDetected,
+    sourceFixture: {
+      schema: RF_W041_SOURCE_FIXTURE_SCHEMA,
+      fixtureIdentifier: RF_W041_SOURCE_FIXTURE_IDENTIFIER,
+      fixtureDirectory: RF_W041_SOURCE_FIXTURE_DIRECTORY,
+      snapshotIndexPin: {
+        ...RF_W041_SOURCE_FIXTURE_INDEX_PIN,
+      },
+      exactFileCount:
+        RF_W041_SOURCE_FIXTURE_EXPECTED_FILES.length,
+      sourceFileCount: fixture.sourceRows.length,
+      totalSourceBytes:
+        RF_W041_SOURCE_FIXTURE_TOTAL_BYTES,
+      aggregateSourceManifestSha256:
+        RF_W041_SOURCE_FIXTURE_AGGREGATE_MANIFEST_SHA256,
+    },
+    byteDrift,
+    anchorDrift,
+    readonlyBoundary: {
+      currentProductModulesImported: false,
+      currentSourcesParticipateInHistoricalExitCode: false,
+      historicalFixtureModified: false,
+      historicalOutputsModified: false,
+      gitMutation: false,
+    },
   };
 }
 
@@ -1705,6 +2409,20 @@ function assertRfW041FrozenInputIdentity(
     'frozen-input-workspace-sources-digest-mismatch',
     'workspace sources',
   );
+  if (
+    Object.prototype.hasOwnProperty.call(
+      frozenInputs,
+      'sourceObservation',
+    )
+    && frozenInputs.workspaceSources.length > 0
+  ) {
+    requireEqual(
+      frozenInputs.sourceObservation,
+      RF_W041_SOURCE_OBSERVATION_BINDING,
+      'frozen-input-source-observation-mismatch',
+      'source observation',
+    );
+  }
   return true;
 }
 
@@ -6492,6 +7210,14 @@ export function buildRfW041ResidualRegister({
   contract = null,
 } = {}) {
   assertRfW041FrozenInputIdentity(frozenInputs);
+  if (frozenInputs.workspaceSources.length > 0) {
+    requireEqual(
+      frozenInputs.sourceObservation,
+      RF_W041_SOURCE_OBSERVATION_BINDING,
+      'frozen-input-source-observation-mismatch',
+      'source observation',
+    );
+  }
   if (contract) {
     assertRfW041ContractInvariants(contract);
   }
@@ -6507,6 +7233,14 @@ export function buildRfW041Contract({
   frozenInputs = loadRfW041FrozenInputs(),
 } = {}) {
   assertRfW041FrozenInputIdentity(frozenInputs);
+  if (frozenInputs.workspaceSources.length > 0) {
+    requireEqual(
+      frozenInputs.sourceObservation,
+      RF_W041_SOURCE_OBSERVATION_BINDING,
+      'frozen-input-source-observation-mismatch',
+      'source observation',
+    );
+  }
   const sources = validateRfW041SourceDocuments(
     frozenInputs.documents,
   );
@@ -6561,6 +7295,7 @@ export function buildRfW041Contract({
     aggregateManifestSha256: sourceAggregateSha256,
     workspaceSources: frozenInputs.workspaceSources,
     workspaceSourceCount: frozenInputs.workspaceSources.length,
+    sourceObservation: RF_W041_SOURCE_OBSERVATION_BINDING,
   };
   const bridgeW036Boundary = {
     bridgeCandidateCountFromE148:
@@ -6860,6 +7595,12 @@ export function assertRfW041ContractInvariants(contract) {
         'gayax-rf-w041-frozen-input-identity-v1',
       requireDocuments: false,
     },
+  );
+  requireEqual(
+    contract.inputs?.sourceObservation,
+    RF_W041_SOURCE_OBSERVATION_BINDING,
+    'contract-source-observation-binding-mismatch',
+    'source observation',
   );
   const aggregateRows = contract.inputs.groups.flatMap(
     (group) => group.files,
