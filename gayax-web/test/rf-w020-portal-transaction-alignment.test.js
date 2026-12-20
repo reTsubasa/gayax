@@ -287,11 +287,13 @@ test('票券检查、消耗与 DEF1/DEF2 兼容/修复差异为确定性纯合�
 
   const outbound = getTravelNeighbors('199').find(({ id }) => id === '599');
   const inbound = getTravelNeighbors('599').find(({ id }) => id === '199');
-  assert.equal(outbound.direction.ticket.needItemId, 2031);
+  assert.equal(outbound.direction.ticket.required, false);
+  assert.equal(outbound.direction.ticket.needItemId, 0);
+  assert.equal(outbound.direction.ticket.waiver.sourceNeedItemId, 2031);
   assert.equal(inbound.direction.ticket.needItemId, 2030);
-  assert.equal(outbound.direction.ticket.needItemType, 2);
+  assert.equal(outbound.direction.ticket.waiver.sourceNeedItemType, 2);
   assert.equal(inbound.direction.ticket.needItemType, 2);
-  assert.equal(outbound.direction.ticket.runtimePolicy, TICKET_RUNTIME_POLICY);
+  assert.equal(outbound.direction.ticket.runtimePolicy, 'not-required');
   assert.equal(inbound.direction.ticket.runtimePolicy, TICKET_RUNTIME_POLICY);
   assert.equal(
     getTravelNetwork().ticketRuntimePolicy,
@@ -670,31 +672,13 @@ test('RF-W020 验证器可为确定性合同产物双写读回并拒绝异常目
   }
 });
 
-test('真实运行态：199↔599 校验并扣票、失败前不变、handoff 后不退款且无计时冷却', async () => {
+test('真实运行态：199→599 免票不扣、599→199 校验并扣 2030、失败前不变、handoff 后不退款且无计时冷却', async () => {
   const session = await createTestSession('rf_w020_ticket_user', '票券验证者');
   const { app, character } = session;
   let socket;
   try {
     socket = await session.connect();
     const connection = activeConnection(app, character.id);
-
-    socket.send('world.travel', { worldId: '599' });
-    const missingOutbound = await socket.waitFor('error');
-    assert.equal(missingOutbound.payload.code, 'TRAVEL_TICKET_MISSING');
-    assert.equal(connection.runtime.world.id, '199');
-    assert.equal(ticketRows(app, character.id, 2031).length, 0);
-
-    addTickets(app, character.id, [['2031', 2]]);
-    const originalSave = app.database.saveCharacterRuntime.bind(app.database);
-    app.database.saveCharacterRuntime = () => {
-      throw new Error('simulated persistence failure');
-    };
-    socket.send('world.travel', { worldId: '599' });
-    const persistFailure = await socket.waitFor('error');
-    assert.equal(persistFailure.payload.code, 'TRAVEL_FAILED');
-    assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 2);
-    assert.equal(connection.runtime.world.id, '199');
-    app.database.saveCharacterRuntime = originalSave;
 
     socket.discard('travel.arrived');
     socket.send('world.travel', { worldId: '599' });
@@ -703,45 +687,54 @@ test('真实运行态：199↔599 校验并扣票、失败前不变、handoff �
       (message) => message.payload?.world?.id === '599',
     );
     assert.equal(arrived599.payload.world.id, '599');
-    assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+    assert.equal(connection.runtime.world.id, '599');
+    assert.equal(ticketRows(app, character.id, 2031).length, 0);
+    assert.equal(ticketRows(app, character.id, 2030).length, 0);
 
     socket.send('world.travel', { worldId: '199' });
     const missingInbound = await socket.waitFor('error');
     assert.equal(missingInbound.payload.code, 'TRAVEL_TICKET_MISSING');
-    assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+    assert.equal(connection.runtime.world.id, '599');
+    assert.equal(ticketRows(app, character.id, 2030).length, 0);
 
     addTickets(app, character.id, [['2030', 1]]);
-    socket.discard('travel.arrived');
+    const originalSave = app.database.saveCharacterRuntime.bind(app.database);
+    app.database.saveCharacterRuntime = () => {
+      throw new Error('simulated persistence failure');
+    };
     socket.send('world.travel', { worldId: '199' });
-    await socket.waitFor(
-      'travel.arrived',
-      (message) => message.payload?.world?.id === '199',
-    );
-    assert.equal(ticketRows(app, character.id, 2030).length, 0);
-    assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+    const persistFailure = await socket.waitFor('error');
+    assert.equal(persistFailure.payload.code, 'TRAVEL_FAILED');
+    assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
+    assert.equal(connection.runtime.world.id, '599');
+    app.database.saveCharacterRuntime = originalSave;
 
     socket.discard('travel.arrived');
-    socket.send('world.travel', { worldId: '120' });
-    await socket.waitFor(
-      'travel.arrived',
-      (message) => message.payload?.world?.id === '120',
-    );
-    socket.discard('travel.arrived');
     socket.send('world.travel', { worldId: '199' });
-    await socket.waitFor(
+    const arrived199 = await socket.waitFor(
       'travel.arrived',
       (message) => message.payload?.world?.id === '199',
     );
+    assert.equal(arrived199.payload.world.id, '199');
+    assert.equal(ticketRows(app, character.id, 2030).length, 0);
+
+    socket.discard('travel.arrived');
+    socket.send('world.travel', { worldId: '599' });
+    await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '599',
+    );
+    addTickets(app, character.id, [['2030', 1]]);
 
     const originalTeleport = app.database.teleportCharacter.bind(app.database);
     app.database.teleportCharacter = () => {
       throw new Error('simulated post-handoff failure');
     };
-    socket.send('world.travel', { worldId: '599' });
+    socket.send('world.travel', { worldId: '199' });
     const handoffFailure = await socket.waitFor('error');
     assert.equal(handoffFailure.payload.code, 'TRAVEL_FAILED');
-    assert.equal(ticketRows(app, character.id, 2031).length, 0);
-    assert.equal(connection.runtime.world.id, '199');
+    assert.equal(ticketRows(app, character.id, 2030).length, 0);
+    assert.equal(connection.runtime.world.id, '599');
     app.database.teleportCharacter = originalTeleport;
   } finally {
     await socket?.close();
@@ -755,28 +748,33 @@ test('真实运行态：translocate 在途锁拒绝重入且只扣一次票', as
   const { app, character } = session;
   let socket;
   try {
-    addTickets(app, character.id, [['2031', 2]]);
     socket = await session.connect();
     const connection = activeConnection(app, character.id);
+    socket.send('world.travel', { worldId: '599' });
+    await socket.waitFor(
+      'travel.arrived',
+      (message) => message.payload?.world?.id === '599',
+    );
+    addTickets(app, character.id, [['2030', 2]]);
     const originalTeleport = app.database.teleportCharacter.bind(app.database);
     let nestedAttempted = false;
     app.database.teleportCharacter = (...args) => {
       if (!nestedAttempted) {
         nestedAttempted = true;
-        app.hub.handleTravel(connection, { worldId: '599' });
+        app.hub.handleTravel(connection, { worldId: '199' });
       }
       return originalTeleport(...args);
     };
-    socket.send('world.travel', { worldId: '599' });
+    socket.send('world.travel', { worldId: '199' });
     const inFlight = await socket.waitFor('error');
     assert.equal(inFlight.payload.code, 'TRAVEL_IN_FLIGHT');
     const arrived = await socket.waitFor(
       'travel.arrived',
-      (message) => message.payload?.world?.id === '599',
+      (message) => message.payload?.world?.id === '199',
     );
-    assert.equal(arrived.payload.world.id, '599');
+    assert.equal(arrived.payload.world.id, '199');
     assert.equal(nestedAttempted, true);
-    assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+    assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
     assert.equal(connection.translocate, null);
   } finally {
     await socket?.close();

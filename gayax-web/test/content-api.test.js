@@ -61,7 +61,7 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.equal(referenceResponse.data.summary.maps.serverEvidenceEdges, 18);
     assert.equal(referenceResponse.data.summary.maps.webDerivedEdges, 0);
     assert.equal(referenceResponse.data.summary.maps.ticketRequiredEdges, 1);
-    assert.equal(referenceResponse.data.summary.maps.ticketRequiredDirections, 2);
+    assert.equal(referenceResponse.data.summary.maps.ticketRequiredDirections, 1);
     assert.equal(referenceResponse.data.summary.maps.starterVillages, 3);
     assert.equal(referenceResponse.data.summary.maps.portalCountInPlayableZones, 3);
     assert.equal(referenceResponse.data.travel.stats.nodes, 17);
@@ -77,10 +77,12 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
       zone199.travelNeighbors.map((neighbor) => neighbor.zoneId),
       ['120', '121', '122', '299', '499', '599'],
     );
-    assert.equal(
-      zone199.travelNeighbors.find((neighbor) => neighbor.zoneId === '599').ticket.needItemId,
-      2031,
+    const islandNeighbor = zone199.travelNeighbors.find(
+      (neighbor) => neighbor.zoneId === '599',
     );
+    assert.equal(islandNeighbor.ticket.required, false);
+    assert.equal(islandNeighbor.ticket.needItemId, 0);
+    assert.equal(islandNeighbor.ticket.waiver.sourceNeedItemId, 2031);
     const zone410 = referenceResponse.data.maps.find((map) => map.id === '410');
     assert.equal(zone410.travelNeighbors.length, 1);
     assert.equal(zone410.travelNeighbors[0].combinedZoneMapping, true);

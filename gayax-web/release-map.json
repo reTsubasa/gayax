@@ -1,8 +1,33 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.9",
+  "current": "0.5.10",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.10",
+      "date": "2026-12-20",
+      "title": "赤色沙漠直达免票规则与热更新边界",
+      "summary": "按用户明确要求豁免 199→599 进入赤色沙漠的船票，保留 599→199 的返回票券校验与消耗，并保持原始 ZoningPoint 归档不变；补齐运行态、合同与集成回归，记录 SQLite 热写与代码规则重启边界。",
+      "changes": [
+        {
+          "id": "V083-01",
+          "kind": "feature",
+          "title": "豁免从 Horaizen 前往赤色沙漠方向的船票要求并固定返程行为",
+          "scope": ["travel", "portal", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/travel-network.js",
+            "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+            "gayax-web/test/travel-network.test.js",
+            "gayax-web/test/travel-route.test.js",
+            "gayax-web/test/portal-gates.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js",
+            "gayax-web/test/content-api.test.js",
+            "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-190-RF-W083-赤色沙漠进入票券豁免与热更新边界.md"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.9",
       "date": "2026-12-20",

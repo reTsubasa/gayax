@@ -4,6 +4,7 @@ import test from 'node:test';
 import { GAYAX_PLAYABLE_ZONE_IDS, getZone } from '../src/game-data.js';
 import {
   COMBINED_ZONE_EXIT_BAND,
+  RUNTIME_TICKET_WAIVERS,
   TICKET_RUNTIME_POLICY,
   TRAVEL_RULES_SOURCE,
   findTravelPath,
@@ -150,7 +151,7 @@ test('传送图全连通、无重复边，并以 ZoningPoint 与组合区映射�
   assert.equal(overview.stats.serverEvidenceEdges, 18);
   assert.equal(overview.stats.webDerivedEdges, 0);
   assert.equal(overview.stats.ticketRequiredEdges, 1);
-  assert.equal(overview.stats.ticketRequiredDirections, 2);
+  assert.equal(overview.stats.ticketRequiredDirections, 1);
 
   const keys = overview.edges.map((edge) => (
     [edge.from, edge.to].sort((a, b) => Number(a) - Number(b)).join('<->')
@@ -252,12 +253,18 @@ test('邻接查询、票券元数据与校验只允许直接相连节点', () =>
   assert.equal(nation299.direction.ticket.required, false);
   const island599 = neighbors.find((neighbor) => neighbor.id === '599');
   assert.equal(island599.direction.id, '199->599');
-  assert.equal(island599.direction.ticket.required, true);
-  assert.equal(island599.direction.ticket.needItemId, 2031);
-  assert.equal(island599.direction.ticket.needItemTypeLabel, 'disappear');
+  assert.equal(island599.direction.ticket.required, false);
+  assert.equal(island599.direction.ticket.needItemId, 0);
+  assert.equal(island599.direction.ticket.runtimePolicy, 'not-required');
+  assert.deepEqual(island599.direction.ticket.waiver, {
+    policy: 'red-desert-entry-waived-v1',
+    sourceRequired: true,
+    sourceNeedItemId: 2031,
+    sourceNeedItemType: 2,
+  });
   assert.equal(
-    island599.direction.ticket.runtimePolicy,
-    TICKET_RUNTIME_POLICY,
+    RUNTIME_TICKET_WAIVERS[0].directionId,
+    '199->599',
   );
   assert.deepEqual(getTravelNeighbors('9999'), []);
   assert.equal(getTravelNode('9999'), null);
@@ -276,8 +283,8 @@ test('邻接查询、票券元数据与校验只允许直接相连节点', () =>
   const ticketTravel = validateTravel('199', '599');
   assert.equal(ticketTravel.ok, true);
   assert.equal(ticketTravel.edge.source, 'server-zoning-point');
-  assert.equal(ticketTravel.ticket.required, true);
-  assert.equal(ticketTravel.ticket.needItemId, 2031);
+  assert.equal(ticketTravel.ticket.required, false);
+  assert.equal(ticketTravel.ticket.needItemId, 0);
   assert.equal(
     ticketTravel.runtimePolicy.ticketEnforcement,
     TICKET_RUNTIME_POLICY,
@@ -286,6 +293,10 @@ test('邻接查询、票券元数据与校验只允许直接相连节点', () =>
   assert.equal(returnTicketTravel.ok, true);
   assert.equal(returnTicketTravel.ticket.required, true);
   assert.equal(returnTicketTravel.ticket.needItemId, 2030);
+  assert.equal(
+    returnTicketTravel.ticket.runtimePolicy,
+    TICKET_RUNTIME_POLICY,
+  );
 
   const combinedTravel = validateTravel('499', '410');
   assert.equal(combinedTravel.ok, true);

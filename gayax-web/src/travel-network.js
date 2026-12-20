@@ -32,6 +32,15 @@ export const TICKET_RUNTIME_POLICY =
   'server-zoning-point-enforce-and-consume-ticket-v1';
 export const TICKET_RUNTIME_SOURCE =
   'server-do_spawn_enter_newzone+perform_localspawn+web-handoff-adaptation';
+export const RUNTIME_TICKET_WAIVERS = Object.freeze([
+  Object.freeze({
+    directionId: '199->599',
+    policy: 'red-desert-entry-waived-v1',
+    sourceRequired: true,
+    sourceNeedItemId: 2031,
+    sourceNeedItemType: 2,
+  }),
+]);
 export const TICKET_DEFECT_POLICY = Object.freeze({
   SERVER_COMPAT: 'server-compat',
   REPAIRED: 'repaired',
@@ -653,7 +662,7 @@ function nodeDescription(zone, role, countryName) {
     case 'border':
       return '国界组合区，原版 Zone 499 通过 ZoningPoint 连接三国野外与自由城子区。';
     case 'island':
-      return '赤漠岛，原版 ZoningPoint 199↔599 海路直达，双向均记录票券需求。';
+      return '赤漠岛，原版 ZoningPoint 199↔599 海路直达，原版双向记录票券需求；当前 199→599 免票，599→199 仍需票券。';
     case 'lair':
       return '艾卡德巢穴，原版 ZoningPoint 599↔520 的巢穴入口。';
     default:
@@ -797,6 +806,24 @@ function noTicketRequirement() {
   };
 }
 
+const runtimeTicketWaiverByDirectionId = new Map(
+  RUNTIME_TICKET_WAIVERS.map((waiver) => [waiver.directionId, waiver]),
+);
+
+function applyRuntimeTicketWaiver(directionId, sourceTicket) {
+  const waiver = runtimeTicketWaiverByDirectionId.get(directionId);
+  if (!waiver) return sourceTicket;
+  return {
+    ...noTicketRequirement(),
+    waiver: {
+      policy: waiver.policy,
+      sourceRequired: waiver.sourceRequired,
+      sourceNeedItemId: waiver.sourceNeedItemId,
+      sourceNeedItemType: waiver.sourceNeedItemType,
+    },
+  };
+}
+
 function buildZoningPointEdge(archiveEdge) {
   const layout = EDGE_LAYOUT_SPECS[archiveEdge.pairKey];
   if (!layout) {
@@ -809,6 +836,18 @@ function buildZoningPointEdge(archiveEdge) {
   }
   const directions = archiveEdge.directions.map((direction) => {
     const ticketCondition = ticketConditionByDirectionId.get(direction.id) ?? null;
+    const sourceTicket = {
+      required: Boolean(direction.ticket.required),
+      needItemId: direction.ticket.needItemId,
+      needItemType: direction.ticket.needItemType,
+      needItemTypeLabel: direction.ticket.needItemTypeLabel,
+      ...(ticketCondition?.item
+        ? { item: clone(ticketCondition.item) }
+        : {}),
+      runtimePolicy: direction.ticket.required
+        ? TICKET_RUNTIME_POLICY
+        : 'not-required',
+    };
     return {
       id: direction.id,
       zpid: direction.zpid,
@@ -817,18 +856,7 @@ function buildZoningPointEdge(archiveEdge) {
       source: ZONING_POINT_EDGE_SOURCE,
       triggerBox: clone(direction.triggerBox),
       delta: clone(direction.delta),
-      ticket: {
-        required: Boolean(direction.ticket.required),
-        needItemId: direction.ticket.needItemId,
-        needItemType: direction.ticket.needItemType,
-        needItemTypeLabel: direction.ticket.needItemTypeLabel,
-        ...(ticketCondition?.item
-          ? { item: clone(ticketCondition.item) }
-          : {}),
-        runtimePolicy: direction.ticket.required
-          ? TICKET_RUNTIME_POLICY
-          : 'not-required',
-      },
+      ticket: applyRuntimeTicketWaiver(direction.id, sourceTicket),
     };
   });
   if (directions.length !== 2) {
@@ -1248,7 +1276,7 @@ export function getTravelNetwork() {
     caveats: [
       '原版 NewWorld.ZoningPoint 的 110 行已归档；17 个活跃 Zone 子图恢复出 17 条双向边、34 条有向记录，覆盖全部连接与触发 AABB、到达偏移及票券条件。',
       `Zone 499↔410 不是直接 ZoningPoint 行：原版组合区 499 通过 get_player_split_zoneid 按位置映射子区 410；Web 因拆分为独立世界实例而以显式门实现该成员边界，410→499 采用 ${COMBINED_ZONE_EXIT_BAND} 单位最小可通行出口带并保留连续越界触发。`,
-      `Zone 199→599 需票券 2031，599→199 需票券 2030；Web 运行态按 ${TICKET_RUNTIME_POLICY} 先校验后消耗，扣除后 handoff 失败不退款，并移除虚构的 1500ms 计时冷却，改用 translocate 在途锁。`,
+      `Zone 199→599 可直接前往赤色沙漠；599→199 仍需票券 2030，按 ${TICKET_RUNTIME_POLICY} 校验并消耗。传送使用 translocate 在途锁且无计时冷却。`,
       `原 MySQL Portal 表仍只是目的地落点表；实体门坐标、到达点与精确触发时机仍属于 Web 实现，票券放行策略标记为 ${TICKET_RUNTIME_POLICY}。`,
       '49 个客户端 Zone 中只有 17 个活跃服务端 Zone 进入当前可玩世界；29 个旧版拆分地图并入现代大区，420 仅服务端市场，1/107 仅客户端名称占位。',
       'CreateLocID 1/3/5 原位于旧 Zone 101/201/301；坐标经世界坐标投影合并到现代可玩 Zone 199/299/399。',

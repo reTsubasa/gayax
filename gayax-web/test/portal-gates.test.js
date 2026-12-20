@@ -625,8 +625,12 @@ test('17 个可玩 Zone 使用原版触发区域衔接并移除出生点临时�
   assert.equal(nation299Gate.triggerBox.max.x, 9692.5);
   const island599Gate = getWorldPortal(WORLDS.get('199'), 'gate-zone-599');
   assert.equal(island599Gate.routeZpid, 112);
-  assert.equal(island599Gate.routeTicketRequired, true);
-  assert.equal(island599Gate.routeTicket.needItemId, 2031);
+  assert.equal(island599Gate.routeTicketRequired, false);
+  assert.equal(island599Gate.routeTicket.needItemId, 0);
+  assert.equal(island599Gate.routeTicket.waiver.sourceNeedItemId, 2031);
+  const returnFromIsland = getWorldPortal(WORLDS.get('599'), 'gate-zone-199');
+  assert.equal(returnFromIsland.routeTicketRequired, true);
+  assert.equal(returnFromIsland.routeTicket.needItemId, 2030);
   assert.equal(
     findWorldTransitionAt(WORLDS.get('199'), 9650, 8035)?.destinationZoneId,
     '299',

@@ -14,12 +14,13 @@ test('远程地图路线按邻接边逐站规划，并保留每跳证据类型',
   assert.equal(route.zoningPointHopCount, 1);
   assert.equal(route.combinedZoneMappingHopCount, 0);
   assert.equal(route.webDerivedHopCount, 0);
-  assert.equal(route.ticketRequiredHopCount, 1);
+  assert.equal(route.ticketRequiredHopCount, 0);
   assert.deepEqual(route.hops.map((hop) => [hop.from, hop.to]), [['199', '599']]);
   assert.equal(route.hops[0].source, 'server-zoning-point');
   assert.equal(route.hops[0].zpid, 112);
-  assert.equal(route.hops[0].ticketRequired, true);
-  assert.equal(route.hops[0].ticket.needItemId, 2031);
+  assert.equal(route.hops[0].ticketRequired, false);
+  assert.equal(route.hops[0].ticket.needItemId, 0);
+  assert.equal(route.hops[0].ticket.waiver.sourceNeedItemId, 2031);
   assert.ok(route.hops.every((hop) => hop.edgeId && hop.kind));
 
   const villageToIsland = findTravelRoute(overview, '399', '599');
@@ -28,8 +29,15 @@ test('远程地图路线按邻接边逐站规划，并保留每跳证据类型',
   assert.equal(villageToIsland.zoningPointHopCount, 3);
   assert.equal(villageToIsland.combinedZoneMappingHopCount, 0);
   assert.equal(villageToIsland.webDerivedHopCount, 0);
-  assert.equal(villageToIsland.ticketRequiredHopCount, 1);
-  assert.equal(villageToIsland.hops.at(-1).ticket.needItemId, 2031);
+  assert.equal(villageToIsland.ticketRequiredHopCount, 0);
+  assert.equal(villageToIsland.hops.at(-1).ticket.required, false);
+  assert.equal(villageToIsland.hops.at(-1).ticket.waiver.sourceNeedItemId, 2031);
+
+  const islandToVillage = findTravelRoute(overview, '599', '199');
+  assert.equal(islandToVillage.direct, true);
+  assert.equal(islandToVillage.ticketRequiredHopCount, 1);
+  assert.equal(islandToVillage.hops[0].ticketRequired, true);
+  assert.equal(islandToVillage.hops[0].ticket.needItemId, 2030);
 
   const combinedRoute = findTravelRoute(overview, '410', '199');
   assert.deepEqual(combinedRoute.path, ['410', '499', '199']);
