@@ -1,0 +1,235 @@
+{
+  "schema": "gayax.rf-w073.http-baseline.v1",
+  "schemaVersion": 1,
+  "workItem": "RF-W073",
+  "generatedAt": "2026-12-20T00:00:00.000Z",
+  "originCommit": "b7a5a4462f12b3152368b4a61f2e34488ad2425e",
+  "originCommitShort": "b7a5a44",
+  "captureMethod": "temporary-git-archive-head-loopback-in-memory-db",
+  "credentialsPersisted": false,
+  "staticOnly": true,
+  "runtimeClaim": false,
+  "canonicalization": {
+    "algorithm": "sha256",
+    "serialization": "recursively-sorted-object-keys-compact-json"
+  },
+  "responses": {
+    "clientMap": {
+      "route": "/api/client-map",
+      "status": 200,
+      "rawBytes": 398586,
+      "canonicalSha256": "ddb8157b2263ddacd248471bcd8b32fe78b44b79de070747399918e48da4a7fc",
+      "topLevelKeys": [
+        "schema",
+        "format",
+        "evidence",
+        "summary",
+        "packages",
+        "tobZones",
+        "maps",
+        "worldBaseMaps",
+        "canonicalWorldBaseMaps",
+        "canonicalSummary",
+        "authority"
+      ],
+      "authorityKeys": [
+        "schema",
+        "source",
+        "contract",
+        "summary",
+        "parents",
+        "zones",
+        "overlays",
+        "visual499",
+        "travel",
+        "portalsAndCreateLocations",
+        "anomalies",
+        "unresolved"
+      ],
+      "summary": {
+        "tobEntries": 39,
+        "tobDecodedBytes": 462560,
+        "tobRecords": 14455,
+        "tobTypeCounts": {
+          "0": 1972,
+          "1": 193,
+          "2": 830,
+          "3": 5864,
+          "4": 1147,
+          "6": 10,
+          "7": 3488,
+          "10": 636,
+          "100": 315
+        },
+        "tobEnvironmentFiles": 0,
+        "playableZoneCount": 17,
+        "playableTobZoneCount": 10,
+        "playableTobRecords": 1213,
+        "playableMissingTobZoneIds": [
+          "122",
+          "199",
+          "299",
+          "322",
+          "399",
+          "499",
+          "599"
+        ],
+        "mapPngEntries": 30,
+        "mapPngBaseZoneCount": 30,
+        "mapDdsEntries": 125,
+        "mapDdsBaseEntries": 30,
+        "mapDdsDecalEntries": 76,
+        "mapDdsLgEntries": 19,
+        "playableBaseMapZoneIds": [
+          "410"
+        ],
+        "importedBaseMapZoneIds": [
+          "100",
+          "101",
+          "102",
+          "103",
+          "104",
+          "200",
+          "201",
+          "202",
+          "203",
+          "204",
+          "300",
+          "301",
+          "302",
+          "303",
+          "304",
+          "400",
+          "401",
+          "402",
+          "403",
+          "404",
+          "405",
+          "406",
+          "407",
+          "408",
+          "409",
+          "410",
+          "500",
+          "501",
+          "502",
+          "503"
+        ],
+        "worldBaseMapIds": [
+          "199",
+          "299",
+          "399",
+          "410",
+          "499",
+          "599"
+        ],
+        "worldBaseMapLayerCount": 30
+      },
+      "authoritySummary": {
+        "totalZones": 49,
+        "counts": {
+          "playable": 17,
+          "legacyRegionInactive": 29,
+          "serverOnlyMarketOverlay": 1,
+          "clientNameOnly": 2
+        },
+        "parentCount": 5,
+        "regionCount": 30,
+        "activeRegionIntersection": [
+          "410"
+        ]
+      },
+      "visual499RenderPlan": {
+        "rawRendererField": "baseMapLayers",
+        "rawRendererLayerCount": 10,
+        "canonicalAuthorityField": "canonicalBaseMapLayers",
+        "canonicalLayerCount": 11,
+        "rendererActivated": false,
+        "activationState": "deferred-renderer-cutover",
+        "activationOwner": "E123",
+        "withinWorldDedupeBy": "sourceZoneId",
+        "sharedSourceZoneIds": [
+          "410"
+        ],
+        "standalone410WorldPreserved": true
+      }
+    },
+    "worlds": {
+      "route": "/api/worlds",
+      "status": 200,
+      "rawBytes": 336602,
+      "canonicalSha256": "290da51a054bfb81e0064184dfa8c43992296c0bcb05a6fa49a1960d8daa7091",
+      "worldIds": [
+        "120",
+        "121",
+        "122",
+        "131",
+        "199",
+        "220",
+        "221",
+        "222",
+        "299",
+        "320",
+        "321",
+        "322",
+        "399",
+        "410",
+        "499",
+        "599",
+        "520"
+      ],
+      "worldCount": 17,
+      "worldsWithClientMapCount": 15,
+      "worldClientMapCanonicalSha256": {
+        "120": "d8c04199cea5eda425c14f4ff591acb664e7e493cba988ce476074613e0e6cdb",
+        "121": "67da51ae9caa5213a5593192775736956c011db734330a41305f44f66dd284fd",
+        "131": "0602c2bbfa4482d1c110422c4307b54ab51dba9a17fae443042385e753827f97",
+        "199": "0a9c8898ed01f671bb041d6ffcdcfbf676b73b85d53bb906efa0b8cddea2fb03",
+        "220": "035476b43052c23e7fd2f064a22ea07ca9c8d9cbeface9e5ecd778321af208d8",
+        "221": "32615530b21c57d49a88c2763e633a76b6c12b6a1358e890522c19a14759a2f2",
+        "222": "2c16bbfd3056a9fe9204e8b5d198ee8ea132ae167a9cc26bdf075dfb3cca6baa",
+        "299": "aa4ebbd6cfba425797d646087ad3bfb804c5090c68bbd60c8a703591996e6f0d",
+        "320": "4bbc1ba9c9a31dbc1fdc5b1e7b881cb3614e632b09343a526d2f9192a9f1bb2e",
+        "321": "1812b15d1898aea1dc0754e15c3b5f7b8331a035ed07a094963150e961525b4b",
+        "399": "13888275019d655b7e666d48c7130d725d65d7f44cb8b859c82260b7f5b35b7a",
+        "410": "2cb92883d67d4955f2b0f3e4cffe70b43afd8c8c0f420d0af1267b1c09880d28",
+        "499": "f36c9342bc59ec72e6ced20808e797271efa39ce6b04b117002d4a175eafd564",
+        "520": "0bf2df6de2e529c1c3dfd48f03fab1d2469a6bebb53a8c67773bd525de11866a",
+        "599": "d6044541796757b939b6fa992628b0e9365d71575bf2c1960c2f093d5c04d9e1"
+      },
+      "textureAuthorityHistoricalFields": {
+        "keys": [
+          "preserveBaseMapRenderAuthority",
+          "preservedBaseMapRenderAuthorityField",
+          "runtimeTruthField",
+          "preservedLegacyFields",
+          "w016References",
+          "note"
+        ],
+        "note": "baseMapRenderAuthority 与 W016 字段保留为历史记录，不作为当前运行态选择真值；当前运行态由 baseMapRuntime 驱动。"
+      }
+    }
+  },
+  "w073ComparisonContract": {
+    "expectedClientMapAddedAuthorityPaths": [
+      "selectorAuthority",
+      "splitResolverAuthority",
+      "visual499.runtimeRenderPlan",
+      "anomalies.selectorAuthority"
+    ],
+    "expectedWorldClientMapAddedPaths": [
+      "clientMap.baseMapRuntimeAuthority"
+    ],
+    "changedWorldTexturePaths": [
+      "clientMap.baseMapTextureAuthority.historicalFields.authoritativeRuntimeField",
+      "clientMap.baseMapTextureAuthority.historicalFields.migrationWorkItem",
+      "clientMap.baseMapTextureAuthority.historicalFields.note"
+    ],
+    "preservedRuntimeFields": [
+      "clientMap.baseMapLayers",
+      "clientMap.canonicalBaseMapLayers",
+      "clientMap.baseMapRenderAuthority",
+      "clientMap.baseMapRuntime"
+    ]
+  }
+}

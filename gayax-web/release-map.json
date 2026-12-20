@@ -1,8 +1,627 @@
 {
   "schemaVersion": 1,
-  "current": "0.4.23",
+  "current": "0.5.11",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.11",
+      "date": "2026-12-20",
+      "title": "Zone 299 原版拼图、场景、水体与出生权威增量",
+      "summary": "按原版客户端与服务端证据接入 Zone 299 五子区统一场景清单、960 格原版底图拼图、传送权威、水体变换与出生落地基线；保留 181 个显式地形回退、2929 个未决出生组与全部运行态开放边界，不宣称完整 Zone 299 1:1。",
+      "changes": [
+        {
+          "id": "V084-01",
+          "kind": "feature",
+          "title": "接入 Zone 299 五子区统一场景清单并保持原版高程权威",
+          "scope": ["world-map", "scene-layout", "assets", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-scene-manifest.js",
+            "gayax-web/scripts/import-zone299-scene.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/server.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/zone299-scene-manifest.test.js",
+            "gayax-web/test/zone299-scene-manifest-runtime.test.js",
+            "gayax-web/test/zone299-scene-elevation-render.test.js"
+          ]
+        },
+        {
+          "id": "V084-02",
+          "kind": "bugfix",
+          "title": "以 E202 960 格原版拼图替换 Zone 299 五矩形拼接线",
+          "scope": ["world-map", "renderer", "textures", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-map-selector.js",
+            "gayax-web/src/zone299-map-mosaic.js",
+            "gayax-web/src/client-map.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/zone299-map-selector.test.js",
+            "gayax-web/test/zone299-map-mosaic.test.js",
+            "gayax-web/test/zone299-map-mosaic-renderer.test.js"
+          ]
+        },
+        {
+          "id": "V084-03",
+          "kind": "feature",
+          "title": "接入 Zone 299 五子区、8 个 Portal 锚点与 12 条传送路由权威",
+          "scope": ["travel", "portal", "world-map", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-travel-authority.js",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/test/zone299-travel-authority.test.js",
+            "gayax-web/test/travel-network.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js"
+          ]
+        },
+        {
+          "id": "V084-04",
+          "kind": "bugfix",
+          "title": "按 E205 落地 536 个出生组并将 2929 个 radius-positive 组保持待定",
+          "scope": ["mobs", "spawn", "api", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-spawn-grounding.js",
+            "gayax-web/src/mob-runtime.js",
+            "gayax-web/src/reference.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/test/zone299-spawn-grounding.test.js",
+            "gayax-web/test/zone299-spawn-grounding-runtime.test.js",
+            "gayax-web/test/zone299-mob-runtime-manifest.test.js",
+            "gayax-web/test/content-api.test.js",
+            "gayax-web/test/rf-w027-scene-grounding-attribution.test.js"
+          ]
+        },
+        {
+          "id": "V084-05",
+          "kind": "bugfix",
+          "title": "按 E203 恢复 Zone 299 五个水体 NIF 的原版变换与不裁切几何",
+          "scope": ["world-map", "water", "renderer", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-water-runtime.js",
+            "gayax-web/test/zone299-water-runtime.test.js",
+            "gayax-web/public/world-renderer.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.10",
+      "date": "2026-12-20",
+      "title": "赤色沙漠直达免票规则与热更新边界",
+      "summary": "按用户明确要求豁免 199→599 进入赤色沙漠的船票，保留 599→199 的返回票券校验与消耗，并保持原始 ZoningPoint 归档不变；补齐运行态、合同与集成回归，记录 SQLite 热写与代码规则重启边界。",
+      "changes": [
+        {
+          "id": "V083-01",
+          "kind": "feature",
+          "title": "豁免从 Horaizen 前往赤色沙漠方向的船票要求并固定返程行为",
+          "scope": ["travel", "portal", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/travel-network.js",
+            "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+            "gayax-web/test/travel-network.test.js",
+            "gayax-web/test/travel-route.test.js",
+            "gayax-web/test/portal-gates.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js",
+            "gayax-web/test/content-api.test.js",
+            "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-190-RF-W083-赤色沙漠进入票券豁免与热更新边界.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.9",
+      "date": "2026-12-20",
+      "title": "背包消耗品与装备卸下丢弃交互连续性修复",
+      "summary": "在不放宽服务端能力边界的前提下，修正卷轴/容器/未闭环消耗品说明，装备或卸下后自动续开同一 Item Card，保留角色栏重绘中的固定背包卡，并补齐同名多件丢弃剩余数量反馈；真实 Chromium、W061 回归与核心测试全部通过。",
+      "changes": [
+        {
+          "id": "V082-01",
+          "kind": "bugfix",
+          "title": "修复背包消耗品说明与装备卸下丢弃后的 Item Card 动作连续性",
+          "scope": ["inventory", "item-card", "ui", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/rf-w067-inventory-action-continuity-browser.mjs",
+            "gayax-web/test/rf-w067-inventory-action-continuity.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-173-RF-W067-背包消耗品与装备卸下丢弃动作连续性修复.md"
+          ]
+        },
+        {
+          "id": "V082-02",
+          "kind": "bugfix",
+          "title": "修复 active-interior 静态资产库在独立发布导出布局下的根路径解析",
+          "scope": ["world-map", "static-assets", "release", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/active-interior-scatter-assets.js",
+            "gayax-web/test/rf-w066-active-interior-scatter-assets.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-172-RF-W066-活跃内区静态散布Web资产消费接入.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.8",
+      "date": "2026-12-20",
+      "title": "E180 NPC 战斗数值、经验分账与技能成长对齐",
+      "summary": "按 E180 实表 Oracle 对齐 NPC 两段伤害、attackable 距离 f32、MET 范围缩放、Lv<20 默认主动门与 HP lethal/overkill；修正击杀经验 53/50 分账及 skill_exp uint32 回绕，并保留 live x87、RNG、武器绑定和包序残余。",
+      "changes": [
+        {
+          "id": "V081-01",
+          "kind": "bugfix",
+          "title": "按 E180 实表 Oracle 对齐 NPC 战斗数值、经验分账、技能成长与反馈边界",
+          "scope": ["combat", "mob-ai", "experience", "skills", "tests", "traceability"],
+          "refs": [
+            "gayax-web/src/gameplay-engine.js",
+            "gayax-web/src/model-ranges.js",
+            "gayax-web/src/mob-ai-exact.js",
+            "gayax-web/src/mob-ai.js",
+            "gayax-web/src/mob-runtime.js",
+            "gayax-web/test/rf-w062-combat-numeric-alignment.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-169-RF-W062-E180战斗数值EXP技能经验与可见反馈对齐.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.7",
+      "date": "2026-12-20",
+      "title": "背包物品卡跨缝悬停与消耗品/丢弃交互回归修复",
+      "summary": "以结构式透明悬停桥接通物品图标与 Item Card，保持 140ms 关闭宽限并恢复 10px 间距；真实 Chromium 基于隔离 v0.5.6 备份验证消耗品施放/消耗/传送、装备确认丢弃、已穿戴保护与重连持久化。",
+      "changes": [
+        {
+          "id": "V080-01",
+          "kind": "bugfix",
+          "title": "修复物品卡跨缝悬停丢失与相邻物品误切换，补齐背包真实交互回归验收",
+          "scope": ["inventory", "item-card", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/scripts/rf-w061-inventory-regression-browser.mjs",
+            "gayax-web/test/rf-w061-inventory-interaction.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-165-RF-W061-背包消耗品与装备丢弃真实交互回归修复.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.6",
+      "date": "2026-12-20",
+      "title": "五国 HUD 主地图与十七区真实浏览器闭环",
+      "summary": "按 E126/E123 修正 HUD 区域主图与图册指针资格：九个可承载地图的 Zone 加载区域主图并显示投影指针，其余八区保持地形主图；以真实 Chromium 完成 17 个 Active Zone、27 次访问与 16/16 断言。",
+      "changes": [
+        {
+          "id": "V079-01",
+          "kind": "bugfix",
+          "title": "修复 HUD 区域主图资格、跨区图册指针与离场清理并补齐十七区浏览器验收",
+          "scope": ["world-map", "hud", "browser-qa", "tests", "traceability"],
+          "refs": [
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w058-five-country-hud-map-browser.mjs",
+            "gayax-web/test/rf-w058-five-country-hud-map-browser.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-20-160-RF-W058-五国HUD主地图与17Zone真实浏览器闭环.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.5",
+      "date": "2026-12-20",
+      "title": "E170 重置技能卷轴与物品卡可用性",
+      "summary": "按 E170 静态合同接通 1984/50261 的 effect109 重置技能施放、消耗、保存与重连；库存法术矩阵固定为 42 可用、44 fail-closed。统一物品卡显示不可使用原因与已装备保护，未穿戴装备确认后可永久丢弃；未证明的烟花行为不回退。",
+      "changes": [
+        {
+          "id": "V078-01",
+          "kind": "feature",
+          "title": "接通 effect109 重置技能卷轴 1984/50261 并固定库存法术矩阵",
+          "scope": ["inventory", "runtime", "persistence", "tests"],
+          "refs": [
+            "gayax-web/src/item-use.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/test/e170-reset-skill-item.test.js",
+            "gayax-web/test/inventory-use-matrix.test.js"
+          ]
+        },
+        {
+          "id": "V078-02",
+          "kind": "bugfix",
+          "title": "显示消耗品不可用原因并补齐装备丢弃与已装备保护 UX",
+          "scope": ["inventory", "ui", "browser-qa"],
+          "refs": [
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w052-inventory-browser.mjs",
+            "gayax-web/test/rf-w052-inventory-browser.test.js",
+            "gayax-web/test/e170-item-card-availability-ux.test.js"
+          ]
+        },
+        {
+          "id": "V078-03",
+          "kind": "governance",
+          "title": "归档 E170 背包物品效果施放与区门消耗状态机静态合同",
+          "scope": ["inventory", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-152-RR-11-E170-背包物品效果施放与区门消耗状态机静态闭环.md",
+            "gayax-web/scripts/verify-e170-inventory-effects-static.mjs",
+            "gayax-web/test/e170-inventory-effects-static.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.4",
+      "date": "2026-12-20",
+      "title": "五个国家与地区 HUD 原图补齐",
+      "summary": "把原版 uidata.grs 中精确解码的五张 HUD 主地图纳入工作树与发布包，并以来源、字节、PNG 结构与 exact-set 校验防止再次 404 或混入非原版图片。",
+      "changes": [
+        {
+          "id": "V077-01",
+          "kind": "bugfix",
+          "title": "补齐五张原版 HUD 地图并加入发布包 fail-closed 校验",
+          "scope": ["world-map", "assets", "release", "qa"],
+          "refs": [
+            "gayax-web/public/map-el.png",
+            "gayax-web/public/map-ep.png",
+            "gayax-web/public/map-es.png",
+            "gayax-web/public/map-fr.png",
+            "gayax-web/public/map-ge.png",
+            "gayax-web/scripts/verify-zone-map-hud-assets.mjs",
+            "gayax-web/test/zone-map-hud-assets.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.3",
+      "date": "2026-12-20",
+      "title": "室外相机原版单面三角求交迁移",
+      "summary": "按 E171 合同把室外相机遮挡从旧的无背面剔除路径迁移到严格单面 Möller-Trumbore 求交，并固定非归一化局部方向、严格 best、世界距离尺度与冻结来源指纹。",
+      "changes": [
+        {
+          "id": "V076-01",
+          "kind": "bugfix",
+          "title": "按 E171 迁移室外相机严格单面三角求交与局部射线尺度",
+          "scope": ["world-map", "camera", "collision", "tests"],
+          "refs": [
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/outdoor-environment-camera-collision.test.js",
+            "gayax-web/test/e171-strict-single-sided-camera.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-151-RR-06-RR-07-RR-02-E171-单面三角求交与Cull状态链纠偏.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.2",
+      "date": "2026-12-20",
+      "title": "ZPID 传送落点与 tinfo 整体回退",
+      "summary": "按 E169 静态闭环修复传送落点：源世界坐标加 ZPID delta，禁止区整体回退 origin XYZ，并保留 Zone 321 下层落点与传送后的 origin Z。",
+      "changes": [
+        {
+          "id": "V075-01",
+          "kind": "bugfix",
+          "title": "对齐原版 ZPID 到达落点与 tinfo 整体回退",
+          "scope": ["world-map", "travel", "teleport", "tests"],
+          "refs": [
+            "gayax-web/src/zpid-arrival.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/test/e169-zpid-arrival-tinfo-fallback.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-150-RR-06-RR-07-RR-02-E169-ZPID传送落点tinfo回退与室内坐标链静态闭环.md"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.1",
+      "date": "2026-12-19",
+      "title": "室外相机真实三角遮挡与背包浏览器验收",
+      "summary": "按原版规则消除桥体粗 AABB 假命中并接入表现层真实三角网遮挡；固化背包装备施放、永久丢弃与已穿戴保护的真实 Chromium 见证，同时纠正 E164 物品施法费用与消费顺序静态合同。",
+      "changes": [
+        {
+          "id": "V074-01",
+          "kind": "bugfix",
+          "title": "按原版规则修复室外相机桥体假命中并接入真实三角遮挡回退",
+          "scope": ["world-map", "camera", "collision", "qa"],
+          "refs": [
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/outdoor-environment-camera-collision.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-145-RF-W054-室外相机桥体遮挡原版延长射线与表现层回退闭环.md"
+          ]
+        },
+        {
+          "id": "V074-02",
+          "kind": "governance",
+          "title": "固化背包卷轴施放与永久丢弃真实浏览器见证",
+          "scope": ["inventory", "browser-qa", "traceability"],
+          "refs": [
+            "gayax-web/scripts/qa-rf-w052-inventory-browser.mjs",
+            "gayax-web/test/rf-w052-inventory-browser.test.js",
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-146-RF-W052B-背包施放与永久丢弃真实浏览器验收.md"
+          ]
+        },
+        {
+          "id": "V074-03",
+          "kind": "governance",
+          "title": "纠正 E164 物品施法费用与消费顺序静态合同",
+          "scope": ["inventory", "combat", "protocol", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-141-RR-11-E164-战斗施法伤害经验技能成长全链静态闭环.md",
+            "gayax-web/scripts/verify-e164-combat-growth-chain-static.mjs",
+            "gayax-web/test/e164-combat-growth-chain-static.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.0",
+      "date": "2026-12-19",
+      "title": "消耗品施放与地图方向修复",
+      "summary": "背包物品卡可施放 40 个已确认固定 Portal 的传送卷轴并按 Art 规则扣费、消耗与传送；修正区域主地图和右下角 atlas 的玩家方向箭头。",
+      "changes": [
+        {
+          "id": "V073-01",
+          "kind": "feature",
+          "title": "接通传送卷轴背包施放、消耗、施法冷却与固定 Portal 落点",
+          "scope": ["inventory", "travel", "combat"],
+          "refs": [
+            "gayax-web/src/item-use.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/src/server.js",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/public/item-card.js",
+            "gayax-web/public/game-app.js"
+          ]
+        },
+        {
+          "id": "V073-02",
+          "kind": "bugfix",
+          "title": "修复所在 Zone 主地图与 atlas 箭头方向覆盖错误",
+          "scope": ["world-map", "hud"],
+          "refs": ["gayax-web/public/game-app.js"]
+        },
+        {
+          "id": "V073-03",
+          "kind": "governance",
+          "title": "新增 RF-W052 室内接地、桥体相机 AABB 与 Active Zone 覆盖回归 QA",
+          "scope": ["world-map", "qa", "traceability"],
+          "refs": [
+            "gayax-web/src/rf-w052-grounding-regression-qa.js",
+            "gayax-web/scripts/qa-rf-w052-grounding-regression.mjs",
+            "gayax-web/test/rf-w052-grounding-regression.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.32",
+      "date": "2026-12-19",
+      "title": "背包丢弃",
+      "summary": "背包卡片可确认丢弃一件物品，保护已穿戴装备。",
+      "changes": [{
+        "id": "V072-01",
+        "kind": "bugfix",
+        "title": "允许丢弃背包装备并校验角色和数量",
+        "scope": ["inventory"],
+        "refs": ["gayax-web/public/item-card.js", "gayax-web/src/server.js", "gayax-web/src/db.js"]
+      }]
+    },
+    {
+      "version": "0.4.31",
+      "date": "2026-12-19",
+      "title": "角色 GM 移速",
+      "summary": "按角色保存 GM 标记并同步十倍移动速度。",
+      "changes": [
+        {
+          "id": "V071-01",
+          "kind": "feature",
+          "title": "角色独立 GM 状态与十倍移速",
+          "scope": ["movement"],
+          "refs": ["gayax-web/src/db.js", "gayax-web/src/realtime.js"]
+        }
+      ]
+    },
+    {
+      "version": "0.4.30",
+      "date": "2026-12-19",
+      "title": "区域地图与切区定位",
+      "summary": "统一右上角与 M 键地图方向，支持大图缩放、加载重试和跨区位置清理。",
+      "changes": [
+        {
+          "id": "V070-01",
+          "kind": "feature",
+          "title": "五区地图与角色定位",
+          "scope": ["world-map", "hud"],
+          "refs": ["gayax-web/public/game-app.js", "gayax-web/public/game.css"]
+        },
+        {
+          "id": "V070-02",
+          "kind": "bugfix",
+          "title": "修复方向、切区残留和加载失败重试",
+          "scope": ["world-map"],
+          "refs": ["gayax-web/public/game-app.js"]
+        },
+        {
+          "id": "V070-03",
+          "kind": "feature",
+          "title": "角色资源和技能冷却反馈",
+          "scope": ["combat", "hud"],
+          "refs": ["gayax-web/public/rf-w051-gameplay-state.js", "gayax-web/public/skill-ui.js"]
+        }
+      ]
+    },
+    {
+      "version": "0.4.29",
+      "date": "2026-12-19",
+      "title": "E159–E161 静态归档与 RF-W048/RF-W049 运行态/QA 增量",
+      "summary": "将 E159 交易附魔预览、E160 固定函数地面材质、E161 怪物 rail/巡逻/重生所有权、RF-W048 战斗资源反馈接线与 RF-W049 17 Active Zone 地图证据 QA 合同映射至统一版本；静态证据、运行态接线与 QA 合同分别保留具名残余，不宣称逆向 80% 或地图运行态 1:1。",
+      "changes": [
+        {
+          "id": "V069-01",
+          "kind": "governance",
+          "title": "归档 E159 交易附魔预览与 AddTradeItem 状态机",
+          "scope": ["protocol", "trade", "enchant", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-16-E159-交易附魔预览与AddTradeItem状态机静态闭环.md",
+            "gayax-web/scripts/verify-e159-trade-enchant-preview-contract.mjs",
+            "gayax-web/test/e159-trade-enchant-preview-contract.test.js"
+          ]
+        },
+        {
+          "id": "V069-02",
+          "kind": "governance",
+          "title": "归档 E160 固定函数地面材质阶段与完整 NIF 属性状态",
+          "scope": ["world-map", "material", "nif", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-06-RR-07-RR-02-E160-固定函数地面材质阶段与完整NIF状态静态闭环.md",
+            "gayax-web/scripts/verify-e160-fixed-function-material-state.mjs",
+            "gayax-web/test/rf-e160-fixed-function-material-state.test.js"
+          ]
+        },
+        {
+          "id": "V069-03",
+          "kind": "governance",
+          "title": "归档 E161 怪物 rail、队列、巡逻与重生所有权",
+          "scope": ["world-map", "combat", "mob-ai", "pathfinding", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RR-11-E161-怪物rail寻路越界清理与巡逻重生所有权静态闭环.md",
+            "gayax-web/scripts/verify-e161-mob-rail-path-patrol-residuals.mjs",
+            "gayax-web/test/e161-mob-rail-path-patrol-residuals.test.js"
+          ]
+        },
+        {
+          "id": "V069-04",
+          "kind": "feature",
+          "title": "接入 RF-W048 战斗资源反馈与 HUD 同步",
+          "scope": ["combat", "resources", "hud", "browser-qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-137-RF-W048-战斗资源反馈纯模型与W047消费缺口契约.md",
+            "gayax-web/public/combat-resource-feedback.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/scripts/qa-rf-w048-combat-resource-feedback-browser.mjs",
+            "gayax-web/test/rf-w048-combat-resource-feedback.test.js",
+            "gayax-web/test/game-shell.test.js"
+          ]
+        },
+        {
+          "id": "V069-05",
+          "kind": "governance",
+          "title": "归档 RF-W049 17 Active Zone 接地与地图证据 QA 合同",
+          "scope": ["world-map", "grounding", "qa", "terrain", "water", "browser-qa", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-138-RF-W049-17ActiveZone接地与地图证据对齐QA合同.md",
+            "gayax-web/src/rf-w049-active-zone-grounding-contract.js",
+            "gayax-web/scripts/qa-rf-w049-active-zone-grounding.mjs",
+            "gayax-web/test/rf-w049-active-zone-grounding.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.28",
+      "date": "2026-12-19",
+      "title": "E158 快捷栏独立结构边界与跨槽别名纠偏归档",
+      "summary": "将 E158 的 265/265 静态契约、8/8 专项和三文件 exact-set 映射为可追溯版本；纠偏快捷栏真实基址、itemsWeight 邻接、itemId 偏移与 macro99/craftskill 边界，保留在线 DB、客户端 UI 与端到端回放残余。",
+      "changes": [
+        {
+          "id": "V068-01",
+          "kind": "governance",
+          "title": "归档 E158 快捷栏独立结构边界与跨槽别名纠偏",
+          "scope": ["protocol", "shortcut", "abi", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-136-RR-16-E158-快捷栏独立结构边界与跨槽别名纠偏静态闭环.md",
+            "gayax-web/scripts/verify-e158-shortcut-layout-boundary.mjs",
+            "gayax-web/test/rf-e158-shortcut-layout-boundary.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.27",
+      "date": "2026-12-19",
+      "title": "E157 社交聊天公会邮件与摊位交易静态合同归档",
+      "summary": "将 E157 的 664/664、7/7 与五文件 exact-set 映射到版本；固定好友/黑名单/公会/组队/聊天/邮件/摊位交易静态边界，并将 RR-14-U07 提升为 B-partial，保留实时事务、外部邮件、跨服和 UI 残余。",
+      "changes": [
+        {
+          "id": "V067-01",
+          "kind": "governance",
+          "title": "归档 E157 社交子系统静态合同",
+          "scope": ["social", "chat", "guild", "mail", "trade", "static-contract", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-135-RR-14-U07-E157-社交聊天公会邮件与摊位交易静态闭环.md",
+            "gayax-web/scripts/verify-e157-social-contract.mjs",
+            "gayax-web/test/e157-social-contract.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.26",
+      "date": "2026-12-19",
+      "title": "E156B VM 恢复后 SSH 实时取证与 QST/DB 快照归档",
+      "summary": "将 E156B 的 45/45 不变量、9/9 专项与六文件 exact-set 映射到版本；记录真实 SSH 恢复后 18 Zone、306 进程、46 监听、启停回收及 QST/DB 只读快照，39 条运行态残余保持 open。",
+      "changes": [
+        {
+          "id": "V066-01",
+          "kind": "governance",
+          "title": "归档 E156B VM 恢复后实时运行态与数据库只读取证",
+          "scope": ["runtime-evidence", "ssh", "world-map", "quest", "database", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-134-RR-07-RR-14-RR-16-E156B-VM恢复后SSH实时启动与DB日志取证.md",
+            "gayax-web/scripts/verify-e156b-live-runtime-evidence.mjs",
+            "gayax-web/test/rf-e156b-live-runtime-evidence.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.25",
+      "date": "2026-12-19",
+      "title": "RF-W047 技能效果分派、资源与内部事件受限运行链接线",
+      "summary": "按 E153/E151 接入 effect 1/24/25/26/31 的受限运行链、资源变更、持久化与内部审计事件；运行态 19/19、定向 51/51、verifier 41/41，未命中与未建模路径保持 fail-closed。",
+      "changes": [
+        {
+          "id": "V065-01",
+          "kind": "feature",
+          "title": "接入 RF-W047 技能效果与资源运行链",
+          "scope": ["combat", "skill", "resources", "events", "runtime", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-135-RF-W047-技能效果分派资源内部事件运行链受限接线.md",
+            "gayax-web/src/rf-w047-skill-effect-runtime.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w047-skill-effect-runtime.mjs",
+            "gayax-web/test/rf-w047-skill-effect-runtime.test.js",
+            "gayax-web/test/rf-w047-skill-effect-runtime-verifier.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.4.24",
+      "date": "2026-12-19",
+      "title": "RF-W046 跳跃链完整地形来源迁移与权威零回归",
+      "summary": "将跳跃、预测、移动展示与服务端快照统一迁移到完整地形来源记录，严格区分缺失地形失败回退零与 Zone 410 code 2 权威零；同时以冻结 fixture 保持 W045 历史审计可回读，verifier 20/20、测试 14/14、浏览器 6/6、三场景 parity。",
+      "changes": [
+        {
+          "id": "V064-01",
+          "kind": "bugfix",
+          "title": "迁移跳跃链地形来源、修复显式 null 折叠并冻结 W045 历史审计",
+          "scope": ["world-map", "terrain", "jump", "movement", "provenance", "tests", "traceability"],
+          "refs": [
+            "Gayax逆向知识库/06-分析轮次/2026-12-19-130-RF-W046-跳跃链完整地形来源与权威零回归.md",
+            "gayax-web/fixtures/rf-w045-terrain-zero-provenance/consumer-audit.json",
+            "gayax-web/public/rf-w046-jump-terrain-provenance.js",
+            "gayax-web/public/jump-prediction.js",
+            "gayax-web/public/predicted-movement.js",
+            "gayax-web/public/game-app.js",
+            "gayax-web/src/jump-physics.js",
+            "gayax-web/src/realtime.js",
+            "gayax-web/scripts/verify-rf-w046-jump-terrain-provenance.mjs",
+            "gayax-web/scripts/qa-rf-w046-jump-terrain-provenance-browser.mjs",
+            "gayax-web/test/rf-w046-jump-terrain-provenance.test.js",
+            "gayax-web/test/rf-w046-jump-terrain-provenance-browser-qa.test.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.4.23",
       "date": "2026-12-19",

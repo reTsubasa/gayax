@@ -1,0 +1,333 @@
+{
+  "consumers": [
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "terrain-height-code2-gate",
+      "markers": {
+        "baseHeight": {
+          "line": 1261,
+          "marker": "baseHeight: resolved.baseHeightWorld",
+          "present": true
+        },
+        "fallbackGround": {
+          "line": 1262,
+          "marker": "fallbackGround: fallbackGround ?? 0",
+          "present": true
+        },
+        "function": {
+          "line": 1247,
+          "marker": "export function resolveTerrainBaseOnlyCode2SupportState",
+          "present": true
+        },
+        "terrainAvailable": {
+          "line": 1251,
+          "marker": "terrainAvailable: resolved.terrainAvailable === true",
+          "present": true
+        }
+      },
+      "openResidualIds": [],
+      "riskWindow": null,
+      "role": "producer",
+      "sourceBytes": 42004,
+      "sourcePath": "gayax-web/src/terrain-height.js",
+      "sourceSha256": "fa5052eadbcc4f2469896e318e1179d54034562971a7a607bd1cc78b9c0bc1a3",
+      "status": "provenance-preserving"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "predicted-movement-base-only-gate",
+      "markers": {
+        "appliedBaseHeightWorld": {
+          "line": 311,
+          "marker": "appliedBaseHeightWorld: usedCode2",
+          "present": true
+        },
+        "blocker": {
+          "line": 279,
+          "marker": "blocker",
+          "present": true
+        },
+        "fallbackGround": {
+          "line": 314,
+          "marker": "fallbackGround: optionalFiniteNumber(fallbackGround)",
+          "present": true
+        },
+        "function": {
+          "line": 989,
+          "marker": "export function applyBaseOnlyCode2SupportGate",
+          "present": true
+        },
+        "terrainAvailable": {
+          "line": 294,
+          "marker": "terrainAvailable: terrainAvailable === true",
+          "present": true
+        }
+      },
+      "openResidualIds": [],
+      "riskWindow": null,
+      "role": "producer",
+      "sourceBytes": 40311,
+      "sourcePath": "gayax-web/public/predicted-movement.js",
+      "sourceSha256": "8176f3fc9be8eda315977bb5cc6c24e0b4fd5130e6922e8c5973404952795ef7",
+      "status": "provenance-preserving"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "realtime-public-terrain-support",
+      "markers": {
+        "appliedBaseHeightWorld": {
+          "line": 312,
+          "marker": "appliedBaseHeightWorld: finiteOrNull(",
+          "present": true
+        },
+        "fallbackGround": {
+          "line": 316,
+          "marker": "fallbackGround: finiteOrNull(",
+          "present": true
+        },
+        "function": {
+          "line": 264,
+          "marker": "function publicTerrainSupport",
+          "present": true
+        },
+        "publicAttachment": {
+          "line": 394,
+          "marker": "terrainSupport: publicTerrainSupport(entity.terrainSupport)",
+          "present": true
+        },
+        "terrainAvailable": {
+          "line": 288,
+          "marker": "terrainAvailable:",
+          "present": true
+        }
+      },
+      "openResidualIds": [],
+      "riskWindow": null,
+      "role": "transport",
+      "sourceBytes": 123133,
+      "sourcePath": "gayax-web/src/realtime.js",
+      "sourceSha256": "5d4b891e4e5954704aa1c8265736b2d073b462bb6f1c541f698e425f4eef6240",
+      "status": "provenance-preserving"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "game-app-compact-terrain-support",
+      "markers": {
+        "appliedBaseHeightWorld": {
+          "line": 3802,
+          "marker": "appliedBaseHeightWorld: finiteNumberOrNull(",
+          "present": true
+        },
+        "fallbackGround": {
+          "line": 3805,
+          "marker": "fallbackGround: finiteNumberOrNull(support.fallbackGround)",
+          "present": true
+        },
+        "function": {
+          "line": 3772,
+          "marker": "function compactTerrainSupport",
+          "present": true
+        },
+        "publicAttachment": {
+          "line": 5009,
+          "marker": "terrainSupport: compactTerrainSupport(",
+          "present": true
+        },
+        "terrainAvailable": {
+          "line": 3789,
+          "marker": "terrainAvailable: support.terrainAvailable === true",
+          "present": true
+        }
+      },
+      "openResidualIds": [],
+      "riskWindow": null,
+      "role": "consumer-adapter",
+      "sourceBytes": 275662,
+      "sourcePath": "gayax-web/public/game-app.js",
+      "sourceSha256": "3d067c20124e9e8cd5b1d8c7a9c896235df907c8fee367139b578e32d8ac0cc6",
+      "status": "provenance-preserving"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "jump-physics-support-adapter",
+      "markers": {
+        "blocker": {
+          "line": 207,
+          "marker": "blocker: support.blocker",
+          "present": true
+        },
+        "function": {
+          "line": 162,
+          "marker": "export function resolveBaseOnlySupportState",
+          "present": true
+        },
+        "ground": {
+          "line": 199,
+          "marker": "ground: support.usedCode2 ? support.baseHeightWorld : resolvedBaseGround",
+          "present": true
+        }
+      },
+      "openResidualIds": [
+        "RF-W045-R01"
+      ],
+      "riskWindow": {
+        "end": "function stepJumpResult",
+        "endFound": true,
+        "forbiddenExpectedAbsent": [
+          "terrainAvailable:",
+          "appliedBaseHeightWorld:",
+          "fallbackGround:"
+        ],
+        "forbiddenFound": [],
+        "start": "source: BASE_ONLY_SUPPORT_STATE_SOURCE",
+        "startFound": true,
+        "valid": true
+      },
+      "role": "consumer",
+      "sourceBytes": 10026,
+      "sourcePath": "gayax-web/src/jump-physics.js",
+      "sourceSha256": "9039ff021c7872ceac036ff523da023540c1d52096fc4e91ccf1127026b836d6",
+      "status": "provenance-incomplete-top-level"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "game-app-jump-ground-bypass",
+      "markers": {
+        "fallback": {
+          "line": 3752,
+          "marker": "state.jumpRules?.terrainFallback",
+          "present": true
+        },
+        "function": {
+          "line": 3817,
+          "marker": "function jumpGroundForActor",
+          "present": true
+        },
+        "sample": {
+          "line": 3818,
+          "marker": "const sampled = terrainHeightForActor(actor, position);",
+          "present": true
+        }
+      },
+      "openResidualIds": [
+        "RF-W045-R01"
+      ],
+      "riskWindow": {
+        "end": "function syncSelfJumpRenderState",
+        "endFound": true,
+        "forbiddenExpectedAbsent": [
+          "terrainAvailable",
+          "blocker",
+          "appliedBaseHeightWorld"
+        ],
+        "forbiddenFound": [],
+        "start": "function jumpGroundForActor",
+        "startFound": true,
+        "valid": true
+      },
+      "role": "consumer",
+      "sourceBytes": 275662,
+      "sourcePath": "gayax-web/public/game-app.js",
+      "sourceSha256": "3d067c20124e9e8cd5b1d8c7a9c896235df907c8fee367139b578e32d8ac0cc6",
+      "status": "numeric-only-bypass"
+    },
+    {
+      "auditPassed": true,
+      "evidenceLevel": "static-source-audit",
+      "id": "jump-prediction-ground-fallback",
+      "markers": {
+        "collapse": {
+          "line": 302,
+          "marker": "const ground = sampledGround ?? knownGround ?? state.rules.terrainFallback;",
+          "present": true
+        }
+      },
+      "openResidualIds": [
+        "RF-W045-R01"
+      ],
+      "riskWindow": {
+        "end": "state.lastGroundZ = ground;",
+        "endFound": true,
+        "forbiddenExpectedAbsent": [
+          "terrainAvailable",
+          "blocker",
+          "appliedBaseHeightWorld"
+        ],
+        "forbiddenFound": [],
+        "start": "const knownGround = optionalNumber(state.lastGroundZ);",
+        "startFound": true,
+        "valid": true
+      },
+      "role": "consumer",
+      "sourceBytes": 18543,
+      "sourcePath": "gayax-web/public/jump-prediction.js",
+      "sourceSha256": "4638841b420771b1ccc8f870ecbee4c9a508659999d1046aa3bdb89b58c5ceb7",
+      "status": "numeric-only-fallback"
+    }
+  ],
+  "generatedAt": "2026-12-19T00:00:00.000Z",
+  "runtimeClaim": false,
+  "schema": "gayax-rf-w045-terrain-consumer-audit-v1",
+  "sources": [
+    {
+      "bytes": 275662,
+      "id": "gayax-web/public/game-app.js",
+      "lines": 8415,
+      "path": "gayax-web/public/game-app.js",
+      "sha256": "3d067c20124e9e8cd5b1d8c7a9c896235df907c8fee367139b578e32d8ac0cc6"
+    },
+    {
+      "bytes": 18543,
+      "id": "gayax-web/public/jump-prediction.js",
+      "lines": 662,
+      "path": "gayax-web/public/jump-prediction.js",
+      "sha256": "4638841b420771b1ccc8f870ecbee4c9a508659999d1046aa3bdb89b58c5ceb7"
+    },
+    {
+      "bytes": 40311,
+      "id": "gayax-web/public/predicted-movement.js",
+      "lines": 1410,
+      "path": "gayax-web/public/predicted-movement.js",
+      "sha256": "8176f3fc9be8eda315977bb5cc6c24e0b4fd5130e6922e8c5973404952795ef7"
+    },
+    {
+      "bytes": 10026,
+      "id": "gayax-web/src/jump-physics.js",
+      "lines": 366,
+      "path": "gayax-web/src/jump-physics.js",
+      "sha256": "9039ff021c7872ceac036ff523da023540c1d52096fc4e91ccf1127026b836d6"
+    },
+    {
+      "bytes": 123133,
+      "id": "gayax-web/src/realtime.js",
+      "lines": 3930,
+      "path": "gayax-web/src/realtime.js",
+      "sha256": "5d4b891e4e5954704aa1c8265736b2d073b462bb6f1c541f698e425f4eef6240"
+    },
+    {
+      "bytes": 42004,
+      "id": "gayax-web/src/terrain-height.js",
+      "lines": 1390,
+      "path": "gayax-web/src/terrain-height.js",
+      "sha256": "fa5052eadbcc4f2469896e318e1179d54034562971a7a607bd1cc78b9c0bc1a3"
+    }
+  ],
+  "staticOnly": true,
+  "status": "source-audit-complete-consumer-migration-open",
+  "summary": {
+    "consumerCount": 7,
+    "openResidualIds": [
+      "RF-W045-R01"
+    ],
+    "openRiskCount": 3,
+    "provenancePreservingCount": 4,
+    "runtimeWiringApplied": false
+  },
+  "workItem": "RF-W045"
+}

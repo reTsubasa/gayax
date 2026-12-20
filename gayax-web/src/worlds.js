@@ -35,10 +35,18 @@ import {
   getEtcZoneSceneIdentity,
 } from '../public/etc-zone-identity.js';
 import {
+  resolvePortal1DirectGateBinding,
+} from '../public/rf-w064-portal1-direct-gate-contract.js';
+import {
   getEnvironmentSceneLayout,
   getScatterSceneLayout,
   getVegetationSceneLayout,
 } from './environment-assets.js';
+import {
+  ZONE_299_RUNTIME_METADATA_SCHEMA,
+  isZone299SceneManifestMissingError,
+  loadZone299RuntimeScenes,
+} from './zone299-scene-manifest.js';
 import { getWaterAssetManifest } from './water-assets.js';
 import {
   createWaterRuntimeWiring,
@@ -111,6 +119,16 @@ export const ZONING_TRANSITION_POSITION_SOURCE =
 export const COMBINED_ZONE_TRANSITION_POSITION_SOURCE =
   'server-combined-zone-split-mapping';
 export const PORTAL_GATE_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
+export const PORTAL_GATE_PORTAL1_MODEL_SELECTION_SOURCE =
+  'e165-direct-tob-type6-active-zoningpoint';
+export const PORTAL_GATE_PORTAL1_MODEL_SELECTION_POLICY =
+  'original-direct-tob-type6-active-zoningpoint';
+export const PORTAL_GATE_PORTAL1_ANIMATION_STATUS =
+  'metadata-only-runtime-blocked';
+export const PORTAL_GATE_PORTAL1_ORIGINAL_JOIN_STATUS =
+  'e165-static-direct-binding-evidenced';
+export const PORTAL_GATE_PORTAL1_RUNTIME_VISIBILITY_STATUS =
+  'open-runtime-unobserved';
 export const PORTAL_GATE_VISUAL_SOURCE = 'client-noconvert-static-model';
 export const PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
@@ -553,7 +571,17 @@ function buildPortalGates(world) {
       throw new Error(`Zone ${world.id} 到 Zone ${neighbor.id} 缺少有效触发区域`);
     }
     const position = triggerBoxCenter(triggerBoxes[0]);
-    const modelAssetId = usesRealAnchor ? 'es_portal' : 'ge_portal';
+    const directPortal1Binding = resolvePortal1DirectGateBinding({
+      zoneId: world.id,
+      destinationZoneId: neighbor.id,
+      routeZpid: neighbor.direction.zpid,
+    });
+    const usesPortal1DirectBinding = Boolean(directPortal1Binding);
+    const modelAssetId = usesPortal1DirectBinding
+      ? 'portal_1'
+      : usesRealAnchor
+        ? 'es_portal'
+        : 'ge_portal';
     return {
       id: `gate-zone-${neighbor.id}`,
       zoneId: world.id,
@@ -613,16 +641,33 @@ function buildPortalGates(world) {
         : ZONING_TRANSITION_POSITION_SOURCE,
       visualSource: PORTAL_GATE_VISUAL_SOURCE,
       proceduralFallbackVisualSource:
-        PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
+        usesPortal1DirectBinding
+          ? null
+          : PORTAL_GATE_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
       modelAssetId,
       modelPath: `/api/portal-assets/meshes/${modelAssetId}.json`,
-      modelSelectionSource: PORTAL_GATE_MODEL_SELECTION_SOURCE,
-      modelSelectionPolicy: usesRealAnchor
-        ? 'exact-portal-anchor'
-        : 'web-derived-gate',
+      modelSelectionSource: usesPortal1DirectBinding
+        ? PORTAL_GATE_PORTAL1_MODEL_SELECTION_SOURCE
+        : PORTAL_GATE_MODEL_SELECTION_SOURCE,
+      modelSelectionPolicy: usesPortal1DirectBinding
+        ? PORTAL_GATE_PORTAL1_MODEL_SELECTION_POLICY
+        : usesRealAnchor
+          ? 'exact-portal-anchor'
+          : 'web-derived-gate',
       modelVisualSource: PORTAL_GATE_VISUAL_SOURCE,
-      animationStatus: 'static-only',
-      originalJoinStatus: 'not-evidenced',
+      animationStatus: usesPortal1DirectBinding
+        ? PORTAL_GATE_PORTAL1_ANIMATION_STATUS
+        : 'static-only',
+      originalJoinStatus: usesPortal1DirectBinding
+        ? PORTAL_GATE_PORTAL1_ORIGINAL_JOIN_STATUS
+        : 'not-evidenced',
+      ...(usesPortal1DirectBinding
+        ? {
+            runtimeVisibilityStatus:
+              PORTAL_GATE_PORTAL1_RUNTIME_VISIBILITY_STATUS,
+            fallbackModelId: null,
+          }
+        : {}),
     };
   });
 }
@@ -789,9 +834,41 @@ function buildWorld(zone) {
   world.portals = buildPortalGates(world);
   world.props = buildStarterVillageProps(world, { canOccupy });
   world.propSummary = starterVillagePropPlacementSummary(world);
-  world.environmentScene = getEnvironmentSceneLayout(zone.id);
-  world.vegetationScene = getVegetationSceneLayout(zone.id);
-  world.scatterScene = getScatterSceneLayout(zone.id);
+  if (String(zone.id) === '299') {
+    try {
+      const zone299Scenes = loadZone299RuntimeScenes();
+      world.environmentScene = zone299Scenes.environmentScene;
+      world.vegetationScene = zone299Scenes.vegetationScene;
+      world.scatterScene = zone299Scenes.scatterScene;
+      world.zone299SceneManifest = zone299Scenes.runtimeMetadata;
+      world.zone299ManifestFallbackUsed = false;
+    } catch (error) {
+      if (!isZone299SceneManifestMissingError(error)) {
+        throw error;
+      }
+      world.environmentScene = getEnvironmentSceneLayout(zone.id);
+      world.vegetationScene = getVegetationSceneLayout(zone.id);
+      world.scatterScene = getScatterSceneLayout(zone.id);
+      world.zone299SceneManifest = {
+        schema: ZONE_299_RUNTIME_METADATA_SCHEMA,
+        status: 'fallback-missing',
+        authority: 'legacy-environment-assets',
+        fallbackUsed: true,
+        fallbackReason: 'manifest-file-missing',
+        errorCode: error.code,
+        manifestPath:
+          error.details?.displayPath ?? 'imports/gayax-zone299-scene.json',
+        manifestSha256: null,
+        zoneId: 299,
+        counts: null,
+      };
+      world.zone299ManifestFallbackUsed = true;
+    }
+  } else {
+    world.environmentScene = getEnvironmentSceneLayout(zone.id);
+    world.vegetationScene = getVegetationSceneLayout(zone.id);
+    world.scatterScene = getScatterSceneLayout(zone.id);
+  }
   const waterPayload = WATER_RUNTIME_WIRING.buildWorldPayload(world);
   world.waterPlacement = waterPayload.waterPlacement;
   world.waterScene = waterPayload.waterScene;
@@ -861,6 +938,13 @@ export function publicWorld(world) {
     vegetationSceneCount: world.vegetationScene ? 1 : 0,
     scatterScene: world.scatterScene,
     scatterSceneCount: world.scatterScene ? 1 : 0,
+    ...(world.zone299SceneManifest
+      ? {
+          zone299SceneManifest: world.zone299SceneManifest,
+          zone299ManifestFallbackUsed:
+            world.zone299ManifestFallbackUsed === true,
+        }
+      : {}),
     waterPlacement: waterPayload.waterPlacement,
     waterPlacementCount:
       waterPayload.waterPlacement.status === 'not-applicable' ? 0 : 1,
@@ -946,6 +1030,13 @@ export function worldSummary(world) {
           placementStatus: world.scatterScene.placementStatus,
         }
       : null,
+    ...(world.zone299SceneManifest
+      ? {
+          zone299SceneManifest: world.zone299SceneManifest,
+          zone299ManifestFallbackUsed:
+            world.zone299ManifestFallbackUsed === true,
+        }
+      : {}),
     waterPlacement: waterSummary.waterPlacement,
     waterScene: waterSummary.waterScene,
     waterRuntime: waterSummary.waterRuntime,

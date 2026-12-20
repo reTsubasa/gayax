@@ -125,17 +125,17 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
     sourcePngs: 10,
     sourceDds: 10,
     sourceTexts: 1,
-    parsedModelNifs: 2,
-    models: 2,
+    parsedModelNifs: 3,
+    models: 3,
     modelsWithPrimitives: 2,
     primitives: 4,
     vertexCount: 991,
     triangleCount: 1210,
-    textures: 4,
-    sourceShapes: 42,
-    sourceVertices: 1237,
-    sourceTriangles: 1446,
-    skippedShapes: 38,
+    textures: 5,
+    sourceShapes: 44,
+    sourceVertices: 9301,
+    sourceTriangles: 1448,
+    skippedShapes: 40,
   });
   assert.deepEqual(
     metadata.packages.map((entry) => ({
@@ -183,8 +183,12 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
 
   const esMetadata = metadata.models.find((entry) => entry.id === 'es_portal');
   const geMetadata = metadata.models.find((entry) => entry.id === 'ge_portal');
+  const portal1Metadata = metadata.models.find(
+    (entry) => entry.id === 'portal_1',
+  );
   assert.ok(esMetadata);
   assert.ok(geMetadata);
+  assert.ok(portal1Metadata);
   assert.equal(esMetadata.meshSource, 'client-noconvert-static-model');
   assert.equal(esMetadata.placementSource, 'web-replica-temporary');
   assert.equal(esMetadata.originalJoinStatus, 'not-evidenced');
@@ -202,6 +206,31 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
   assert.equal(esMetadata.runtimePlacement.yawRadians, 0);
   assert.equal(geMetadata.runtimePlacement.scale, 0.05);
   assertNear(geMetadata.runtimePlacement.yawRadians, Math.PI / 2);
+  assert.equal(portal1Metadata.metadataOnly, true);
+  assert.equal(portal1Metadata.packageKind, 'portal1-metadata-only');
+  assert.equal(portal1Metadata.runtimeStatus, 'blocked-metadata-only');
+  assert.equal(portal1Metadata.runtimeEligibility, 'blocked');
+  assert.equal(portal1Metadata.runtimeExecutionClaim, false);
+  assert.equal(portal1Metadata.animationStatus, 'metadata-only-runtime-blocked');
+  assert.equal(portal1Metadata.originalJoinStatus, 'e165-static-direct-binding-evidenced');
+  assert.equal(portal1Metadata.runtimePlacement, null);
+  assert.equal(portal1Metadata.bounds, null);
+  assert.deepEqual(
+    portal1Metadata.directGateBindings.map((binding) => [
+      binding.gateCode,
+      binding.zoneId,
+      binding.destinationZoneId,
+      binding.routeZpid,
+      binding.tobKey,
+      binding.runtimeStatus,
+    ]),
+    [
+      ['G09', 199, 299, 43, 'z103:411', 'blocked'],
+      ['G15', 299, 199, 44, 'z203:28', 'blocked'],
+      ['G19', 299, 399, 49, 'z203:453', 'blocked'],
+      ['G24', 399, 299, 50, 'z303:75', 'blocked'],
+    ],
+  );
 
   const esPackage = readJson(
     path.join(archiveRoot, 'models', 'es_portal.json'),
@@ -209,15 +238,71 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
   const gePackage = readJson(
     path.join(archiveRoot, 'models', 'ge_portal.json'),
   );
+  const portal1Package = readJson(
+    path.join(archiveRoot, 'models', 'portal_1.json'),
+  );
   assert.equal(esPackage.format, 'gayax-static-mesh-v1');
   assert.equal(gePackage.format, 'gayax-static-mesh-v1');
   assert.equal(esPackage.category, 'portal');
   assert.equal(gePackage.category, 'portal');
   assert.equal(esPackage.dynamicAnimationStatus, 'unresolved');
   assert.equal(gePackage.dynamicAnimationStatus, 'unresolved');
+  assert.equal(portal1Package.metadataOnly, true);
+  assert.equal(portal1Package.packageKind, 'portal1-metadata-only');
+  assert.equal(portal1Package.runtimeStatus, 'blocked-metadata-only');
+  assert.equal(portal1Package.runtimeReady, false);
+  assert.equal(portal1Package.renderingEnabled, false);
+  assert.equal(portal1Package.particlePlaybackEnabled, false);
+  assert.deepEqual(portal1Package.staticRenderable, {
+    status: 'metadata-only-runtime-blocked',
+    primitiveCount: 0,
+    triangleCount: 0,
+    vertexCount: 0,
+  });
+  assert.equal(portal1Package.source.collisionCandidate.blockIndex, 8);
+  assert.equal(portal1Package.source.collisionCandidate.vertexCount, 4);
+  assert.equal(portal1Package.source.collisionCandidate.triangleCount, 2);
+  assert.equal(portal1Package.source.collisionCandidate.renderable, false);
+  assert.equal(
+    portal1Package.source.collisionCandidate.role,
+    'collision-candidate-diagnostic-only',
+  );
+  assert.equal(portal1Package.particleSystem.slotCount, 8060);
+  assert.equal(portal1Package.particleSystem.activeParticleCount, 1279);
+  assert.equal(portal1Package.particleSystem.runtimeStatus, 'open');
+  assert.equal(portal1Package.controller.blockIndex, 17);
+  assert.equal(portal1Package.controller.payloadBytes, 322554);
+  assert.equal(portal1Package.controller.runtimeStatus, 'open');
+  assert.equal(portal1Package.growFade.blockIndex, 18);
+  assert.equal(portal1Package.growFade.targetRef, 17);
+  assert.equal(portal1Package.growFade.runtimeStatus, 'open');
+  assert.equal(
+    Object.values(portal1Package.runtimeBoundaries).includes(false),
+    true,
+  );
+  assert.equal(
+    Object.entries(portal1Package.runtimeBoundaries)
+      .filter(([key]) => key !== 'runtimeExecutionClaim')
+      .every(([, value]) => value === 'open-runtime-unobserved'),
+    true,
+  );
+  assert.deepEqual(portal1Package.claims, {
+    visible: false,
+    animated: false,
+    collisionClosed: false,
+    eventClosed: false,
+    landingClosed: false,
+    reconnectClosed: false,
+  });
 
   const esDecoded = decodeCharacterModelPackage(esPackage);
   const geDecoded = decodeCharacterModelPackage(gePackage);
+  const portal1Decoded = decodeCharacterModelPackage(portal1Package);
+  assert.equal(portal1Decoded.lods.length, 1);
+  assert.equal(portal1Decoded.lods[0].primitives.length, 0);
+  assert.equal(portal1Decoded.materials.length, 0);
+  assert.equal(portal1Decoded.textures.length, 1);
+  assert.equal(portal1Decoded.textures[0].fileName, 'portal_1_00.png');
   assert.equal(esDecoded.lods[0].primitives.length, 2);
   assert.equal(geDecoded.lods[0].primitives.length, 2);
   const esVertices = esDecoded.lods[0].primitives
@@ -313,7 +398,7 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
   assertNear(geWorldBounds.max[1] - geWorldBounds.min[1], 8.916765, 0.01);
   assertNear(geWorldBounds.min[1], 0, 1e-6);
 
-  assert.equal(metadata.textures.length, 4);
+  assert.equal(metadata.textures.length, 5);
   assert.deepEqual(
     metadata.textures.map((texture) => [
       texture.fileName,
@@ -325,6 +410,7 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
       ['es_portal_01.png', 64, 64],
       ['ge_portal_00.png', 64, 64],
       ['ge_portal_01.png', 64, 64],
+      ['portal_1_00.png', 64, 64],
     ],
   );
   for (const texture of metadata.textures) {
@@ -348,8 +434,8 @@ test('原版传送门资源归档保留三包摘要、真实几何、纹理与�
     assert.equal(bytes.length, source.bytes);
     assert.equal(sha256(bytes), source.sha256);
   }
-  assert.equal(manifest.counts.models, 2);
-  assert.equal(manifest.counts.textures, 4);
+  assert.equal(manifest.counts.models, 3);
+  assert.equal(manifest.counts.textures, 5);
   assert.equal(manifest.counts.primitives, 4);
   assert.equal(manifest.counts.vertices, 991);
   assert.equal(manifest.counts.triangles, 1210);
@@ -368,12 +454,15 @@ test('传送门导入器在临时输出目录中可确定性重跑并生成字�
       'imports/gayax-portal-assets.manifest.json',
       'imports/gayax-portal-assets/models/es_portal.json',
       'imports/gayax-portal-assets/models/ge_portal.json',
+      'imports/gayax-portal-assets/models/portal_1.json',
       'imports/gayax-portal-assets/textures/es_portal_00.png',
       'imports/gayax-portal-assets/textures/es_portal_01.png',
       'imports/gayax-portal-assets/textures/ge_portal_00.png',
       'imports/gayax-portal-assets/textures/ge_portal_01.png',
+      'imports/gayax-portal-assets/textures/portal_1_00.png',
       'imports/gayax-portal-assets/source/nif/es_portal.nif',
       'imports/gayax-portal-assets/source/nif/ge_portal.nif',
+      'imports/gayax-portal-assets/source/nif/portal_1.nif',
     ];
     for (const relativePath of relativeFiles) {
       const left = fs.readFileSync(path.join(firstRoot, relativePath));
@@ -398,11 +487,12 @@ test('传送门资源服务仅读取白名单模型与纹理', () => {
   assert.deepEqual(manifest.models.map((model) => model.id), [
     'es_portal',
     'ge_portal',
+    'portal_1',
   ]);
   assert.equal(portalAssetSummary().status, 'ready');
-  assert.equal(portalAssetSummary().summary.models, 2);
+  assert.equal(portalAssetSummary().summary.models, 3);
 
-  for (const id of ['es_portal', 'ge_portal', 'ES_PORTAL']) {
+  for (const id of ['es_portal', 'ge_portal', 'portal_1', 'ES_PORTAL']) {
     const model = getPortalAssetModel(id);
     assert.ok(model);
     assert.equal(model.contentType, 'application/json; charset=utf-8');
@@ -413,6 +503,7 @@ test('传送门资源服务仅读取白名单模型与纹理', () => {
     'es_portal_01.png',
     'ge_portal_00.png',
     'ge_portal_01.png',
+    'portal_1_00.png',
   ]) {
     const texture = getPortalAssetTexture(fileName);
     assert.ok(texture);

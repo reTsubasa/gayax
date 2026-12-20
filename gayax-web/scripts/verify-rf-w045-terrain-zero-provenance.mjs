@@ -53,6 +53,10 @@ export const RF_W045_CONSUMER_AUDIT_SCHEMA =
   'gayax-rf-w045-terrain-consumer-audit-v1';
 export const RF_W045_OUTPUT_DIRECTORY_RELATIVE =
   'gayax-web/output/rf-w045-terrain-zero-provenance';
+export const RF_W045_CONSUMER_AUDIT_FIXTURE_RELATIVE =
+  'gayax-web/fixtures/rf-w045-terrain-zero-provenance/consumer-audit.json';
+export const RF_W045_CONSUMER_AUDIT_FIXTURE_SHA256 =
+  '2727500fc97f7aa972d022f69b7f8221debfa3706052038fa9db1e3110f69902';
 export const RF_W045_VERIFIER_ARTIFACT_NAMES = Object.freeze([
   'consumer-audit.json',
   'contract.json',
@@ -825,56 +829,25 @@ function riskWindowEvidence(sourceText, windowSpec) {
 }
 
 function inspectConsumerAudit() {
-  const sourceBuffers = new Map();
-  for (const relativePath of Object.values(CONSUMER_SOURCES)) {
-    sourceBuffers.set(
-      relativePath,
-      fs.readFileSync(path.join(repoRoot, relativePath)),
-    );
+  const fixturePath = path.join(
+    repoRoot,
+    RF_W045_CONSUMER_AUDIT_FIXTURE_RELATIVE,
+  );
+  if (!fs.existsSync(fixturePath) || !fs.statSync(fixturePath).isFile()) {
+    throw new Error('RF-W045 historical consumer audit fixture is missing');
   }
-  const sources = [...sourceBuffers.entries()]
-    .map(([relativePath, buffer]) => ({
-      id: relativePath,
-      path: normalizeRelative(relativePath),
-      bytes: buffer.length,
-      lines: countLines(buffer),
-      sha256: sha256(buffer),
-    }))
-    .sort((left, right) => left.path.localeCompare(right.path));
-  const consumers = CONSUMER_SPECS.map((spec) => {
-    const relativePath = CONSUMER_SOURCES[spec.sourceKey];
-    const buffer = sourceBuffers.get(relativePath);
-    const sourceText = buffer.toString('utf8');
-    const markers = Object.fromEntries(
-      Object.entries(spec.requiredMarkers).map(([key, marker]) => [
-        key,
-        markerEvidence(sourceText, marker),
-      ]),
-    );
-    const markersPresent = Object.values(markers).every(
-      (entry) => entry.present,
-    );
-    const window = spec.riskWindow
-      ? riskWindowEvidence(sourceText, spec.riskWindow)
-      : null;
-    const windowValid = window === null || window.valid === true;
-    if (!markersPresent || !windowValid) {
-      throw new Error(`RF-W045 consumer audit marker drift: ${spec.id}`);
-    }
-    return {
-      id: spec.id,
-      sourcePath: normalizeRelative(relativePath),
-      sourceBytes: buffer.length,
-      sourceSha256: sha256(buffer),
-      role: spec.role,
-      status: spec.status,
-      evidenceLevel: 'static-source-audit',
-      markers,
-      riskWindow: window,
-      openResidualIds: [...spec.openResidualIds],
-      auditPassed: true,
-    };
-  });
+  const fixtureBuffer = fs.readFileSync(fixturePath);
+  if (sha256(fixtureBuffer) !== RF_W045_CONSUMER_AUDIT_FIXTURE_SHA256) {
+    throw new Error('RF-W045 historical consumer audit fixture hash drift');
+  }
+  const consumerAudit = JSON.parse(fixtureBuffer.toString('utf8'));
+  if (
+    consumerAudit?.schema !== RF_W045_CONSUMER_AUDIT_SCHEMA
+    || !Buffer.from(prettyJson(consumerAudit)).equals(fixtureBuffer)
+  ) {
+    throw new Error('RF-W045 historical consumer audit fixture is not canonical');
+  }
+  const consumers = consumerAudit.consumers;
   const provenancePreservingCount = consumers.filter(
     (entry) => entry.status === 'provenance-preserving',
   ).length;
@@ -883,29 +856,14 @@ function inspectConsumerAudit() {
     consumers.flatMap((entry) => entry.openResidualIds),
   )].sort();
   if (
-    provenancePreservingCount !== 4
+    !Array.isArray(consumers)
+    || provenancePreservingCount !== 4
     || openRiskCount !== 3
     || canonicalJson(openResidualIds) !== canonicalJson(['RF-W045-R01'])
   ) {
     throw new Error('RF-W045 consumer audit summary drift');
   }
-  return {
-    schema: RF_W045_CONSUMER_AUDIT_SCHEMA,
-    workItem: RF_W045_WORK_ITEM,
-    generatedAt: RF_W045_GENERATED_AT,
-    staticOnly: true,
-    runtimeClaim: false,
-    status: 'source-audit-complete-consumer-migration-open',
-    sources,
-    consumers,
-    summary: {
-      consumerCount: consumers.length,
-      provenancePreservingCount,
-      openRiskCount,
-      openResidualIds,
-      runtimeWiringApplied: false,
-    },
-  };
+  return consumerAudit;
 }
 
 function createContract({

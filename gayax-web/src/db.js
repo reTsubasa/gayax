@@ -141,6 +141,7 @@ function mapCharacter(row) {
   return {
     id: row.id,
     userId: row.user_id,
+    isGm: row.is_gm === 1,
     worldId: row.world_id,
     name: row.name,
     color: row.color,
@@ -305,6 +306,7 @@ export class GameDatabase {
       ['sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['max_sp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_points', 'INTEGER NOT NULL DEFAULT 1'],
+      ['is_gm', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_gm IN (0, 1))'],
       ['skill_xp', 'INTEGER NOT NULL DEFAULT 0'],
       ['skill_xp_portion', 'INTEGER NOT NULL DEFAULT 40'],
       ['learned_skills_json', "TEXT NOT NULL DEFAULT '[]'"],
@@ -1520,12 +1522,12 @@ export class GameDatabase {
     }
   }
 
-  consumeInventoryItem(characterId, itemId, quantity = 1) {
+  consumeInventoryItem(characterId, itemId, quantity = 1, expectedQuantity = null) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.db
         .prepare(
-          `SELECT id, item_key, quantity
+          `SELECT id, item_key, quantity, equipped_slot
            FROM inventory_items WHERE id = ? AND character_id = ?`,
         )
         .get(itemId, characterId);
@@ -1534,6 +1536,9 @@ export class GameDatabase {
       }
       if (row.equipped_slot) {
         throw new AppError(409, 'ITEM_EQUIPPED', '已装备物品不能直接消耗');
+      }
+      if (expectedQuantity !== null && row.quantity !== expectedQuantity) {
+        throw new AppError(409, 'ITEM_CHANGED', '物品数量已变化，请刷新背包');
       }
       if (row.quantity < quantity) {
         throw new AppError(409, 'ITEM_INSUFFICIENT', '物品数量不足');

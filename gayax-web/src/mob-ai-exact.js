@@ -461,7 +461,8 @@ export function reduceHateOverTime({
 export function scaleMobRange({ rawRange, met } = {}) {
   const range = requireNonNegative(rawRange, 'rawRange');
   const metValue = requireFinite(met, 'met');
-  return (100 + 1.5 * metValue) * range / 100;
+  const scaledPercent = Math.fround(100 + 1.5 * metValue);
+  return Math.fround(scaledPercent * range / 100);
 }
 
 function candidateFinalHate(candidate, index) {

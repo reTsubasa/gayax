@@ -1,6 +1,7 @@
 import {
   GAYAX_CAMERA_SPEC,
   GAYAX_HORIZONTAL_FOV,
+  cameraOrbitOffset,
   clampCameraPitch,
   horizontalFovToVerticalFov,
   mat4LookAt,
@@ -24,6 +25,9 @@ import {
   decodeFloat32ArrayBase64,
   decodeUint16ArrayBase64,
 } from './character-mesh-format.js';
+import {
+  analyzeEnvironmentRawNifStatePackage,
+} from './environment-nif-state.js';
 import {
   CHARACTER_FACE_RUNTIME_SOURCE,
   CHARACTER_FACE_TEXTURE_BASE_PATH,
@@ -82,6 +86,13 @@ import {
   getEtcZoneSceneIdentity,
   resolveEtcZoneSceneAssetId,
 } from './etc-zone-identity.js';
+import {
+  RF_W064_PORTAL1_FORGED_RENDERABLE_REASON,
+  RF_W064_PORTAL1_MODEL_ID,
+  RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+  assertPortal1MetadataOnlyPackage,
+  isRfW064Portal1ModelId,
+} from './rf-w064-portal1-direct-gate-contract.js';
 
 export {
   VILLAGE_PROP_MESH_BASE_PATH,
@@ -155,6 +166,10 @@ const WATER_RUNTIME_TEXTURE_URL_PATTERN =
   /^\/api\/water-assets\/textures\/(w\d{3}_\d{2})\.png$/u;
 const WATER_RUNTIME_ZONE_URL_PATTERN =
   /^\/api\/water-assets\/zones\/(\d{3})$/u;
+const WATER_RUNTIME_ZONE299_PRESERVED_PARTIAL_NIF_IDS = new Set([
+  'w202',
+  'w203',
+]);
 
 function waterRuntimeError(code, message, details = {}) {
   const error = new Error(message);
@@ -276,7 +291,24 @@ export function isWaterRuntimeAssetUrlAllowed(
   return expectedTexture === matchedTexture || expectedTexture === match[1];
 }
 
-export function resolveWaterRuntimeZonePlan(world) {
+function isPreservedZone299PartialWaterGeometry({
+  modernZoneId,
+  nifId,
+  placementStatus,
+  requiresDynamicVerification,
+}) {
+  return (
+    modernZoneId === 299
+    && WATER_RUNTIME_ZONE299_PRESERVED_PARTIAL_NIF_IDS.has(nifId)
+    && placementStatus === 'partial-outside-modern-zone'
+    && requiresDynamicVerification !== true
+  );
+}
+
+export function resolveWaterRuntimeZonePlan(
+  world,
+  { preserveZone299PartialGeometry = false } = {},
+) {
   const placement = world?.waterPlacement;
   if (!placement || placement.status === 'not-applicable') {
     return {
@@ -391,6 +423,19 @@ export function resolveWaterRuntimeZonePlan(world) {
         `Zone ${worldId} 场景条目不在白名单：${nifId}`,
       );
     }
+    const preservedPartialGeometry = (
+      preserveZone299PartialGeometry
+      && isPreservedZone299PartialWaterGeometry({
+        modernZoneId,
+        nifId,
+        placementStatus: asset.placement?.status,
+        requiresDynamicVerification: Boolean(
+          placement.requiresDynamicVerification
+          || asset.placement?.requiresDynamicVerification
+          || sceneEntry.requiresDynamicVerification
+        ),
+      })
+    );
     const blockReason = (
       Boolean(
         placement.requiresDynamicVerification
@@ -400,6 +445,7 @@ export function resolveWaterRuntimeZonePlan(world) {
     )
       ? 'placement-requires-dynamic-verification'
       : asset.placement?.status !== 'within-modern-zone'
+        && !preservedPartialGeometry
         ? `placement-${asset.placement?.status ?? 'unverified'}`
         : null;
     const eligible = blockReason === null;
@@ -413,6 +459,10 @@ export function resolveWaterRuntimeZonePlan(world) {
       boundaryToleranceApplied: Boolean(
         asset.placement?.boundaryToleranceApplied,
       ),
+      preservedPartialGeometry,
+      preservationPolicy: preservedPartialGeometry
+        ? 'preserve-unclipped-zone299-partial-geometry'
+        : null,
       localBounds: asset.placement?.localBounds ?? null,
       sourceBounds: asset.bounds ?? null,
       eligible,
@@ -426,12 +476,22 @@ export function resolveWaterRuntimeZonePlan(world) {
   });
   const eligibleEntries = entries.filter((entry) => entry.eligible);
   const blockedEntries = entries.filter((entry) => !entry.eligible);
+  const preservedPartialNifIds = entries
+    .filter((entry) => entry.preservedPartialGeometry)
+    .map((entry) => entry.nifId);
   const placementDiagnostics = {
-    policy: 'whole-family-fail-closed',
+    policy: preservedPartialNifIds.length > 0
+      ? 'evidence-preserved-partial-geometry'
+      : 'whole-family-fail-closed',
     clippingPolicy:
       placement.clippingPolicy ?? 'unresolved-runtime-not-implemented',
     geometryClipped: false,
     modernZoneGeometryClippingImplemented: false,
+    preservedPartialGeometry: preservedPartialNifIds.length > 0,
+    preservedPartialNifIds,
+    preservationPolicy: preservedPartialNifIds.length > 0
+      ? 'preserve-unclipped-zone299-partial-geometry'
+      : null,
     eligibleEntryCount: eligibleEntries.length,
     blockedEntryCount: blockedEntries.length,
     blockedNifIds: blockedEntries.map((entry) => entry.nifId),
@@ -444,6 +504,7 @@ export function resolveWaterRuntimeZonePlan(world) {
       blockReason: entry.blockReason,
       placementStatus: entry.placementStatus,
       boundaryToleranceApplied: entry.boundaryToleranceApplied,
+      preservedPartialGeometry: entry.preservedPartialGeometry,
       ...entry.placementMetrics,
     })),
   };
@@ -1856,6 +1917,7 @@ async function loadWaterRuntimeEntry({
 export async function loadWaterRuntimeZoneAssets({
   world,
   fetchImpl = globalThis.fetch,
+  preserveZone299PartialGeometry = false,
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     throw waterRuntimeError(
@@ -1863,7 +1925,9 @@ export async function loadWaterRuntimeZoneAssets({
       '当前运行环境缺少 fetch',
     );
   }
-  const plan = resolveWaterRuntimeZonePlan(world);
+  const plan = resolveWaterRuntimeZonePlan(world, {
+    preserveZone299PartialGeometry,
+  });
   if (!plan.applicable) {
     return {
       schema: WATER_RUNTIME_SCHEMA,
@@ -2395,6 +2459,79 @@ export function resolveClientMapActiveLayerIndices(
   return active;
 }
 
+export function resolveClientMapOwnerLayerIndex(position, rects) {
+  if (!Array.isArray(rects) || rects.length === 0) return -1;
+  const x = Number(position?.x ?? position?.[0]);
+  const y = Number(position?.y ?? position?.[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return -1;
+  for (let index = 0; index < rects.length; index += 1) {
+    const rect = rects[index];
+    const minX = Number(rect?.minX ?? rect?.[0]);
+    const minY = Number(rect?.minY ?? rect?.[1]);
+    const maxX = Number(rect?.maxX ?? rect?.[2]);
+    const maxY = Number(rect?.maxY ?? rect?.[3]);
+    if (
+      Number.isFinite(minX)
+      && Number.isFinite(minY)
+      && Number.isFinite(maxX)
+      && Number.isFinite(maxY)
+      && maxX > minX
+      && maxY > minY
+      && x >= minX
+      && x <= maxX
+      && y >= minY
+      && y <= maxY
+    ) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+export function resolveClientMapOwnerLayerIndices(bounds, rects) {
+  if (!bounds || !Array.isArray(rects) || rects.length === 0) return [];
+  const minX = Number(bounds.minX);
+  const minZ = Number(bounds.minZ ?? bounds.minY);
+  const maxX = Number(bounds.maxX);
+  const maxZ = Number(bounds.maxZ ?? bounds.maxY);
+  if (
+    !Number.isFinite(minX)
+    || !Number.isFinite(minZ)
+    || !Number.isFinite(maxX)
+    || !Number.isFinite(maxZ)
+    || maxX < minX
+    || maxZ < minZ
+  ) {
+    return [];
+  }
+  const active = [];
+  rects.forEach((rect, index) => {
+    const rectMinX = Number(rect?.minX ?? rect?.[0]);
+    const rectMinY = Number(rect?.minY ?? rect?.[1]);
+    const rectMaxX = Number(rect?.maxX ?? rect?.[2]);
+    const rectMaxY = Number(rect?.maxY ?? rect?.[3]);
+    if (
+      !Number.isFinite(rectMinX)
+      || !Number.isFinite(rectMinY)
+      || !Number.isFinite(rectMaxX)
+      || !Number.isFinite(rectMaxY)
+      || rectMaxX <= rectMinX
+      || rectMaxY <= rectMinY
+    ) {
+      return;
+    }
+    if (
+      rectMinX <= maxX
+      && rectMaxX >= minX
+      && rectMinY <= maxZ
+      && rectMaxY >= minZ
+    ) {
+      active.push(index);
+    }
+  });
+  return active;
+}
+
 export function resolveRenderSurfaceSize({
   cssWidth,
   cssHeight,
@@ -2450,6 +2587,13 @@ export const ENVIRONMENT_PRELOAD_IDLE_RESCAN_MS = 1000;
 export const ENVIRONMENT_PRELOAD_FOCUS_CELL_SIZE = 16;
 export const SCENE_SPATIAL_BUCKET_SIZE = 256;
 export const ENVIRONMENT_DRAW_DISTANCE = 650;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS = 100;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS =
+  500;
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE =
+  'render-visible-triangles-fallback';
+export const OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER =
+  'presentation-only';
 export const ENTRY_FRAMING_RADIUS = ENVIRONMENT_DRAW_DISTANCE;
 export const ENTRY_FRAMING_CLUSTER_RADIUS = 180;
 export const ENTRY_FRAMING_MIN_CLUSTER_SCORE = 0.8;
@@ -2466,6 +2610,80 @@ export const SCATTER_DRAW_DISTANCE = 650;
 export const SCATTER_MAX_INSTANCES = 480;
 export const SCATTER_ON_DEMAND_LIMIT = 4;
 export const CLIENT_BASE_MAP_ATLAS_MAX_LAYERS = 12;
+export const ZONE_299_RUNTIME_MOSAIC_SCHEMA =
+  'gayax.zone299.runtime-mosaic.v1';
+export const ZONE_299_RUNTIME_MOSAIC_POLICY = 'e202-chunk-mosaic';
+export const ZONE_299_RUNTIME_MOSAIC_GRID = Object.freeze({
+  xMin: 992,
+  yMin: 1002,
+  xMaxExclusive: 1032,
+  yMaxExclusive: 1026,
+  width: 40,
+  height: 24,
+});
+export const ZONE_299_RUNTIME_MOSAIC_BOUNDS = Object.freeze({
+  minX: -4000,
+  minY: 1000,
+  maxX: 16000,
+  maxY: 13000,
+  width: 20000,
+  height: 12000,
+});
+export const ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS = Object.freeze([
+  '200',
+  '201',
+  '202',
+  '203',
+  '204',
+  '405',
+]);
+const ZONE_299_RUNTIME_MOSAIC_SOURCE_CHUNK_ORIGINS = Object.freeze({
+  '200': Object.freeze({ x: 992, y: 1011 }),
+  '201': Object.freeze({ x: 1022, y: 1016 }),
+  '202': Object.freeze({ x: 1022, y: 1006 }),
+  '203': Object.freeze({ x: 1012, y: 1002 }),
+  '204': Object.freeze({ x: 1002, y: 1006 }),
+  '405': Object.freeze({ x: 1012, y: 1026 }),
+});
+const ZONE_299_RUNTIME_MOSAIC_NEIGHBOR_OFFSETS = Object.freeze([
+  Object.freeze([0, 0]),
+  Object.freeze([0, 1]),
+  Object.freeze([1, 0]),
+  Object.freeze([0, -1]),
+  Object.freeze([-1, 0]),
+  Object.freeze([1, 1]),
+  Object.freeze([1, -1]),
+  Object.freeze([-1, 1]),
+  Object.freeze([-1, -1]),
+  Object.freeze([2, 0]),
+  Object.freeze([0, 2]),
+  Object.freeze([0, -2]),
+  Object.freeze([-2, 0]),
+  Object.freeze([2, 1]),
+  Object.freeze([2, -1]),
+  Object.freeze([1, 2]),
+  Object.freeze([-1, 2]),
+  Object.freeze([1, -2]),
+  Object.freeze([-1, -2]),
+  Object.freeze([-2, 1]),
+  Object.freeze([-2, -1]),
+  Object.freeze([3, 0]),
+  Object.freeze([-3, 0]),
+  Object.freeze([0, 3]),
+  Object.freeze([0, -3]),
+  Object.freeze([1, 3]),
+  Object.freeze([-1, 3]),
+  Object.freeze([1, -3]),
+  Object.freeze([-1, -3]),
+  Object.freeze([3, 1]),
+  Object.freeze([-3, 1]),
+  Object.freeze([3, -1]),
+  Object.freeze([-3, -1]),
+  Object.freeze([2, 2]),
+  Object.freeze([2, -2]),
+  Object.freeze([-2, 2]),
+  Object.freeze([-2, -2]),
+]);
 export const CLIENT_BASE_MAP_ASSET_PATTERN =
   /^\/api\/client-map\/assets\/base\d{3}\.png$/;
 export const CLIENT_BASE_MAP_DDS_ASSET_PATTERN =
@@ -2488,6 +2706,9 @@ export const ENVIRONMENT_TEXTURE_URL_PATTERN =
 export const PORTAL_MODEL_SELECTION_SOURCE = 'web-replica-temporary';
 export const PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE =
   'web-replica-temporary-procedural-portal';
+const PORTAL_MODEL_ID_PATTERN = /^(?:(?:es|ge)_portal|portal_1)$/;
+const PORTAL_TEXTURE_NAME_PATTERN =
+  /^(?:(?:es|ge)_portal_0[01]|portal_1_00)\.png$/;
 export const WEAPON_ATTACHMENT_RULES_SOURCE = 'web-replica-temporary';
 export const CHARACTER_MODEL_OVERLAY_ALPHA_STATE = Object.freeze({
   cutoff: 0,
@@ -2653,6 +2874,112 @@ function sceneRecordAuthoritativeElevation(record) {
   }
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : null;
+}
+
+function placementAnchorFromStatus(status) {
+  if (!status || typeof status !== 'object') return null;
+  if (typeof status.anchorToTerrain === 'boolean') {
+    return {
+      anchorToTerrain: status.anchorToTerrain,
+      source: 'anchorToTerrain',
+    };
+  }
+  if (typeof status.terrainAnchoringRecommended === 'boolean') {
+    return {
+      anchorToTerrain: status.terrainAnchoringRecommended,
+      source: 'terrainAnchoringRecommended',
+    };
+  }
+  if (typeof status.elevationAuthoritative === 'boolean') {
+    return {
+      anchorToTerrain: !status.elevationAuthoritative,
+      source: 'elevationAuthoritative',
+    };
+  }
+  return null;
+}
+
+export function resolveRuntimeScenePlacementPolicy(
+  scene,
+  { defaultAnchorToTerrain = false } = {},
+) {
+  const sceneAnchor = placementAnchorFromStatus(scene?.placementStatus);
+  const defaultValue = Boolean(defaultAnchorToTerrain);
+  const anchorToTerrain = sceneAnchor
+    ? sceneAnchor.anchorToTerrain
+    : defaultValue;
+  return {
+    anchorToTerrain,
+    terrainAnchoringRecommended: anchorToTerrain,
+    elevationAuthoritative: !anchorToTerrain,
+    sourceElevationAuthoritative: !anchorToTerrain,
+    defaultAnchorToTerrain: defaultValue,
+    anchorSource: sceneAnchor
+      ? `scene.placementStatus.${sceneAnchor.source}`
+      : 'caller-default',
+  };
+}
+
+export function resolveSceneRecordPlacementPolicy(record, scenePolicy = false) {
+  const fallback = typeof scenePolicy === 'object'
+    ? scenePolicy.anchorToTerrain
+    : scenePolicy;
+  const placementStatusAnchor = placementAnchorFromStatus(
+    record?.placementStatus,
+  );
+  const transformAnchor = placementAnchorFromStatus(record?.transform);
+  const recordAnchor = placementStatusAnchor ?? transformAnchor;
+  const anchorToTerrain = recordAnchor
+    ? recordAnchor.anchorToTerrain
+    : Boolean(fallback);
+  return {
+    anchorToTerrain,
+    elevationAuthoritative: !anchorToTerrain,
+    anchorSource: placementStatusAnchor
+      ? `record.placementStatus.${placementStatusAnchor.source}`
+      : transformAnchor
+        ? `record.transform.${transformAnchor.source}`
+      : (
+        typeof scenePolicy === 'object' && scenePolicy.anchorSource
+          ? scenePolicy.anchorSource
+          : 'caller-default'
+      ),
+  };
+}
+
+export function resolveSceneRecordAnchorToTerrain(record, scenePolicy = false) {
+  return resolveSceneRecordPlacementPolicy(record, scenePolicy).anchorToTerrain;
+}
+
+export function resolveSceneRecordElevation(
+  record,
+  x,
+  y,
+  { anchorToTerrain = false, sampleTerrain = null } = {},
+) {
+  const sample = () => (
+    typeof sampleTerrain === 'function'
+      ? sampleTerrain(x, y)
+      : null
+  );
+  if (anchorToTerrain) {
+    const sampled = sample();
+    return Number.isFinite(sampled) ? sampled : null;
+  }
+  const source = sceneRecordAuthoritativeElevation(record);
+  if (source !== null) return source;
+  const sampled = sample();
+  return Number.isFinite(sampled) ? sampled : null;
+}
+
+function resolveAnchorToTerrainOption(option, record) {
+  if (option && typeof option === 'object') {
+    return resolveSceneRecordAnchorToTerrain(record, option);
+  }
+  if (typeof option === 'function') {
+    return Boolean(option(record));
+  }
+  return Boolean(option);
 }
 
 function normalizedSceneAssetId(assetId) {
@@ -3279,9 +3606,11 @@ function emptyPortalRenderStats() {
     total: 0,
     real: 0,
     fallback: 0,
+    blocked: 0,
     loading: 0,
     errors: {},
     byModel: {},
+    blockedReasons: {},
     fallbackReasons: {},
     placements: [],
     cameraIntersections: 0,
@@ -3503,8 +3832,7 @@ export function resolveClientBaseMapRuntimeSelection(world) {
   };
 }
 
-export function resolveClientBaseMapLayers(world) {
-  const runtimeLayers = world?.clientMap?.baseMapRuntime?.layers;
+function normalizeClientBaseMapLayers(world, runtimeLayers) {
   const rawLayers = Array.isArray(runtimeLayers)
     ? runtimeLayers
     : Array.isArray(world?.clientMap?.baseMapLayers)
@@ -3574,6 +3902,568 @@ export function resolveClientBaseMapLayers(world) {
     });
   }
   return layers;
+}
+
+export function resolveClientBaseMapLayers(world) {
+  return normalizeClientBaseMapLayers(
+    world,
+    world?.clientMap?.baseMapRuntime?.layers,
+  );
+}
+
+function isZone299ClientBaseMapWorld(world) {
+  const identity =
+    world?.clientMap?.baseMapRuntime?.identity
+    ?? world?.clientMap?.authority;
+  return (
+    String(world?.id ?? '') === '299'
+    || String(identity?.runtimeZoneId ?? '') === '299'
+    || world?.clientMap?.baseMapRuntime?.mosaic?.parentZoneId === 299
+  );
+}
+
+export function resolveClientBaseMapEffectiveLayers(world) {
+  const mosaicLayers = world?.clientMap?.baseMapRuntime?.mosaic?.layers;
+  if (Array.isArray(mosaicLayers)) {
+    return normalizeClientBaseMapLayers(world, mosaicLayers);
+  }
+  if (isZone299ClientBaseMapWorld(world)) return [];
+  return resolveClientBaseMapLayers(world);
+}
+
+export function resolveClientBaseMapEffectiveLayerSelectionPolicy(world) {
+  const mosaic = world?.clientMap?.baseMapRuntime?.mosaic;
+  if (isZone299ClientBaseMapWorld(world)) {
+    return mosaic?.layerSelectionPolicy
+      ?? 'e202-chunk-mosaic-fail-closed';
+  }
+  return world?.clientMap?.baseMapRuntime?.layerSelectionPolicy
+    ?? 'weighted-neighbor-blend';
+}
+
+function zone299MosaicRuntimeError(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  error.details = details;
+  return error;
+}
+
+function exactMosaicNumber(left, right, label) {
+  if (!Number.isFinite(left) || left !== right) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_DRIFT',
+      `Zone 299 运行时拼图 ${label} 漂移：${left} != ${right}`,
+      { left, right },
+    );
+  }
+}
+
+function mosaicRectMatches(rect, expected) {
+  return Boolean(
+    rect
+    && ['minX', 'minY', 'maxX', 'maxY', 'width', 'height'].every(
+      (key) => Number(rect[key]) === expected[key],
+    ),
+  );
+}
+
+export function validateClientBaseMapZone299Mosaic(
+  mosaic,
+  layers = null,
+) {
+  if (
+    !mosaic
+    || typeof mosaic !== 'object'
+    || mosaic.schema !== ZONE_299_RUNTIME_MOSAIC_SCHEMA
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_INVALID',
+      'Zone 299 运行时拼图缺失或 schema 不匹配',
+      { schema: mosaic?.schema ?? null },
+    );
+  }
+  if (mosaic.status !== 'ready') {
+    throw zone299MosaicRuntimeError(
+      mosaic.error?.code ?? 'ZONE299_MOSAIC_RUNTIME_BLOCKED',
+      mosaic.error?.message ?? 'Zone 299 运行时拼图已 fail-closed',
+      { error: mosaic.error ?? null },
+    );
+  }
+  if (
+    mosaic.layerSelectionPolicy !== ZONE_299_RUNTIME_MOSAIC_POLICY
+    || mosaic.mode !== 'e202-candidate-first-hit-runtime-mosaic'
+    || mosaic.mappingBasis !== 'E202-candidate-first-hit-y-down'
+    || mosaic.parentZoneId !== 299
+    || mosaic.chunkWorldUnits !== 500
+    || mosaic.occupancyClaim !== false
+    || mosaic.slotResidencyClaimed !== false
+    || mosaic.drawGateClaimed !== false
+    || mosaic.pixelParityClaimed !== false
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_DRIFT',
+      'Zone 299 运行时拼图策略或证据边界无效',
+    );
+  }
+  for (const key of ['minX', 'minY', 'maxX', 'maxY', 'width', 'height']) {
+    exactMosaicNumber(
+      Number(mosaic.parentBounds?.[key]),
+      ZONE_299_RUNTIME_MOSAIC_BOUNDS[key],
+      `parentBounds.${key}`,
+    );
+  }
+  for (const key of [
+    'xMin',
+    'yMin',
+    'xMaxExclusive',
+    'yMaxExclusive',
+    'width',
+    'height',
+  ]) {
+    exactMosaicNumber(
+      Number(mosaic.grid?.[key]),
+      ZONE_299_RUNTIME_MOSAIC_GRID[key],
+      `grid.${key}`,
+    );
+  }
+  if (
+    !Array.isArray(mosaic.sourceZoneIds)
+    || mosaic.sourceZoneIds.length
+      !== ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS.length
+    || mosaic.sourceZoneIds.some(
+      (zoneId, index) => (
+        String(zoneId)
+          !== ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS[index]
+      ),
+    )
+    || !Array.isArray(mosaic.layers)
+    || mosaic.layers.length !== 6
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_SOURCE_DRIFT',
+      'Zone 299 运行时拼图源区或图层集合不完整',
+    );
+  }
+  mosaic.layers.forEach((layer, index) => {
+    const zoneId = ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS[index];
+    const origin = ZONE_299_RUNTIME_MOSAIC_SOURCE_CHUNK_ORIGINS[zoneId];
+    const expectedRect = {
+      minX: (origin.x - 1000) * 500,
+      minY: (origin.y - 1000) * 500,
+      maxX: (origin.x - 1000 + 10) * 500,
+      maxY: (origin.y - 1000 + 10) * 500,
+      width: 5000,
+      height: 5000,
+    };
+    const expectedPng = `/api/client-map/assets/base${zoneId}.png`;
+    const expectedDds = `/api/client-map/assets/base${zoneId}.dds`;
+    const shapes = [
+      ['layer.rect', layer?.rect],
+      ['layer.worldRect', layer?.worldRect],
+      ['layer.sourceBounds', layer?.sourceBounds],
+    ];
+    const rectsMatch = shapes.every(([, rect]) => (
+      mosaicRectMatches(rect, expectedRect)
+    ));
+    if (
+      layer?.layerIndex !== index
+      || layer.sourceZoneId !== zoneId
+      || layer.assetUrl !== expectedPng
+      || layer.pngAssetUrl !== expectedPng
+      || layer.ddsAssetUrl !== expectedDds
+      || layer.mappingBasis !== 'E202-candidate-first-hit-y-down'
+      || !rectsMatch
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_LAYER_DRIFT',
+        `Zone 299 运行时拼图第 ${index} 个源层身份、资源或范围漂移`,
+      );
+    }
+  });
+  if (
+    Array.isArray(layers)
+    && (
+      layers.length !== 6
+      || layers.some(
+        (layer, index) => (
+          layer.sourceZoneId
+            !== ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS[index]
+        ),
+      )
+    )
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_LAYER_DRIFT',
+      'Zone 299 解码图层顺序与 6 源区拼图不一致',
+      {
+        actual: Array.isArray(layers)
+          ? layers.map((layer) => layer?.sourceZoneId ?? null)
+          : null,
+      },
+    );
+  }
+  if (
+    !Array.isArray(mosaic.cells)
+    || mosaic.cells.length !== 960
+    || !Array.isArray(mosaic.patches)
+    || mosaic.patches.length !== 71
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_CENSUS_DRIFT',
+      'Zone 299 运行时拼图必须包含 960 格与 71 个无损 patch',
+    );
+  }
+  const expectedResolution = {
+    direct: 500,
+    neighbor: 279,
+    empty: 181,
+  };
+  const actualResolution = {
+    direct: 0,
+    neighbor: 0,
+    empty: 0,
+  };
+  const actualSelectedByZone = {};
+  const actualNeighborByZone = {};
+  const zoneIdByLayerIndex = new Map(
+    ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS.map(
+      (zoneId, index) => [index, zoneId],
+    ),
+  );
+  mosaic.cells.forEach((cell, index) => {
+    const expectedX =
+      ZONE_299_RUNTIME_MOSAIC_GRID.xMin
+      + (index % ZONE_299_RUNTIME_MOSAIC_GRID.width);
+    const expectedY =
+      ZONE_299_RUNTIME_MOSAIC_GRID.yMin
+      + Math.floor(index / ZONE_299_RUNTIME_MOSAIC_GRID.width);
+    if (
+      cell?.index !== index
+      || cell.centerChunk?.x !== expectedX
+      || cell.centerChunk?.y !== expectedY
+      || !Object.hasOwn(expectedResolution, cell.resolution)
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_CELL_DRIFT',
+        `Zone 299 运行时拼图第 ${index} 格坐标或解析类型无效`,
+      );
+    }
+    actualResolution[cell.resolution] += 1;
+    const offsetIndex = cell.selectorOffsetIndex;
+    const offset = Number.isInteger(offsetIndex)
+      ? ZONE_299_RUNTIME_MOSAIC_NEIGHBOR_OFFSETS[offsetIndex]
+      : null;
+    if (cell.resolution === 'empty') {
+      if (
+        cell.layerIndex !== -1
+        || cell.sourceZoneId !== null
+        || cell.targetChunk !== null
+        || cell.sourceChunk !== null
+        || cell.selectorOffsetIndex !== null
+        || cell.renderOwner !== 'terrain-fallback'
+        || cell.terrainFallback !== true
+        || cell.occupancyClaim !== false
+      ) {
+        throw zone299MosaicRuntimeError(
+          'ZONE299_MOSAIC_RUNTIME_CELL_DRIFT',
+          `Zone 299 空位 ${index} 必须保持显式 terrain-fallback/no-owner`,
+        );
+      }
+      return;
+    }
+    if (
+      cell.layerIndex !== 0
+      && cell.layerIndex !== 1
+      && cell.layerIndex !== 2
+      && cell.layerIndex !== 3
+      && cell.layerIndex !== 4
+      && cell.layerIndex !== 5
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_CELL_DRIFT',
+        `Zone 299 单元格 ${index} 的 layerIndex 越界`,
+      );
+    }
+    const expectedZoneId = zoneIdByLayerIndex.get(cell.layerIndex);
+    actualSelectedByZone[expectedZoneId] =
+      (actualSelectedByZone[expectedZoneId] ?? 0) + 1;
+    if (cell.resolution === 'neighbor') {
+      actualNeighborByZone[expectedZoneId] =
+        (actualNeighborByZone[expectedZoneId] ?? 0) + 1;
+    }
+    const origin = ZONE_299_RUNTIME_MOSAIC_SOURCE_CHUNK_ORIGINS[expectedZoneId];
+    const expectedTargetChunk = offset
+      ? {
+          x: expectedX + offset[0],
+          y: expectedY + offset[1],
+        }
+      : null;
+    const expectedSourceChunk = expectedTargetChunk && origin
+      ? {
+          x: expectedTargetChunk.x - origin.x,
+          y: expectedTargetChunk.y - origin.y,
+        }
+      : null;
+    if (
+      cell.sourceZoneId !== expectedZoneId
+      || cell.renderOwner !== 'source-zone'
+      || cell.terrainFallback !== false
+      || cell.occupancyClaim !== false
+      || (
+        cell.resolution === 'direct'
+        && offsetIndex !== 0
+      )
+      || (
+        cell.resolution === 'neighbor'
+        && (
+          offsetIndex === null
+          || offsetIndex < 1
+          || offsetIndex >= ZONE_299_RUNTIME_MOSAIC_NEIGHBOR_OFFSETS.length
+        )
+      )
+      || !expectedTargetChunk
+      || cell.targetChunk?.x !== expectedTargetChunk.x
+      || cell.targetChunk?.y !== expectedTargetChunk.y
+      || !Number.isInteger(cell.sourceChunk?.x)
+      || !Number.isInteger(cell.sourceChunk?.y)
+      || cell.sourceChunk.x < 0
+      || cell.sourceChunk.x >= 10
+      || cell.sourceChunk.y < 0
+      || cell.sourceChunk.y >= 10
+      || !expectedSourceChunk
+      || cell.sourceChunk.x !== expectedSourceChunk.x
+      || cell.sourceChunk.y !== expectedSourceChunk.y
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_CELL_DRIFT',
+        `Zone 299 单元格 ${index} 的源层、offset 或源块映射漂移`,
+      );
+    }
+  });
+  for (const key of Object.keys(expectedResolution)) {
+    exactMosaicNumber(
+      actualResolution[key],
+      expectedResolution[key],
+      `resolution.${key}`,
+    );
+  }
+  const patchCoverage = new Uint8Array(
+    ZONE_299_RUNTIME_MOSAIC_GRID.width
+    * ZONE_299_RUNTIME_MOSAIC_GRID.height,
+  );
+  let patchCellCount = 0;
+  mosaic.patches.forEach((patch, patchIndex) => {
+    const sourceIndex = ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS.indexOf(
+      String(patch?.sourceZoneId ?? ''),
+    );
+    const offset = Number.isInteger(patch?.selectorOffsetIndex)
+      ? ZONE_299_RUNTIME_MOSAIC_NEIGHBOR_OFFSETS[patch.selectorOffsetIndex]
+      : null;
+    const rect = patch?.centerChunkRect;
+    const xMin = Number(rect?.xMin);
+    const yMin = Number(rect?.yMin);
+    const width = Number(rect?.width);
+    const height = Number(rect?.height);
+    const targetXMin = xMin + offset?.[0];
+    const targetYMin = yMin + offset?.[1];
+    const targetChunkRect = {
+      xMin: targetXMin,
+      yMin: targetYMin,
+      xMaxExclusive: targetXMin + width,
+      yMaxExclusive: targetYMin + height,
+      width,
+      height,
+    };
+    const targetWorldRect = {
+      minX: (targetXMin - 1000) * 500,
+      minY: (targetYMin - 1000) * 500,
+      maxX: (targetXMin + width - 1000) * 500,
+      maxY: (targetYMin + height - 1000) * 500,
+      width: width * 500,
+      height: height * 500,
+    };
+    if (
+      sourceIndex < 0
+      || patch.layerIndex !== sourceIndex
+      || !offset
+      || patch.dx !== offset[0]
+      || patch.dy !== offset[1]
+      || (
+        patch.resolution === 'direct'
+          ? patch.selectorOffsetIndex !== 0
+          : patch.resolution === 'neighbor'
+            ? patch.selectorOffsetIndex <= 0
+            : true
+      )
+      || !Number.isInteger(xMin)
+      || !Number.isInteger(yMin)
+      || !Number.isInteger(width)
+      || !Number.isInteger(height)
+      || width < 1
+      || height < 1
+      || xMin < ZONE_299_RUNTIME_MOSAIC_GRID.xMin
+      || yMin < ZONE_299_RUNTIME_MOSAIC_GRID.yMin
+      || xMin + width > ZONE_299_RUNTIME_MOSAIC_GRID.xMaxExclusive
+      || yMin + height > ZONE_299_RUNTIME_MOSAIC_GRID.yMaxExclusive
+      || rect.xMaxExclusive !== xMin + width
+      || rect.yMaxExclusive !== yMin + height
+      || patch.cellCount !== width * height
+      || patch.targetChunkRect?.xMin !== targetChunkRect.xMin
+      || patch.targetChunkRect?.yMin !== targetChunkRect.yMin
+      || patch.targetChunkRect?.xMaxExclusive
+        !== targetChunkRect.xMaxExclusive
+      || patch.targetChunkRect?.yMaxExclusive
+        !== targetChunkRect.yMaxExclusive
+      || patch.targetChunkRect?.width !== width
+      || patch.targetChunkRect?.height !== height
+      || !mosaicRectMatches(patch.targetWorldRect, targetWorldRect)
+      || patch.occupiedWorldArea !== patch.cellCount * 250000
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_PATCH_DRIFT',
+        `Zone 299 第 ${patchIndex} 个运行时 patch 元数据无效`,
+      );
+    }
+    for (let y = yMin; y < yMin + height; y += 1) {
+      for (let x = xMin; x < xMin + width; x += 1) {
+        const cellIndex =
+          (x - ZONE_299_RUNTIME_MOSAIC_GRID.xMin)
+          + (y - ZONE_299_RUNTIME_MOSAIC_GRID.yMin)
+            * ZONE_299_RUNTIME_MOSAIC_GRID.width;
+        const cell = mosaic.cells[cellIndex];
+        if (
+          patchCoverage[cellIndex] !== 0
+          || !cell
+          || cell.resolution === 'empty'
+          || cell.layerIndex !== patch.layerIndex
+          || cell.sourceZoneId !== String(patch.sourceZoneId)
+          || cell.selectorOffsetIndex !== patch.selectorOffsetIndex
+          || cell.resolution !== patch.resolution
+        ) {
+          throw zone299MosaicRuntimeError(
+            'ZONE299_MOSAIC_RUNTIME_PATCH_DRIFT',
+            `Zone 299 第 ${patchIndex} 个运行时 patch 与第 ${cellIndex} 格不一致`,
+          );
+        }
+        patchCoverage[cellIndex] = 1;
+        patchCellCount += 1;
+      }
+    }
+  });
+  for (let index = 0; index < mosaic.cells.length; index += 1) {
+    const expectedCoverage = mosaic.cells[index].resolution === 'empty'
+      ? 0
+      : 1;
+    if (patchCoverage[index] !== expectedCoverage) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_PATCH_DRIFT',
+        `Zone 299 第 ${index} 格 patch 覆盖次数无效`,
+      );
+    }
+  }
+  if (patchCellCount !== 779) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_PATCH_DRIFT',
+      'Zone 299 运行时 patch 必须恰好覆盖 779 个可渲染格',
+    );
+  }
+  if (
+    mosaic.summary?.cellCount !== 960
+    || mosaic.summary?.renderableCells !== 779
+    || mosaic.summary?.terrainFallbackCells !== 181
+    || mosaic.summary?.patchCount !== 71
+    || mosaic.summary?.resolutionCounts?.direct !== actualResolution.direct
+    || mosaic.summary?.resolutionCounts?.neighbor !== actualResolution.neighbor
+    || mosaic.summary?.resolutionCounts?.empty !== actualResolution.empty
+    || mosaic.summary?.coveredWorldArea !== 194750000
+    || mosaic.summary?.terrainFallbackWorldArea !== 45250000
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_CENSUS_DRIFT',
+      'Zone 299 运行时拼图 summary 与逐格 census 不一致',
+    );
+  }
+  const expectedSelectedByZone = {
+    200: 171,
+    201: 126,
+    202: 135,
+    203: 135,
+    204: 181,
+    405: 31,
+  };
+  const expectedNeighborByZone = {
+    200: 71,
+    201: 26,
+    202: 35,
+    203: 35,
+    204: 81,
+    405: 31,
+  };
+  for (const zoneId of ZONE_299_RUNTIME_MOSAIC_SOURCE_ZONE_IDS) {
+    if (
+      mosaic.summary?.selectedByZone?.[zoneId]
+        !== expectedSelectedByZone[zoneId]
+      || mosaic.summary?.neighborByZone?.[zoneId]
+        !== expectedNeighborByZone[zoneId]
+      || actualSelectedByZone[zoneId] !== expectedSelectedByZone[zoneId]
+      || actualNeighborByZone[zoneId] !== expectedNeighborByZone[zoneId]
+    ) {
+      throw zone299MosaicRuntimeError(
+        'ZONE299_MOSAIC_RUNTIME_CENSUS_DRIFT',
+        `Zone 299 运行时拼图源区 ${zoneId} 的直选/邻域 census 漂移`,
+      );
+    }
+  }
+  const firstForeignIndex =
+    (1011 - ZONE_299_RUNTIME_MOSAIC_GRID.xMin)
+    + (1023 - ZONE_299_RUNTIME_MOSAIC_GRID.yMin)
+      * ZONE_299_RUNTIME_MOSAIC_GRID.width;
+  const firstForeign = mosaic.cells[firstForeignIndex];
+  if (
+    firstForeign?.resolution !== 'neighbor'
+    || firstForeign?.layerIndex !== 5
+    || firstForeign?.sourceZoneId !== '405'
+    || firstForeign?.sourceChunk?.x !== 0
+    || firstForeign?.sourceChunk?.y !== 0
+  ) {
+    throw zone299MosaicRuntimeError(
+      'ZONE299_MOSAIC_RUNTIME_FIRST_FOREIGN_DRIFT',
+      'Zone 299 首外来格 (1011,1023) 未指向 Zone 405 局部块 (0,0)',
+    );
+  }
+  return Object.freeze({
+    cellCount: 960,
+    renderableCells: 779,
+    terrainFallbackCells: 181,
+    patchCount: 71,
+    resolutionCounts: actualResolution,
+  });
+}
+
+export function buildClientBaseMapZone299MosaicTextureData(mosaic) {
+  const summary = validateClientBaseMapZone299Mosaic(mosaic);
+  const data = new Uint8Array(
+    ZONE_299_RUNTIME_MOSAIC_GRID.width
+    * ZONE_299_RUNTIME_MOSAIC_GRID.height
+    * 4,
+  );
+  for (const cell of mosaic.cells) {
+    if (cell.resolution === 'empty') continue;
+    const offset = cell.index * 4;
+    data[offset] = cell.layerIndex + 1;
+    data[offset + 1] = cell.sourceChunk.x;
+    data[offset + 2] = cell.sourceChunk.y;
+    data[offset + 3] = cell.resolution === 'direct' ? 1 : 2;
+  }
+  return {
+    width: ZONE_299_RUNTIME_MOSAIC_GRID.width,
+    height: ZONE_299_RUNTIME_MOSAIC_GRID.height,
+    data,
+    ...summary,
+    occupancyClaim: false,
+    slotResidencyClaimed: false,
+    drawGateClaimed: false,
+  };
 }
 
 export function resolveClientBaseMapTexturePolicy({
@@ -3995,7 +4885,7 @@ export function portalModelUrl(
   basePath = PORTAL_MODEL_BASE_PATH,
 ) {
   const id = String(modelId ?? '').trim().toLowerCase();
-  if (!/^(?:es|ge)_portal$/.test(id)) {
+  if (!PORTAL_MODEL_ID_PATTERN.test(id)) {
     throw new TypeError(`无效的传送门模型 ID：${modelId}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${id}.json`;
@@ -4006,7 +4896,7 @@ export function portalTextureUrl(
   basePath = PORTAL_TEXTURE_BASE_PATH,
 ) {
   const name = String(fileName ?? '').trim().toLowerCase();
-  if (!/^(?:es|ge)_portal_0[01]\.png$/.test(name)) {
+  if (!PORTAL_TEXTURE_NAME_PATTERN.test(name)) {
     throw new TypeError(`无效的传送门纹理文件名：${fileName}`);
   }
   return `${String(basePath).replace(/\/+$/, '')}/${name}`;
@@ -4014,14 +4904,24 @@ export function portalTextureUrl(
 
 export function resolvePortalModelId(portal) {
   const explicit = String(portal?.modelAssetId ?? '').trim().toLowerCase();
-  if (/^(?:es|ge)_portal$/.test(explicit)) {
-    return explicit;
+  if (explicit) {
+    return PORTAL_MODEL_ID_PATTERN.test(explicit) ? explicit : null;
   }
   return portal?.exactAnchor ? 'es_portal' : 'ge_portal';
 }
 
 export function resolvePortalModelRenderState(portal, record) {
   const modelId = resolvePortalModelId(portal);
+  if (isRfW064Portal1ModelId(modelId)) {
+    const errorReason = record?.status === 'error'
+      ? record.error?.code
+      : null;
+    return {
+      mode: 'blocked',
+      modelId: RF_W064_PORTAL1_MODEL_ID,
+      reason: errorReason ?? RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+    };
+  }
   if (!modelId) {
     return { mode: 'fallback', modelId: null, reason: 'missing-portal-model' };
   }
@@ -4220,6 +5120,17 @@ export function resolvePortalRenderData(world) {
     .filter((portal) => portal?.visible !== false && portal?.visibleInWorld !== false)
     .map((portal) => {
     const modelAssetId = resolvePortalModelId(portal);
+    const portal1 = isRfW064Portal1ModelId(modelAssetId)
+      || isRfW064Portal1ModelId(portal?.modelAssetId);
+    const hasExplicitProceduralFallback = Object.hasOwn(
+      portal ?? {},
+      'proceduralFallbackVisualSource',
+    );
+    const proceduralFallbackVisualSource = portal1
+      ? null
+      : hasExplicitProceduralFallback
+        ? portal.proceduralFallbackVisualSource
+        : PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE;
     return {
       id: portal.id,
       destinationZoneId: portal.destinationZoneId,
@@ -4232,18 +5143,32 @@ export function resolvePortalRenderData(world) {
       webDerived: Boolean(portal.webDerived),
       positionSource: portal.positionSource ?? 'web-replica-temporary',
       visualSource: portal.visualSource
-        ?? PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
-      proceduralFallbackVisualSource: portal.proceduralFallbackVisualSource
-        ?? PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE,
+        ?? (portal1
+          ? 'client-noconvert-static-model'
+          : PORTAL_PROCEDURAL_FALLBACK_VISUAL_SOURCE),
+      proceduralFallbackVisualSource,
       modelAssetId,
-      modelPath: portal.modelPath
-        ?? portalModelUrl(modelAssetId),
+      modelPath: modelAssetId
+        ? (portal1
+          ? portalModelUrl(modelAssetId)
+          : portal.modelPath ?? portalModelUrl(modelAssetId))
+        : null,
       modelSelectionSource: portal.modelSelectionSource
         ?? PORTAL_MODEL_SELECTION_SOURCE,
       modelVisualSource: portal.modelVisualSource
         ?? 'client-noconvert-static-model',
-      animationStatus: portal.animationStatus ?? 'static-only',
+      animationStatus: portal.animationStatus
+        ?? (portal1
+          ? 'metadata-only-runtime-blocked'
+          : 'static-only'),
       anchorPortalId: portal.anchorPortalId ?? null,
+      ...(portal1
+        ? {
+            runtimeVisibilityStatus:
+              portal.runtimeVisibilityStatus ?? 'open-runtime-unobserved',
+            fallbackModelId: null,
+          }
+        : {}),
     };
     });
 }
@@ -4438,6 +5363,15 @@ function emptyClientBaseMapState() {
       rendererActivated: false,
       identity: null,
     },
+    layerSelectionPolicy: 'weighted-neighbor-blend',
+    historicalLayerSelectionPolicy: 'weighted-neighbor-blend',
+    mosaic: null,
+    mosaicValid: false,
+    mosaicFailClosed: false,
+    mosaicError: null,
+    mosaicTexture: null,
+    mosaicTextureWidth: 0,
+    mosaicTextureHeight: 0,
     rects: [],
     activeLayerScratch: new Int32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS),
     rectData: new Float32Array(CLIENT_BASE_MAP_ATLAS_MAX_LAYERS * 4),
@@ -4562,6 +5496,806 @@ function activeInteriorCameraOcclusion(occlusion, record) {
     error: record?.cameraOcclusionError
       ? { ...record.cameraOcclusionError }
       : null,
+  };
+}
+
+const OUTDOOR_ENVIRONMENT_CAMERA_IDENTITY_MATRIX = Object.freeze([
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1,
+]);
+const OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON = 1e-9;
+const OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON = Math.fround(1e-5);
+
+function validateOutdoorCameraPoint(point, label) {
+  if (
+    !Array.isArray(point)
+    || point.length !== 3
+    || !point.every((value) => Number.isFinite(Number(value)))
+  ) {
+    throw new TypeError(`${label}必须是含三个有限数值的数组`);
+  }
+  return point.map(Number);
+}
+
+function invertOutdoorCameraAffineMatrix(matrix) {
+  if (
+    !matrix
+    || typeof matrix.length !== 'number'
+    || matrix.length !== 16
+    || !Array.from(matrix).every((value) => Number.isFinite(Number(value)))
+  ) {
+    throw new TypeError('室外环境相机碰撞需要 16 元素有限矩阵');
+  }
+  const values = Array.from(matrix, Number);
+  if (
+    Math.abs(values[3]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[7]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[11]) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    || Math.abs(values[15] - 1) > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+  ) {
+    throw new RangeError('室外环境相机碰撞矩阵必须是仿射变换');
+  }
+  const a = values[0];
+  const b = values[4];
+  const c = values[8];
+  const d = values[1];
+  const e = values[5];
+  const f = values[9];
+  const g = values[2];
+  const h = values[6];
+  const i = values[10];
+  const determinant =
+    a * (e * i - f * h)
+    - b * (d * i - f * g)
+    + c * (d * h - e * g);
+  if (
+    !Number.isFinite(determinant)
+    || Math.abs(determinant) <= OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+  ) {
+    throw new RangeError('室外环境相机碰撞实例矩阵不可逆');
+  }
+  const inverseDeterminant = 1 / determinant;
+  return {
+    rows: [
+      (e * i - f * h) * inverseDeterminant,
+      (c * h - b * i) * inverseDeterminant,
+      (b * f - c * e) * inverseDeterminant,
+      (f * g - d * i) * inverseDeterminant,
+      (a * i - c * g) * inverseDeterminant,
+      (c * d - a * f) * inverseDeterminant,
+      (d * h - e * g) * inverseDeterminant,
+      (b * g - a * h) * inverseDeterminant,
+      (a * e - b * d) * inverseDeterminant,
+    ],
+    translation: [values[12], values[13], values[14]],
+  };
+}
+
+function worldToLocalOutdoorCameraPoint(inverse, point) {
+  const deltaX = point[0] - inverse.translation[0];
+  const deltaY = point[1] - inverse.translation[1];
+  const deltaZ = point[2] - inverse.translation[2];
+  return [
+    inverse.rows[0] * deltaX
+      + inverse.rows[1] * deltaY
+      + inverse.rows[2] * deltaZ,
+    inverse.rows[3] * deltaX
+      + inverse.rows[4] * deltaY
+      + inverse.rows[5] * deltaZ,
+    inverse.rows[6] * deltaX
+      + inverse.rows[7] * deltaY
+      + inverse.rows[8] * deltaZ,
+  ];
+}
+
+function worldToLocalOutdoorCameraDirection(inverse, direction) {
+  return [
+    inverse.rows[0] * direction[0]
+      + inverse.rows[1] * direction[1]
+      + inverse.rows[2] * direction[2],
+    inverse.rows[3] * direction[0]
+      + inverse.rows[4] * direction[1]
+      + inverse.rows[5] * direction[2],
+    inverse.rows[6] * direction[0]
+      + inverse.rows[7] * direction[1]
+      + inverse.rows[8] * direction[2],
+  ];
+}
+
+function outdoorCameraVectorDot(
+  leftX,
+  leftY,
+  leftZ,
+  rightX,
+  rightY,
+  rightZ,
+) {
+  return Math.fround(
+    Math.fround(
+      Math.fround(leftX * rightX) + Math.fround(leftY * rightY),
+    ) + Math.fround(leftZ * rightZ),
+  );
+}
+
+function intersectOutdoorCameraTriangleStrict(
+  positions,
+  triangles,
+  triangleIndex,
+  origin,
+  direction,
+  maximumDistance,
+) {
+  const offset = triangleIndex * 3;
+  const indexA = triangles[offset] * 3;
+  const indexB = triangles[offset + 1] * 3;
+  const indexC = triangles[offset + 2] * 3;
+  const vertex0X = Math.fround(positions[indexA]);
+  const vertex0Y = Math.fround(positions[indexA + 1]);
+  const vertex0Z = Math.fround(positions[indexA + 2]);
+  const vertex1X = Math.fround(positions[indexB]);
+  const vertex1Y = Math.fround(positions[indexB + 1]);
+  const vertex1Z = Math.fround(positions[indexB + 2]);
+  const vertex2X = Math.fround(positions[indexC]);
+  const vertex2Y = Math.fround(positions[indexC + 1]);
+  const vertex2Z = Math.fround(positions[indexC + 2]);
+  const edge1X = Math.fround(vertex1X - vertex0X);
+  const edge1Y = Math.fround(vertex1Y - vertex0Y);
+  const edge1Z = Math.fround(vertex1Z - vertex0Z);
+  const edge2X = Math.fround(vertex2X - vertex0X);
+  const edge2Y = Math.fround(vertex2Y - vertex0Y);
+  const edge2Z = Math.fround(vertex2Z - vertex0Z);
+  const directionX = direction[0];
+  const directionY = direction[1];
+  const directionZ = direction[2];
+  const pX = Math.fround(
+    Math.fround(directionY * edge2Z)
+      - Math.fround(directionZ * edge2Y),
+  );
+  const pY = Math.fround(
+    Math.fround(directionZ * edge2X)
+      - Math.fround(directionX * edge2Z),
+  );
+  const pZ = Math.fround(
+    Math.fround(directionX * edge2Y)
+      - Math.fround(directionY * edge2X),
+  );
+  const determinant = outdoorCameraVectorDot(
+    edge1X,
+    edge1Y,
+    edge1Z,
+    pX,
+    pY,
+    pZ,
+  );
+  if (!(determinant >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const offsetX = Math.fround(origin[0] - vertex0X);
+  const offsetY = Math.fround(origin[1] - vertex0Y);
+  const offsetZ = Math.fround(origin[2] - vertex0Z);
+  const uNumerator = outdoorCameraVectorDot(
+    offsetX,
+    offsetY,
+    offsetZ,
+    pX,
+    pY,
+    pZ,
+  );
+  if (
+    !(uNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)
+    || !(uNumerator <= determinant)
+  ) {
+    return null;
+  }
+  const qX = Math.fround(
+    Math.fround(offsetY * edge1Z)
+      - Math.fround(offsetZ * edge1Y),
+  );
+  const qY = Math.fround(
+    Math.fround(offsetZ * edge1X)
+      - Math.fround(offsetX * edge1Z),
+  );
+  const qZ = Math.fround(
+    Math.fround(offsetX * edge1Y)
+      - Math.fround(offsetY * edge1X),
+  );
+  const vNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    directionX,
+    directionY,
+    directionZ,
+  );
+  if (!(vNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const barycentricSum = Math.fround(uNumerator + vNumerator);
+  if (!(barycentricSum <= determinant)) {
+    return null;
+  }
+  const tNumerator = outdoorCameraVectorDot(
+    qX,
+    qY,
+    qZ,
+    edge2X,
+    edge2Y,
+    edge2Z,
+  );
+  if (!(tNumerator >= OUTDOOR_ENVIRONMENT_CAMERA_TRIANGLE_EPSILON)) {
+    return null;
+  }
+  const distance = Math.fround(tNumerator / determinant);
+  if (!(distance < maximumDistance)) {
+    return null;
+  }
+  return distance;
+}
+
+function outdoorCameraRayBoxEntry(
+  origin,
+  direction,
+  minX,
+  minY,
+  minZ,
+  maxX,
+  maxY,
+  maxZ,
+  maximumDistance,
+) {
+  let minimum = 0;
+  let maximum = maximumDistance;
+  for (const [
+    originValue,
+    directionValue,
+    minimumValue,
+    maximumValue,
+  ] of [
+    [origin[0], direction[0], minX, maxX],
+    [origin[1], direction[1], minY, maxY],
+    [origin[2], direction[2], minZ, maxZ],
+  ]) {
+    if (directionValue === 0) {
+      if (originValue < minimumValue || originValue > maximumValue) {
+        return null;
+      }
+      continue;
+    }
+    const inverseDirection = 1 / directionValue;
+    let near = (minimumValue - originValue) * inverseDirection;
+    let far = (maximumValue - originValue) * inverseDirection;
+    if (near > far) {
+      const swap = near;
+      near = far;
+      far = swap;
+    }
+    minimum = Math.max(minimum, near);
+    maximum = Math.min(maximum, far);
+    if (minimum > maximum) {
+      return null;
+    }
+  }
+  return minimum;
+}
+
+function raycastOutdoorEnvironmentCameraBvh(
+  bvh,
+  localOrigin,
+  localDirection,
+  maximumDistance,
+) {
+  if (!bvh || bvh.schemaVersion !== 1) {
+    throw new TypeError('无效的室外环境相机 BVH');
+  }
+  const origin = localOrigin.map((value) => Math.fround(value));
+  const direction = localDirection.map((value) => Math.fround(value));
+  let bestDistance = Math.fround(maximumDistance);
+  let bestTriangle = -1;
+  let testedNodes = 0;
+  let testedTriangles = 0;
+
+  if (bvh.nodeCount > 0 && bestDistance > 0) {
+    const stack = [0];
+    const stackEntries = [0];
+    while (stack.length > 0) {
+      const nodeIndex = stack.pop();
+      const nodeEntry = stackEntries.pop();
+      if (!(nodeEntry < bestDistance)) continue;
+      testedNodes += 1;
+      const leftChild = bvh.nodeLeft[nodeIndex];
+      if (leftChild < 0) {
+        const start = bvh.nodeStart[nodeIndex];
+        const count = bvh.nodeTriangleCount[nodeIndex];
+        for (let index = start; index < start + count; index += 1) {
+          const triangleIndex = bvh.triangleOrder[index];
+          testedTriangles += 1;
+          const distance = intersectOutdoorCameraTriangleStrict(
+            bvh.positions,
+            bvh.triangles,
+            triangleIndex,
+            origin,
+            direction,
+            bestDistance,
+          );
+          if (distance !== null && distance < bestDistance) {
+            bestDistance = distance;
+            bestTriangle = triangleIndex;
+          }
+        }
+        continue;
+      }
+      const rightChild = bvh.nodeRight[nodeIndex];
+      const leftEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[leftChild * 3],
+        bvh.nodeMin[leftChild * 3 + 1],
+        bvh.nodeMin[leftChild * 3 + 2],
+        bvh.nodeMax[leftChild * 3],
+        bvh.nodeMax[leftChild * 3 + 1],
+        bvh.nodeMax[leftChild * 3 + 2],
+        bestDistance,
+      );
+      const rightEntry = outdoorCameraRayBoxEntry(
+        origin,
+        direction,
+        bvh.nodeMin[rightChild * 3],
+        bvh.nodeMin[rightChild * 3 + 1],
+        bvh.nodeMin[rightChild * 3 + 2],
+        bvh.nodeMax[rightChild * 3],
+        bvh.nodeMax[rightChild * 3 + 1],
+        bvh.nodeMax[rightChild * 3 + 2],
+        bestDistance,
+      );
+      if (leftEntry !== null && rightEntry !== null) {
+        if (leftEntry <= rightEntry) {
+          stack.push(rightChild, leftChild);
+          stackEntries.push(rightEntry, leftEntry);
+        } else {
+          stack.push(leftChild, rightChild);
+          stackEntries.push(leftEntry, rightEntry);
+        }
+      } else if (leftEntry !== null) {
+        stack.push(leftChild);
+        stackEntries.push(leftEntry);
+      } else if (rightEntry !== null) {
+        stack.push(rightChild);
+        stackEntries.push(rightEntry);
+      }
+    }
+  }
+
+  if (bestTriangle < 0) {
+    return {
+      hit: false,
+      distance: null,
+      fraction: null,
+      point: null,
+      triangleIndex: null,
+      group: null,
+      tests: { nodes: testedNodes, triangles: testedTriangles },
+    };
+  }
+  return {
+    hit: true,
+    distance: bestDistance,
+    fraction: bestDistance / Math.fround(maximumDistance),
+    point: [
+      origin[0] + direction[0] * bestDistance,
+      origin[1] + direction[1] * bestDistance,
+      origin[2] + direction[2] * bestDistance,
+    ],
+    triangleIndex: bestTriangle,
+    group: bvh.groups[bvh.triangleGroupIndices[bestTriangle]] ?? null,
+    tests: { nodes: testedNodes, triangles: testedTriangles },
+  };
+}
+
+function createOutdoorEnvironmentCameraRay({
+  target,
+  desiredEye,
+  safetyMargin,
+}) {
+  const safeTarget = validateOutdoorCameraPoint(target, '相机目标');
+  const safeDesiredEye = validateOutdoorCameraPoint(desiredEye, '期望相机位置');
+  const numericMargin = Number(safetyMargin);
+  if (!Number.isFinite(numericMargin)) {
+    throw new TypeError('室外环境相机碰撞安全边距必须是有限数值');
+  }
+  const safeMargin = Math.max(0, numericMargin);
+  const delta = [
+    safeDesiredEye[0] - safeTarget[0],
+    safeDesiredEye[1] - safeTarget[1],
+    safeDesiredEye[2] - safeTarget[2],
+  ];
+  const requestedDistance = Math.hypot(delta[0], delta[1], delta[2]);
+  const direction = requestedDistance > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    ? delta.map((value) => value / requestedDistance)
+    : [0, 0, 0];
+  const extendedEye = [
+    safeDesiredEye[0] + direction[0] * safeMargin,
+    safeDesiredEye[1] + direction[1] * safeMargin,
+    safeDesiredEye[2] + direction[2] * safeMargin,
+  ];
+  return {
+    target: safeTarget,
+    desiredEye: safeDesiredEye,
+    direction,
+    requestedDistance,
+    safetyMargin: safeMargin,
+    extendedEye,
+    extendedDistance: requestedDistance + safeMargin,
+  };
+}
+
+export function isOutdoorEnvironmentCameraCollisionPrimitive(primitive) {
+  if (!primitive || typeof primitive !== 'object') {
+    return false;
+  }
+  if (
+    primitive.collision === false
+    || primitive.noCollision === true
+    || primitive.nocollision === true
+    || primitive.nocollisionMarker === true
+  ) {
+    return false;
+  }
+  for (const value of [
+    primitive.collision,
+    primitive.propagate,
+    primitive.m_ePropagate,
+    primitive.effectivePropagate,
+  ]) {
+    if (
+      typeof value === 'string'
+      && ['nocollision', 'no-collision'].includes(value.trim().toLowerCase())
+    ) {
+      return false;
+    }
+  }
+  for (const value of [
+    primitive.propagate,
+    primitive.m_ePropagate,
+    primitive.effectivePropagate,
+  ]) {
+    if (value === undefined || value === null) continue;
+    const propagate = Number(value);
+    if (Number.isFinite(propagate) && Math.trunc(propagate) === 4) {
+      return false;
+    }
+  }
+  for (const key of [
+    'flags',
+    'avObjectFlags',
+    'niAvObjectFlags',
+    'sourceFlags',
+  ]) {
+    const rawValue = primitive[key];
+    if (rawValue === undefined || rawValue === null || rawValue === '') {
+      continue;
+    }
+    const flags = Number(rawValue);
+    if (
+      Number.isFinite(flags)
+      && (Math.trunc(flags) & 0x0e) === 0x08
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function buildOutdoorEnvironmentCameraCollisionBvh({
+  primitives,
+  geometrySource = OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+  collisionLayer = OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+  leafSize,
+} = {}) {
+  if (!Array.isArray(primitives)) {
+    throw new TypeError('室外环境相机碰撞需要 primitive 数组');
+  }
+  const collisionPrimitives = [];
+  let propagate4SkippedPrimitiveCount = 0;
+  for (const primitive of primitives) {
+    if (isOutdoorEnvironmentCameraCollisionPrimitive(primitive)) {
+      collisionPrimitives.push(primitive);
+    } else {
+      propagate4SkippedPrimitiveCount += 1;
+    }
+  }
+  const bvh = buildInteriorSceneCameraBvh({
+    primitives: collisionPrimitives,
+    matrix: OUTDOOR_ENVIRONMENT_CAMERA_IDENTITY_MATRIX,
+    leafSize,
+    includeTransparent: true,
+  });
+  return {
+    bvh,
+    summary: interiorSceneCameraBvhSummary(bvh),
+    sourcePrimitiveCount: primitives.length,
+    collisionCandidatePrimitiveCount: collisionPrimitives.length,
+    propagate4SkippedPrimitiveCount,
+    geometrySource,
+    collisionLayer,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+  };
+}
+
+export function resolveOutdoorEnvironmentCameraCollision({
+  target,
+  desiredEye,
+  clientUnitScale = WORLD_CLIENT_UNIT_SCALE,
+  safetyMargin,
+  instances = [],
+} = {}) {
+  const safeClientUnitScale = (
+    Number.isFinite(Number(clientUnitScale))
+    && Number(clientUnitScale) > 0
+  )
+    ? Number(clientUnitScale)
+    : WORLD_CLIENT_UNIT_SCALE;
+  const resolvedSafetyMargin = safetyMargin === undefined
+    ? (
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS
+      * safeClientUnitScale
+    )
+    : safetyMargin;
+  const ray = createOutdoorEnvironmentCameraRay({
+    target,
+    desiredEye,
+    safetyMargin: resolvedSafetyMargin,
+  });
+  if (!Array.isArray(instances)) {
+    throw new TypeError('室外环境相机碰撞实例必须是数组');
+  }
+  const declaredGeometrySources = Array.from(new Set(
+    instances.map((instance) => (
+      String(
+        instance?.geometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+      ).trim()
+      || OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+    )),
+  )).sort();
+  const geometrySource = declaredGeometrySources[0]
+    ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE;
+  const queryHalfExtent = (
+    OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS
+    * safeClientUnitScale
+  );
+  const queryWindow = {
+    center: [ray.extendedEye[0], ray.extendedEye[2]],
+    halfExtent: queryHalfExtent,
+    clientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS,
+  };
+  const tests = {
+    instancesTested: 0,
+    instancesSkipped: 0,
+    rays: 0,
+    nodes: 0,
+    triangles: 0,
+    hits: 0,
+  };
+  let bestHit = null;
+
+  for (const instance of instances) {
+    tests.instancesTested += 1;
+    let inverse;
+    try {
+      inverse = invertOutdoorCameraAffineMatrix(instance?.matrix);
+    } catch {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    if (!instance?.bvh || instance.bvh.schemaVersion !== 1) {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    const localOrigin = worldToLocalOutdoorCameraPoint(
+      inverse,
+      ray.target,
+    );
+    const localDirection = worldToLocalOutdoorCameraDirection(
+      inverse,
+      ray.direction,
+    );
+    let result;
+    try {
+      result = raycastOutdoorEnvironmentCameraBvh(
+        instance.bvh,
+        localOrigin,
+        localDirection,
+        ray.extendedDistance,
+      );
+    } catch {
+      tests.instancesSkipped += 1;
+      continue;
+    }
+    tests.rays += 1;
+    tests.nodes += result.tests.nodes;
+    tests.triangles += result.tests.triangles;
+    if (!result.hit || !result.point) {
+      continue;
+    }
+    tests.hits += 1;
+    const hitDistance = result.distance;
+    const hitPoint = [
+      ray.target[0] + ray.direction[0] * hitDistance,
+      ray.target[1] + ray.direction[1] * hitDistance,
+      ray.target[2] + ray.direction[2] * hitDistance,
+    ];
+    if (
+      !Number.isFinite(hitDistance)
+      || hitDistance < 0
+      || hitDistance > ray.extendedDistance
+        + OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+    ) {
+      continue;
+    }
+    if (!bestHit || hitDistance < bestHit.hitDistance) {
+      bestHit = {
+        hitDistance,
+        hitPoint,
+        assetId: instance.assetId ?? null,
+        instanceId: instance.instanceId ?? null,
+        layer: instance.layer ?? instance.instanceLayer ?? null,
+        kind: instance.kind ?? null,
+        group: result.group ?? null,
+        triangleIndex: result.triangleIndex ?? null,
+        geometrySource: (
+          instance.geometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+        ),
+        collisionLayer: (
+          instance.collisionLayer
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER
+        ),
+      };
+    }
+  }
+
+  const common = {
+    active: true,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+    geometrySource,
+    geometrySources: declaredGeometrySources,
+    candidateInstanceCount: instances.length,
+    target: [...ray.target],
+    desiredEye: [...ray.desiredEye],
+    extendedEye: [...ray.extendedEye],
+    rayOrigin: [...ray.target],
+    rayTarget: [...ray.extendedEye],
+    requestedDistance: ray.requestedDistance,
+    extensionClientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS,
+    clientUnitScale: safeClientUnitScale,
+    extensionDistance: ray.safetyMargin,
+    extendedDistance: ray.extendedDistance,
+    safetyMargin: ray.safetyMargin,
+    queryWindow,
+    tests,
+    error: null,
+  };
+  if (!bestHit) {
+    return {
+      ...common,
+      collisionLayer: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+      reason: instances.length === 0
+        ? 'no-ready-outdoor-collision-candidates'
+        : null,
+      eye: [...ray.desiredEye],
+      effectiveDistance: ray.requestedDistance,
+      distance: ray.requestedDistance,
+      collided: false,
+      collisionMode: 'none',
+      hitDistance: null,
+      hitDistanceFromTarget: null,
+      hitDistanceFromEye: null,
+      hitDistanceFromExtendedEye: null,
+      hitPoint: null,
+      hitAssetId: null,
+      hitInstanceId: null,
+      hitLayer: null,
+      hitKind: null,
+      hitGroup: null,
+      hitTriangleIndex: null,
+      resolvedFraction: 1,
+    };
+  }
+
+  const resolvedDistance = (
+    Math.min(ray.extendedDistance, bestHit.hitDistance)
+    - ray.safetyMargin
+  );
+  const eye = [
+    ray.target[0] + ray.direction[0] * resolvedDistance,
+    ray.target[1] + ray.direction[1] * resolvedDistance,
+    ray.target[2] + ray.direction[2] * resolvedDistance,
+  ];
+  return {
+    ...common,
+    collisionLayer: bestHit.collisionLayer,
+    geometrySource: bestHit.geometrySource,
+    reason: null,
+    eye,
+    effectiveDistance: resolvedDistance,
+    distance: resolvedDistance,
+    collided: true,
+    collisionMode: 'extended-ray-shortened',
+    hitDistance: bestHit.hitDistance,
+    hitDistanceFromTarget: bestHit.hitDistance,
+    hitDistanceFromEye: bestHit.hitDistance - ray.requestedDistance,
+    hitDistanceFromExtendedEye: bestHit.hitDistance - ray.extendedDistance,
+    hitPoint: [...bestHit.hitPoint],
+    hitAssetId: bestHit.assetId,
+    hitInstanceId: bestHit.instanceId,
+    hitLayer: bestHit.layer,
+    hitKind: bestHit.kind,
+    hitGroup: bestHit.group,
+    hitTriangleIndex: bestHit.triangleIndex,
+    resolvedFraction: ray.requestedDistance
+      > OUTDOOR_ENVIRONMENT_CAMERA_MATRIX_EPSILON
+      ? resolvedDistance / ray.requestedDistance
+      : 0,
+  };
+}
+
+function inactiveOutdoorEnvironmentCameraOcclusion(
+  reason = 'outdoor-environment-camera-inactive',
+) {
+  return {
+    active: false,
+    authoritativeCollision: false,
+    completeCollisionGeometry: false,
+    collisionLayer: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_LAYER,
+    geometrySource: OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+    geometrySources: [OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE],
+    reason,
+    candidateInstanceCount: 0,
+    target: null,
+    desiredEye: null,
+    extendedEye: null,
+    rayOrigin: null,
+    rayTarget: null,
+    eye: null,
+    requestedDistance: null,
+    extensionClientUnits:
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_EXTENSION_CLIENT_UNITS,
+    clientUnitScale: null,
+    extensionDistance: null,
+    extendedDistance: null,
+    effectiveDistance: null,
+    distance: null,
+    safetyMargin: null,
+    queryWindow: null,
+    collided: false,
+    collisionMode: 'none',
+    hitDistance: null,
+    hitDistanceFromTarget: null,
+    hitDistanceFromEye: null,
+    hitDistanceFromExtendedEye: null,
+    hitPoint: null,
+    hitAssetId: null,
+    hitInstanceId: null,
+    hitLayer: null,
+    hitKind: null,
+    hitGroup: null,
+    hitTriangleIndex: null,
+    resolvedFraction: 1,
+    tests: {
+      instancesTested: 0,
+      instancesSkipped: 0,
+      rays: 0,
+      nodes: 0,
+      triangles: 0,
+      hits: 0,
+    },
+    error: null,
   };
 }
 
@@ -6795,6 +8529,13 @@ export function buildCharacterModelRenderData(
           indexOffset,
           indexCount: sourceIndices.length,
           runtime,
+          ...(decoded.category === 'environment'
+            ? {
+              componentIndex: primitive.componentIndex ?? null,
+              componentId: primitive.componentId ?? null,
+              rawNifState: primitive.rawNifState ?? null,
+            }
+            : {}),
           materialOpacity: group.materialOpacity,
           blendSource: group.blendSource,
           blendDestination: group.blendDestination,
@@ -6862,6 +8603,12 @@ export function buildCharacterModelRenderData(
   const groups = [...new Set(
     selectedPrimitives.map((primitive) => primitive.group ?? primitive.name),
   )].sort();
+  const environmentRawNifState = decoded.category === 'environment'
+    ? analyzeEnvironmentRawNifStatePackage(decoded, {
+      allowLegacy: true,
+      batches,
+    })
+    : null;
   return {
     id: decoded.id,
     assetId: decoded.assetId ?? decoded.id,
@@ -6888,6 +8635,12 @@ export function buildCharacterModelRenderData(
     batches,
     textures: Array.from(textures.values()),
     runtimeAnimation: decoded.runtimeAnimation ?? null,
+    ...(environmentRawNifState
+      ? {
+        rawNifStateSchema: decoded.rawNifStateSchema ?? null,
+        rawNifState: environmentRawNifState,
+      }
+      : {}),
   };
 }
 
@@ -7046,6 +8799,7 @@ const TERRAIN_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 precision highp usampler2DArray;
+precision highp usampler2D;
 in vec3 vNormal;
 in vec3 vWorldPosition;
 in vec2 vMeta;
@@ -7058,7 +8812,13 @@ uniform sampler2DArray uBaseMapAtlas;
 uniform vec4 uBaseMapRects[12];
 uniform int uBaseMapActiveLayerIndices[12];
 uniform int uBaseMapActiveLayerCount;
+uniform int uBaseMapOwnerOnly;
+uniform int uBaseMapMosaicActive;
+uniform vec4 uBaseMapMosaicBounds;
+uniform vec2 uBaseMapMosaicGrid;
+uniform usampler2D uBaseMapChunkMap;
 uniform int uHasClientDetail;
+uniform int uClientDetailLayerCount;
 uniform sampler2DArray uDetailTextures;
 uniform sampler2DArray uDecalTextures;
 uniform sampler2DArray uLightingTextures;
@@ -7069,6 +8829,113 @@ uniform ivec4 uDecalLayerIndices[12];
 uniform int uLightingLayerIndices[12];
 out vec4 outColor;
 
+vec4 sampleDetailedBaseMap(vec4 baseMap, int layer, vec2 uv) {
+  vec3 layerColor = baseMap.rgb;
+  if (uHasClientDetail != 0 && layer < uClientDetailLayerCount) {
+    vec2 zoneTileCoordinate = uv * 640.0;
+    vec2 tileIndex = min(floor(zoneTileCoordinate), vec2(639.0));
+    ivec2 tileI = ivec2(tileIndex);
+    ivec2 chunk = tileI / 64;
+    ivec2 localTile = tileI - chunk * 64;
+    vec2 tileFraction = zoneTileCoordinate - tileIndex;
+    vec2 detailUv = (vec2(localTile) + tileFraction) * 0.125;
+    ivec2 macroCell = chunk * 8 + ivec2(localTile.x / 8, localTile.y / 8);
+    uvec4 mask = texelFetch(
+      uDetailMask,
+      ivec3(macroCell, layer),
+      0
+    );
+    uvec4 info = texelFetch(
+      uDetailInfo0,
+      ivec3(chunk, layer),
+      0
+    );
+    uint layerDetail3 = 0u;
+    int lightingLayer = uLightingLayerIndices[layer];
+    if (lightingLayer >= 0) {
+      layerColor = texture(
+        uLightingTextures,
+        vec3(uv, float(lightingLayer))
+      ).rgb;
+    } else if (info.r > 0u) {
+      vec3 baseDetail = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.r - 1u))
+      ).rgb;
+      layerColor *= baseDetail;
+    }
+    ivec4 decalLayers = uDecalLayerIndices[layer];
+    if (mask.r > 0u && info.g > 0u && decalLayers.x >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(uv, float(decalLayers.x))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.g - 1u))
+      ).rgb;
+      layerColor = mix(
+        layerColor,
+        layerColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.g > 0u && info.b > 0u && decalLayers.y >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(uv, float(decalLayers.y))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.b - 1u))
+      ).rgb;
+      layerColor = mix(
+        layerColor,
+        layerColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.b > 0u && info.a > 0u && decalLayers.z >= 0) {
+      vec4 decal = texture(
+        uDecalTextures,
+        vec3(uv, float(decalLayers.z))
+      );
+      vec3 micro = texture(
+        uDetailTextures,
+        vec3(detailUv, float(info.a - 1u))
+      ).rgb;
+      layerColor = mix(
+        layerColor,
+        layerColor * micro,
+        clamp(decal.a, 0.0, 1.0)
+      );
+    }
+    if (mask.a > 0u && decalLayers.w >= 0) {
+      layerDetail3 = texelFetch(
+        uDetailInfo3,
+        ivec3(chunk, layer),
+        0
+      ).r;
+      if (layerDetail3 > 0u) {
+        vec4 decal = texture(
+          uDecalTextures,
+          vec3(uv, float(decalLayers.w))
+        );
+        vec3 micro = texture(
+          uDetailTextures,
+          vec3(detailUv, float(layerDetail3 - 1u))
+        ).rgb;
+        layerColor = mix(
+          layerColor,
+          layerColor * micro,
+          clamp(decal.a, 0.0, 1.0)
+        );
+      }
+    }
+  }
+  return vec4(layerColor, baseMap.a);
+}
+
 void main() {
   vec3 normal = normalize(vNormal);
   const float blendHalfWidth = ${CLIENT_MAP_LAYER_BLEND_WIDTH.toFixed(1)};
@@ -7076,139 +8943,81 @@ void main() {
   vec3 detailedBaseColor = vec3(0.0);
   float weightedBaseMask = 0.0;
   float layerWeightSum = 0.0;
-  for (int activeIndex = 0; activeIndex < 12; activeIndex += 1) {
-    if (activeIndex >= uBaseMapActiveLayerCount) break;
-    int layer = uBaseMapActiveLayerIndices[activeIndex];
-    vec4 rect = uBaseMapRects[layer];
-    float rectWidth = max(rect.z - rect.x, 0.00001);
-    float rectHeight = max(rect.w - rect.y, 0.00001);
-    float insideDistance = min(
-      min(worldPosition.x - rect.x, rect.z - worldPosition.x),
-      min(worldPosition.y - rect.y, rect.w - worldPosition.y)
-    );
-    if (insideDistance <= -blendHalfWidth) continue;
-    float layerWeight = smoothstep(
-      -blendHalfWidth,
-      blendHalfWidth,
-      insideDistance
-    );
-    if (layerWeight <= 0.00001) continue;
-
-    vec2 uv = clamp(
-      vec2(
-        (worldPosition.x - rect.x) / rectWidth,
-        (worldPosition.y - rect.y) / rectHeight
-      ),
-      vec2(0.0),
-      vec2(0.999999)
-    );
-    vec4 baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
-    vec3 layerColor = baseMap.rgb;
-    if (uHasClientDetail != 0) {
-      vec2 zoneTileCoordinate = uv * 640.0;
-      vec2 tileIndex = min(floor(zoneTileCoordinate), vec2(639.0));
-      ivec2 tileI = ivec2(tileIndex);
-      ivec2 chunk = tileI / 64;
-      ivec2 localTile = tileI - chunk * 64;
-      vec2 tileFraction = zoneTileCoordinate - tileIndex;
-      vec2 detailUv = (vec2(localTile) + tileFraction) * 0.125;
-      ivec2 macroCell = chunk * 8 + ivec2(localTile.x / 8, localTile.y / 8);
-      uvec4 mask = texelFetch(
-        uDetailMask,
-        ivec3(macroCell, layer),
-        0
+  if (uBaseMapMosaicActive != 0) {
+    vec2 mosaicCellCoordinate = (
+      worldPosition - uBaseMapMosaicBounds.xy
+    ) / 500.0;
+    if (
+      all(greaterThanEqual(mosaicCellCoordinate, vec2(0.0)))
+      && all(lessThanEqual(mosaicCellCoordinate, uBaseMapMosaicGrid))
+    ) {
+      vec2 clampedCoordinate = clamp(
+        mosaicCellCoordinate,
+        vec2(0.0),
+        uBaseMapMosaicGrid - vec2(0.000001)
       );
-      uvec4 info = texelFetch(
-        uDetailInfo0,
-        ivec3(chunk, layer),
-        0
-      );
-      uint layerDetail3 = 0u;
-      int lightingLayer = uLightingLayerIndices[layer];
-      if (lightingLayer >= 0) {
-        layerColor = texture(
-          uLightingTextures,
-          vec3(uv, float(lightingLayer))
-        ).rgb;
-      } else if (info.r > 0u) {
-        vec3 baseDetail = texture(
-          uDetailTextures,
-          vec3(detailUv, float(info.r - 1u))
-        ).rgb;
-        layerColor *= baseDetail;
-      }
-      ivec4 decalLayers = uDecalLayerIndices[layer];
-      if (mask.r > 0u && info.g > 0u && decalLayers.x >= 0) {
-        vec4 decal = texture(
-          uDecalTextures,
-          vec3(uv, float(decalLayers.x))
+      ivec2 mosaicCell = ivec2(floor(clampedCoordinate));
+      uvec4 mapping = texelFetch(uBaseMapChunkMap, mosaicCell, 0);
+      if (mapping.x > 0u) {
+        int layer = int(mapping.x - 1u);
+        vec2 targetChunk = vec2(float(mapping.y), float(mapping.z));
+        vec2 localCell = clampedCoordinate - vec2(mosaicCell);
+        vec2 uv = clamp(
+          (targetChunk + localCell) / 10.0,
+          vec2(0.0),
+          vec2(0.999999)
         );
-        vec3 micro = texture(
-          uDetailTextures,
-          vec3(detailUv, float(info.g - 1u))
-        ).rgb;
-        layerColor = mix(
-          layerColor,
-          layerColor * micro,
-          clamp(decal.a, 0.0, 1.0)
-        );
-      }
-      if (mask.g > 0u && info.b > 0u && decalLayers.y >= 0) {
-        vec4 decal = texture(
-          uDecalTextures,
-          vec3(uv, float(decalLayers.y))
-        );
-        vec3 micro = texture(
-          uDetailTextures,
-          vec3(detailUv, float(info.b - 1u))
-        ).rgb;
-        layerColor = mix(
-          layerColor,
-          layerColor * micro,
-          clamp(decal.a, 0.0, 1.0)
-        );
-      }
-      if (mask.b > 0u && info.a > 0u && decalLayers.z >= 0) {
-        vec4 decal = texture(
-          uDecalTextures,
-          vec3(uv, float(decalLayers.z))
-        );
-        vec3 micro = texture(
-          uDetailTextures,
-          vec3(detailUv, float(info.a - 1u))
-        ).rgb;
-        layerColor = mix(
-          layerColor,
-          layerColor * micro,
-          clamp(decal.a, 0.0, 1.0)
-        );
-      }
-      if (mask.a > 0u && decalLayers.w >= 0) {
-        layerDetail3 = texelFetch(
-          uDetailInfo3,
-          ivec3(chunk, layer),
-          0
-        ).r;
-        if (layerDetail3 > 0u) {
-          vec4 decal = texture(
-            uDecalTextures,
-            vec3(uv, float(decalLayers.w))
-          );
-          vec3 micro = texture(
-            uDetailTextures,
-            vec3(detailUv, float(layerDetail3 - 1u))
-          ).rgb;
-          layerColor = mix(
-            layerColor,
-            layerColor * micro,
-            clamp(decal.a, 0.0, 1.0)
-          );
-        }
+        vec4 baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
+        vec4 detailed = sampleDetailedBaseMap(baseMap, layer, uv);
+        detailedBaseColor = detailed.rgb;
+        weightedBaseMask = clamp(baseMap.a, 0.0, 1.0);
+        layerWeightSum = 1.0;
       }
     }
-    detailedBaseColor += layerColor * layerWeight;
-    weightedBaseMask += clamp(baseMap.a, 0.0, 1.0) * layerWeight;
-    layerWeightSum += layerWeight;
+  } else {
+    bool ownerSelected = false;
+    for (int activeIndex = 0; activeIndex < 12; activeIndex += 1) {
+      if (activeIndex >= uBaseMapActiveLayerCount) break;
+      int layer = uBaseMapActiveLayerIndices[activeIndex];
+      vec4 rect = uBaseMapRects[layer];
+      float rectWidth = max(rect.z - rect.x, 0.00001);
+      float rectHeight = max(rect.w - rect.y, 0.00001);
+      float insideDistance = min(
+        min(worldPosition.x - rect.x, rect.z - worldPosition.x),
+        min(worldPosition.y - rect.y, rect.w - worldPosition.y)
+      );
+      if (insideDistance <= -blendHalfWidth) continue;
+      float layerWeight = smoothstep(
+        -blendHalfWidth,
+        blendHalfWidth,
+        insideDistance
+      );
+      if (uBaseMapOwnerOnly != 0) {
+        bool ownsPosition = (
+          worldPosition.x >= rect.x
+          && worldPosition.x <= rect.z
+          && worldPosition.y >= rect.y
+          && worldPosition.y <= rect.w
+        );
+        layerWeight = ownsPosition && !ownerSelected ? 1.0 : 0.0;
+        if (layerWeight > 0.00001) ownerSelected = true;
+      }
+      if (layerWeight <= 0.00001) continue;
+
+      vec2 uv = clamp(
+        vec2(
+          (worldPosition.x - rect.x) / rectWidth,
+          (worldPosition.y - rect.y) / rectHeight
+        ),
+        vec2(0.0),
+        vec2(0.999999)
+      );
+      vec4 baseMap = texture(uBaseMapAtlas, vec3(uv, float(layer)));
+      vec4 detailed = sampleDetailedBaseMap(baseMap, layer, uv);
+      detailedBaseColor += detailed.rgb * layerWeight;
+      weightedBaseMask += clamp(baseMap.a, 0.0, 1.0) * layerWeight;
+      layerWeightSum += layerWeight;
+    }
   }
 
   float baseCoverage = clamp(layerWeightSum, 0.0, 1.0);
@@ -8170,7 +9979,13 @@ function createGlResources(gl) {
     'uFallback',
     'uBaseMapAtlas',
     'uBaseMapActiveLayerCount',
+    'uBaseMapOwnerOnly',
+    'uBaseMapMosaicActive',
+    'uBaseMapMosaicBounds',
+    'uBaseMapMosaicGrid',
+    'uBaseMapChunkMap',
     'uHasClientDetail',
+    'uClientDetailLayerCount',
     'uDetailTextures',
     'uDecalTextures',
     'uLightingTextures',
@@ -8558,6 +10373,7 @@ export function createWorldRenderer({
   let cameraBeforeEquipmentView = null;
   let lastCameraDistance = sceneDefaultCamera.distance;
   let lastInteriorCameraOcclusion = null;
+  let lastOutdoorCameraOcclusion = null;
   let viewportCssWidth = 1;
   let viewportCssHeight = 1;
   let highlightedId = null;
@@ -8593,6 +10409,7 @@ export function createWorldRenderer({
   const portalModelCache = new Map();
   const villagePropModelCache = new Map();
   const environmentModelCache = new Map();
+  let environmentCameraBvhCache = new WeakMap();
   const interiorSceneModelCache = new Map();
   const clientBaseMapImageCache = new Map();
   const clientBaseMapDdsCache = new Map();
@@ -9099,6 +10916,7 @@ export function createWorldRenderer({
       const loaded = await loadWaterRuntimeZoneAssets({
         world: worldInput,
         fetchImpl: waterRuntimeFetchImpl(),
+        preserveZone299PartialGeometry: true,
       });
       if (
         state !== waterRuntimeState
@@ -9113,8 +10931,11 @@ export function createWorldRenderer({
       const residuals = new Set(loaded.residuals ?? []);
       if (
         loaded.plan?.eligibleEntries?.some((entry) => (
-          String(entry.placementStatus ?? '').startsWith('partial')
-          || entry.boundaryToleranceApplied === true
+          !entry.preservedPartialGeometry
+          && (
+            String(entry.placementStatus ?? '').startsWith('partial')
+            || entry.boundaryToleranceApplied === true
+          )
         ))
       ) {
         residuals.add('modern-zone-clipping-deferred');
@@ -9165,7 +10986,9 @@ export function createWorldRenderer({
         return false;
       }
       try {
-        state.plan = resolveWaterRuntimeZonePlan(worldInput);
+        state.plan = resolveWaterRuntimeZonePlan(worldInput, {
+          preserveZone299PartialGeometry: true,
+        });
       } catch {}
       state.status = 'error';
       state.errors = [serializeWaterRuntimeError(error)];
@@ -9545,13 +11368,6 @@ export function createWorldRenderer({
       return environmentTextureUrl(fileName, environmentTextureBasePath);
     }
     if (texture.kind === 'portal') {
-      if (
-        portalTextureBasePath === PORTAL_TEXTURE_BASE_PATH
-        && typeof texture.url === 'string'
-        && texture.url.startsWith('/')
-      ) {
-        return texture.url;
-      }
       return portalTextureUrl(fileName, portalTextureBasePath);
     }
     if (texture.kind === 'village-prop') {
@@ -9796,9 +11612,15 @@ export function createWorldRenderer({
     if (clientBaseMapState.texture) {
       gl.deleteTexture(clientBaseMapState.texture);
     }
+    if (clientBaseMapState.mosaicTexture) {
+      gl.deleteTexture(clientBaseMapState.mosaicTexture);
+    }
     clientBaseMapState.texture = null;
+    clientBaseMapState.mosaicTexture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.mosaicTextureWidth = 0;
+    clientBaseMapState.mosaicTextureHeight = 0;
     clientBaseMapState.textureFormat = null;
     clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
@@ -10101,12 +11923,114 @@ export function createWorldRenderer({
     }
   }
 
+  function failClosedZone299MosaicTexture(code, message) {
+    const state = clientBaseMapState;
+    state.mosaicValid = false;
+    state.mosaicFailClosed = true;
+    state.mosaicError = { code, message };
+    recordClientBaseMapError(code);
+    recordClientBaseMapBlocker(code, message);
+  }
+
+  function rebuildClientBaseMapMosaicTexture() {
+    const state = clientBaseMapState;
+    if (!state.mosaic) return true;
+    state.mosaicFailClosed = false;
+    state.mosaicError = null;
+    if (state.uploadedLayerCount !== state.layers.length) {
+      failClosedZone299MosaicTexture(
+        'ZONE299_MOSAIC_REQUIRED_LAYERS_INCOMPLETE',
+        `Zone 299 拼图已上传底图层不完整：`
+          + `${state.uploadedLayerCount}/${state.layers.length}`,
+      );
+      return false;
+    }
+    let mapping;
+    try {
+      mapping = buildClientBaseMapZone299MosaicTextureData(state.mosaic);
+    } catch (error) {
+      failClosedZone299MosaicTexture(
+        error?.code ?? 'ZONE299_MOSAIC_RUNTIME_INVALID',
+        String(error?.message ?? error ?? 'unknown'),
+      );
+      return false;
+    }
+    if (
+      typeof gl.createTexture !== 'function'
+      || typeof gl.texImage2D !== 'function'
+    ) {
+      failClosedZone299MosaicTexture(
+        'ZONE299_MOSAIC_MAPPING_TEXTURE_UNSUPPORTED',
+        'WebGL2 无法创建 Zone 299 运行时拼图映射纹理',
+      );
+      return false;
+    }
+    const texture = gl.createTexture();
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8UI,
+        mapping.width,
+        mapping.height,
+        0,
+        gl.RGBA_INTEGER,
+        gl.UNSIGNED_BYTE,
+        mapping.data,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_WRAP_S,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_WRAP_T,
+        gl.CLAMP_TO_EDGE,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MAG_FILTER,
+        gl.NEAREST,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        gl.NEAREST,
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      state.mosaicTexture = texture;
+      state.mosaicTextureWidth = mapping.width;
+      state.mosaicTextureHeight = mapping.height;
+      state.mosaicValid = true;
+      return true;
+    } catch (error) {
+      gl.bindTexture?.(gl.TEXTURE_2D, null);
+      gl.deleteTexture?.(texture);
+      failClosedZone299MosaicTexture(
+        'ZONE299_MOSAIC_MAPPING_TEXTURE_UPLOAD_FAILED',
+        error?.message ?? String(error),
+      );
+      return false;
+    }
+  }
+
   function rebuildClientBaseMapTexture() {
     releaseClientBaseMapTexture();
     const layers = clientBaseMapState.layers;
     if (layers.length === 0) return false;
     if (clientBaseMapState.textureEncoding === 'dds') {
-      return rebuildClientBaseMapDdsTexture(layers);
+      const uploaded = rebuildClientBaseMapDdsTexture(layers);
+      if (!uploaded && clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_UNAVAILABLE',
+          'Zone 299 拼图所需 DDS 底图纹理数组上传失败',
+        );
+      }
+      return uploaded && rebuildClientBaseMapMosaicTexture();
     }
     const records = layers.map((layer) => (
       clientBaseMapImageCache.get(layer.pngAssetUrl ?? layer.assetUrl)
@@ -10117,7 +12041,26 @@ export function createWorldRenderer({
     clientBaseMapState.failedLayerCount = records.filter((record) => (
       record?.status === 'error'
     )).length;
-    if (ready.length === 0) return false;
+    if (ready.length === 0) {
+      if (clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_UNAVAILABLE',
+          'Zone 299 拼图所需 PNG 底图层均不可用',
+        );
+      }
+      return false;
+    }
+    if (
+      clientBaseMapState.mosaic
+      && ready.length !== layers.length
+    ) {
+      failClosedZone299MosaicTexture(
+        'ZONE299_MOSAIC_REQUIRED_LAYERS_INCOMPLETE',
+        `Zone 299 拼图所需底图层不完整：`
+          + `${ready.length}/${layers.length}，拒绝部分上传`,
+      );
+      return false;
+    }
     const firstImage = ready[0].image;
     const width = Number(firstImage.width ?? firstImage.naturalWidth ?? 0);
     const height = Number(firstImage.height ?? firstImage.naturalHeight ?? 0);
@@ -10128,6 +12071,12 @@ export function createWorldRenderer({
       || height < 1
     ) {
       recordClientBaseMapError('CLIENT_BASE_MAP_INVALID_IMAGE_SIZE');
+      if (clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_INVALID',
+          'Zone 299 拼图底图尺寸无效',
+        );
+      }
       return false;
     }
     if (
@@ -10137,10 +12086,22 @@ export function createWorldRenderer({
       ))
     ) {
       recordClientBaseMapError('CLIENT_BASE_MAP_SIZE_MISMATCH');
+      if (clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_INVALID',
+          'Zone 299 拼图源区底图尺寸不一致',
+        );
+      }
       return false;
     }
     if (typeof gl.createTexture !== 'function' || typeof gl.texImage3D !== 'function') {
       recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_ARRAY_UNSUPPORTED');
+      if (clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_UNSUPPORTED',
+          'WebGL2 无法创建 Zone 299 拼图底图纹理数组',
+        );
+      }
       return false;
     }
     const texture = gl.createTexture();
@@ -10204,6 +12165,12 @@ export function createWorldRenderer({
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
       if (uploadedLayerCount === 0) {
         gl.deleteTexture(texture);
+        if (clientBaseMapState.mosaic) {
+          failClosedZone299MosaicTexture(
+            'ZONE299_MOSAIC_REQUIRED_LAYERS_INCOMPLETE',
+            'Zone 299 拼图底图服务层上传数为 0',
+          );
+        }
         return false;
       }
       clientBaseMapState.texture = texture;
@@ -10215,12 +12182,18 @@ export function createWorldRenderer({
         Math.floor(Math.log2(Math.max(width, height))) + 1;
       clientBaseMapState.uploadedLayerCount = uploadedLayerCount;
       clientBaseMapState.lastUploadError = null;
-      return true;
+      return rebuildClientBaseMapMosaicTexture();
     } catch (error) {
       gl.bindTexture?.(gl.TEXTURE_2D_ARRAY, null);
       gl.deleteTexture?.(texture);
       recordClientBaseMapError('CLIENT_BASE_MAP_TEXTURE_UPLOAD_FAILED');
       clientBaseMapState.lastUploadError = error?.message ?? String(error);
+      if (clientBaseMapState.mosaic) {
+        failClosedZone299MosaicTexture(
+          'ZONE299_MOSAIC_BASE_TEXTURE_UPLOAD_FAILED',
+          error?.message ?? String(error),
+        );
+      }
       return false;
     }
   }
@@ -10233,7 +12206,46 @@ export function createWorldRenderer({
       : String(worldInput.id);
     clientBaseMapState.runtimeSelection =
       resolveClientBaseMapRuntimeSelection(worldInput);
-    clientBaseMapState.layers = resolveClientBaseMapLayers(worldInput);
+    clientBaseMapState.historicalLayerSelectionPolicy =
+      worldInput?.clientMap?.baseMapRuntime?.layerSelectionPolicy
+      ?? 'weighted-neighbor-blend';
+    clientBaseMapState.mosaic =
+      worldInput?.clientMap?.baseMapRuntime?.mosaic ?? null;
+    clientBaseMapState.layerSelectionPolicy =
+      resolveClientBaseMapEffectiveLayerSelectionPolicy(worldInput);
+    clientBaseMapState.layers =
+      resolveClientBaseMapEffectiveLayers(worldInput);
+    const zone299 = isZone299ClientBaseMapWorld(worldInput);
+    if (zone299) {
+      try {
+        if (!clientBaseMapState.mosaic) {
+          throw zone299MosaicRuntimeError(
+            'ZONE299_MOSAIC_RUNTIME_MISSING',
+            'Zone 299 缺少 E202 960 格运行时拼图，拒绝回退旧整区拼接',
+          );
+        }
+        validateClientBaseMapZone299Mosaic(
+          clientBaseMapState.mosaic,
+          clientBaseMapState.layers,
+        );
+        clientBaseMapState.mosaicValid = true;
+      } catch (error) {
+        clientBaseMapState.layers = [];
+        clientBaseMapState.mosaicValid = false;
+        clientBaseMapState.mosaicFailClosed = true;
+        clientBaseMapState.mosaicError = {
+          code: error?.code ?? 'ZONE299_MOSAIC_RUNTIME_INVALID',
+          message: String(error?.message ?? error ?? 'unknown'),
+        };
+        clientBaseMapState.layerSelectionPolicy =
+          'e202-chunk-mosaic-fail-closed';
+        recordClientBaseMapError(clientBaseMapState.mosaicError.code);
+        recordClientBaseMapBlocker(
+          clientBaseMapState.mosaicError.code,
+          clientBaseMapState.mosaicError.message,
+        );
+      }
+    }
     clientBaseMapState.textureCapability = clientBaseMapTextureCapability();
     clientBaseMapState.texturePolicy = resolveClientBaseMapTexturePolicy({
       textureCompressionEnabled: CLIENT_BASE_MAP_TEXTURE_COMPRESSION_ENABLED,
@@ -10376,6 +12388,9 @@ export function createWorldRenderer({
     return {
       worldId: clientBaseMapState.worldId,
       layerCount: layers.length,
+      layerSelectionPolicy: clientBaseMapState.layerSelectionPolicy,
+      historicalLayerSelectionPolicy:
+        clientBaseMapState.historicalLayerSelectionPolicy,
       runtimeSelection: {
         ...clientBaseMapState.runtimeSelection,
         identity: clientBaseMapState.runtimeSelection.identity
@@ -10408,6 +12423,41 @@ export function createWorldRenderer({
         ...entry,
       })),
       lastUploadError: clientBaseMapState.lastUploadError,
+      mosaic: (
+        clientBaseMapState.mosaic
+        || clientBaseMapState.mosaicFailClosed
+      )
+        ? {
+            schema: clientBaseMapState.mosaic?.schema ?? null,
+            status: clientBaseMapState.mosaic?.status ?? null,
+            layerSelectionPolicy:
+              clientBaseMapState.mosaic?.layerSelectionPolicy ?? null,
+            mappingBasis:
+              clientBaseMapState.mosaic?.mappingBasis ?? null,
+            sourceZoneIds: [
+              ...(clientBaseMapState.mosaic?.sourceZoneIds ?? []),
+            ],
+            layerCount: clientBaseMapState.mosaic?.layers?.length ?? 0,
+            cellCount: clientBaseMapState.mosaic?.cells?.length ?? 0,
+            patchCount: clientBaseMapState.mosaic?.patches?.length ?? 0,
+            renderableCells:
+              clientBaseMapState.mosaic?.summary?.renderableCells ?? 0,
+            terrainFallbackCells:
+              clientBaseMapState.mosaic?.summary?.terrainFallbackCells ?? 0,
+            textureReady: Boolean(clientBaseMapState.mosaicTexture),
+            textureWidth: clientBaseMapState.mosaicTextureWidth,
+            textureHeight: clientBaseMapState.mosaicTextureHeight,
+            valid: clientBaseMapState.mosaicValid,
+            failClosed: clientBaseMapState.mosaicFailClosed,
+            error: clientBaseMapState.mosaicError
+              ? { ...clientBaseMapState.mosaicError }
+              : null,
+            occupancyClaim: false,
+            slotResidencyClaimed: false,
+            drawGateClaimed: false,
+            pixelParityClaimed: false,
+          }
+        : null,
       layers,
     };
   }
@@ -11356,6 +13406,9 @@ export function createWorldRenderer({
   function requestPortalModel(modelId) {
     const key = String(modelId ?? '').trim().toLowerCase();
     const existing = portalModelCache.get(key);
+    if (existing?.status === 'blocked') {
+      return existing;
+    }
     if (existing?.status === 'ready') {
       queueCharacterModelGpuUpload(existing, {
         kind: 'portal',
@@ -11383,7 +13436,12 @@ export function createWorldRenderer({
       summary: null,
       source: null,
       selectionPolicy: null,
-      animationStatus: 'static-only',
+      animationStatus: isRfW064Portal1ModelId(key)
+        ? 'metadata-only-runtime-blocked'
+        : 'static-only',
+      metadataOnly: false,
+      runtimeStatus: null,
+      blockedReason: null,
       gpu: null,
       error: null,
       failedAt: 0,
@@ -11392,6 +13450,30 @@ export function createWorldRenderer({
     record.promise = (async () => {
       try {
         const rawPackage = await fetchPortalModelJson(key);
+        if (isRfW064Portal1ModelId(key)) {
+          try {
+            assertPortal1MetadataOnlyPackage(rawPackage);
+          } catch (error) {
+            const forgedError = new Error(
+              'portal_1 仅允许 metadata-only 证据包，拒绝伪造的可渲染模型',
+            );
+            forgedError.code =
+              RF_W064_PORTAL1_FORGED_RENDERABLE_REASON;
+            forgedError.violations = error?.violations ?? null;
+            throw forgedError;
+          }
+          record.status = 'blocked';
+          record.summary = rawPackage.summary ?? null;
+          record.source = rawPackage.source ?? null;
+          record.selectionPolicy = rawPackage.selectionPolicy ?? null;
+          record.animationStatus = rawPackage.animationStatus
+            ?? 'metadata-only-runtime-blocked';
+          record.metadataOnly = true;
+          record.runtimeStatus = rawPackage.runtimeStatus
+            ?? 'blocked-metadata-only';
+          record.blockedReason = RF_W064_PORTAL1_RUNTIME_BLOCK_REASON;
+          return record;
+        }
         const { decoded, renderData } = await runModelDecodeJob(
           'portal',
           () => {
@@ -11636,10 +13718,16 @@ export function createWorldRenderer({
       placementStatus: null,
       source: null,
       recommendedScale: ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+      rawNifState: null,
       textureCount: 0,
       materialColorBatchCount: 0,
       materialColorPrimitiveCount: 0,
       drawableBatches: 0,
+      cameraCollisionPrimitives: null,
+      cameraCollisionGeometrySource:
+        OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE,
+      cameraCollisionBvhSummary: null,
+      cameraCollisionError: null,
       gpu: null,
       error: null,
       failedAt: 0,
@@ -11658,36 +13746,40 @@ export function createWorldRenderer({
           error.code = 'ENVIRONMENT_MODEL_INVALID';
           throw error;
         }
-        const { decoded, renderData, modelScale } = await runModelDecodeJob(
-          'environment',
-          () => {
-            const decodedPackage = decodeCharacterModelPackage(rawPackage);
-            const modelRenderData = buildCharacterModelRenderData(
-              decodedPackage,
-              { includeAllPrimitives: true },
-            );
-            if (modelRenderData.batches.length === 0) {
-              const error = new Error(`${key} 没有可渲染网格`);
-              error.code = 'EMPTY_ENVIRONMENT_MODEL';
-              throw error;
-            }
-            const decodedScale = Number(
-              rawPackage.recommendedScale
-              ?? decodedPackage.recommendedScale
-              ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
-            );
-            if (!Number.isFinite(decodedScale) || decodedScale <= 0) {
-              const error = new Error(`环境模型 ${key} 缺少有效缩放`);
-              error.code = 'ENVIRONMENT_MODEL_INVALID';
-              throw error;
-            }
-            return {
-              decoded: decodedPackage,
-              renderData: modelRenderData,
-              modelScale: decodedScale,
-            };
-          },
-        );
+        const {
+          decoded,
+          renderData,
+          modelScale,
+          cameraCollisionPrimitives,
+        } = await runModelDecodeJob('environment', () => {
+          const decodedPackage = decodeCharacterModelPackage(rawPackage);
+          const modelRenderData = buildCharacterModelRenderData(
+            decodedPackage,
+            { includeAllPrimitives: true },
+          );
+          if (modelRenderData.batches.length === 0) {
+            const error = new Error(`${key} 没有可渲染网格`);
+            error.code = 'EMPTY_ENVIRONMENT_MODEL';
+            throw error;
+          }
+          const decodedScale = Number(
+            rawPackage.recommendedScale
+            ?? decodedPackage.recommendedScale
+            ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+          );
+          if (!Number.isFinite(decodedScale) || decodedScale <= 0) {
+            const error = new Error(`环境模型 ${key} 缺少有效缩放`);
+            error.code = 'ENVIRONMENT_MODEL_INVALID';
+            throw error;
+          }
+          return {
+            decoded: decodedPackage,
+            renderData: modelRenderData,
+            modelScale: decodedScale,
+            cameraCollisionPrimitives:
+              decodedPackage.lods[0]?.primitives ?? [],
+          };
+        });
         const textureRecords = await Promise.all(
           renderData.textures.map((texture) => (
             requestCharacterTextureImage(texture)
@@ -11707,6 +13799,7 @@ export function createWorldRenderer({
         record.summary = decoded.summary ?? null;
         record.placementStatus = decoded.placementStatus ?? null;
         record.source = decoded.source ?? null;
+        record.rawNifState = renderData.rawNifState ?? null;
         record.recommendedScale = modelScale;
         record.textureCount = renderData.textures.length;
         record.materialColorBatchCount =
@@ -11714,6 +13807,7 @@ export function createWorldRenderer({
         record.materialColorPrimitiveCount =
           renderData.materialOnlyPrimitiveCount ?? 0;
         record.drawableBatches = renderData.batches.length;
+        record.cameraCollisionPrimitives = cameraCollisionPrimitives;
         queueCharacterModelGpuUpload(record, {
           kind: 'environment',
           priority: 35,
@@ -11729,6 +13823,53 @@ export function createWorldRenderer({
     })();
     environmentModelCache.set(key, record);
     return record;
+  }
+
+  function getOutdoorEnvironmentCameraBvh(modelRecord) {
+    if (!modelRecord || modelRecord.status !== 'ready') {
+      return null;
+    }
+    const cached = environmentCameraBvhCache.get(modelRecord);
+    if (cached) {
+      return cached.failed ? null : cached;
+    }
+    const primitives = modelRecord.cameraCollisionPrimitives;
+    if (!Array.isArray(primitives)) {
+      const error = {
+        code: 'OUTDOOR_CAMERA_COLLISION_GEOMETRY_MISSING',
+        message: '环境模型缺少可构建相机碰撞的 primitive 几何',
+      };
+      modelRecord.cameraCollisionError = error;
+      environmentCameraBvhCache.set(modelRecord, { failed: true, error });
+      return null;
+    }
+    try {
+      const built = buildOutdoorEnvironmentCameraCollisionBvh({
+        primitives,
+        geometrySource: (
+          modelRecord.cameraCollisionGeometrySource
+          ?? OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_GEOMETRY_SOURCE
+        ),
+      });
+      environmentCameraBvhCache.set(modelRecord, built);
+      modelRecord.cameraCollisionPrimitives = null;
+      modelRecord.cameraCollisionBvhSummary = { ...built.summary };
+      modelRecord.cameraCollisionError = null;
+      return built;
+    } catch (error) {
+      const failure = {
+        code: error?.code ?? 'OUTDOOR_CAMERA_COLLISION_BVH_FAILED',
+        message: error?.message ?? '室外环境相机碰撞 BVH 构建失败',
+      };
+      modelRecord.cameraCollisionPrimitives = null;
+      modelRecord.cameraCollisionBvhSummary = null;
+      modelRecord.cameraCollisionError = failure;
+      environmentCameraBvhCache.set(modelRecord, {
+        failed: true,
+        error: failure,
+      });
+      return null;
+    }
   }
 
   function applyInteriorSceneTextureRecords(record, textureRecords) {
@@ -12370,6 +14511,128 @@ export function createWorldRenderer({
     return index;
   }
 
+  function collectOutdoorEnvironmentCameraCollisionInstances(extendedEye) {
+    if (world?.interiorScene) return [];
+    const halfExtent = (
+      OUTDOOR_ENVIRONMENT_CAMERA_COLLISION_QUERY_HALF_EXTENT_CLIENT_UNITS
+      * sceneClientUnitScale
+    );
+    const centerX = Number(extendedEye?.[0]);
+    const centerY = Number(extendedEye?.[2]);
+    if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) {
+      return [];
+    }
+    const environmentRecords = runtimeEnvironmentRecords();
+    const vegetationRecords = runtimeVegetationRecords();
+    const scatterRecords = runtimeScatterRecords();
+    const scatterFailedAssetIds = runtimeScatterFailedAssetIds();
+    const layers = [
+      {
+        name: 'environment',
+        scene: world?.environmentScene,
+        defaultAnchorToTerrain: false,
+        records: environmentRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'environment',
+          environmentRecords,
+        ),
+      },
+      {
+        name: 'vegetation',
+        scene: world?.vegetationScene,
+        defaultAnchorToTerrain: true,
+        records: vegetationRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'vegetation',
+          vegetationRecords,
+        ),
+      },
+      {
+        name: 'scatter',
+        scene: runtimeScatterScene(),
+        defaultAnchorToTerrain: true,
+        records: scatterRecords,
+        spatialIndex: runtimeSceneSpatialIndex(
+          'scatter',
+          scatterRecords,
+          scatterFailedAssetIds,
+        ),
+      },
+    ].map((layer) => ({
+      ...layer,
+      placementPolicy: resolveRuntimeScenePlacementPolicy(layer.scene, {
+        defaultAnchorToTerrain: layer.defaultAnchorToTerrain,
+      }),
+    }));
+    const instances = [];
+    for (const layer of layers) {
+      if (layer.records.length === 0 || !layer.spatialIndex) continue;
+      const nearbyEntries = [];
+      querySceneSpatialIndex(layer.spatialIndex, {
+        x: centerX,
+        y: centerY,
+        distance: halfExtent,
+        out: nearbyEntries,
+      });
+      for (const entry of nearbyEntries) {
+        const {
+          record,
+          assetId,
+          x,
+          y,
+          radius,
+        } = entry;
+        if (
+          Math.abs(x - centerX) - radius > halfExtent
+          || Math.abs(y - centerY) - radius > halfExtent
+        ) {
+          continue;
+        }
+        const recordPlacement = resolveSceneRecordPlacementPolicy(
+          record,
+          layer.placementPolicy,
+        );
+        const elevation = resolveSceneRecordElevation(record, x, y, {
+          anchorToTerrain: recordPlacement.anchorToTerrain,
+          sampleTerrain: sampleTerrainHeight,
+        });
+        if (!Number.isFinite(elevation)) continue;
+        const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
+          ? environmentModelCache.get(assetId) ?? null
+          : null;
+        if (!modelRecord || modelRecord.status !== 'ready') continue;
+        const cameraCollision = getOutdoorEnvironmentCameraBvh(modelRecord);
+        if (!cameraCollision || cameraCollision.bvh.nodeCount === 0) {
+          continue;
+        }
+        let matrix;
+        try {
+          ({ matrix } = buildEnvironmentModelMatrix(record, {
+            elevation,
+            bounds: modelRecord.renderData?.bounds ?? null,
+            recommendedScale:
+              modelRecord.recommendedScale
+              ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
+            anchorToTerrain: recordPlacement.anchorToTerrain,
+          }));
+        } catch {
+          continue;
+        }
+        instances.push({
+          bvh: cameraCollision.bvh,
+          matrix,
+          assetId,
+          instanceId: record?.instanceId ?? null,
+          kind: record?.kind ?? layer.name,
+          layer: layer.name,
+          geometrySource: cameraCollision.geometrySource,
+          collisionLayer: cameraCollision.collisionLayer,
+        });
+      }
+    }
+    return instances;
+  }
+
   function hasRuntimeEnvironmentScene() {
     return (
       runtimeEnvironmentRecords().length > 0
@@ -12815,6 +15078,9 @@ export function createWorldRenderer({
       textureCount: record.renderData?.textures?.length ?? 0,
       selectionPolicy: record.selectionPolicy,
       animationStatus: record.animationStatus,
+      metadataOnly: record.metadataOnly === true,
+      runtimeStatus: record.runtimeStatus ?? null,
+      blockedReason: record.blockedReason ?? null,
       hasGpu: Boolean(record.gpu),
       failedAt: record.failedAt || null,
     }));
@@ -12824,6 +15090,7 @@ export function createWorldRenderer({
         ...lastPortalRenderStats,
         errors: { ...lastPortalRenderStats.errors },
         byModel: { ...lastPortalRenderStats.byModel },
+        blockedReasons: { ...lastPortalRenderStats.blockedReasons },
         fallbackReasons: { ...lastPortalRenderStats.fallbackReasons },
         placements: lastPortalRenderStats.placements.map((placement) => ({
           ...placement,
@@ -12852,7 +15119,16 @@ export function createWorldRenderer({
       triangleCount: record.renderData?.triangleCount ?? 0,
       textureCount: record.renderData?.textures?.length ?? 0,
       placementStatus: record.placementStatus,
+      rawNifState: record.rawNifState ?? null,
       source: record.source,
+      cameraCollisionGeometrySource:
+        record.cameraCollisionGeometrySource ?? null,
+      cameraCollisionBvh: record.cameraCollisionBvhSummary
+        ? { ...record.cameraCollisionBvhSummary }
+        : null,
+      cameraCollisionError: record.cameraCollisionError
+        ? { ...record.cameraCollisionError }
+        : null,
       hasGpu: Boolean(record.gpu),
       failedAt: record.failedAt || null,
     }));
@@ -12940,10 +15216,16 @@ export function createWorldRenderer({
       referencedAssetIds.has(model.id)
     ));
     const summary = scene?.summary ? { ...scene.summary } : null;
+    const placementPolicy = resolveRuntimeScenePlacementPolicy(scene, {
+      defaultAnchorToTerrain: true,
+    });
     const placementStatus = {
       ...(scene?.placementStatus ?? {}),
       collisionApplied: false,
-      elevationAuthoritative: false,
+      anchorToTerrain: placementPolicy.anchorToTerrain,
+      terrainAnchoringRecommended:
+        placementPolicy.terrainAnchoringRecommended,
+      elevationAuthoritative: placementPolicy.elevationAuthoritative,
       rotationAuthoritative: true,
     };
     return {
@@ -13423,6 +15705,51 @@ export function createWorldRenderer({
     });
     let eye = collision.eye;
     let effectiveDistance = collision.distance;
+    const outdoorDesiredEyeOffset = cameraOrbitOffset(
+      camera.yaw,
+      camera.pitch,
+      Math.max(0, camera.distance),
+      0,
+    );
+    const outdoorDesiredEye = [
+      cameraTarget[0] + outdoorDesiredEyeOffset[0],
+      cameraTarget[1] + outdoorDesiredEyeOffset[1],
+      cameraTarget[2] + outdoorDesiredEyeOffset[2],
+    ];
+    let outdoorOcclusion = inactiveOutdoorEnvironmentCameraOcclusion(
+      world?.interiorScene
+        ? 'interior-scene-active'
+        : 'outdoor-environment-camera-inactive',
+    );
+    if (!world?.interiorScene) {
+      const outdoorSafetyMargin = Math.max(
+        0,
+        Number(sceneDefaultCamera.collisionSafetyMargin) || 0,
+      );
+      const outdoorRay = createOutdoorEnvironmentCameraRay({
+        target: cameraTarget,
+        desiredEye: outdoorDesiredEye,
+        safetyMargin: outdoorSafetyMargin,
+      });
+      const outdoorInstances =
+        collectOutdoorEnvironmentCameraCollisionInstances(
+          outdoorRay.extendedEye,
+        );
+      outdoorOcclusion = resolveOutdoorEnvironmentCameraCollision({
+        target: cameraTarget,
+        desiredEye: outdoorDesiredEye,
+        clientUnitScale: sceneClientUnitScale,
+        safetyMargin: outdoorSafetyMargin,
+        instances: outdoorInstances,
+      });
+      if (
+        outdoorOcclusion.collided
+        && outdoorOcclusion.effectiveDistance < effectiveDistance
+      ) {
+        eye = outdoorOcclusion.eye;
+        effectiveDistance = outdoorOcclusion.effectiveDistance;
+      }
+    }
     let interiorOcclusion = inactiveInteriorCameraOcclusion();
     if (world?.interiorScene) {
       const interiorRecord = currentInteriorSceneRecord();
@@ -13467,6 +15794,7 @@ export function createWorldRenderer({
       }
     }
     lastInteriorCameraOcclusion = interiorOcclusion;
+    lastOutdoorCameraOcclusion = outdoorOcclusion;
     lastCameraDistance = effectiveDistance;
     lastCameraEye = eye;
     lastViewProjection = computeViewProjection(cameraTarget, eye);
@@ -13879,6 +16207,7 @@ export function createWorldRenderer({
     camera = { ...sceneDefaultCamera, yaw: entryCameraFraming.yaw };
     lastCameraDistance = camera.distance;
     lastInteriorCameraOcclusion = inactiveInteriorCameraOcclusion();
+    lastOutdoorCameraOcclusion = inactiveOutdoorEnvironmentCameraOcclusion();
     cameraInitialized = false;
     lastViewProjection = null;
     lastFrameTimestamp = null;
@@ -14163,6 +16492,49 @@ export function createWorldRenderer({
           : null,
       }
       : null;
+    const outdoorOcclusion = lastOutdoorCameraOcclusion
+      ? {
+        ...lastOutdoorCameraOcclusion,
+        geometrySources: [
+          ...(lastOutdoorCameraOcclusion.geometrySources ?? []),
+        ],
+        target: lastOutdoorCameraOcclusion.target
+          ? [...lastOutdoorCameraOcclusion.target]
+          : null,
+        desiredEye: lastOutdoorCameraOcclusion.desiredEye
+          ? [...lastOutdoorCameraOcclusion.desiredEye]
+          : null,
+        extendedEye: lastOutdoorCameraOcclusion.extendedEye
+          ? [...lastOutdoorCameraOcclusion.extendedEye]
+          : null,
+        rayOrigin: lastOutdoorCameraOcclusion.rayOrigin
+          ? [...lastOutdoorCameraOcclusion.rayOrigin]
+          : null,
+        rayTarget: lastOutdoorCameraOcclusion.rayTarget
+          ? [...lastOutdoorCameraOcclusion.rayTarget]
+          : null,
+        eye: lastOutdoorCameraOcclusion.eye
+          ? [...lastOutdoorCameraOcclusion.eye]
+          : null,
+        hitPoint: lastOutdoorCameraOcclusion.hitPoint
+          ? [...lastOutdoorCameraOcclusion.hitPoint]
+          : null,
+        queryWindow: lastOutdoorCameraOcclusion.queryWindow
+          ? {
+            ...lastOutdoorCameraOcclusion.queryWindow,
+            center: [
+              ...lastOutdoorCameraOcclusion.queryWindow.center,
+            ],
+          }
+          : null,
+        tests: lastOutdoorCameraOcclusion.tests
+          ? { ...lastOutdoorCameraOcclusion.tests }
+          : null,
+        error: lastOutdoorCameraOcclusion.error
+          ? { ...lastOutdoorCameraOcclusion.error }
+          : null,
+      }
+      : null;
     return {
       yaw: camera.yaw,
       pitch: camera.pitch,
@@ -14186,6 +16558,7 @@ export function createWorldRenderer({
         }
         : null,
       interiorOcclusion,
+      outdoorOcclusion,
       entryFraming: entryCameraFraming
         ? {
           ...entryCameraFraming,
@@ -14411,10 +16784,17 @@ export function createWorldRenderer({
     }
     const cached = clientMapActiveLayersByEntry.get(entry);
     if (cached) return cached;
-    const active = resolveClientMapActiveLayerIndices(
-      entry.renderBounds,
-      clientBaseMapState.rects,
-    );
+    const ownerOnly = clientBaseMapState.layerSelectionPolicy
+      === 'exact-atomic-zone-owner';
+    const active = ownerOnly
+      ? resolveClientMapOwnerLayerIndices(
+          entry.renderBounds,
+          clientBaseMapState.rects,
+        )
+      : resolveClientMapActiveLayerIndices(
+          entry.renderBounds,
+          clientBaseMapState.rects,
+        );
     clientMapActiveLayersByEntry.set(entry, active);
     return active;
   }
@@ -14439,7 +16819,16 @@ export function createWorldRenderer({
     gl.uniform3fv(resources.terrainUniforms.uSunDirection, SUN_DIRECTION);
     gl.uniform3fv(resources.terrainUniforms.uFogColor, palette.fog);
     gl.uniform1f(resources.terrainUniforms.uFogDistance, sceneFogDistance);
-    const baseMapHasTexture = Boolean(clientBaseMapState.texture);
+    const mosaicConfigured = Boolean(clientBaseMapState.mosaic);
+    const mosaicActive = Boolean(
+      mosaicConfigured
+      && clientBaseMapState.mosaicValid
+      && clientBaseMapState.mosaicTexture
+    );
+    const baseMapHasTexture = Boolean(
+      clientBaseMapState.texture
+      && (!mosaicConfigured || mosaicActive),
+    );
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(
       gl.TEXTURE_2D_ARRAY,
@@ -14455,6 +16844,46 @@ export function createWorldRenderer({
         0,
       );
     }
+    if (resources.terrainUniforms.uBaseMapOwnerOnly) {
+      gl.uniform1i(
+        resources.terrainUniforms.uBaseMapOwnerOnly,
+        !mosaicActive
+        && clientBaseMapState.layerSelectionPolicy
+          === 'exact-atomic-zone-owner'
+          ? 1
+          : 0,
+      );
+    }
+    if (resources.terrainUniforms.uBaseMapMosaicActive) {
+      gl.uniform1i(
+        resources.terrainUniforms.uBaseMapMosaicActive,
+        mosaicActive ? 1 : 0,
+      );
+    }
+    if (resources.terrainUniforms.uBaseMapMosaicBounds) {
+      gl.uniform4f(
+        resources.terrainUniforms.uBaseMapMosaicBounds,
+        ZONE_299_RUNTIME_MOSAIC_BOUNDS.minX,
+        ZONE_299_RUNTIME_MOSAIC_BOUNDS.minY,
+        ZONE_299_RUNTIME_MOSAIC_BOUNDS.maxX,
+        ZONE_299_RUNTIME_MOSAIC_BOUNDS.maxY,
+      );
+    }
+    if (resources.terrainUniforms.uBaseMapMosaicGrid) {
+      gl.uniform2f(
+        resources.terrainUniforms.uBaseMapMosaicGrid,
+        ZONE_299_RUNTIME_MOSAIC_GRID.width,
+        ZONE_299_RUNTIME_MOSAIC_GRID.height,
+      );
+    }
+    if (resources.terrainUniforms.uBaseMapChunkMap) {
+      gl.uniform1i(resources.terrainUniforms.uBaseMapChunkMap, 7);
+    }
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(
+      gl.TEXTURE_2D,
+      mosaicActive ? clientBaseMapState.mosaicTexture : null,
+    );
     if (resources.terrainUniforms.uBaseMapRects) {
       gl.uniform4fv(
         resources.terrainUniforms.uBaseMapRects,
@@ -14470,6 +16899,12 @@ export function createWorldRenderer({
       resources.terrainUniforms.uHasClientDetail,
       detailRenderReady ? 1 : 0,
     );
+    if (resources.terrainUniforms.uClientDetailLayerCount) {
+      gl.uniform1i(
+        resources.terrainUniforms.uClientDetailLayerCount,
+        detailRenderReady ? clientDetailState.layers.length : 0,
+      );
+    }
     gl.uniform1i(resources.terrainUniforms.uDetailTextures, 1);
     gl.uniform1i(resources.terrainUniforms.uDecalTextures, 2);
     gl.uniform1i(resources.terrainUniforms.uDetailInfo0, 3);
@@ -14557,7 +16992,7 @@ export function createWorldRenderer({
       } else {
         stats.invalidBounds += 1;
       }
-      const activeBaseMapLayers = baseMapHasTexture
+      const activeBaseMapLayers = baseMapHasTexture && !mosaicActive
         ? clientMapActiveLayersForEntry(entry)
         : [];
       if (
@@ -14948,10 +17383,14 @@ export function createWorldRenderer({
         stats.culledByDistance += 1;
         continue;
       }
-      const elevation = anchorToTerrain
-        ? sampleTerrainHeight(x, y)
-        : sceneRecordAuthoritativeElevation(record)
-          ?? sampleTerrainHeight(x, y);
+      const recordAnchorToTerrain = resolveAnchorToTerrainOption(
+        anchorToTerrain,
+        record,
+      );
+      const elevation = resolveSceneRecordElevation(record, x, y, {
+        anchorToTerrain: recordAnchorToTerrain,
+        sampleTerrain: sampleTerrainHeight,
+      });
       const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
         ? environmentModelCache.get(assetId) ?? null
         : null;
@@ -14999,7 +17438,7 @@ export function createWorldRenderer({
         recommendedScale:
           modelRecord.recommendedScale
           ?? ENVIRONMENT_DEFAULT_RECOMMENDED_SCALE,
-        anchorToTerrain,
+        anchorToTerrain: recordAnchorToTerrain,
       });
       const {
         center: worldCenter,
@@ -15117,10 +17556,14 @@ export function createWorldRenderer({
         stats.culledByDistance += 1;
         continue;
       }
-      const elevation = anchorToTerrain
-        ? sampleTerrainHeight(x, y)
-        : sceneRecordAuthoritativeElevation(record)
-          ?? sampleTerrainHeight(x, y);
+      const recordAnchorToTerrain = resolveAnchorToTerrainOption(
+        anchorToTerrain,
+        record,
+      );
+      const elevation = resolveSceneRecordElevation(record, x, y, {
+        anchorToTerrain: recordAnchorToTerrain,
+        sampleTerrain: sampleTerrainHeight,
+      });
       const modelRecord = ENVIRONMENT_ASSET_ID_PATTERN.test(assetId)
         ? environmentModelCache.get(assetId) ?? null
         : null;
@@ -15166,7 +17609,7 @@ export function createWorldRenderer({
         modelRecord,
         elevation,
         assetId,
-        anchorToTerrain,
+        recordAnchorToTerrain,
       );
       const distanceToEye = Math.hypot(
         renderData.centerX - cameraEye[0],
@@ -15241,6 +17684,10 @@ export function createWorldRenderer({
   function drawEnvironment(cameraEye, viewProjection) {
     const records = runtimeEnvironmentRecords();
     const spatialIndex = runtimeSceneSpatialIndex('environment', records);
+    const placementPolicy = resolveRuntimeScenePlacementPolicy(
+      world?.environmentScene,
+      { defaultAnchorToTerrain: false },
+    );
     pendingEnvironmentBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
@@ -15249,6 +17696,7 @@ export function createWorldRenderer({
       drawDistanceFor: () => ENVIRONMENT_DRAW_DISTANCE,
       maxDrawDistance: ENVIRONMENT_DRAW_DISTANCE,
       spatialIndex,
+      anchorToTerrain: placementPolicy,
     });
     pendingEnvironmentBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -15268,6 +17716,10 @@ export function createWorldRenderer({
   function drawVegetation(cameraEye, viewProjection) {
     const records = runtimeVegetationRecords();
     const spatialIndex = runtimeSceneSpatialIndex('vegetation', records);
+    const placementPolicy = resolveRuntimeScenePlacementPolicy(
+      world?.vegetationScene,
+      { defaultAnchorToTerrain: true },
+    );
     pendingVegetationBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
@@ -15283,7 +17735,7 @@ export function createWorldRenderer({
         VEGETATION_GRASS_DRAW_DISTANCE,
       ),
       spatialIndex,
-      anchorToTerrain: true,
+      anchorToTerrain: placementPolicy,
     });
     pendingVegetationBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -15308,6 +17760,10 @@ export function createWorldRenderer({
       records,
       failedAssetIds,
     );
+    const placementPolicy = resolveRuntimeScenePlacementPolicy(
+      runtimeScatterScene(),
+      { defaultAnchorToTerrain: true },
+    );
     pendingScatterBlendedEntries = [];
     const { entries, stats } = collectSceneModelEntries(records, {
       cameraEye,
@@ -15318,7 +17774,7 @@ export function createWorldRenderer({
       maxOnDemandRequests: SCATTER_ON_DEMAND_LIMIT,
       maxDrawDistance: SCATTER_DRAW_DISTANCE,
       spatialIndex,
-      anchorToTerrain: true,
+      anchorToTerrain: placementPolicy,
     });
     pendingScatterBlendedEntries = entries
       .filter((entry) => entryHasBlendedPass(entry))
@@ -15481,6 +17937,14 @@ export function createWorldRenderer({
       const modelId = resolvePortalModelId(portal);
       const record = modelId ? requestPortalModel(modelId) : null;
       const renderState = resolvePortalModelRenderState(portal, record);
+      if (renderState.mode === 'blocked') {
+        stats.blocked += 1;
+        const reason = renderState.reason
+          ?? RF_W064_PORTAL1_RUNTIME_BLOCK_REASON;
+        stats.blockedReasons[reason] =
+          (stats.blockedReasons[reason] ?? 0) + 1;
+        continue;
+      }
       const elevation = portalElevation(portal);
       if (renderState.mode === 'model' && record?.status === 'ready') {
         queueCharacterModelGpuUpload(record, {
@@ -17467,8 +19931,11 @@ export function createWorldRenderer({
     pendingInteriorSceneBlendedEntries = [];
     characterTextureGpuCache.clear();
     clientBaseMapState.texture = null;
+    clientBaseMapState.mosaicTexture = null;
     clientBaseMapState.textureWidth = 0;
     clientBaseMapState.textureHeight = 0;
+    clientBaseMapState.mosaicTextureWidth = 0;
+    clientBaseMapState.mosaicTextureHeight = 0;
     clientBaseMapState.textureFormat = null;
     clientBaseMapState.mipMapCount = 0;
     clientBaseMapState.uploadedLayerCount = 0;
@@ -17648,6 +20115,7 @@ export function createWorldRenderer({
     portalModelCache.clear();
     villagePropModelCache.clear();
     environmentModelCache.clear();
+    environmentCameraBvhCache = new WeakMap();
     interiorSceneModelCache.clear();
     actorAnimationCache.clear();
     actorRenderCache.clear();
@@ -17660,6 +20128,7 @@ export function createWorldRenderer({
     pendingVegetationBlendedEntries = [];
     pendingScatterBlendedEntries = [];
     pendingInteriorSceneBlendedEntries = [];
+    lastOutdoorCameraOcclusion = null;
     environmentPreloadPromise = null;
     environmentPreloadCursor = 0;
     environmentPreloadDiagnostics = emptyScenePreloadDiagnostics();

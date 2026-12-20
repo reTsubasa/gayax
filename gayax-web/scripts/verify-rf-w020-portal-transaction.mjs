@@ -17,6 +17,7 @@ import {
   COMBINED_ZONE_EXIT_BAND_SOURCE,
   DEFAULT_TICKET_DEFECT_POLICY,
   ITEM_SCAN_CAPACITY,
+  RUNTIME_TICKET_WAIVERS,
   TICKET_DEFECT_POLICY,
   TICKET_RUNTIME_POLICY,
   TICKET_RUNTIME_SOURCE,
@@ -289,12 +290,28 @@ export function buildPortalTransactionContract() {
 
   const outbound = getTravelNeighbors('199').find(({ id }) => id === '599');
   const inbound = getTravelNeighbors('599').find(({ id }) => id === '199');
+  const runtimeWaiver = RUNTIME_TICKET_WAIVERS.find(
+    (entry) => entry.directionId === '199->599',
+  );
   check(
     'ticket.policy.runtime',
     'ticket-contract',
-    '运行态票券策略改为校验并消耗',
+    '运行态票券策略保持校验并消耗',
     TICKET_RUNTIME_POLICY,
     'server-zoning-point-enforce-and-consume-ticket-v1',
+  );
+  check(
+    'ticket.policy.runtime-waiver',
+    'ticket-contract',
+    '199→599 运行态豁免仅取消赤色沙漠入口船票并保留原版来源',
+    [
+      runtimeWaiver?.directionId,
+      runtimeWaiver?.policy,
+      runtimeWaiver?.sourceRequired,
+      runtimeWaiver?.sourceNeedItemId,
+      runtimeWaiver?.sourceNeedItemType,
+    ],
+    ['199->599', 'red-desert-entry-waived-v1', true, 2031, 2],
   );
   check(
     'ticket.policy.default-defect',
@@ -320,28 +337,45 @@ export function buildPortalTransactionContract() {
   check(
     'ticket.direction.outbound',
     'ticket-contract',
-    '199→599 使用 ZPID 112 / item 2031 / type 2',
+    '199→599 运行态免票，并保留 ZPID 112 / 原版 item 2031 / type 2 来源证据',
     [
       outbound?.direction.id,
       outbound?.direction.zpid,
+      outbound?.direction.ticket.required,
       outbound?.direction.ticket.needItemId,
       outbound?.direction.ticket.needItemType,
       outbound?.direction.ticket.runtimePolicy,
+      outbound?.direction.ticket.waiver?.policy,
+      outbound?.direction.ticket.waiver?.sourceRequired,
+      outbound?.direction.ticket.waiver?.sourceNeedItemId,
+      outbound?.direction.ticket.waiver?.sourceNeedItemType,
     ],
-    ['199->599', 112, 2031, 2, TICKET_RUNTIME_POLICY],
+    [
+      '199->599',
+      112,
+      false,
+      0,
+      1,
+      'not-required',
+      'red-desert-entry-waived-v1',
+      true,
+      2031,
+      2,
+    ],
   );
   check(
     'ticket.direction.inbound',
     'ticket-contract',
-    '599→199 使用 ZPID 111 / item 2030 / type 2',
+    '599→199 仍使用 ZPID 111 / item 2030 / type 2 并消耗',
     [
       inbound?.direction.id,
       inbound?.direction.zpid,
+      inbound?.direction.ticket.required,
       inbound?.direction.ticket.needItemId,
       inbound?.direction.ticket.needItemType,
       inbound?.direction.ticket.runtimePolicy,
     ],
-    ['599->199', 111, 2030, 2, TICKET_RUNTIME_POLICY],
+    ['599->199', 111, true, 2030, 2, TICKET_RUNTIME_POLICY],
   );
   check(
     'ticket.network.policy',
@@ -851,20 +885,31 @@ export function buildPortalTransactionContract() {
       ticket: {
         runtimePolicy: TICKET_RUNTIME_POLICY,
         runtimePolicySource: TICKET_RUNTIME_SOURCE,
+        runtimeWaivers: RUNTIME_TICKET_WAIVERS.map((entry) => ({ ...entry })),
         defaultDefectPolicy: DEFAULT_TICKET_DEFECT_POLICY,
         scanCapacity: ITEM_SCAN_CAPACITY,
         directions: [
           {
             id: outbound.direction.id,
             zpid: outbound.direction.zpid,
+            required: outbound.direction.ticket.required,
             needItemId: outbound.direction.ticket.needItemId,
             needItemType: outbound.direction.ticket.needItemType,
+            runtimePolicy: outbound.direction.ticket.runtimePolicy,
+            waiver: outbound.direction.ticket.waiver
+              ? { ...outbound.direction.ticket.waiver }
+              : null,
           },
           {
             id: inbound.direction.id,
             zpid: inbound.direction.zpid,
+            required: inbound.direction.ticket.required,
             needItemId: inbound.direction.ticket.needItemId,
             needItemType: inbound.direction.ticket.needItemType,
+            runtimePolicy: inbound.direction.ticket.runtimePolicy,
+            waiver: inbound.direction.ticket.waiver
+              ? { ...inbound.direction.ticket.waiver }
+              : null,
           },
         ],
         order: [
@@ -930,7 +975,8 @@ export function renderPortalTransactionMarkdown(contract) {
   lines.push('');
   lines.push('## 固定合同');
   lines.push('');
-  lines.push('- 199→599：ZPID `112`、物品 `2031`、`need_itemtype=2`；599→199：ZPID `111`、物品 `2030`、`need_itemtype=2`。');
+  lines.push('- 199→599：运行态免票直通赤色沙漠；保留原版 ZPID `112`、物品 `2031`、`need_itemtype=2` 作为来源证据，不校验也不扣除。');
+  lines.push('- 599→199：仍执行 ZPID `111`、物品 `2030`、`need_itemtype=2` 校验并消耗。');
   lines.push('- 校验顺序：owner/zone/guard → 物品存在 → 槽位映射 → type 分支；失败不得修改库存。');
   lines.push('- `type=2` 成功后消耗；当前位置持久化失败不得扣票，handoff 失败不退款。');
   lines.push('- 移除 1500ms 计时冷却；`connection.translocate` 只承担在途互斥。');

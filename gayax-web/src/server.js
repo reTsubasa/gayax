@@ -55,6 +55,10 @@ import {
   getVegetationZoneLayout,
 } from './environment-assets.js';
 import {
+  ActiveInteriorScatterAssetIntegrityError,
+  createActiveInteriorScatterAssetStore,
+} from './active-interior-scatter-assets.js';
+import {
   buildCharacterInitialization,
   getCharacterInitOverview,
 } from './character-init.js';
@@ -77,6 +81,7 @@ import {
   getPortalAssetManifest,
   getPortalAssetModel,
   getPortalAssetTexture,
+  PortalAssetIntegrityError,
 } from './portal-assets.js';
 import {
   etcZoneAssetSummary,
@@ -104,6 +109,7 @@ import {
   getSkillRuntimeState,
   validateEquipItem,
 } from './gameplay-engine.js';
+import { buildInventoryUsePlan } from './item-use.js';
 import { getReleaseInfo } from './release-info.js';
 import {
   WORLDS,
@@ -112,6 +118,10 @@ import {
 } from './worlds.js';
 import { getWaterAssetManifest } from './water-assets.js';
 import { createWaterRuntimeWiring } from './water-runtime-wiring.js';
+import {
+  isZone299SceneManifestMissingError,
+  loadZone299RuntimeScenes,
+} from './zone299-scene-manifest.js';
 import { publicTerrain } from './terrain.js';
 import {
   buildTerrainPatch,
@@ -128,7 +138,37 @@ const MIME_TYPES = new Map([
   ['.ico', 'image/x-icon'],
 ]);
 const WATER_ASSET_ROUTE_PREFIX = '/api/water-assets';
+const DEFAULT_WORLD_SPAWN_LIMIT = 100;
+const MAX_WORLD_SPAWN_LIMIT = 500;
+const FULL_SPAWN_LOAD_WORLD_ID = '299';
+const MAX_FULL_SPAWN_LIMIT = 10_000;
 let defaultWaterRuntimeWiring = null;
+
+function selectWorldSpawnGroups(worldId, spawnLimit) {
+  if (worldId === FULL_SPAWN_LOAD_WORLD_ID) {
+    try {
+      const loaded = loadZone299RuntimeScenes();
+      const groups = loaded.manifest.spawns.groupIndex;
+      const selected = groups.slice(0, spawnLimit);
+      return {
+        groups: selected,
+        provenance: {
+          authority: loaded.runtimeMetadata.authority,
+          manifestPath: loaded.manifestDisplayPath,
+          manifestSha256: loaded.manifestSha256,
+          totalCount: groups.length,
+          returnedCount: selected.length,
+        },
+      };
+    } catch (error) {
+      if (!isZone299SceneManifestMissingError(error)) throw error;
+    }
+  }
+  return {
+    groups: listSpawnGroups(worldId, spawnLimit),
+    provenance: null,
+  };
+}
 
 const CHARACTER_COLORS = new Set([
   '#65d6c4',
@@ -622,6 +662,12 @@ export function createApplication(overrides = {}) {
   const logger = settings.logger || console;
   const database = new GameDatabase(settings.dbPath);
   const worlds = settings.worlds || WORLDS;
+  const portalAssetOptions = settings.portalAssetOptions || {};
+  const activeInteriorScatterAssets =
+    settings.activeInteriorScatterAssetStore
+    || createActiveInteriorScatterAssetStore(
+      settings.activeInteriorScatterAssetOptions || {},
+    );
   const waterRuntime =
     settings.waterRuntime || getDefaultWaterRuntimeWiring();
   const hub = new GameHub(database, {
@@ -667,6 +713,7 @@ export function createApplication(overrides = {}) {
   function serializeInventory(characterId) {
     return database.getInventory(characterId).map((row) => {
       const itemId = Number(row.item_key);
+      const item = Number.isSafeInteger(itemId) ? getItem(itemId) : null;
       return {
         id: row.id,
         characterId: row.character_id,
@@ -680,7 +727,10 @@ export function createApplication(overrides = {}) {
           : 0,
         acquiredAt: row.acquired_at,
         updatedAt: row.updated_at,
-        item: Number.isSafeInteger(itemId) ? getItem(itemId) : null,
+        usable: item
+          ? buildInventoryUsePlan({ itemId, item }).ok
+          : false,
+        item,
       };
     });
   }
@@ -799,7 +849,7 @@ export function createApplication(overrides = {}) {
       (method === 'GET' || method === 'HEAD')
       && route === '/api/portal-assets/manifest'
     ) {
-      const body = JSON.stringify(getPortalAssetManifest());
+      const body = JSON.stringify(getPortalAssetManifest(portalAssetOptions));
       const bytes = Buffer.byteLength(body);
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -811,9 +861,14 @@ export function createApplication(overrides = {}) {
     }
 
     const portalModelMatch =
-      /^\/api\/portal-assets\/meshes\/(es_portal|ge_portal)\.json$/i.exec(route);
+      /^\/api\/portal-assets\/meshes\/(es_portal|ge_portal|portal_1)\.json$/i.exec(
+        route,
+      );
     if (portalModelMatch && (method === 'GET' || method === 'HEAD')) {
-      const asset = getPortalAssetModel(portalModelMatch[1]);
+      const asset = getPortalAssetModel(
+        portalModelMatch[1],
+        portalAssetOptions,
+      );
       if (!asset) {
         throw new AppError(404, 'PORTAL_MODEL_NOT_FOUND', '传送门模型资源不存在');
       }
@@ -831,9 +886,14 @@ export function createApplication(overrides = {}) {
     }
 
     const portalTextureMatch =
-      /^\/api\/portal-assets\/textures\/((?:es|ge)_portal_0[01]\.png)$/i.exec(route);
+      /^\/api\/portal-assets\/textures\/((?:(?:es|ge)_portal_0[01]|portal_1_00)\.png)$/i.exec(
+        route,
+      );
     if (portalTextureMatch && (method === 'GET' || method === 'HEAD')) {
-      const asset = getPortalAssetTexture(portalTextureMatch[1]);
+      const asset = getPortalAssetTexture(
+        portalTextureMatch[1],
+        portalAssetOptions,
+      );
       if (!asset) {
         throw new AppError(404, 'PORTAL_TEXTURE_NOT_FOUND', '传送门贴图资源不存在');
       }
@@ -1201,6 +1261,88 @@ export function createApplication(overrides = {}) {
           404,
           'ENVIRONMENT_TEXTURE_NOT_FOUND',
           '环境贴图资源不存在',
+        );
+      }
+      sendCachedAsset(res, method, asset);
+      return;
+    }
+
+    if (
+      (method === 'GET' || method === 'HEAD')
+      && route === '/api/active-interior-scatter-assets/manifest'
+    ) {
+      const { body, bytes } = activeInteriorScatterAssets.getManifestResponse();
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorLayoutMatch =
+      /^\/api\/active-interior-scatter-assets\/layouts\/([a-z0-9-]+)\.json$/i.exec(route);
+    if (activeInteriorLayoutMatch && (method === 'GET' || method === 'HEAD')) {
+      const layout = activeInteriorScatterAssets.getHostZoneLayout(
+        activeInteriorLayoutMatch[1],
+      );
+      if (!layout) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_LAYOUT_NOT_FOUND',
+          '活跃内区散布布局不存在',
+        );
+      }
+      const body = JSON.stringify(layout);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorMeshMatch =
+      /^\/api\/active-interior-scatter-assets\/meshes\/([a-z0-9]+(?:-[a-z0-9]+)*)\.json$/i.exec(route);
+    if (activeInteriorMeshMatch && (method === 'GET' || method === 'HEAD')) {
+      const asset = activeInteriorScatterAssets.getMeshPackage(
+        activeInteriorMeshMatch[1],
+      );
+      if (!asset) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_MESH_NOT_FOUND',
+          '活跃内区散布模型不存在',
+        );
+      }
+      const body = JSON.stringify(asset);
+      const bytes = Buffer.byteLength(body);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': bytes,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    const activeInteriorTextureMatch =
+      /^\/api\/active-interior-scatter-assets\/textures\/([a-z0-9][a-z0-9_.-]*\.png)$/i.exec(route);
+    if (
+      activeInteriorTextureMatch
+      && (method === 'GET' || method === 'HEAD')
+    ) {
+      const asset = activeInteriorScatterAssets.getTexture(
+        activeInteriorTextureMatch[1],
+      );
+      if (!asset) {
+        throw new AppError(
+          404,
+          'ACTIVE_INTERIOR_SCATTER_TEXTURE_NOT_FOUND',
+          '活跃内区散布贴图不存在',
         );
       }
       sendCachedAsset(res, method, asset);
@@ -1713,6 +1855,21 @@ export function createApplication(overrides = {}) {
       return;
     }
 
+    if (method === 'POST' && route === '/api/inventory/discard') {
+      const auth = await authenticate(req);
+      const body = await readJson(req);
+      const character = requireOwnedCharacter(auth.user.id, body.characterId);
+      const { inventoryItemId, expectedQuantity } = body;
+      if (!Number.isSafeInteger(inventoryItemId) || inventoryItemId < 1
+        || !Number.isSafeInteger(expectedQuantity) || expectedQuantity < 1) {
+        throw new AppError(400, 'INVALID_INVENTORY_ITEM', '背包物品编号或数量无效');
+      }
+      database.consumeInventoryItem(character.id, inventoryItemId, 1, expectedQuantity);
+      hub.refreshCharacterConnections(character.id);
+      sendJson(res, 200, { items: serializeInventory(character.id) });
+      return;
+    }
+
     if (method === 'POST' && route === '/api/inventory/equip') {
       const auth = await authenticate(req);
       const body = await readJson(req);
@@ -1856,11 +2013,31 @@ export function createApplication(overrides = {}) {
         throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       const rawLimit = url.searchParams.get('spawnLimit');
-      const spawnLimit = rawLimit === null ? 100 : Number(rawLimit);
-      if (!Number.isSafeInteger(spawnLimit) || spawnLimit < 1 || spawnLimit > 500) {
-        throw new AppError(400, 'INVALID_SPAWN_LIMIT', '刷怪点数量需为 1-500');
+      const fullSpawnLoad = worldId === FULL_SPAWN_LOAD_WORLD_ID;
+      const maximumSpawnLimit = fullSpawnLoad
+        ? MAX_FULL_SPAWN_LIMIT
+        : MAX_WORLD_SPAWN_LIMIT;
+      const spawnLimit = rawLimit === null
+        ? fullSpawnLoad
+          ? Number.POSITIVE_INFINITY
+          : DEFAULT_WORLD_SPAWN_LIMIT
+        : Number(rawLimit);
+      if (
+        rawLimit !== null
+        && (
+          !Number.isSafeInteger(spawnLimit)
+          || spawnLimit < 1
+          || spawnLimit > maximumSpawnLimit
+        )
+      ) {
+        throw new AppError(
+          400,
+          'INVALID_SPAWN_LIMIT',
+          `刷怪点数量需为 1-${maximumSpawnLimit}`,
+        );
       }
-      const spawns = listSpawnGroups(worldId, spawnLimit).map((group) => ({
+      const spawnSelection = selectWorldSpawnGroups(worldId, spawnLimit);
+      const spawns = spawnSelection.groups.map((group) => ({
         ...group,
         mobs: group.mobs.map((link) => ({
           ...link,
@@ -1880,6 +2057,9 @@ export function createApplication(overrides = {}) {
           node: getTravelNode(worldId),
           neighbors: getTravelNeighbors(worldId),
         },
+        ...(spawnSelection.provenance
+          ? { spawnManifest: spawnSelection.provenance }
+          : {}),
         spawns,
       });
       return;
@@ -1976,6 +2156,24 @@ export function createApplication(overrides = {}) {
     } catch (error) {
       if (res.headersSent) {
         res.destroy();
+        return;
+      }
+      if (error instanceof PortalAssetIntegrityError) {
+        sendJson(res, 503, {
+          error: {
+            code: 'PORTAL_ASSET_INTEGRITY_FAILED',
+            message: '传送门静态资产归档完整性校验失败',
+          },
+        });
+        return;
+      }
+      if (error instanceof ActiveInteriorScatterAssetIntegrityError) {
+        sendJson(res, 503, {
+          error: {
+            code: 'ACTIVE_INTERIOR_SCATTER_ASSET_INTEGRITY_FAILED',
+            message: '活跃内区静态散布资产归档完整性校验失败',
+          },
+        });
         return;
       }
       if (error instanceof AppError) {

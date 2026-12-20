@@ -10,14 +10,32 @@ import {
   CHARACTER_MESH_PACKAGE_SCHEMA,
   encodePrimitiveBuffers,
 } from '../public/character-mesh-format.js';
+import {
+  RF_W064_DIRECT_GATE_PINS,
+  RF_W064_PORTAL1_MODEL_ID,
+  RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+  RF_W064_PORTAL1_SOURCE_PINS,
+  RF_W064_RUNTIME_BOUNDARIES,
+  assertPortal1MetadataOnlyPackage,
+} from '../public/rf-w064-portal1-direct-gate-contract.js';
 import { parsePngHeader } from '../src/client-map-format.js';
 import {
+  ENVIRONMENT_EXTRA_BLOCK_TYPES,
+  ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
+} from '../src/environment-mesh.js';
+import {
+  NIF_MAGIC_BLOCK_TYPES,
+  NIF_MAGIC_PARSED_BLOCK_TYPES,
   NIF_OBSERVED_BLOCK_TYPES,
   NIF_SUPPORTED_MAGIC,
   NIF_SUPPORTED_VERSION,
   collectSceneLods,
   parseNif,
 } from '../src/nif-format.js';
+import {
+  parsePortal1GrowFadePayload,
+  parsePortal1ParticleControllerPayload,
+} from '../src/portal1-particle-contract.js';
 import {
   createKeyStream,
   decodeGrsResource,
@@ -77,6 +95,36 @@ const modelSpecs = [
       yawRadians: Math.PI / 2,
       placementSource: 'web-replica-temporary',
     },
+  },
+  {
+    id: RF_W064_PORTAL1_MODEL_ID,
+    label: '原版 portal_1 四 direct 门 metadata-only 证据包',
+    sourceEntryName: '/portal_1.NIF',
+    noconvertIndex: RF_W064_PORTAL1_SOURCE_PINS.noconvert.index,
+    extraBlockTypes: [
+      ...new Set([
+        ...ENVIRONMENT_EXTRA_BLOCK_TYPES,
+        ...NIF_MAGIC_BLOCK_TYPES,
+      ]),
+    ],
+    extraParsedBlockTypes: [
+      ...new Set([
+        ...ENVIRONMENT_PARSED_EXTRA_BLOCK_TYPES,
+        ...NIF_MAGIC_PARSED_BLOCK_TYPES,
+      ]),
+    ],
+    selectionPolicy: 'original-direct-tob-type6-active-zoningpoint',
+    placementSource: null,
+    originalJoinStatus: 'e165-static-direct-binding-evidenced',
+    animationStatus: 'metadata-only-runtime-blocked',
+    dynamicAnimationStatus: 'open',
+    runtimePlacement: null,
+    metadataOnly: true,
+    sourcePins: RF_W064_PORTAL1_SOURCE_PINS,
+    expectedTextures: [RF_W064_PORTAL1_SOURCE_PINS.texture.sourceFileName.replace(
+      '.dds',
+      '.png',
+    )],
   },
 ];
 
@@ -428,6 +476,339 @@ function texturePayload(texture) {
   };
 }
 
+function rawNifBlockPayload(buffer, block, label) {
+  if (
+    !block
+    || !Number.isInteger(block.offset)
+    || !Number.isInteger(block.endOffset)
+    || block.offset + 4 > block.endOffset
+  ) {
+    throw new Error(`${label} block 范围无效`);
+  }
+  const tokenLengthBytes = buffer.readUInt32LE(block.offset);
+  const payloadOffset = block.offset + 4 + tokenLengthBytes;
+  if (payloadOffset > block.endOffset) {
+    throw new Error(`${label} tokenLength 超出 block`);
+  }
+  return {
+    tokenLengthBytes,
+    payloadOffset,
+    payload: Buffer.from(buffer.subarray(payloadOffset, block.endOffset)),
+  };
+}
+
+function assertPortal1PinnedInputs({
+  spec,
+  nifBuffer,
+  nif,
+  textureMap,
+  textAssets,
+}) {
+  const pins = spec.sourcePins;
+  if (!pins) return;
+  const nifDigest = sha256(nifBuffer);
+  if (
+    nifBuffer.length !== pins.nif.bytes
+    || nifDigest !== pins.nif.sha256
+    || nif.bytes !== pins.nif.bytes
+    || nif.sha256 !== pins.nif.sha256
+  ) {
+    throw new Error('portal_1.NIF 字节数或 SHA-256 与原版 pin 不符');
+  }
+  const noconvert = textAssets.find(
+    (candidate) => candidate.fileName === 'noconvert.txt',
+  );
+  const noconvertLine = noconvert?.lines?.find(
+    (line) => line.index === pins.noconvert.index,
+  );
+  if (
+    !noconvertLine
+    || String(noconvertLine.file).toLowerCase()
+      !== pins.noconvert.fileName.toLowerCase()
+    || String(noconvertLine.flag).toLowerCase()
+      !== pins.noconvert.flag.toLowerCase()
+  ) {
+    throw new Error('noconvert.txt 的 portal_1 index=3 映射不符');
+  }
+  for (const expectedTexture of spec.expectedTextures ?? []) {
+    const texture = textureMap.get(expectedTexture.toLowerCase());
+    if (!texture) {
+      throw new Error(`noconvert_png.grs 缺少传送门 PNG：${expectedTexture}`);
+    }
+    if (expectedTexture !== 'portal_1_00.png') continue;
+    const texturePins = pins.texture;
+    if (
+      texture.bytes !== texturePins.bytes
+      || texture.sha256 !== texturePins.sha256
+      || texture.width !== texturePins.width
+      || texture.height !== texturePins.height
+      || texture.bitDepth !== texturePins.bitDepth
+      || texture.colorType !== texturePins.colorType
+    ) {
+      throw new Error('portal_1_00.png 的尺寸、色彩类型、字节数或摘要不符');
+    }
+  }
+}
+
+function countNonUnit(values) {
+  let count = 0;
+  for (const value of values ?? []) {
+    if (value !== 1) count += 1;
+  }
+  return count;
+}
+
+function countNonIdentityQuaternions(values) {
+  let count = 0;
+  for (let offset = 0; offset + 3 < (values?.length ?? 0); offset += 4) {
+    if (
+      values[offset] !== 1
+      || values[offset + 1] !== 0
+      || values[offset + 2] !== 0
+      || values[offset + 3] !== 0
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function buildPortal1ParticleMetadata(buffer, parsed) {
+  const pins = RF_W064_PORTAL1_SOURCE_PINS;
+  const controllerBlock = parsed.blocks[pins.blocks.controller];
+  const growFadeBlock = parsed.blocks[pins.blocks.growFade];
+  const particleShapeBlock = parsed.blocks[pins.blocks.particleShape];
+  const particleDataBlock = parsed.blocks[pins.blocks.particleData];
+  if (
+    controllerBlock?.type !== 'NiParticleSystemController'
+    || controllerBlock.parsed !== false
+    || growFadeBlock?.type !== 'NiParticleGrowFade'
+    || growFadeBlock.parsed !== false
+    || particleShapeBlock?.type !== 'NiRotatingParticles'
+    || particleDataBlock?.type !== 'NiRotatingParticlesData'
+  ) {
+    throw new Error('portal_1 粒子 block 结构不符');
+  }
+  const rawController = rawNifBlockPayload(
+    buffer,
+    controllerBlock,
+    'NiParticleSystemController',
+  );
+  const rawGrowFade = rawNifBlockPayload(
+    buffer,
+    growFadeBlock,
+    'NiParticleGrowFade',
+  );
+  if (
+    rawController.payload.length !== pins.controller.payloadBytes
+    || sha256(rawController.payload) !== pins.controller.payloadSha256
+  ) {
+    throw new Error('NiParticleSystemController payload 字节数或摘要不符');
+  }
+  if (
+    rawGrowFade.payload.length !== pins.growFade.payloadBytes
+    || sha256(rawGrowFade.payload) !== pins.growFade.payloadSha256
+  ) {
+    throw new Error('NiParticleGrowFade payload 字节数或摘要不符');
+  }
+  const controller = parsePortal1ParticleControllerPayload(
+    rawController.payload,
+    {
+      expectedSlotCount: pins.controller.slotCount,
+      expectedActiveCount: pins.controller.activeCount,
+    },
+  );
+  const growFade = parsePortal1GrowFadePayload(rawGrowFade.payload);
+  if (
+    growFade.header.targetRef !== pins.growFade.targetRef
+    || growFade.header.nextControllerRef !== -1
+    || Math.abs(growFade.header.grow - pins.growFade.grow) > 1e-12
+    || Math.abs(growFade.header.fade - pins.growFade.fade) > 1e-12
+  ) {
+    throw new Error('NiParticleGrowFade 静态字段不符');
+  }
+  const particleSystem = particleDataBlock.particleSystem;
+  if (
+    !particleSystem
+    || particleDataBlock.vertexCount !== pins.particleData.slotCount
+    || particleDataBlock.triangleCount !== 0
+    || particleSystem.activeParticleCount
+      !== pins.particleData.activeParticleCount
+    || particleSystem.particleRadius !== pins.particleData.particleRadius
+  ) {
+    throw new Error('NiRotatingParticlesData 粒子数量、半径或三角形数不符');
+  }
+  return {
+    particleSystem: {
+      shapeBlockIndex: pins.blocks.particleShape,
+      dataBlockIndex: pins.blocks.particleData,
+      controllerBlockIndex: pins.blocks.controller,
+      slotCount: particleDataBlock.vertexCount,
+      activeParticleCount: particleSystem.activeParticleCount,
+      particleRadius: particleSystem.particleRadius,
+      boundingSphere: structuredClone(particleDataBlock.boundingSphere),
+      triangles: particleDataBlock.triangleCount,
+      vertexCount: particleDataBlock.vertexCount,
+      sizes: {
+        present: particleSystem.hasParticleSizes === true,
+        count: particleSystem.sizes?.length ?? 0,
+        nonUnitCount: countNonUnit(particleSystem.sizes),
+      },
+      rotations: {
+        present: particleSystem.hasParticleRotations === true,
+        floatCount: particleSystem.rotations?.length ?? 0,
+        quaternionCount:
+          (particleSystem.rotations?.length ?? 0) / 4,
+        nonIdentityCount:
+          countNonIdentityQuaternions(particleSystem.rotations),
+      },
+      flags: particleShapeBlock.flags,
+      runtimeStatus: 'open',
+    },
+    controller: {
+      blockIndex: pins.blocks.controller,
+      type: 'NiParticleSystemController',
+      parsedByNifParser: controllerBlock.parsed,
+      tokenLengthBytes: rawController.tokenLengthBytes,
+      payloadOffset: rawController.payloadOffset,
+      payloadBytes: controller.payloadBytes,
+      payloadSha256: controller.payloadSha256,
+      header: structuredClone(controller.header),
+      stateHeader: structuredClone(controller.stateHeader),
+      recordCount: controller.records.count,
+      recordBytes: controller.records.bytes,
+      nonzeroRecordCount: controller.records.nonzeroRecordCount,
+      zeroRecordCount: controller.records.zeroRecordCount,
+      firstRecordSha256: controller.records.firstRecord.sha256,
+      trailing: structuredClone(controller.trailing),
+      semantics: controller.semantics,
+      runtimeStatus: 'open',
+    },
+    growFade: {
+      blockIndex: pins.blocks.growFade,
+      type: 'NiParticleGrowFade',
+      parsedByNifParser: growFadeBlock.parsed,
+      tokenLengthBytes: rawGrowFade.tokenLengthBytes,
+      payloadOffset: rawGrowFade.payloadOffset,
+      payloadBytes: growFade.payloadBytes,
+      payloadSha256: growFade.payloadSha256,
+      targetRef: growFade.header.targetRef,
+      nextControllerRef: growFade.header.nextControllerRef,
+      grow: growFade.header.grow,
+      fade: growFade.header.fade,
+      trailing: structuredClone(growFade.trailing),
+      semantics: 'static-fields-only-units-formula-clamp-ordering-open',
+      runtimeStatus: 'open',
+    },
+  };
+}
+
+function portal1PackageMetadata(modelPackage, {
+  buffer,
+  parsed,
+  spec,
+}) {
+  const pins = RF_W064_PORTAL1_SOURCE_PINS;
+  const collisionShape = parsed.blocks[pins.blocks.collisionShape];
+  const collisionData = parsed.blocks[pins.blocks.collisionData];
+  const particleMetadata = buildPortal1ParticleMetadata(buffer, parsed);
+  const directGateBindings = RF_W064_DIRECT_GATE_PINS.map((pin) => ({
+    gateCode: pin.gateCode,
+    zoneId: pin.zoneId,
+    destinationZoneId: pin.destinationZoneId,
+    routeZpid: pin.routeZpid,
+    tobKey: pin.tobKey,
+    sourceZoneId: pin.sourceZoneId,
+    recordIndex: pin.recordIndex,
+    rawRecordSha256: pin.rawRecordSha256,
+    source: 'e165-direct-tob-type6-active-zoningpoint',
+    runtimeStatus: 'blocked',
+  }));
+  const staticRenderable = {
+    status: 'metadata-only-runtime-blocked',
+    primitiveCount: 0,
+    triangleCount: 0,
+    vertexCount: 0,
+  };
+  const enriched = {
+    ...modelPackage,
+    packageKind: 'portal1-metadata-only',
+    metadataOnly: true,
+    modelRole: 'metadata-only-runtime-blocked',
+    runtimeStatus: 'blocked-metadata-only',
+    runtimeEligibility: 'blocked',
+    runtimeExecutionClaim: false,
+    runtimeReady: false,
+    renderingEnabled: false,
+    particlePlaybackEnabled: false,
+    runtimeBlockReason: RF_W064_PORTAL1_RUNTIME_BLOCK_REASON,
+    staticRenderable,
+    staticMeshConversion: {
+      status: 'metadata-only-runtime-blocked',
+      sourceShapeCount: modelPackage.conversion.sourceShapes,
+      sourceVertexCount: modelPackage.conversion.rawVertices,
+      sourceTriangleCount: modelPackage.conversion.rawTriangles,
+      skippedShapeCount: modelPackage.conversion.skippedShapes,
+      renderablePrimitiveCount: 0,
+      renderableTriangleCount: 0,
+      renderableVertexCount: 0,
+    },
+    particleSystem: particleMetadata.particleSystem,
+    controller: particleMetadata.controller,
+    growFade: particleMetadata.growFade,
+    directGateBindings,
+    runtimeBoundaries: { ...RF_W064_RUNTIME_BOUNDARIES },
+    claims: {
+      visible: false,
+      animated: false,
+      collisionClosed: false,
+      eventClosed: false,
+      landingClosed: false,
+      reconnectClosed: false,
+    },
+    source: {
+      ...modelPackage.source,
+      metadataOnly: true,
+      staticOnly: true,
+      nifBytes: pins.nif.bytes,
+      nifSha256: pins.nif.sha256,
+      noconvertTxtIndex: pins.noconvert.index,
+      nif: {
+        bytes: pins.nif.bytes,
+        sha256: pins.nif.sha256,
+        blockCount: pins.nif.blockCount,
+        rootIndex: pins.nif.rootIndex,
+        footerOffset: pins.nif.footerOffset,
+        footerBytes: pins.nif.footerBytes,
+      },
+      collisionCandidate: {
+        blockIndex: pins.blocks.collisionShape,
+        dataBlockIndex: pins.blocks.collisionData,
+        name: collisionShape?.name ?? null,
+        vertexCount: collisionData?.vertexCount ?? 0,
+        triangleCount: collisionData?.triangleCount ?? 0,
+        hasNormals: Boolean(collisionData?.hasNormals),
+        uvSetCount: collisionData?.uvSetCount ?? 0,
+        hasBaseTexture: false,
+        renderable: false,
+        role: 'collision-candidate-diagnostic-only',
+      },
+      particleShape: {
+        blockIndex: pins.blocks.particleShape,
+        dataBlockIndex: pins.blocks.particleData,
+        name: parsed.blocks[pins.blocks.particleShape]?.name ?? null,
+        vertexCount: modelPackage.conversion.rawVertices
+          - (collisionData?.vertexCount ?? 0),
+        triangleCount: 0,
+        renderable: false,
+        role: 'particle-shape-runtime-open',
+      },
+    },
+  };
+  assertPortal1MetadataOnlyPackage(enriched);
+  return enriched;
+}
+
 function convertPortalModel({
   spec,
   buffer,
@@ -437,6 +818,7 @@ function convertPortalModel({
 }) {
   const parsed = parseNif(buffer, {
     extraBlockTypes: spec.extraBlockTypes,
+    parsedExtraBlockTypes: spec.extraParsedBlockTypes ?? [],
   });
   const sceneLods = collectSceneLods(parsed);
   const referencedTextures = new Map();
@@ -593,14 +975,23 @@ function convertPortalModel({
   });
 
   const primaryLod = lods.find((lod) => lod.primitives.length > 0) ?? lods[0] ?? null;
-  const limitations = [
-    '静态网格已统一转换到 Y-up：源 NIF (x,y,z) -> WebGL (x,z,-y)。',
-    '仅转换含外部 base 纹理的视觉 shape；碰撞与无纹理辅助 shape 已记录为跳过。',
-    `控制器块 ${unresolvedBlockTypes.map((entry) => entry.type).join('/')} 仅归档，`
-      + '未烘焙形变、变换或 UV 动画。',
-    'noconvert.txt 将 es_portal/ge_portal 标为 ani；当前 Web 动画状态仍为 unresolved/static-only。',
-    'Portal 表没有 NIF 模型关联字段；模型匹配、缩放、旋转与接地均为 web-replica-temporary。',
-  ];
+  const limitations = spec.metadataOnly
+    ? [
+        'portal_1 是 metadata-only 证据包：静态 renderable primitive/triangle/vertex 均为 0。',
+        'block 8 的 4 顶点/2 三角形平面仅为无纹理碰撞候选诊断，不属于可渲染 primitive。',
+        'block 16/23 为 NiRotatingParticles 粒子系统；8060 槽/1279 active 保持运行态 open。',
+        'block 17 NiParticleSystemController 与 block 18 NiParticleGrowFade 仅保留原始字节摘要与候选字段，未实现粒子/GrowFade 播放。',
+        '仅 G09/G15/G19/G24 通过 E165 direct TOB type6→active ZoningPoint 静态绑定 portal_1；模型 origin、轴向、缩放与权威接地仍 open。',
+        '原版运行态可见性、碰撞、逐门 Event、在线落点与重连均未闭合，禁止 procedural/ge_portal 回退。',
+      ]
+    : [
+        '静态网格已统一转换到 Y-up：源 NIF (x,y,z) -> WebGL (x,z,-y)。',
+        '仅转换含外部 base 纹理的视觉 shape；碰撞与无纹理辅助 shape 已记录为跳过。',
+        `控制器块 ${unresolvedBlockTypes.map((entry) => entry.type).join('/')} 仅归档，`
+          + '未烘焙形变、变换或 UV 动画。',
+        'noconvert.txt 将 es_portal/ge_portal 标为 ani；当前 Web 动画状态仍为 unresolved/static-only。',
+        'Portal 表没有 NIF 模型关联字段；模型匹配、缩放、旋转与接地均为 web-replica-temporary。',
+      ];
   const conversion = {
     sourceShapes,
     sourceTexturedShapes,
@@ -614,7 +1005,7 @@ function convertPortalModel({
     skippedShapes: lods.reduce((sum, lod) => sum + lod.skippedShapeCount, 0),
   };
   const visibleGroups = [...referencedTextures.keys()].sort();
-  return {
+  const basePackage = {
     schema: CHARACTER_MESH_PACKAGE_SCHEMA,
     format: CHARACTER_MESH_PACKAGE_FORMAT,
     meshSource: 'client-noconvert-static-model',
@@ -637,10 +1028,10 @@ function convertPortalModel({
       },
     ],
     selectionPolicy: spec.selectionPolicy,
-    placementSource: 'web-replica-temporary',
-    originalJoinStatus: 'not-evidenced',
-    dynamicAnimationStatus: 'unresolved',
-    animationStatus: 'static-only',
+    placementSource: spec.placementSource ?? 'web-replica-temporary',
+    originalJoinStatus: spec.originalJoinStatus ?? 'not-evidenced',
+    dynamicAnimationStatus: spec.dynamicAnimationStatus ?? 'unresolved',
+    animationStatus: spec.animationStatus ?? 'static-only',
     runtimePlacement: spec.runtimePlacement,
     source: {
       ...source,
@@ -674,6 +1065,9 @@ function convertPortalModel({
     conversion,
     limitations,
   };
+  return spec.metadataOnly
+    ? portal1PackageMetadata(basePackage, { buffer, parsed, spec })
+    : basePackage;
 }
 
 export function importPortalAssets(options = {}) {
@@ -715,6 +1109,12 @@ export function importPortalAssets(options = {}) {
       const decoded = decodeGrsResource(buffer, index, entry, keyStream);
       const fileName = path.basename(entry.name).toLowerCase();
       if (spec.kind === 'nif' && fileName.endsWith('.nif')) {
+        if (
+          nifEntries.has(entry.name.toLowerCase())
+          || sourceAssets.nif.some((asset) => asset.fileName === fileName)
+        ) {
+          throw new Error(`noconvert.grs 存在重复 NIF 资产：${entry.name}`);
+        }
         const outputPath = path.join(sourceRoot, spec.sourceDir, fileName);
         writeBuffer(outputPath, decoded);
         const record = {
@@ -738,6 +1138,14 @@ export function importPortalAssets(options = {}) {
           outputRoot,
         ));
       } else if (spec.kind === 'png') {
+        if (
+          textureMap.has(fileName)
+          || sourceAssets.png.some((asset) => asset.fileName === fileName)
+        ) {
+          throw new Error(
+            `noconvert_png.grs 存在重复 PNG 资产：${entry.name}`,
+          );
+        }
         const header = parsePngHeader(decoded, entry.name);
         const sourcePath = path.join(sourceRoot, spec.sourceDir, fileName);
         writeBuffer(sourcePath, decoded);
@@ -785,6 +1193,14 @@ export function importPortalAssets(options = {}) {
           outputRoot,
         ));
       } else if (spec.kind === 'dds') {
+        if (
+          ddsMap.has(fileName)
+          || sourceAssets.dds.some((asset) => asset.fileName === fileName)
+        ) {
+          throw new Error(
+            `noconvert_dds.grs 存在重复 DDS 资产：${entry.name}`,
+          );
+        }
         const outputPath = path.join(sourceRoot, spec.sourceDir, fileName);
         writeBuffer(outputPath, decoded);
         const record = {
@@ -844,7 +1260,12 @@ export function importPortalAssets(options = {}) {
 
   const modelOutputs = [];
   const modelMetadata = [];
+  const importedModelIds = new Set();
   for (const spec of modelSpecs) {
+    if (importedModelIds.has(spec.id)) {
+      throw new Error(`传送门模型规格重复：${spec.id}`);
+    }
+    importedModelIds.add(spec.id);
     const nif = nifEntries.get(spec.sourceEntryName.toLowerCase());
     if (!nif) {
       throw new Error(`noconvert.grs 缺少传送门 NIF：${spec.sourceEntryName}`);
@@ -854,6 +1275,13 @@ export function importPortalAssets(options = {}) {
     if (sha256(buffer) !== nif.sha256) {
       throw new Error(`传送门 NIF 归档摘要不符：${spec.sourceEntryName}`);
     }
+    assertPortal1PinnedInputs({
+      spec,
+      nifBuffer: buffer,
+      nif,
+      textureMap,
+      textAssets: sourceAssets.text,
+    });
     const source = {
       package: nif.package,
       entryName: nif.entryName,
@@ -871,6 +1299,16 @@ export function importPortalAssets(options = {}) {
       textureMap,
       ddsMap,
     });
+    if (
+      spec.metadataOnly
+      && (
+        modelPackage.summary.primitiveCount !== 0
+        || modelPackage.summary.triangleCount !== 0
+        || modelPackage.summary.vertexCount !== 0
+      )
+    ) {
+      throw new Error(`${spec.id} metadata-only 模型包出现伪造 renderable`);
+    }
     for (const texture of modelPackage.textures) {
       const sourceTexture = textureMap.get(texture.fileName);
       if (!sourceTexture) continue;
@@ -887,7 +1325,7 @@ export function importPortalAssets(options = {}) {
     const written = writeJson(modelPath, modelPackage);
     const output = relativeOutputPath(modelPath, outputRoot);
     const url = `/api/portal-assets/meshes/${spec.id}.json`;
-    modelOutputs.push({
+    const modelOutputRecord = {
       id: spec.id,
       output,
       url,
@@ -896,8 +1334,8 @@ export function importPortalAssets(options = {}) {
       vertexCount: modelPackage.summary.vertexCount,
       triangleCount: modelPackage.summary.triangleCount,
       textureFiles: modelPackage.textures.map((texture) => texture.fileName),
-    });
-    modelMetadata.push({
+    };
+    const modelMetadataRecord = {
       id: spec.id,
       label: spec.label,
       output,
@@ -909,17 +1347,60 @@ export function importPortalAssets(options = {}) {
       nifBytes: nif.bytes,
       meshSource: 'client-noconvert-static-model',
       selectionPolicy: spec.selectionPolicy,
-      placementSource: 'web-replica-temporary',
-      originalJoinStatus: 'not-evidenced',
-      animationStatus: 'static-only',
-      dynamicAnimationStatus: 'unresolved',
+      placementSource: spec.placementSource ?? 'web-replica-temporary',
+      originalJoinStatus: spec.originalJoinStatus ?? 'not-evidenced',
+      animationStatus: spec.animationStatus ?? 'static-only',
+      dynamicAnimationStatus:
+        spec.dynamicAnimationStatus ?? 'unresolved',
       runtimePlacement: spec.runtimePlacement,
       bounds: modelPackage.bounds,
       summary: modelPackage.summary,
       conversion: modelPackage.conversion,
       unresolvedBlockTypes: modelPackage.source.unresolvedBlockTypes,
       textureFiles: modelPackage.textures.map((texture) => texture.fileName),
-    });
+    };
+    if (spec.metadataOnly) {
+      Object.assign(modelOutputRecord, {
+        metadataOnly: true,
+        packageKind: modelPackage.packageKind,
+        runtimeStatus: modelPackage.runtimeStatus,
+        runtimeEligibility: modelPackage.runtimeEligibility,
+      });
+      Object.assign(modelMetadataRecord, {
+        packageKind: modelPackage.packageKind,
+        metadataOnly: true,
+        modelRole: modelPackage.modelRole,
+        runtimeStatus: modelPackage.runtimeStatus,
+        runtimeEligibility: modelPackage.runtimeEligibility,
+        runtimeExecutionClaim: false,
+        runtimeBlockReason: modelPackage.runtimeBlockReason,
+        staticRenderable: structuredClone(modelPackage.staticRenderable),
+        particleSystem: structuredClone(modelPackage.particleSystem),
+        controller: {
+          blockIndex: modelPackage.controller.blockIndex,
+          payloadBytes: modelPackage.controller.payloadBytes,
+          payloadSha256: modelPackage.controller.payloadSha256,
+          recordCount: modelPackage.controller.recordCount,
+          runtimeStatus: modelPackage.controller.runtimeStatus,
+        },
+        growFade: {
+          blockIndex: modelPackage.growFade.blockIndex,
+          payloadBytes: modelPackage.growFade.payloadBytes,
+          payloadSha256: modelPackage.growFade.payloadSha256,
+          targetRef: modelPackage.growFade.targetRef,
+          grow: modelPackage.growFade.grow,
+          fade: modelPackage.growFade.fade,
+          runtimeStatus: modelPackage.growFade.runtimeStatus,
+        },
+        directGateBindings: structuredClone(
+          modelPackage.directGateBindings,
+        ),
+        runtimeBoundaries: structuredClone(modelPackage.runtimeBoundaries),
+        claims: structuredClone(modelPackage.claims),
+      });
+    }
+    modelOutputs.push(modelOutputRecord);
+    modelMetadata.push(modelMetadataRecord);
   }
 
   const textures = [...usedTextures.values()]
@@ -975,9 +1456,12 @@ export function importPortalAssets(options = {}) {
       portalExtraBlockTypes: modelSpecs.map((spec) => ({
         modelId: spec.id,
         types: [...spec.extraBlockTypes],
+        parsedTypes: [...(spec.extraParsedBlockTypes ?? [])],
       })),
       modelPackageSchema: CHARACTER_MESH_PACKAGE_SCHEMA,
       modelPackageFormat: CHARACTER_MESH_PACKAGE_FORMAT,
+      portal1MetadataOnlyPackage: true,
+      portal1RenderablePrimitiveCount: 0,
       coordinateSystem: CHARACTER_MESH_COORDINATE_SYSTEM,
       browserContract: 'public/character-mesh-format.js',
     },
@@ -989,11 +1473,18 @@ export function importPortalAssets(options = {}) {
         source: 'web-replica-temporary',
         boundary:
           '原 MySQL Portal 表没有 NIF/模型字段；该选择只用于 Web 的 3D 门视觉匹配，不代表原版精确模型 join。',
+        directPortal1: {
+          modelId: RF_W064_PORTAL1_MODEL_ID,
+          gateCodes: RF_W064_DIRECT_GATE_PINS.map((entry) => entry.gateCode),
+          source: 'e165-direct-tob-type6-active-zoningpoint',
+          boundary:
+            '仅四条 direct 门静态绑定 portal_1 metadata-only 包；运行态可见性、粒子播放、碰撞、Event、落点与重连仍 blocked/open。',
+        },
       },
       modelFormat:
-        '沿用 gayax-static-mesh-v1 多 primitive/多纹理静态网格包；WebGL 场景以角色模型渲染器复用绘制。',
+        '沿用 gayax-static-mesh-v1；es_portal/ge_portal 为静态网格，portal_1 为 0 primitive 的 metadata-only 证据包并由产品入口 fail-closed。',
       dynamicBoundary:
-        'noconvert.txt 的 ani 标记与原 NIF 控制器已归档；NiKeyframeController/NiKeyframeData 与 NiUVController/NiUVData 尚未转成浏览器动画。',
+        'noconvert.txt 的 ani 标记与原 NIF 控制器已归档；NiKeyframeController/NiKeyframeData、NiUVController/NiUVData、NiParticleSystemController/NiParticleGrowFade 尚未转成浏览器动画。',
       pngDdsPolicy:
         'noconvert_png.grs 与 noconvert_dds.grs 各 10 个条目一一对应；渲染直接使用原版 PNG，DDS 仅原样归档。',
     },
@@ -1008,9 +1499,10 @@ export function importPortalAssets(options = {}) {
       || left.entryName.toLowerCase().localeCompare(right.entryName.toLowerCase())
     )),
     limitations: [
-      '只转换 noconvert.grs 中 es_portal/ge_portal 两个静态视觉门；el_portal、portal_1、ge_fire02 原样归档但尚未转换成可渲染模型。',
-      '原版 ani 动态形变/UV 动画与粒子系统尚未还原；Web 门当前为静态模型。',
-      '模型与 17 图 36 个实体门的对应、缩放、旋转和地形接地为 web-replica-temporary。',
+      'es_portal/ge_portal 转换为静态视觉网格；portal_1 生成 0 renderable primitive 的 metadata-only 证据包；el_portal、ge_fire02 仅原样归档。',
+      '原版 ani 动态形变/UV 动画与 portal_1 粒子/GrowFade 运行态尚未还原；仅 G09/G15/G19/G24 静态绑定 portal_1。',
+      '六个 exact-anchor heuristic 门保留 es_portal、26 个无证据门保留 ge_portal；模型匹配、缩放、旋转和地形接地仍为 web-replica-temporary 或 open。',
+      'portal_1 的 block 8 碰撞平面仅作诊断，不能作为权威碰撞；运行态可见性、粒子播放、Event、在线落点与重连保持 open。',
       'es_portal/ge_portal 的无纹理碰撞 shape 已排除出渲染包，原 NIF 仍完整归档。',
     ],
   };

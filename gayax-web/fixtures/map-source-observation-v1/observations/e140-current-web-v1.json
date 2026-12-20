@@ -1,0 +1,2086 @@
+{
+  "sourceSnapshot": "observed-current-working-tree",
+  "claimedGloballyFrozen": false,
+  "clientMap499": {
+    "rawLayerIds": [
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "405",
+      "406",
+      "407",
+      "408",
+      "409"
+    ],
+    "canonicalLayerIds": [
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "405",
+      "406",
+      "407",
+      "408",
+      "409",
+      "410"
+    ],
+    "runtime": {
+      "schema": 1,
+      "sourceField": "canonicalBaseMapLayers",
+      "composition": "canonical",
+      "activationState": "canonical-runtime-active",
+      "rendererActivated": true,
+      "mappingBasis": "B-inferred",
+      "layers": [
+        {
+          "id": "400",
+          "sourceZoneId": "400",
+          "sourceZoneName": "韦斯伯",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 10000,
+            "minY": 20000,
+            "maxX": 15000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 10000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 10000,
+            "minY": 7000,
+            "maxX": 15000,
+            "maxY": 12000
+          },
+          "entryName": "/base400.png",
+          "file": {
+            "path": "imports/gayax-client/map/base400.png",
+            "bytes": 1950534,
+            "sha256": "44c7a123f1fbe05fd6f950b3998466481b54225976afc8f2f3dfd384d273fa38"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z400.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z400.tob",
+              "bytes": 6528,
+              "sha256": "7cfcec045fd151a291a62d09b23b4442049f92c6bb115cf6bf11c7fe2b38378d"
+            },
+            "recordCount": 204,
+            "typeCounts": {
+              "0": 61,
+              "2": 27,
+              "3": 68,
+              "4": 45,
+              "10": 3
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:400",
+          "assetUrl": "/api/client-map/assets/base400.png"
+        },
+        {
+          "id": "401",
+          "sourceZoneId": "401",
+          "sourceZoneName": "布利兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 30000,
+            "maxX": 5000,
+            "maxY": 35000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 17000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 17000,
+            "maxX": 5000,
+            "maxY": 22000
+          },
+          "entryName": "/base401.png",
+          "file": {
+            "path": "imports/gayax-client/map/base401.png",
+            "bytes": 1776136,
+            "sha256": "cb543fed876b6e677e77e21a784c8c8eaf7275303f99c89239ab74813e58286a"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z401.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z401.tob",
+              "bytes": 9920,
+              "sha256": "42cfc0ff22684844c4253417916057e746325cdf28f50805bb52bc855d3f5d7e"
+            },
+            "recordCount": 310,
+            "typeCounts": {
+              "0": 205,
+              "2": 18,
+              "3": 59,
+              "4": 2,
+              "10": 8,
+              "100": 18
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:401",
+          "assetUrl": "/api/client-map/assets/base401.png"
+        },
+        {
+          "id": "402",
+          "sourceZoneId": "402",
+          "sourceZoneName": "贾格",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 25000,
+            "maxX": 5000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 12000,
+            "maxX": 5000,
+            "maxY": 17000
+          },
+          "entryName": "/base402.png",
+          "file": {
+            "path": "imports/gayax-client/map/base402.png",
+            "bytes": 1719670,
+            "sha256": "ea482005d86ea32f248d1a813ce1e50b7e68bb34f788bff428a0055d306d01cf"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z402.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z402.tob",
+              "bytes": 10080,
+              "sha256": "027b643c08425728fbc70b4ea4b42bdc4268457c4fb7ed5b399fb52f423178b4"
+            },
+            "recordCount": 315,
+            "typeCounts": {
+              "0": 259,
+              "2": 12,
+              "3": 30,
+              "4": 3,
+              "10": 8,
+              "100": 3
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:402",
+          "assetUrl": "/api/client-map/assets/base402.png"
+        },
+        {
+          "id": "403",
+          "sourceZoneId": "403",
+          "sourceZoneName": "鲁宾",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 23000,
+            "maxX": 10000,
+            "maxY": 28000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 10000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 10000,
+            "maxX": 10000,
+            "maxY": 15000
+          },
+          "entryName": "/base403.png",
+          "file": {
+            "path": "imports/gayax-client/map/base403.png",
+            "bytes": 1709440,
+            "sha256": "6bbf190db4b32a5b1b9596f457cfe91d60ba38709b17fee0013fcd21f464b417"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z403.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z403.tob",
+              "bytes": 6304,
+              "sha256": "56128b3b0582af76b3fe849c128429d9a14e74fb8400f6edfb6a896f195c951b"
+            },
+            "recordCount": 197,
+            "typeCounts": {
+              "0": 106,
+              "2": 6,
+              "3": 63,
+              "4": 4,
+              "10": 8,
+              "100": 10
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:403",
+          "assetUrl": "/api/client-map/assets/base403.png"
+        },
+        {
+          "id": "404",
+          "sourceZoneId": "404",
+          "sourceZoneName": "埃斯帕",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 18000,
+            "maxX": 10000,
+            "maxY": 23000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 5000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 5000,
+            "maxX": 10000,
+            "maxY": 10000
+          },
+          "entryName": "/base404.png",
+          "file": {
+            "path": "imports/gayax-client/map/base404.png",
+            "bytes": 1785587,
+            "sha256": "a73b573df6656d1915066308c9a000374b93d30ed5d8f41850629ecfb247675c"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z404.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z404.tob",
+              "bytes": 6080,
+              "sha256": "4616fba35738f2a5e9e98bcf3221c4349c7807c2750fb5b1381a25a0fe491517"
+            },
+            "recordCount": 190,
+            "typeCounts": {
+              "0": 145,
+              "3": 8,
+              "4": 13,
+              "10": 4,
+              "100": 20
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:404",
+          "assetUrl": "/api/client-map/assets/base404.png"
+        },
+        {
+          "id": "405",
+          "sourceZoneId": "405",
+          "sourceZoneName": "普雷兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 6000,
+            "minY": 13000,
+            "maxX": 11000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 6000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 6000,
+            "minY": 0,
+            "maxX": 11000,
+            "maxY": 5000
+          },
+          "entryName": "/base405.png",
+          "file": {
+            "path": "imports/gayax-client/map/base405.png",
+            "bytes": 1699761,
+            "sha256": "e0d295f9932c14dbff721547879841a229d312d740ed680b9019396a0e0abbe6"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z405.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z405.tob",
+              "bytes": 14176,
+              "sha256": "703cb2c1b4821ba55336c44dc1b8c4abf1f357c08c633f38ad2a546c646c324d"
+            },
+            "recordCount": 443,
+            "typeCounts": {
+              "0": 313,
+              "2": 4,
+              "3": 98,
+              "4": 15,
+              "10": 2,
+              "100": 11
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:405",
+          "assetUrl": "/api/client-map/assets/base405.png"
+        },
+        {
+          "id": "406",
+          "sourceZoneId": "406",
+          "sourceZoneName": "普雷欧",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 11000,
+            "minY": 13000,
+            "maxX": 16000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 11000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 11000,
+            "minY": 0,
+            "maxX": 16000,
+            "maxY": 5000
+          },
+          "entryName": "/base406.png",
+          "file": {
+            "path": "imports/gayax-client/map/base406.png",
+            "bytes": 1721238,
+            "sha256": "6578d06bd279e5852b9c691e854d5f22f54af379ff2117dc9facc97c9a194343"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z406.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z406.tob",
+              "bytes": 9344,
+              "sha256": "6de058c810d4766f14a4e2698c11215036015040e53103a28713db2803e91d20"
+            },
+            "recordCount": 292,
+            "typeCounts": {
+              "0": 244,
+              "2": 1,
+              "3": 30,
+              "100": 17
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:406",
+          "assetUrl": "/api/client-map/assets/base406.png"
+        },
+        {
+          "id": "407",
+          "sourceZoneId": "407",
+          "sourceZoneName": "岱勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 15000,
+            "minY": 22500,
+            "maxX": 20000,
+            "maxY": 27500,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 15000,
+            "y": 9500,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 15000,
+            "minY": 9500,
+            "maxX": 20000,
+            "maxY": 14500
+          },
+          "entryName": "/base407.png",
+          "file": {
+            "path": "imports/gayax-client/map/base407.png",
+            "bytes": 1654973,
+            "sha256": "42e9a91172a5104e8cced1e0ea0098e316e612cd1a139ef18c9d2b3c3b41de84"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z407.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z407.tob",
+              "bytes": 5056,
+              "sha256": "f1d6ff8af88356d0f8fbefc7a7c65360e4c08f476936f31a00aff301658d02d5"
+            },
+            "recordCount": 158,
+            "typeCounts": {
+              "0": 128,
+              "2": 1,
+              "3": 21,
+              "4": 1,
+              "10": 4,
+              "100": 3
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:407",
+          "assetUrl": "/api/client-map/assets/base407.png"
+        },
+        {
+          "id": "408",
+          "sourceZoneId": "408",
+          "sourceZoneName": "所泰勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 25000,
+            "maxX": 25000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 12000,
+            "maxX": 25000,
+            "maxY": 17000
+          },
+          "entryName": "/base408.png",
+          "file": {
+            "path": "imports/gayax-client/map/base408.png",
+            "bytes": 1620377,
+            "sha256": "a0511d9913568e1e59d5a407d86104d48beedc17d18f251448729258fe535d6d"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z408.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z408.tob",
+              "bytes": 6848,
+              "sha256": "58aaded2f86cf5a0e4b662b52cde0176dedab086d79a6fea9c4542f7fead2606"
+            },
+            "recordCount": 214,
+            "typeCounts": {
+              "0": 192,
+              "3": 14,
+              "10": 4,
+              "100": 4
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:408",
+          "assetUrl": "/api/client-map/assets/base408.png"
+        },
+        {
+          "id": "409",
+          "sourceZoneId": "409",
+          "sourceZoneName": "索埃里",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 20000,
+            "maxX": 25000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 7000,
+            "maxX": 25000,
+            "maxY": 12000
+          },
+          "entryName": "/base409.png",
+          "file": {
+            "path": "imports/gayax-client/map/base409.png",
+            "bytes": 1683797,
+            "sha256": "8d43318b35c8f4c7e74f339268bec464b5a626c27991d623528041521d36a4d3"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z409.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z409.tob",
+              "bytes": 6272,
+              "sha256": "a9f30f1a92e910e527f6517d1628b79a6f5a9c22a93f121bbd63eac17a62ade5"
+            },
+            "recordCount": 196,
+            "typeCounts": {
+              "0": 159,
+              "2": 4,
+              "3": 25,
+              "10": 4,
+              "100": 4
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:409",
+          "assetUrl": "/api/client-map/assets/base409.png"
+        },
+        {
+          "id": "410",
+          "sourceZoneId": "410",
+          "sourceZoneName": "自由城市 妮塔",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 10000,
+            "minY": 25000,
+            "maxX": 15000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 10000,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 10000,
+            "minY": 12000,
+            "maxX": 15000,
+            "maxY": 17000
+          },
+          "entryName": "/base410.png",
+          "file": {
+            "path": "imports/gayax-client/map/base410.png",
+            "bytes": 1239069,
+            "sha256": "1ac501de9e075e024beaa01802cda75b1baecc7e4c80f23f0a808126effbf8ff"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z410.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z410.tob",
+              "bytes": 960,
+              "sha256": "50f97d69a3e347597395c8764f7d16520d80f9dde12de724d346101f6f33d697"
+            },
+            "recordCount": 30,
+            "typeCounts": {
+              "0": 9,
+              "3": 6,
+              "4": 7,
+              "100": 8
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "renderRole": "canonical-composite-visual-member",
+          "dedupeKey": "base-map:410",
+          "assetUrl": "/api/client-map/assets/base410.png"
+        }
+      ],
+      "coverage": {
+        "layerCount": 11,
+        "coveredArea": 275000000,
+        "worldArea": 550000000,
+        "coverageRatio": 0.5,
+        "outsideWorldRecords": 0,
+        "uncoveredPresentation": "transparent-base-layer-with-terrain-fallback"
+      },
+      "identity": {
+        "zoneId": "499",
+        "parentZoneId": "499",
+        "regionZoneId": "499",
+        "runtimeZoneId": "499",
+        "parentDisplayName": "国界",
+        "regionDisplayName": "国界",
+        "displayName": "国界 / 国界"
+      }
+    },
+    "staleAuthority": {
+      "canonicalWorldZoneIds": [
+        "499",
+        "410"
+      ],
+      "rawRendererLayerCount": 10,
+      "canonicalLayerCount": 11,
+      "rendererActivated": false,
+      "activationState": "deferred-renderer-cutover",
+      "activationOwner": "E123",
+      "withinWorldDedupeBy": "sourceZoneId",
+      "sharedSourceZoneIds": [
+        "410"
+      ],
+      "standalone410WorldPreserved": true
+    }
+  },
+  "clientMap410": {
+    "status": "raw-base-map",
+    "runtime": {
+      "schema": 1,
+      "sourceField": "baseMapLayers",
+      "composition": "standalone",
+      "activationState": "playable-standalone",
+      "rendererActivated": true,
+      "mappingBasis": "B-inferred",
+      "layers": [
+        {
+          "id": "410",
+          "sourceZoneId": "410",
+          "sourceZoneName": "自由城市 妮塔",
+          "worldZoneId": "410",
+          "bounds": {
+            "minX": 10000,
+            "minY": 25000,
+            "maxX": 15000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 0,
+            "maxX": 5000,
+            "maxY": 5000
+          },
+          "entryName": "/base410.png",
+          "file": {
+            "path": "imports/gayax-client/map/base410.png",
+            "bytes": 1239069,
+            "sha256": "1ac501de9e075e024beaa01802cda75b1baecc7e4c80f23f0a808126effbf8ff"
+          },
+          "header": {
+            "width": 1024,
+            "height": 1024,
+            "bitDepth": 8,
+            "colorType": 2,
+            "compression": 0,
+            "filter": 0,
+            "interlace": 0
+          },
+          "tob": {
+            "entryName": "/z410.tob",
+            "file": {
+              "path": "imports/gayax-client/map/tob/z410.tob",
+              "bytes": 960,
+              "sha256": "50f97d69a3e347597395c8764f7d16520d80f9dde12de724d346101f6f33d697"
+            },
+            "recordCount": 30,
+            "typeCounts": {
+              "0": 9,
+              "3": 6,
+              "4": 7,
+              "100": 8
+            }
+          },
+          "placementStatus": "within-world-bounds",
+          "mappingBasis": "B-inferred",
+          "mappingEvidence": {
+            "bounds": "旧版 Zone 的服务端 ZoneData bounds 完整位于现代可玩大区 AABB 内；底图按旧 Zone 全局坐标平移到大区本地坐标。",
+            "orientation": "原版客户端地图与地形均为 Y-down：世界 Y 增大对应图像底部。客户端地形坐标 clientWorldY = 500000 + serverLocalY * 20，detail rowIndex = chunkX + chunkY * 10；Zone 101/201/301 的 Portal、出生点与 type2 建筑叠点到村落、道路与建筑轮廓进行像素对位，旧 Y-up 映射由 QA 判错。",
+            "gaps": "旧子区仅覆盖现代大区 AABB 的一部分；未覆盖区域保留透空/程序化地表，不伪造原版底图。"
+          },
+          "assetUrl": "/api/client-map/assets/base410.png"
+        }
+      ],
+      "coverage": {
+        "layerCount": 1,
+        "coveredArea": 25000000,
+        "worldArea": 25000000,
+        "coverageRatio": 1,
+        "outsideWorldRecords": 0,
+        "uncoveredPresentation": "none"
+      },
+      "identity": {
+        "zoneId": "410",
+        "parentZoneId": "499",
+        "regionZoneId": "410",
+        "runtimeZoneId": "410",
+        "parentDisplayName": "国界",
+        "regionDisplayName": "自由城市 妮塔",
+        "displayName": "国界 / 自由城市 妮塔"
+      }
+    },
+    "baseDdsUrl": "/api/client-map/assets/base410.dds",
+    "basePngUrl": "/api/client-map/assets/base410.png"
+  },
+  "clientMap420": null,
+  "renderer499": {
+    "selection": {
+      "sourceField": "canonicalBaseMapLayers",
+      "composition": "canonical",
+      "activationState": "canonical-runtime-active",
+      "rendererActivated": true,
+      "identity": {
+        "zoneId": "499",
+        "parentZoneId": "499",
+        "regionZoneId": "499",
+        "runtimeZoneId": "499",
+        "parentDisplayName": "国界",
+        "regionDisplayName": "国界",
+        "displayName": "国界 / 国界"
+      }
+    },
+    "layers": [
+      {
+        "layerIndex": 0,
+        "sourceZoneId": "400",
+        "assetUrl": "/api/client-map/assets/base400.png",
+        "rect": {
+          "minX": 10000,
+          "minY": 7000,
+          "maxX": 15000,
+          "maxY": 12000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 1,
+        "sourceZoneId": "401",
+        "assetUrl": "/api/client-map/assets/base401.png",
+        "rect": {
+          "minX": 0,
+          "minY": 17000,
+          "maxX": 5000,
+          "maxY": 22000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 2,
+        "sourceZoneId": "402",
+        "assetUrl": "/api/client-map/assets/base402.png",
+        "rect": {
+          "minX": 0,
+          "minY": 12000,
+          "maxX": 5000,
+          "maxY": 17000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 3,
+        "sourceZoneId": "403",
+        "assetUrl": "/api/client-map/assets/base403.png",
+        "rect": {
+          "minX": 5000,
+          "minY": 10000,
+          "maxX": 10000,
+          "maxY": 15000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 4,
+        "sourceZoneId": "404",
+        "assetUrl": "/api/client-map/assets/base404.png",
+        "rect": {
+          "minX": 5000,
+          "minY": 5000,
+          "maxX": 10000,
+          "maxY": 10000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 5,
+        "sourceZoneId": "405",
+        "assetUrl": "/api/client-map/assets/base405.png",
+        "rect": {
+          "minX": 6000,
+          "minY": 0,
+          "maxX": 11000,
+          "maxY": 5000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 6,
+        "sourceZoneId": "406",
+        "assetUrl": "/api/client-map/assets/base406.png",
+        "rect": {
+          "minX": 11000,
+          "minY": 0,
+          "maxX": 16000,
+          "maxY": 5000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 7,
+        "sourceZoneId": "407",
+        "assetUrl": "/api/client-map/assets/base407.png",
+        "rect": {
+          "minX": 15000,
+          "minY": 9500,
+          "maxX": 20000,
+          "maxY": 14500,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 8,
+        "sourceZoneId": "408",
+        "assetUrl": "/api/client-map/assets/base408.png",
+        "rect": {
+          "minX": 20000,
+          "minY": 12000,
+          "maxX": 25000,
+          "maxY": 17000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 9,
+        "sourceZoneId": "409",
+        "assetUrl": "/api/client-map/assets/base409.png",
+        "rect": {
+          "minX": 20000,
+          "minY": 7000,
+          "maxX": 25000,
+          "maxY": 12000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      },
+      {
+        "layerIndex": 10,
+        "sourceZoneId": "410",
+        "assetUrl": "/api/client-map/assets/base410.png",
+        "rect": {
+          "minX": 10000,
+          "minY": 12000,
+          "maxX": 15000,
+          "maxY": 17000,
+          "width": 5000,
+          "height": 5000
+        },
+        "mappingBasis": "B-inferred"
+      }
+    ],
+    "maxAtlasLayers": 12,
+    "blendWidth": 220,
+    "assetPattern": "^\\/api\\/client-map\\/assets\\/base\\d{3}\\.png$"
+  },
+  "zoneMapSource499": {
+    "status": "base-map-mosaic",
+    "layerIds": [
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "405",
+      "406",
+      "407",
+      "408",
+      "409",
+      "410"
+    ],
+    "coverageRatio": 0.5,
+    "coveragePercent": 50,
+    "label": "区域地图 · 已绘制 50%",
+    "mappingBasis": "B-inferred",
+    "hasTerrainFallback": true,
+    "runtime": {
+      "schema": 1,
+      "sourceField": "canonicalBaseMapLayers",
+      "composition": "canonical",
+      "activationState": "canonical-runtime-active",
+      "rendererActivated": true
+    }
+  },
+  "zoneMapSource410": {
+    "status": "original-base-map",
+    "layerIds": [
+      "410"
+    ],
+    "coverageRatio": 1,
+    "label": "完整区域地图",
+    "runtime": {
+      "schema": 1,
+      "sourceField": "baseMapLayers",
+      "composition": "standalone",
+      "activationState": "playable-standalone",
+      "rendererActivated": true
+    }
+  },
+  "canonicalVisualComposition499": {
+    "parentZoneId": "499",
+    "parentDisplayName": "国界",
+    "canonicalMemberZoneIds": [
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "405",
+      "406",
+      "407",
+      "408",
+      "409",
+      "410"
+    ],
+    "raw": {
+      "memberZoneIds": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409"
+      ],
+      "baseMapMembers": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409"
+      ],
+      "baseMapLayers": 10,
+      "baseMapLayerDetails": [
+        {
+          "id": "400",
+          "sourceZoneId": "400",
+          "sourceZoneName": "韦斯伯",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 10000,
+            "minY": 20000,
+            "maxX": 15000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 10000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 10000,
+            "minY": 7000,
+            "maxX": 15000,
+            "maxY": 12000
+          },
+          "entryName": "/base400.png",
+          "file": {
+            "path": "imports/gayax-client/map/base400.png",
+            "bytes": 1950534,
+            "sha256": "44c7a123f1fbe05fd6f950b3998466481b54225976afc8f2f3dfd384d273fa38"
+          }
+        },
+        {
+          "id": "401",
+          "sourceZoneId": "401",
+          "sourceZoneName": "布利兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 30000,
+            "maxX": 5000,
+            "maxY": 35000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 17000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 17000,
+            "maxX": 5000,
+            "maxY": 22000
+          },
+          "entryName": "/base401.png",
+          "file": {
+            "path": "imports/gayax-client/map/base401.png",
+            "bytes": 1776136,
+            "sha256": "cb543fed876b6e677e77e21a784c8c8eaf7275303f99c89239ab74813e58286a"
+          }
+        },
+        {
+          "id": "402",
+          "sourceZoneId": "402",
+          "sourceZoneName": "贾格",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 25000,
+            "maxX": 5000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 12000,
+            "maxX": 5000,
+            "maxY": 17000
+          },
+          "entryName": "/base402.png",
+          "file": {
+            "path": "imports/gayax-client/map/base402.png",
+            "bytes": 1719670,
+            "sha256": "ea482005d86ea32f248d1a813ce1e50b7e68bb34f788bff428a0055d306d01cf"
+          }
+        },
+        {
+          "id": "403",
+          "sourceZoneId": "403",
+          "sourceZoneName": "鲁宾",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 23000,
+            "maxX": 10000,
+            "maxY": 28000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 10000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 10000,
+            "maxX": 10000,
+            "maxY": 15000
+          },
+          "entryName": "/base403.png",
+          "file": {
+            "path": "imports/gayax-client/map/base403.png",
+            "bytes": 1709440,
+            "sha256": "6bbf190db4b32a5b1b9596f457cfe91d60ba38709b17fee0013fcd21f464b417"
+          }
+        },
+        {
+          "id": "404",
+          "sourceZoneId": "404",
+          "sourceZoneName": "埃斯帕",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 18000,
+            "maxX": 10000,
+            "maxY": 23000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 5000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 5000,
+            "maxX": 10000,
+            "maxY": 10000
+          },
+          "entryName": "/base404.png",
+          "file": {
+            "path": "imports/gayax-client/map/base404.png",
+            "bytes": 1785587,
+            "sha256": "a73b573df6656d1915066308c9a000374b93d30ed5d8f41850629ecfb247675c"
+          }
+        },
+        {
+          "id": "405",
+          "sourceZoneId": "405",
+          "sourceZoneName": "普雷兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 6000,
+            "minY": 13000,
+            "maxX": 11000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 6000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 6000,
+            "minY": 0,
+            "maxX": 11000,
+            "maxY": 5000
+          },
+          "entryName": "/base405.png",
+          "file": {
+            "path": "imports/gayax-client/map/base405.png",
+            "bytes": 1699761,
+            "sha256": "e0d295f9932c14dbff721547879841a229d312d740ed680b9019396a0e0abbe6"
+          }
+        },
+        {
+          "id": "406",
+          "sourceZoneId": "406",
+          "sourceZoneName": "普雷欧",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 11000,
+            "minY": 13000,
+            "maxX": 16000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 11000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 11000,
+            "minY": 0,
+            "maxX": 16000,
+            "maxY": 5000
+          },
+          "entryName": "/base406.png",
+          "file": {
+            "path": "imports/gayax-client/map/base406.png",
+            "bytes": 1721238,
+            "sha256": "6578d06bd279e5852b9c691e854d5f22f54af379ff2117dc9facc97c9a194343"
+          }
+        },
+        {
+          "id": "407",
+          "sourceZoneId": "407",
+          "sourceZoneName": "岱勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 15000,
+            "minY": 22500,
+            "maxX": 20000,
+            "maxY": 27500,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 15000,
+            "y": 9500,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 15000,
+            "minY": 9500,
+            "maxX": 20000,
+            "maxY": 14500
+          },
+          "entryName": "/base407.png",
+          "file": {
+            "path": "imports/gayax-client/map/base407.png",
+            "bytes": 1654973,
+            "sha256": "42e9a91172a5104e8cced1e0ea0098e316e612cd1a139ef18c9d2b3c3b41de84"
+          }
+        },
+        {
+          "id": "408",
+          "sourceZoneId": "408",
+          "sourceZoneName": "所泰勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 25000,
+            "maxX": 25000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 12000,
+            "maxX": 25000,
+            "maxY": 17000
+          },
+          "entryName": "/base408.png",
+          "file": {
+            "path": "imports/gayax-client/map/base408.png",
+            "bytes": 1620377,
+            "sha256": "a0511d9913568e1e59d5a407d86104d48beedc17d18f251448729258fe535d6d"
+          }
+        },
+        {
+          "id": "409",
+          "sourceZoneId": "409",
+          "sourceZoneName": "索埃里",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 20000,
+            "maxX": 25000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 7000,
+            "maxX": 25000,
+            "maxY": 12000
+          },
+          "entryName": "/base409.png",
+          "file": {
+            "path": "imports/gayax-client/map/base409.png",
+            "bytes": 1683797,
+            "sha256": "8d43318b35c8f4c7e74f339268bec464b5a626c27991d623528041521d36a4d3"
+          }
+        }
+      ],
+      "baseMapCoveredArea": 250000000,
+      "baseMapCoverageRatio": 0.45454545454545453,
+      "worldArea": 550000000,
+      "environmentComposition": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409"
+      ],
+      "environmentBuildingRecords": 163,
+      "vegetationRecords": 1812,
+      "scatterMembers": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409"
+      ],
+      "scatterRecords": 499,
+      "detail": {
+        "sourceLayoutCount": 10,
+        "chunkCount": 1000,
+        "baseDetailIds": [
+          157
+        ],
+        "enabledOverlayChunks": 0
+      }
+    },
+    "canonical": {
+      "memberZoneIds": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409",
+        "410"
+      ],
+      "baseMapMembers": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409",
+        "410"
+      ],
+      "baseMapLayers": 11,
+      "baseMapLayerDetails": [
+        {
+          "id": "400",
+          "sourceZoneId": "400",
+          "sourceZoneName": "韦斯伯",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 10000,
+            "minY": 20000,
+            "maxX": 15000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 10000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 10000,
+            "minY": 7000,
+            "maxX": 15000,
+            "maxY": 12000
+          },
+          "entryName": "/base400.png",
+          "file": {
+            "path": "imports/gayax-client/map/base400.png",
+            "bytes": 1950534,
+            "sha256": "44c7a123f1fbe05fd6f950b3998466481b54225976afc8f2f3dfd384d273fa38"
+          }
+        },
+        {
+          "id": "401",
+          "sourceZoneId": "401",
+          "sourceZoneName": "布利兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 30000,
+            "maxX": 5000,
+            "maxY": 35000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 17000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 17000,
+            "maxX": 5000,
+            "maxY": 22000
+          },
+          "entryName": "/base401.png",
+          "file": {
+            "path": "imports/gayax-client/map/base401.png",
+            "bytes": 1776136,
+            "sha256": "cb543fed876b6e677e77e21a784c8c8eaf7275303f99c89239ab74813e58286a"
+          }
+        },
+        {
+          "id": "402",
+          "sourceZoneId": "402",
+          "sourceZoneName": "贾格",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 0,
+            "minY": 25000,
+            "maxX": 5000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 0,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 0,
+            "minY": 12000,
+            "maxX": 5000,
+            "maxY": 17000
+          },
+          "entryName": "/base402.png",
+          "file": {
+            "path": "imports/gayax-client/map/base402.png",
+            "bytes": 1719670,
+            "sha256": "ea482005d86ea32f248d1a813ce1e50b7e68bb34f788bff428a0055d306d01cf"
+          }
+        },
+        {
+          "id": "403",
+          "sourceZoneId": "403",
+          "sourceZoneName": "鲁宾",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 23000,
+            "maxX": 10000,
+            "maxY": 28000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 10000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 10000,
+            "maxX": 10000,
+            "maxY": 15000
+          },
+          "entryName": "/base403.png",
+          "file": {
+            "path": "imports/gayax-client/map/base403.png",
+            "bytes": 1709440,
+            "sha256": "6bbf190db4b32a5b1b9596f457cfe91d60ba38709b17fee0013fcd21f464b417"
+          }
+        },
+        {
+          "id": "404",
+          "sourceZoneId": "404",
+          "sourceZoneName": "埃斯帕",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 5000,
+            "minY": 18000,
+            "maxX": 10000,
+            "maxY": 23000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 5000,
+            "y": 5000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 5000,
+            "minY": 5000,
+            "maxX": 10000,
+            "maxY": 10000
+          },
+          "entryName": "/base404.png",
+          "file": {
+            "path": "imports/gayax-client/map/base404.png",
+            "bytes": 1785587,
+            "sha256": "a73b573df6656d1915066308c9a000374b93d30ed5d8f41850629ecfb247675c"
+          }
+        },
+        {
+          "id": "405",
+          "sourceZoneId": "405",
+          "sourceZoneName": "普雷兹",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 6000,
+            "minY": 13000,
+            "maxX": 11000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 6000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 6000,
+            "minY": 0,
+            "maxX": 11000,
+            "maxY": 5000
+          },
+          "entryName": "/base405.png",
+          "file": {
+            "path": "imports/gayax-client/map/base405.png",
+            "bytes": 1699761,
+            "sha256": "e0d295f9932c14dbff721547879841a229d312d740ed680b9019396a0e0abbe6"
+          }
+        },
+        {
+          "id": "406",
+          "sourceZoneId": "406",
+          "sourceZoneName": "普雷欧",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 11000,
+            "minY": 13000,
+            "maxX": 16000,
+            "maxY": 18000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 11000,
+            "y": 0,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 11000,
+            "minY": 0,
+            "maxX": 16000,
+            "maxY": 5000
+          },
+          "entryName": "/base406.png",
+          "file": {
+            "path": "imports/gayax-client/map/base406.png",
+            "bytes": 1721238,
+            "sha256": "6578d06bd279e5852b9c691e854d5f22f54af379ff2117dc9facc97c9a194343"
+          }
+        },
+        {
+          "id": "407",
+          "sourceZoneId": "407",
+          "sourceZoneName": "岱勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 15000,
+            "minY": 22500,
+            "maxX": 20000,
+            "maxY": 27500,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 15000,
+            "y": 9500,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 15000,
+            "minY": 9500,
+            "maxX": 20000,
+            "maxY": 14500
+          },
+          "entryName": "/base407.png",
+          "file": {
+            "path": "imports/gayax-client/map/base407.png",
+            "bytes": 1654973,
+            "sha256": "42e9a91172a5104e8cced1e0ea0098e316e612cd1a139ef18c9d2b3c3b41de84"
+          }
+        },
+        {
+          "id": "408",
+          "sourceZoneId": "408",
+          "sourceZoneName": "所泰勒",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 25000,
+            "maxX": 25000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 12000,
+            "maxX": 25000,
+            "maxY": 17000
+          },
+          "entryName": "/base408.png",
+          "file": {
+            "path": "imports/gayax-client/map/base408.png",
+            "bytes": 1620377,
+            "sha256": "a0511d9913568e1e59d5a407d86104d48beedc17d18f251448729258fe535d6d"
+          }
+        },
+        {
+          "id": "409",
+          "sourceZoneId": "409",
+          "sourceZoneName": "索埃里",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 20000,
+            "minY": 20000,
+            "maxX": 25000,
+            "maxY": 25000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 20000,
+            "y": 7000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 20000,
+            "minY": 7000,
+            "maxX": 25000,
+            "maxY": 12000
+          },
+          "entryName": "/base409.png",
+          "file": {
+            "path": "imports/gayax-client/map/base409.png",
+            "bytes": 1683797,
+            "sha256": "8d43318b35c8f4c7e74f339268bec464b5a626c27991d623528041521d36a4d3"
+          }
+        },
+        {
+          "id": "410",
+          "sourceZoneId": "410",
+          "sourceZoneName": "自由城市 妮塔",
+          "worldZoneId": "499",
+          "bounds": {
+            "minX": 10000,
+            "minY": 25000,
+            "maxX": 15000,
+            "maxY": 30000,
+            "width": 5000,
+            "height": 5000
+          },
+          "localRect": {
+            "x": 10000,
+            "y": 12000,
+            "width": 5000,
+            "height": 5000
+          },
+          "worldRect": {
+            "minX": 10000,
+            "minY": 12000,
+            "maxX": 15000,
+            "maxY": 17000
+          },
+          "entryName": "/base410.png",
+          "file": {
+            "path": "imports/gayax-client/map/base410.png",
+            "bytes": 1239069,
+            "sha256": "1ac501de9e075e024beaa01802cda75b1baecc7e4c80f23f0a808126effbf8ff"
+          }
+        }
+      ],
+      "baseMapCoveredArea": 275000000,
+      "baseMapCoverageRatio": 0.5,
+      "worldArea": 550000000,
+      "environmentComposition": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409",
+        "410"
+      ],
+      "environmentBuildingRecords": 171,
+      "vegetationRecords": 1821,
+      "scatterMembers": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409",
+        "410"
+      ],
+      "scatterRecords": 512,
+      "detail": {
+        "sourceLayoutCount": 11,
+        "chunkCount": 1100,
+        "baseDetailIds": [
+          157
+        ],
+        "enabledOverlayChunks": 0
+      }
+    },
+    "delta": {
+      "baseMapLayers": 1,
+      "baseMapCoveredArea": 25000000,
+      "environmentBuildingRecords": 8,
+      "vegetationRecords": 9,
+      "scatterRecords": 13,
+      "detailSourceLayouts": 1,
+      "detailChunks": 100,
+      "enabledOverlayChunks": 0
+    },
+    "terrainAuthority": {
+      "sourceZoneIds": [
+        "400",
+        "401",
+        "402",
+        "403",
+        "404",
+        "405",
+        "406",
+        "407",
+        "408",
+        "409",
+        "410"
+      ],
+      "heightExactMatch": true,
+      "tinfoExactMatch": true,
+      "canonicalTerrainIncludes410": true
+    },
+    "renderPlan": {
+      "rawRendererField": "baseMapLayers",
+      "rawRendererLayerCount": 10,
+      "canonicalAuthorityField": "canonicalBaseMapLayers",
+      "canonicalLayerCount": 11,
+      "rendererActivated": false,
+      "activationState": "deferred-renderer-cutover",
+      "activationOwner": "E123",
+      "withinWorldDedupeBy": "sourceZoneId",
+      "sharedSourceZoneIds": [
+        "410"
+      ],
+      "standalone410WorldPreserved": true
+    }
+  },
+  "modernZoneCompositions": {
+    "410": [
+      410
+    ],
+    "499": [
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      406,
+      407,
+      408,
+      409
+    ]
+  },
+  "worldsPreserved": true,
+  "detail499": {
+    "layerIds": [
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "405",
+      "406",
+      "407",
+      "408",
+      "409",
+      "410"
+    ],
+    "layerCount": 11,
+    "enabledChunkCount": 0,
+    "detailTextureIds": [
+      157
+    ],
+    "decalKeys": [],
+    "lightingZoneIds": []
+  },
+  "detail410": {
+    "layerIds": [
+      "410"
+    ],
+    "layerCount": 1,
+    "enabledChunkCount": 0,
+    "detailTextureIds": [
+      157
+    ]
+  },
+  "unresolved": [
+    {
+      "id": "RF-W016-U01",
+      "status": "unavailable",
+      "scope": "legacy-region-zoning-point-graph",
+      "detail": "62 条旧 region ZoningPoint 行未进入在线 travel 图，仅按不可用只读证据保留。"
+    },
+    {
+      "id": "RF-W016-U02",
+      "status": "unavailable",
+      "scope": "portal-and-create-location-coverage",
+      "detail": "36 条 region Portal 与 CreateLocation 2/4 未消费，未伪造触发源或落点。"
+    },
+    {
+      "id": "RF-W016-U03",
+      "status": "deferred-renderer-cutover",
+      "scope": "499-canonical-visual-renderer",
+      "detail": "499 canonical 11 层权威已建模，runtime renderer 仍读取 raw 10 层，切至 E123。"
+    },
+    {
+      "id": "RF-W016-U04",
+      "status": "read-only-alert",
+      "scope": "zone599-selector-y-shift",
+      "detail": "599 Y+10 异常保留 raw/corrected 双矩形，未改 zones.txt。"
+    },
+    {
+      "id": "RF-W016-U05",
+      "status": "read-only-alert",
+      "scope": "zone500-duplicate-height-terrain-aliases",
+      "detail": "500.grs h/t 各 100 对错位别名只做防重复元数据，不猜改 loader。"
+    },
+    {
+      "id": "RF-W016-U06",
+      "status": "deferred-renderer-cutover",
+      "scope": "base410-dds-png-path",
+      "detail": "原版 DDS 与 Web PNG 渲染路径仍未闭合，保留只读差异证据。"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,22 @@ const rendererPath = path.join(projectRoot, 'public', 'world-renderer.js');
 
 export const ZONE_AUTHORITY_SCHEMA = 1;
 export const ZONE_AUTHORITY_SOURCE = 'web-rf-w016-map-zone-authority';
+export const CLIENT_ZONE_SELECTOR_AUTHORITY_SCHEMA =
+  'gayax-client-zone-selector-authority-v1';
+export const SPLIT_RESOLVER_AUTHORITY_SCHEMA =
+  'gayax-split-resolver-authority-v1';
+
+export const CLIENT_ZONE_SELECTOR_RULE = Object.freeze({
+  coordinateSpace: 'integer-client-chunk-cell',
+  worldUnitsPerChunk: 500,
+  chunkGridOrigin: 1000,
+  worldToChunkMapping:
+    'floor(worldCoordinate / 500) + 1000',
+  flagGate: '(runtimeFlags & 2) !== 0',
+  rectangleConvention: 'half-open-integer-rectangle',
+  precedence: 'zones.txt-file-order-first-match',
+  outsideResult: 0,
+});
 
 export const PARENT_REGION_DEFINITIONS = Object.freeze([
   Object.freeze({
@@ -174,6 +191,9 @@ const PE_TYPE_BITS = Object.freeze(new Map([
 let cachedClientMap = null;
 let cachedZoningPoints = null;
 let cachedCharacterInit = null;
+let cachedClientSelectorArchive = null;
+let cachedClientZoneSelectorAuthority = null;
+let cachedSplitResolverAuthority = null;
 let cachedZoneAuthorityModel = null;
 let cachedVisual499 = null;
 let cachedTravelAuthority = null;
@@ -239,7 +259,14 @@ export function isCombinedZone(zoneId) {
     && numericZoneId % 100 > 89;
 }
 
-export function resolveServerSplitZoneId(currentZoneId, x, y) {
+function* activeSplitRows(rows) {
+  for (const row of rows) {
+    if (!ACTIVE_ZONE_ID_SET.has(String(row.zoneId))) continue;
+    yield row;
+  }
+}
+
+function resolveSplitZoneId(currentZoneId, x, y, { activeOnly }) {
   const numericCurrentZoneId = Number(currentZoneId);
   if (
     !Number.isInteger(numericCurrentZoneId)
@@ -251,8 +278,8 @@ export function resolveServerSplitZoneId(currentZoneId, x, y) {
   }
   const rows = [...GAYAX_CONTENT.zoneData].sort((left, right) => left.zoneId - right.zoneId);
   const floor = numericCurrentZoneId - (numericCurrentZoneId % 100);
-  for (const row of rows) {
-    if (!ACTIVE_ZONE_ID_SET.has(String(row.zoneId))) continue;
+  const candidates = activeOnly ? activeSplitRows(rows) : rows;
+  for (const row of candidates) {
     if (row.zoneId >= numericCurrentZoneId || row.zoneId < floor) continue;
     if (
       x >= row.bounds.minX
@@ -266,6 +293,14 @@ export function resolveServerSplitZoneId(currentZoneId, x, y) {
   return numericCurrentZoneId;
 }
 
+export function resolveServerSplitZoneId(currentZoneId, x, y) {
+  return resolveSplitZoneId(currentZoneId, x, y, { activeOnly: true });
+}
+
+export function resolveOriginalFullTableSplitZoneId(currentZoneId, x, y) {
+  return resolveSplitZoneId(currentZoneId, x, y, { activeOnly: false });
+}
+
 export function getPlayerSplitZoneId(currentZoneId, x, y) {
   const numericCurrentZoneId = Number(currentZoneId);
   if (!Number.isInteger(numericCurrentZoneId) || numericCurrentZoneId <= 0) {
@@ -276,7 +311,7 @@ export function getPlayerSplitZoneId(currentZoneId, x, y) {
     : numericCurrentZoneId;
 }
 
-function resolveClientSelectorZoneId(records, chunkX, chunkY) {
+export function resolveClientSelectorZoneId(records, chunkX, chunkY) {
   for (const record of records) {
     if ((record.runtimeFlags & 2) === 0) continue;
     if (
@@ -291,7 +326,27 @@ function resolveClientSelectorZoneId(records, chunkX, chunkY) {
   return 0;
 }
 
-function parseClientZoneSelectors() {
+export function resolveClientSelectorZoneIdFromWorldPosition(
+  x,
+  y,
+  records = clientSelectorArchive().records,
+) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+  return resolveClientSelectorZoneId(
+    records,
+    Math.floor(
+      x / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+        + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin,
+    ),
+    Math.floor(
+      y / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+        + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin,
+    ),
+  );
+}
+
+function clientSelectorArchive() {
+  if (cachedClientSelectorArchive) return cachedClientSelectorArchive;
   const buffer = fs.readFileSync(zonesTextPath);
   const text = new TextDecoder('gbk').decode(buffer).replace(/^\uFEFF/, '');
   const lines = text.split(/\r?\n/);
@@ -321,21 +376,37 @@ function parseClientZoneSelectors() {
       throw new Error(`zones.txt 记录解析失败：${idLine}`);
     }
     const flags = (flagLine[0] === '1' ? 1 : 0) | (flagLine[2] === '1' ? 8 : 0);
-    records.push({
+    const typeBits = PE_TYPE_BITS.get(type);
+    records.push(Object.freeze({
       order: records.length,
+      orderOneBased: records.length + 1,
       id,
       name,
-      runtimeFlags: flags | PE_TYPE_BITS.get(type),
+      flags,
+      type,
+      typeBits,
+      runtimeFlags: flags | typeBits,
       xMin,
       yMin,
       width,
       height,
       xMaxExclusive: xMin + width,
       yMaxExclusive: yMin + height,
-    });
+      zeroArea: width === 0 || height === 0,
+    }));
     lineIndex += 6;
   }
-  return records;
+  cachedClientSelectorArchive = {
+    source: 'gayax-web/imports/gayax-client/lang/936/zones.txt',
+    bytes: buffer.length,
+    sha256: createHash('sha256').update(buffer).digest('hex'),
+    records: Object.freeze(records),
+  };
+  return cachedClientSelectorArchive;
+}
+
+export function parseClientZoneSelectors() {
+  return clientSelectorArchive().records.map((record) => ({ ...record }));
 }
 
 function countMappedCells(records, rect) {
@@ -349,6 +420,413 @@ function countMappedCells(records, rect) {
   return Object.fromEntries(
     [...counts.entries()].sort(([left], [right]) => Number(left) - Number(right)),
   );
+}
+
+function countMappedRectCells(records, rect) {
+  const counts = new Map();
+  const xMin = Math.floor(rect.xMin);
+  const yMin = Math.floor(rect.yMin);
+  const xMaxExclusive = Math.ceil(rect.xMaxExclusive);
+  const yMaxExclusive = Math.ceil(rect.yMaxExclusive);
+  for (let y = yMin; y < yMaxExclusive; y += 1) {
+    for (let x = xMin; x < xMaxExclusive; x += 1) {
+      const resolved = resolveClientSelectorZoneId(records, x, y);
+      counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+    }
+  }
+  return Object.fromEntries(
+    [...counts.entries()].sort(([left], [right]) => Number(left) - Number(right)),
+  );
+}
+
+function selectorDeclaredRect(record) {
+  return {
+    xMin: record.xMin,
+    yMin: record.yMin,
+    xMaxExclusive: record.xMaxExclusive,
+    yMaxExclusive: record.yMaxExclusive,
+    width: record.width,
+    height: record.height,
+    zeroArea: record.zeroArea,
+  };
+}
+
+function mappedZoneDataRectForZone(zoneId) {
+  const bounds = getZoneData(Number(zoneId))?.bounds ?? getZone(String(zoneId))?.server?.bounds;
+  if (!bounds) return null;
+  const xMin = bounds.minX / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+    + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin;
+  const yMin = bounds.minY / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+    + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin;
+  const xMaxExclusive = bounds.maxX / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+    + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin;
+  const yMaxExclusive = bounds.maxY / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+    + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin;
+  return {
+    xMin,
+    yMin,
+    xMaxExclusive,
+    yMaxExclusive,
+    width: xMaxExclusive - xMin,
+    height: yMaxExclusive - yMin,
+  };
+}
+
+function selectorRectMatchesMapped(record, mappedRect) {
+  if (!mappedRect) return null;
+  return record.xMin === mappedRect.xMin
+    && record.yMin === mappedRect.yMin
+    && record.width === mappedRect.width
+    && record.height === mappedRect.height;
+}
+
+function clientSelectorAnomaly(record, mappedRect, matchesMapped) {
+  if (record.id === 1) return 'eligible-placeholder-with-no-zonedata';
+  if (record.id === 499) return 'eligible-rectangle-shadowed-by-earlier-400';
+  if (record.id === 599) {
+    return 'raw-declared-y-is-plus-10-chunks-vs-zonedata-mapped-rect';
+  }
+  if (record.id === 420) return 'ineligible-shadow-zero-size-rect';
+  if (!mappedRect) return null;
+  if (record.zeroArea && record.id !== 107) return 'ineligible-zero-size-rect';
+  return matchesMapped
+    ? null
+    : 'declared-rectangle-differs-from-zonedata-mapped-rect';
+}
+
+function buildClientZoneSelectorAuthority() {
+  const archive = clientSelectorArchive();
+  const records = archive.records;
+  const rows = records.map((record) => {
+    const declaredRect = selectorDeclaredRect(record);
+    const mappedZoneDataRect = mappedZoneDataRectForZone(record.id);
+    const rawRectMatchesMappedZoneData = selectorRectMatchesMapped(
+      record,
+      mappedZoneDataRect,
+    );
+    const anomaly = clientSelectorAnomaly(
+      record,
+      mappedZoneDataRect,
+      rawRectMatchesMappedZoneData,
+    );
+    const centerX = record.xMin + Math.floor(record.width / 2);
+    const centerY = record.yMin + Math.floor(record.height / 2);
+    return {
+      zoneId: record.id,
+      name: record.name,
+      order: record.order,
+      orderOneBased: record.orderOneBased,
+      flags: record.flags,
+      type: record.type,
+      typeBits: record.typeBits,
+      runtimeFlags: record.runtimeFlags,
+      selectorEligible: (record.runtimeFlags & 2) !== 0,
+      declaredRect,
+      mappedZoneDataRect,
+      rawRectMatchesMappedZoneData,
+      mappedRegionRawSelectorCounts:
+        mappedZoneDataRect && !record.zeroArea
+          ? countMappedRectCells(records, mappedZoneDataRect)
+          : {},
+      ownCenterProbe: record.zeroArea
+        ? null
+        : {
+            chunkX: centerX,
+            chunkY: centerY,
+            result: resolveClientSelectorZoneId(records, centerX, centerY),
+          },
+      anomaly,
+    };
+  });
+
+  const eligibleNonZeroRecords = records.filter(
+    (record) => (record.runtimeFlags & 2) !== 0 && !record.zeroArea,
+  );
+  const rectGroups = new Map();
+  for (const record of eligibleNonZeroRecords) {
+    const key = [
+      record.xMin,
+      record.yMin,
+      record.width,
+      record.height,
+    ].join(',');
+    if (!rectGroups.has(key)) rectGroups.set(key, []);
+    rectGroups.get(key).push(record.id);
+  }
+  const sharedRectCollisions = [...rectGroups.entries()]
+    .filter(([, zoneIds]) => zoneIds.length > 1)
+    .map(([rect, zoneIds]) => ({ rect, zoneIds }));
+  const ownRawRectPresence = eligibleNonZeroRecords.map((record) => {
+    const counts = countMappedRectCells(records, {
+      xMin: record.xMin,
+      yMin: record.yMin,
+      xMaxExclusive: record.xMaxExclusive,
+      yMaxExclusive: record.yMaxExclusive,
+    });
+    return {
+      zoneId: record.id,
+      ownHitCount: counts[record.id] ?? 0,
+      counts,
+    };
+  });
+  const selectedProbeIds = [1, 107, 400, 410, 420, 499, 599];
+  const probes = selectedProbeIds.map((zoneId) => {
+    const row = rows.find((entry) => entry.zoneId === zoneId);
+    return {
+      zoneId,
+      rawDeclaredRegionCounts:
+        row.declaredRect.zeroArea
+          ? {}
+          : countMappedRectCells(records, row.declaredRect),
+      mappedRegionIntegerCounts: row.mappedRegionRawSelectorCounts,
+    };
+  });
+  const activeZoneIdSet = new Set(ACTIVE_ZONE_IDS);
+  const activeAnomalyRows = rows.filter(
+    (row) => activeZoneIdSet.has(row.zoneId) && row.anomaly,
+  );
+  const row599 = rows.find((row) => row.zoneId === 599);
+  const row499 = rows.find((row) => row.zoneId === 499);
+
+  return {
+    schema: 1,
+    schemaId: CLIENT_ZONE_SELECTOR_AUTHORITY_SCHEMA,
+    workItem: 'RF-W073',
+    evidenceIds: ['E140', 'E183'],
+    source: archive.source,
+    sourceBytes: archive.bytes,
+    sourceSha256: archive.sha256,
+    rule: { ...CLIENT_ZONE_SELECTOR_RULE },
+    authorityPolicy: {
+      rawDeclaredRect: {
+        role: 'client-selector-static-table-authority',
+        authoritativeForRawTableAlgorithm: true,
+        runtimeClaim: false,
+        evidenceIds: ['E140', 'E183'],
+      },
+      mappedZoneDataRect: {
+        role: 'diagnostic-coordinate-projection-only',
+        authoritativeForClientSelector: false,
+        runtimeClaim: false,
+        reason:
+          'ZoneData 投影矩形用于解释 499/599 等偏移；E183-R03 尚未取得原版运行态 chunk 映射证据，不得用它替换 zones.txt 声明矩形。',
+      },
+      runtimeMapping: {
+        status: 'open-needs-original-runtime-evidence',
+        residualId: 'E183-R03',
+      },
+    },
+    summary: {
+      recordCount: rows.length,
+      selectorEligibleCount: rows.filter((row) => row.selectorEligible).length,
+      selectorIneligibleCount: rows.filter((row) => !row.selectorEligible).length,
+      ineligibleZoneIds: rows
+        .filter((row) => !row.selectorEligible)
+        .map((row) => row.zoneId),
+      rawRectMatchesMappedCount: rows.filter(
+        (row) => row.rawRectMatchesMappedZoneData === true,
+      ).length,
+      rawRectDiffersFromMappedCount: rows.filter(
+        (row) => row.rawRectMatchesMappedZoneData === false,
+      ).length,
+      rawRectWithoutZoneDataCount: rows.filter(
+        (row) => row.rawRectMatchesMappedZoneData === null,
+      ).length,
+      anomalyRowCount: rows.filter((row) => row.anomaly).length,
+      activeAnomalyRowCount: activeAnomalyRows.length,
+      activeAnomalyZoneIds: activeAnomalyRows
+        .map((row) => row.zoneId)
+        .sort((left, right) => left - right),
+      sharedRectCollisionCount: sharedRectCollisions.length,
+      unreachableEligibleZoneIds: ownRawRectPresence
+        .filter((row) => row.ownHitCount === 0)
+        .map((row) => row.zoneId),
+    },
+    sharedRectCollisions,
+    ownRawRectPresence,
+    probes,
+    zone499Evidence: {
+      rawDeclaredRect: row499.declaredRect,
+      mappedZoneDataRect: row499.mappedZoneDataRect,
+      rawDeclaredRegionCounts: countMappedRectCells(records, row499.declaredRect),
+      mappedRegionIntegerCounts: row499.mappedRegionRawSelectorCounts,
+      ownRawRectHitCount:
+        ownRawRectPresence.find((row) => row.zoneId === 499)?.ownHitCount ?? 0,
+      shadowedByEarlierZoneId: 400,
+      mappedRectAuthoritativeForSelector: false,
+    },
+    zone599Evidence: {
+      rawDeclaredRect: row599.declaredRect,
+      mappedZoneDataRect: row599.mappedZoneDataRect,
+      rawDeclaredRegionCounts: countMappedRectCells(records, row599.declaredRect),
+      mappedRegionIntegerCounts: row599.mappedRegionRawSelectorCounts,
+      rawDeclaredTarget599Wins: countMappedRectCells(
+        records,
+        row599.declaredRect,
+      )['599'] ?? 0,
+      mappedRegionTarget599Wins:
+        row599.mappedRegionRawSelectorCounts['599'] ?? 0,
+      yShiftChunks:
+        row599.declaredRect.yMin - row599.mappedZoneDataRect.yMin,
+      mappedRectAuthoritativeForSelector: false,
+    },
+    rows,
+  };
+}
+
+export function getClientZoneSelectorAuthority() {
+  if (!cachedClientZoneSelectorAuthority) {
+    cachedClientZoneSelectorAuthority = buildClientZoneSelectorAuthority();
+  }
+  return clone(cachedClientZoneSelectorAuthority);
+}
+
+function buildSplitResolverAuthority() {
+  const records = clientSelectorArchive().records;
+  const rows = records
+    .filter((record) => getZoneData(record.id))
+    .map((record) => {
+      const bounds = getZoneData(record.id).bounds;
+      const currentZoneId = Math.floor(record.id / 100) * 100 + 99;
+      const x = (bounds.minX + bounds.maxX) / 2;
+      const y = (bounds.minY + bounds.maxY) / 2;
+      const originalFullTableResult = resolveOriginalFullTableSplitZoneId(
+        currentZoneId,
+        x,
+        y,
+      );
+      const webActive17Result = resolveSplitZoneId(
+        currentZoneId,
+        x,
+        y,
+        { activeOnly: true },
+      );
+      let classification = 'match';
+      if (originalFullTableResult !== webActive17Result) {
+        classification = webActive17Result === currentZoneId
+          ? 'fallback-to-parent'
+          : 'active-candidate-reroute';
+      }
+      return {
+        zoneId: record.id,
+        clientOrder: record.order,
+        currentZoneId,
+        center: { x, y },
+        originalFullTableResult,
+        webActive17Result,
+        classification,
+        originalWinnerIsActive17:
+          ACTIVE_ZONE_ID_SET.has(String(originalFullTableResult)),
+      };
+    })
+    .sort((left, right) => left.zoneId - right.zoneId);
+  const byClass = (classification) => rows
+    .filter((row) => row.classification === classification)
+    .map((row) => row.zoneId);
+  const buildProbe = (id, currentZoneId, x, y, note) => {
+    const chunkX = Math.floor(
+      x / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+        + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin,
+    );
+    const chunkY = Math.floor(
+      y / CLIENT_ZONE_SELECTOR_RULE.worldUnitsPerChunk
+        + CLIENT_ZONE_SELECTOR_RULE.chunkGridOrigin,
+    );
+    const originalFullTableResult = resolveOriginalFullTableSplitZoneId(
+      currentZoneId,
+      x,
+      y,
+    );
+    const webActive17Result = resolveSplitZoneId(
+      currentZoneId,
+      x,
+      y,
+      { activeOnly: true },
+    );
+    return {
+      id,
+      currentZoneId,
+      x,
+      y,
+      clientChunk: { chunkX, chunkY },
+      clientSelectorResult: resolveClientSelectorZoneIdFromWorldPosition(x, y),
+      originalFullTableResult,
+      webActive17Result,
+      parity: originalFullTableResult === webActive17Result,
+      note,
+    };
+  };
+  const probes = [
+    buildProbe(
+      '499-raw-center',
+      499,
+      12500,
+      24000,
+      '原始 Zone 499 ZoneData 中心；不是 legacy split499CenterResult 字段的探针坐标',
+    ),
+    buildProbe(
+      '410-420-shared-center',
+      499,
+      12500,
+      27500,
+      '410/420 共框中心；legacy shadowRecord.split499CenterResult 实际指向此探针',
+    ),
+    buildProbe('499-min-boundary', 499, 10000, 25000, '499 最小闭边界'),
+    buildProbe('499-left-boundary', 499, 10000, 25001, '499 左边界内一格'),
+    buildProbe('499-max-boundary', 499, 15000, 30000, '499 最大闭边界'),
+    buildProbe('499-outside-left-in-403', 499, 9999.99, 27500, '499 左侧外部落入 legacy 403'),
+    buildProbe('499-outside-parent', 499, -1, 13000, '499 父区外无命中回落'),
+    buildProbe('499-right-edge-in-407', 499, 15000, 27500, '499 右侧边缘落入 legacy 407'),
+  ];
+  return {
+    schema: 1,
+    schemaId: SPLIT_RESOLVER_AUTHORITY_SCHEMA,
+    workItem: 'RF-W073',
+    evidenceIds: ['E137', 'E140', 'E183'],
+    source: 'NewWorld.ZoneData+client zones.txt',
+    policy: {
+      webDefault: {
+        resolver: 'active17-split-resolver',
+        mode: 'active17-only',
+        currentBaseline: true,
+        openResidualIds: ['E140-R07', 'E183-R01', 'E183-R02'],
+      },
+      originalFullTable: {
+        resolver: 'resolveOriginalFullTableSplitZoneId',
+        mode: 'original-static-full-table',
+        runtimeClaim: false,
+        evidenceIds: ['E137', 'E140', 'E183'],
+      },
+    },
+    summary: {
+      comparableZoneCount: rows.length,
+      parityCount: byClass('match').length,
+      divergenceCount: rows.filter((row) => row.classification !== 'match').length,
+      fallbackToParentCount: byClass('fallback-to-parent').length,
+      activeCandidateRerouteCount: byClass('active-candidate-reroute').length,
+      parityZoneIds: byClass('match'),
+      fallbackToParentZoneIds: byClass('fallback-to-parent'),
+      activeCandidateRerouteZoneIds: byClass('active-candidate-reroute'),
+    },
+    probeSemantics: {
+      legacyProductField: 'overlays.zone420.shadowRecord.split499CenterResult',
+      legacyProbeId: '410-420-shared-center',
+      legacyProbeWorld: { x: 12500, y: 27500 },
+      raw499CenterProbeId: '499-raw-center',
+      raw499CenterWorld: { x: 12500, y: 24000 },
+      warning:
+        'legacy split499CenterResult 描述的是 410/420 共框中心，不是原始 Zone 499 中心；不得据此宣称 499 全边界与 active17 或原版一致。',
+    },
+    probes,
+    rows,
+  };
+}
+
+export function getSplitResolverAuthority() {
+  if (!cachedSplitResolverAuthority) {
+    cachedSplitResolverAuthority = buildSplitResolverAuthority();
+  }
+  return clone(cachedSplitResolverAuthority);
 }
 
 function buildShadowRecord() {
@@ -688,6 +1166,28 @@ function buildVisualComposition499() {
       sharedSourceZoneIds: ['410'],
       standalone410WorldPreserved: true,
     },
+    runtimeRenderPlan: {
+      runtimeTruthField: 'baseMapRuntime',
+      authoritativeRuntimeField: 'baseMapRuntimeAuthority',
+      sourceField: 'canonicalBaseMapLayers',
+      canonicalLayerCount: canonical.baseMapLayers,
+      layerCount: canonical.baseMapLayers,
+      rendererActivated: true,
+      activationState: 'canonical-runtime-active',
+      activationOwner: 'RF-W073',
+      compositionPolicy: 'web-combined-parent-composition-policy',
+      originalParentGroupProof: false,
+      historicalRenderPlanField: 'renderPlan',
+      historicalRenderPlanState: 'deferred-renderer-cutover',
+      standalone410WorldPreserved: true,
+      openResidualIds: [
+        'E140-R01',
+        'E140-R02',
+        'E140-R05',
+        'E183-R03',
+        'E183-R10',
+      ],
+    },
   };
 }
 
@@ -1021,6 +1521,7 @@ function buildBase410PathAnomaly() {
 
 function buildZoneAnomalyAuthority() {
   const selectors = parseClientZoneSelectors();
+  const selectorAuthority = getClientZoneSelectorAuthority();
   const record599 = selectors.find((record) => record.id === 599);
   const bounds599 = getZone('599')?.server?.bounds;
   if (!record599 || !bounds599) {
@@ -1145,6 +1646,16 @@ function buildZoneAnomalyAuthority() {
       parentBoundsGate: false,
       authoritative: false,
     },
+    selectorAuthority: {
+      schemaId: selectorAuthority.schemaId,
+      workItem: selectorAuthority.workItem,
+      sourceSha256: selectorAuthority.sourceSha256,
+      rule: selectorAuthority.rule,
+      authorityPolicy: selectorAuthority.authorityPolicy,
+      summary: selectorAuthority.summary,
+      zone499Evidence: selectorAuthority.zone499Evidence,
+      zone599Evidence: selectorAuthority.zone599Evidence,
+    },
   };
 }
 
@@ -1218,6 +1729,8 @@ function buildZoneAuthorityModel() {
     overlays: {
       zone420: overlay420,
     },
+    selectorAuthority: getClientZoneSelectorAuthority(),
+    splitResolverAuthority: getSplitResolverAuthority(),
     visual499: buildVisualComposition499(),
     travel: buildTravelZoneAuthority(),
     portalsAndCreateLocations: buildPortalAndCreateLocationAuthority(),
@@ -1275,6 +1788,23 @@ export function getZoneAuthoritySummary() {
     source: model.source,
     summary: model.summary,
     overlay420: model.overlays.zone420,
+    selectorAuthority: {
+      schemaId: model.selectorAuthority.schemaId,
+      workItem: model.selectorAuthority.workItem,
+      sourceSha256: model.selectorAuthority.sourceSha256,
+      rule: model.selectorAuthority.rule,
+      authorityPolicy: model.selectorAuthority.authorityPolicy,
+      summary: model.selectorAuthority.summary,
+      zone499Evidence: model.selectorAuthority.zone499Evidence,
+      zone599Evidence: model.selectorAuthority.zone599Evidence,
+    },
+    splitResolverAuthority: {
+      schemaId: model.splitResolverAuthority.schemaId,
+      workItem: model.splitResolverAuthority.workItem,
+      policy: model.splitResolverAuthority.policy,
+      summary: model.splitResolverAuthority.summary,
+      probeSemantics: model.splitResolverAuthority.probeSemantics,
+    },
     visual499: model.visual499,
     portalCoverage: {
       portalRows: model.portalsAndCreateLocations.portal.rawRowCount,

@@ -1,0 +1,1597 @@
+{
+  "schema": "gayax.rf-w073.historical-map-source-snapshot.v1",
+  "schemaVersion": 1,
+  "fixtureIdentifier": "map-source-observation-v1",
+  "evidenceId": "RF-W073",
+  "generatedAt": "2026-12-20T00:00:00.000Z",
+  "snapshotScope": "historical-frozen-for-E137-E140-E183",
+  "supersededBy": "RF-W073 runtime authority and metadata correction without historical rewriting",
+  "currentSourceDriftDoesNotInvalidateHistory": true,
+  "staticOnly": true,
+  "runtimeClaim": false,
+  "originCommits": {
+    "E137": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+    "E140": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+    "E140_RENDERER": "9a8c9191abb68af9907a746afe6a359b5b4eabb1",
+    "E183": "bd43aeea42dd7b2623fa223e58b53b2dd3a4922e"
+  },
+  "exactFileSet": [
+    "observations/e140-current-web-v1.json",
+    "snapshot-index.json",
+    "source/e137/gayax-web/public/app.js",
+    "source/e137/gayax-web/public/camera-math.js",
+    "source/e137/gayax-web/public/character-face-format.js",
+    "source/e137/gayax-web/public/character-mesh-format.js",
+    "source/e137/gayax-web/public/character-stage.js",
+    "source/e137/gayax-web/public/client-detail-runtime.js",
+    "source/e137/gayax-web/public/combat-approach.js",
+    "source/e137/gayax-web/public/combat-feedback.js",
+    "source/e137/gayax-web/public/etc-zone-identity.js",
+    "source/e137/gayax-web/public/frame-pacing.js",
+    "source/e137/gayax-web/public/game-app.js",
+    "source/e137/gayax-web/public/input-keymap.js",
+    "source/e137/gayax-web/public/interior-scene-camera.js",
+    "source/e137/gayax-web/public/item-card.js",
+    "source/e137/gayax-web/public/jump-prediction.js",
+    "source/e137/gayax-web/public/magic-assets.js",
+    "source/e137/gayax-web/public/movement-feel.js",
+    "source/e137/gayax-web/public/nif-controller-runtime.js",
+    "source/e137/gayax-web/public/predicted-movement.js",
+    "source/e137/gayax-web/public/skeletal-animation.js",
+    "source/e137/gayax-web/public/skill-ui.js",
+    "source/e137/gayax-web/public/terrain-collision.js",
+    "source/e137/gayax-web/public/terrain-culling.js",
+    "source/e137/gayax-web/public/terrain-patch-codec.js",
+    "source/e137/gayax-web/public/travel-route.js",
+    "source/e137/gayax-web/public/ui-icons.js",
+    "source/e137/gayax-web/public/village-prop-format.js",
+    "source/e137/gayax-web/public/world-renderer.js",
+    "source/e137/gayax-web/public/zone-map-ux.js",
+    "source/e137/gayax-web/scripts/audit-zone-authority-drift.mjs",
+    "source/e137/gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+    "source/e137/gayax-web/src/appearance-assets.js",
+    "source/e137/gayax-web/src/appearance-mesh.js",
+    "source/e137/gayax-web/src/appearance.js",
+    "source/e137/gayax-web/src/character-appearance.js",
+    "source/e137/gayax-web/src/character-assets.js",
+    "source/e137/gayax-web/src/character-init-format.js",
+    "source/e137/gayax-web/src/character-init.js",
+    "source/e137/gayax-web/src/client-detail-format.js",
+    "source/e137/gayax-web/src/client-detail.js",
+    "source/e137/gayax-web/src/client-map-format.js",
+    "source/e137/gayax-web/src/client-map-placement.js",
+    "source/e137/gayax-web/src/client-map.js",
+    "source/e137/gayax-web/src/client-terrain-format.js",
+    "source/e137/gayax-web/src/client-terrain.js",
+    "source/e137/gayax-web/src/client-world-alignment.js",
+    "source/e137/gayax-web/src/combat-art-assets.js",
+    "source/e137/gayax-web/src/combat-art.js",
+    "source/e137/gayax-web/src/config.js",
+    "source/e137/gayax-web/src/db.js",
+    "source/e137/gayax-web/src/e120-weapon-damage-data.js",
+    "source/e137/gayax-web/src/e120-weapon-damage.js",
+    "source/e137/gayax-web/src/e84-combat-table-data.js",
+    "source/e137/gayax-web/src/e99-skill-art-data.js",
+    "source/e137/gayax-web/src/environment-assets.js",
+    "source/e137/gayax-web/src/environment-layout.js",
+    "source/e137/gayax-web/src/environment-mesh.js",
+    "source/e137/gayax-web/src/errors.js",
+    "source/e137/gayax-web/src/etc-zone-assets.js",
+    "source/e137/gayax-web/src/game-data.js",
+    "source/e137/gayax-web/src/gameplay-engine.js",
+    "source/e137/gayax-web/src/jump-physics.js",
+    "source/e137/gayax-web/src/keyframe-format.js",
+    "source/e137/gayax-web/src/lookcode-presets.js",
+    "source/e137/gayax-web/src/magic-assets.js",
+    "source/e137/gayax-web/src/magic-frame-analysis.js",
+    "source/e137/gayax-web/src/magic-visual-map.js",
+    "source/e137/gayax-web/src/map-zone-authority.js",
+    "source/e137/gayax-web/src/mob-ai-exact.js",
+    "source/e137/gayax-web/src/mob-ai.js",
+    "source/e137/gayax-web/src/mob-presentation-spacing.js",
+    "source/e137/gayax-web/src/mob-runtime.js",
+    "source/e137/gayax-web/src/model-range-data.js",
+    "source/e137/gayax-web/src/model-ranges.js",
+    "source/e137/gayax-web/src/movement.js",
+    "source/e137/gayax-web/src/nif-format.js",
+    "source/e137/gayax-web/src/npc-appearance.js",
+    "source/e137/gayax-web/src/npc-gameplay.js",
+    "source/e137/gayax-web/src/object-archive.js",
+    "source/e137/gayax-web/src/patrol-nodes.js",
+    "source/e137/gayax-web/src/portal-assets.js",
+    "source/e137/gayax-web/src/realtime.js",
+    "source/e137/gayax-web/src/reference.js",
+    "source/e137/gayax-web/src/release-info.js",
+    "source/e137/gayax-web/src/scene-collision.js",
+    "source/e137/gayax-web/src/scene-grounding-attribution-qa.js",
+    "source/e137/gayax-web/src/scene-grounding-qa.js",
+    "source/e137/gayax-web/src/server.js",
+    "source/e137/gayax-web/src/spell-evidence-format.js",
+    "source/e137/gayax-web/src/terrain-format.js",
+    "source/e137/gayax-web/src/terrain-height.js",
+    "source/e137/gayax-web/src/terrain-patches.js",
+    "source/e137/gayax-web/src/terrain.js",
+    "source/e137/gayax-web/src/tobjects-archive.js",
+    "source/e137/gayax-web/src/travel-network.js",
+    "source/e137/gayax-web/src/ui-icons.js",
+    "source/e137/gayax-web/src/vegetation-layout.js",
+    "source/e137/gayax-web/src/village-prop-assets.js",
+    "source/e137/gayax-web/src/village-prop-catalog.js",
+    "source/e137/gayax-web/src/village-prop-mesh.js",
+    "source/e137/gayax-web/src/village-prop-placement.js",
+    "source/e137/gayax-web/src/water-assets.js",
+    "source/e137/gayax-web/src/water-placement.js",
+    "source/e137/gayax-web/src/water-qa.js",
+    "source/e137/gayax-web/src/water-runtime-assets.js",
+    "source/e137/gayax-web/src/water-runtime-wiring.js",
+    "source/e137/gayax-web/src/worlds.js",
+    "source/e137/gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+    "source/e140/gayax-web/public/world-renderer.js",
+    "source/e140/gayax-web/public/zone-map-ux.js",
+    "source/e140/gayax-web/scripts/map-seam-qa.mjs",
+    "source/e140/gayax-web/src/client-detail.js",
+    "source/e140/gayax-web/src/client-map.js",
+    "source/e140/gayax-web/src/environment-assets.js",
+    "source/e140/gayax-web/src/environment-layout.js",
+    "source/e140/gayax-web/src/map-zone-authority.js",
+    "source/e140/gayax-web/src/worlds.js",
+    "source/e183/gayax-web/src/map-zone-authority.js"
+  ],
+  "fileCount": 120,
+  "e137": {
+    "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+    "workspaceSourceSnapshotPaths": [
+      "gayax-web/src/map-zone-authority.js",
+      "gayax-web/src/client-map.js",
+      "gayax-web/src/reference.js",
+      "gayax-web/src/server.js",
+      "gayax-web/src/travel-network.js",
+      "gayax-web/src/worlds.js",
+      "gayax-web/public/app.js",
+      "gayax-web/public/game-app.js",
+      "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+      "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+      "gayax-web/scripts/audit-zone-authority-drift.mjs"
+    ],
+    "productionSourcePaths": [
+      "gayax-web/public/app.js",
+      "gayax-web/public/camera-math.js",
+      "gayax-web/public/character-face-format.js",
+      "gayax-web/public/character-mesh-format.js",
+      "gayax-web/public/character-stage.js",
+      "gayax-web/public/client-detail-runtime.js",
+      "gayax-web/public/combat-approach.js",
+      "gayax-web/public/combat-feedback.js",
+      "gayax-web/public/etc-zone-identity.js",
+      "gayax-web/public/frame-pacing.js",
+      "gayax-web/public/game-app.js",
+      "gayax-web/public/input-keymap.js",
+      "gayax-web/public/interior-scene-camera.js",
+      "gayax-web/public/item-card.js",
+      "gayax-web/public/jump-prediction.js",
+      "gayax-web/public/magic-assets.js",
+      "gayax-web/public/movement-feel.js",
+      "gayax-web/public/nif-controller-runtime.js",
+      "gayax-web/public/predicted-movement.js",
+      "gayax-web/public/skeletal-animation.js",
+      "gayax-web/public/skill-ui.js",
+      "gayax-web/public/terrain-collision.js",
+      "gayax-web/public/terrain-culling.js",
+      "gayax-web/public/terrain-patch-codec.js",
+      "gayax-web/public/travel-route.js",
+      "gayax-web/public/ui-icons.js",
+      "gayax-web/public/village-prop-format.js",
+      "gayax-web/public/world-renderer.js",
+      "gayax-web/public/zone-map-ux.js",
+      "gayax-web/src/appearance-assets.js",
+      "gayax-web/src/appearance-mesh.js",
+      "gayax-web/src/appearance.js",
+      "gayax-web/src/character-appearance.js",
+      "gayax-web/src/character-assets.js",
+      "gayax-web/src/character-init-format.js",
+      "gayax-web/src/character-init.js",
+      "gayax-web/src/client-detail-format.js",
+      "gayax-web/src/client-detail.js",
+      "gayax-web/src/client-map-format.js",
+      "gayax-web/src/client-map-placement.js",
+      "gayax-web/src/client-map.js",
+      "gayax-web/src/client-terrain-format.js",
+      "gayax-web/src/client-terrain.js",
+      "gayax-web/src/client-world-alignment.js",
+      "gayax-web/src/combat-art-assets.js",
+      "gayax-web/src/combat-art.js",
+      "gayax-web/src/config.js",
+      "gayax-web/src/db.js",
+      "gayax-web/src/e120-weapon-damage-data.js",
+      "gayax-web/src/e120-weapon-damage.js",
+      "gayax-web/src/e84-combat-table-data.js",
+      "gayax-web/src/e99-skill-art-data.js",
+      "gayax-web/src/environment-assets.js",
+      "gayax-web/src/environment-layout.js",
+      "gayax-web/src/environment-mesh.js",
+      "gayax-web/src/errors.js",
+      "gayax-web/src/etc-zone-assets.js",
+      "gayax-web/src/game-data.js",
+      "gayax-web/src/gameplay-engine.js",
+      "gayax-web/src/jump-physics.js",
+      "gayax-web/src/keyframe-format.js",
+      "gayax-web/src/lookcode-presets.js",
+      "gayax-web/src/magic-assets.js",
+      "gayax-web/src/magic-frame-analysis.js",
+      "gayax-web/src/magic-visual-map.js",
+      "gayax-web/src/map-zone-authority.js",
+      "gayax-web/src/mob-ai-exact.js",
+      "gayax-web/src/mob-ai.js",
+      "gayax-web/src/mob-presentation-spacing.js",
+      "gayax-web/src/mob-runtime.js",
+      "gayax-web/src/model-range-data.js",
+      "gayax-web/src/model-ranges.js",
+      "gayax-web/src/movement.js",
+      "gayax-web/src/nif-format.js",
+      "gayax-web/src/npc-appearance.js",
+      "gayax-web/src/npc-gameplay.js",
+      "gayax-web/src/object-archive.js",
+      "gayax-web/src/patrol-nodes.js",
+      "gayax-web/src/portal-assets.js",
+      "gayax-web/src/realtime.js",
+      "gayax-web/src/reference.js",
+      "gayax-web/src/release-info.js",
+      "gayax-web/src/scene-collision.js",
+      "gayax-web/src/scene-grounding-attribution-qa.js",
+      "gayax-web/src/scene-grounding-qa.js",
+      "gayax-web/src/server.js",
+      "gayax-web/src/spell-evidence-format.js",
+      "gayax-web/src/terrain-format.js",
+      "gayax-web/src/terrain-height.js",
+      "gayax-web/src/terrain-patches.js",
+      "gayax-web/src/terrain.js",
+      "gayax-web/src/tobjects-archive.js",
+      "gayax-web/src/travel-network.js",
+      "gayax-web/src/ui-icons.js",
+      "gayax-web/src/vegetation-layout.js",
+      "gayax-web/src/village-prop-assets.js",
+      "gayax-web/src/village-prop-catalog.js",
+      "gayax-web/src/village-prop-mesh.js",
+      "gayax-web/src/village-prop-placement.js",
+      "gayax-web/src/water-assets.js",
+      "gayax-web/src/water-placement.js",
+      "gayax-web/src/water-qa.js",
+      "gayax-web/src/water-runtime-assets.js",
+      "gayax-web/src/water-runtime-wiring.js",
+      "gayax-web/src/worlds.js"
+    ],
+    "sourceFileCount": 108,
+    "productionFileCount": 105,
+    "workspaceSourceCount": 11,
+    "sources": [
+      {
+        "logicalPath": "gayax-web/public/app.js",
+        "fixturePath": "source/e137/gayax-web/public/app.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 212970,
+        "lines": 5901,
+        "sha256": "815aabe2b4732a4c9fe2d5dc38a460d0e0262bf9f6f657bd0e581cf2a4f39827",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/camera-math.js",
+        "fixturePath": "source/e137/gayax-web/public/camera-math.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9570,
+        "lines": 373,
+        "sha256": "a003ed323e80cd796ce1b9866641d7aa36b64add19ed4e22327d097b79556127",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/character-face-format.js",
+        "fixturePath": "source/e137/gayax-web/public/character-face-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4710,
+        "lines": 124,
+        "sha256": "8d583cbf9f3f687036aeee20ca9930f705a3573883d159c9cfc000390612fa8e",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/character-mesh-format.js",
+        "fixturePath": "source/e137/gayax-web/public/character-mesh-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 8671,
+        "lines": 273,
+        "sha256": "e2fc63ab59f6e8015e8d6c23e2e152a08f67b442c25a3aaa1245120b22db6130",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/character-stage.js",
+        "fixturePath": "source/e137/gayax-web/public/character-stage.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 45733,
+        "lines": 1561,
+        "sha256": "1ef9f234bcddfb4d7d4f5210f96c5331709a55606b53f3d648f00f33e6dafb0b",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/client-detail-runtime.js",
+        "fixturePath": "source/e137/gayax-web/public/client-detail-runtime.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 13636,
+        "lines": 418,
+        "sha256": "f3b319d54111c814b20eaee4973d2b2758250fe5ca34f441078a0de9d66b0061",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/combat-approach.js",
+        "fixturePath": "source/e137/gayax-web/public/combat-approach.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 1938,
+        "lines": 81,
+        "sha256": "16cf008e165781eff3b466fd3e1e5e5995bd4209a978b8a691ca89bb5715bc5d",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/combat-feedback.js",
+        "fixturePath": "source/e137/gayax-web/public/combat-feedback.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 49492,
+        "lines": 1605,
+        "sha256": "b8662becfac95cf3820a8fbd4629abd82e84a25464d29e4e0105696a94f7fe96",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/etc-zone-identity.js",
+        "fixturePath": "source/e137/gayax-web/public/etc-zone-identity.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2695,
+        "lines": 107,
+        "sha256": "d18743b29ca48b7488cc5eb04a1203e5310d1392175a1cd82de30eb733e78b50",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/frame-pacing.js",
+        "fixturePath": "source/e137/gayax-web/public/frame-pacing.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 1713,
+        "lines": 67,
+        "sha256": "e992b4221f6bffa51459f9728fee67ea608bb7be59cb1900113c709c5a5652b8",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/game-app.js",
+        "fixturePath": "source/e137/gayax-web/public/game-app.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 267571,
+        "lines": 8195,
+        "sha256": "afadbab6fceabebd5cec7f5447d3dbeb711454aa6c96a7dcdb8feb8cf8834333",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/input-keymap.js",
+        "fixturePath": "source/e137/gayax-web/public/input-keymap.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 6050,
+        "lines": 225,
+        "sha256": "9191413203d8448eb4653f8f27bf506bfe70107c403f33e14dfd33d49ae616db",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/interior-scene-camera.js",
+        "fixturePath": "source/e137/gayax-web/public/interior-scene-camera.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 28499,
+        "lines": 931,
+        "sha256": "f4a412317f37893c5f7ec5392c61de09ed7f3e504074d8817f0626f440ca0841",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/item-card.js",
+        "fixturePath": "source/e137/gayax-web/public/item-card.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 24432,
+        "lines": 787,
+        "sha256": "2cc5a74d3c5c62aeef86c2ed38db9799436d3418c70ac4bc8ccc2b0427ba55fa",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/jump-prediction.js",
+        "fixturePath": "source/e137/gayax-web/public/jump-prediction.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 18543,
+        "lines": 662,
+        "sha256": "4638841b420771b1ccc8f870ecbee4c9a508659999d1046aa3bdb89b58c5ceb7",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/magic-assets.js",
+        "fixturePath": "source/e137/gayax-web/public/magic-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 13717,
+        "lines": 459,
+        "sha256": "89ca580f442d654737bf78f45f30b7562aa899544f77391801f9f52da5c34066",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/movement-feel.js",
+        "fixturePath": "source/e137/gayax-web/public/movement-feel.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 20650,
+        "lines": 736,
+        "sha256": "65bc3650e1812ae78f1e8f9d477fa4e63e431f0b836f2d001eae05662a0b9ce6",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/nif-controller-runtime.js",
+        "fixturePath": "source/e137/gayax-web/public/nif-controller-runtime.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 23814,
+        "lines": 771,
+        "sha256": "5517b5f0bc958f14129876417585c83d2dfc98d708704d9a509490dd67b61028",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/predicted-movement.js",
+        "fixturePath": "source/e137/gayax-web/public/predicted-movement.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4755,
+        "lines": 158,
+        "sha256": "954b0c49e59f717c1d7e4667c5b9769c4b7522c749cad72a90f0338a86310aa0",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/skeletal-animation.js",
+        "fixturePath": "source/e137/gayax-web/public/skeletal-animation.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 46169,
+        "lines": 1557,
+        "sha256": "acf13f71a254b1dd475086e37fc5c2215ed25148ce4737ca645ddb0291a5a7c4",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/skill-ui.js",
+        "fixturePath": "source/e137/gayax-web/public/skill-ui.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 3675,
+        "lines": 141,
+        "sha256": "6dae87207c4b9283107497feb0ac6756016afa37a737e3879e90b96d3e20116f",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/terrain-collision.js",
+        "fixturePath": "source/e137/gayax-web/public/terrain-collision.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 6075,
+        "lines": 192,
+        "sha256": "b612839449051b1991ff3f60a4f4e43557525e7d0655f876e887e4da63052314",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/terrain-culling.js",
+        "fixturePath": "source/e137/gayax-web/public/terrain-culling.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 12759,
+        "lines": 475,
+        "sha256": "e90149aee340de72690880870525931fd12c244f95a93b466f5ac8615ac1e963",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/terrain-patch-codec.js",
+        "fixturePath": "source/e137/gayax-web/public/terrain-patch-codec.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4950,
+        "lines": 153,
+        "sha256": "36a7c7e9e1e5955d6a0a3a6bc860300a3c86e50613974f22bf700139152adbcb",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/travel-route.js",
+        "fixturePath": "source/e137/gayax-web/public/travel-route.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 3678,
+        "lines": 126,
+        "sha256": "30f7557ff980767b51c916013e04ff60eb278b06d72f2adc351564510b4b3f8c",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/ui-icons.js",
+        "fixturePath": "source/e137/gayax-web/public/ui-icons.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 3460,
+        "lines": 136,
+        "sha256": "b57c8f822b2ae3090d29496d3ddfe97a546c85185f94a710341584689cd4b49e",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/village-prop-format.js",
+        "fixturePath": "source/e137/gayax-web/public/village-prop-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 3348,
+        "lines": 109,
+        "sha256": "829d82a5b8d63e16993230e8b58b862f53c9b4b121456297efa0a030a597bd67",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/world-renderer.js",
+        "fixturePath": "source/e137/gayax-web/public/world-renderer.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 455690,
+        "lines": 14326,
+        "sha256": "701b12e859c021b8762f928f176b0218debaef072a98a122f42a0f7b7947dd64",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/zone-map-ux.js",
+        "fixturePath": "source/e137/gayax-web/public/zone-map-ux.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 11654,
+        "lines": 393,
+        "sha256": "a6b488b788151274a6930a6f3df958ffe0939736ec44225663f1fd99097f302f",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/scripts/audit-zone-authority-drift.mjs",
+        "fixturePath": "source/e137/gayax-web/scripts/audit-zone-authority-drift.mjs",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 115689,
+        "lines": 2680,
+        "sha256": "a863573b2e8c2da301611f54257accb505b20a67b8a2fc134cbb104615d7246f",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+        "fixturePath": "source/e137/gayax-web/scripts/verify-rf-w020-portal-transaction.mjs",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 41869,
+        "lines": 1373,
+        "sha256": "0598b99f393ce47ab474ad84dc2c63007ed251033246dc793afb4ff414f6185a",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/appearance-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/appearance-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9575,
+        "lines": 308,
+        "sha256": "8e5defc941f63b68dda50f1743553d06568e2cf3efb2839190f8b7d287873fee",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/appearance-mesh.js",
+        "fixturePath": "source/e137/gayax-web/src/appearance-mesh.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 21796,
+        "lines": 662,
+        "sha256": "4f49cc9047b091c431297ceb9ef311dba003c600b665a35780cbc6c32c67f756",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/appearance.js",
+        "fixturePath": "source/e137/gayax-web/src/appearance.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 76847,
+        "lines": 2456,
+        "sha256": "f762cf03a88ac9bd0dcccf44d5c102311f1bb24136afa62eed4a65422c972f95",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/character-appearance.js",
+        "fixturePath": "source/e137/gayax-web/src/character-appearance.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 35153,
+        "lines": 980,
+        "sha256": "05e050cf6750e7285f23e00f13e981ade421a86056b611109919cb956a0e6675",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/character-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/character-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4038,
+        "lines": 140,
+        "sha256": "68647478d218260cff16383ed0ad21a6ece1f8d99aa41394f476883042568490",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/character-init-format.js",
+        "fixturePath": "source/e137/gayax-web/src/character-init-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 22230,
+        "lines": 797,
+        "sha256": "1407443b554695f09e0562bae03390cf94c491c6d0848f09899424dfa6648525",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/character-init.js",
+        "fixturePath": "source/e137/gayax-web/src/character-init.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 14589,
+        "lines": 449,
+        "sha256": "aa2a3de5ab56269e0ed3470f759ff7adf737eb94f7a5b8d8a7ebbe83dae3f353",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-detail-format.js",
+        "fixturePath": "source/e137/gayax-web/src/client-detail-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 19730,
+        "lines": 565,
+        "sha256": "a503dcd9668400b00ef1c57a60521268f00b8cd33cfe6550516fe1763bf2d66e",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-detail.js",
+        "fixturePath": "source/e137/gayax-web/src/client-detail.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9637,
+        "lines": 313,
+        "sha256": "5924aa4c6e0251f5219f445b89f395a0d11c86bd92ceb32c616b62b7034bfd7f",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-map-format.js",
+        "fixturePath": "source/e137/gayax-web/src/client-map-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4105,
+        "lines": 133,
+        "sha256": "cc943884a26fdf04ccfc36e5d81a0c80887482e20350877f16c22ee33adc551a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-map-placement.js",
+        "fixturePath": "source/e137/gayax-web/src/client-map-placement.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9336,
+        "lines": 284,
+        "sha256": "47d7b6e18521202062c72af96b6409b9d38e6ef94341bfa443b9d2c5f2352345",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-map.js",
+        "fixturePath": "source/e137/gayax-web/src/client-map.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 14621,
+        "lines": 463,
+        "sha256": "ab8f791e9cd7607e2cfbcf9a2291591b63e63fd975518f8e37e26aa3bcf94cb5",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-terrain-format.js",
+        "fixturePath": "source/e137/gayax-web/src/client-terrain-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 16066,
+        "lines": 469,
+        "sha256": "c463984af61d469f720f2f2c3eb25b956adf7d5e650289d7c7e09b8bb32141a8",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-terrain.js",
+        "fixturePath": "source/e137/gayax-web/src/client-terrain.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2917,
+        "lines": 87,
+        "sha256": "216d4e8d32c8ab118402f97c82d6e7c7ba050c8e41296df64317bfe063c465ae",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-world-alignment.js",
+        "fixturePath": "source/e137/gayax-web/src/client-world-alignment.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 5961,
+        "lines": 176,
+        "sha256": "577f515a2d7dd352e2c2854ad35292f81ebf7c92094c1b0bc0da90f5ec28c251",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/combat-art-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/combat-art-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2932,
+        "lines": 113,
+        "sha256": "ca4a1bca4a1dcc18ae0c07d3a7f37eaab8c8312cea3b6d769b41112ee28359c9",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/combat-art.js",
+        "fixturePath": "source/e137/gayax-web/src/combat-art.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 44977,
+        "lines": 1401,
+        "sha256": "ec5d3fae2b01e14c3e0be062dbae5876670f0323ea1299ce300269ea80cd9fbb",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/config.js",
+        "fixturePath": "source/e137/gayax-web/src/config.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 1125,
+        "lines": 37,
+        "sha256": "07f32dfb71afab9dc0c7c7448c0adfcfda3e317de8e9d7df982557389e49452a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/db.js",
+        "fixturePath": "source/e137/gayax-web/src/db.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 50753,
+        "lines": 1608,
+        "sha256": "05e677d6db9cce27b2b6ac68193cf81b2945109a3ebae9c8ed25b9cbedef2acf",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/e120-weapon-damage-data.js",
+        "fixturePath": "source/e137/gayax-web/src/e120-weapon-damage-data.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 23291,
+        "lines": 392,
+        "sha256": "31c0bcd2c0d6c5b9c80d954b2e71952e329602d5bb2d4b72ea46762563138dc5",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/e120-weapon-damage.js",
+        "fixturePath": "source/e137/gayax-web/src/e120-weapon-damage.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 19448,
+        "lines": 694,
+        "sha256": "78d1b712bac22b5dea632e83559af04fa30973769631a8cba4794c11d83cfeaa",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/e84-combat-table-data.js",
+        "fixturePath": "source/e137/gayax-web/src/e84-combat-table-data.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 22303,
+        "lines": 293,
+        "sha256": "8846f7a21a5c1707d975d3f2a466574852004fb5702bd4fca2af08990388ebf2",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/e99-skill-art-data.js",
+        "fixturePath": "source/e137/gayax-web/src/e99-skill-art-data.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 101439,
+        "lines": 422,
+        "sha256": "918e548d0890a18954ffe31b001e1147bab27ff993d521ffdc9c5f1848c1d14a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/environment-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/environment-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 31037,
+        "lines": 922,
+        "sha256": "4850bdb172a580bf42eb23463858856d2ec0fb55197aeba3875fc29e70df116b",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/environment-layout.js",
+        "fixturePath": "source/e137/gayax-web/src/environment-layout.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 61707,
+        "lines": 1927,
+        "sha256": "df5e62721e0c6590b2ab83c29b4db315d33f41c61bf39632d7b6a7e61d0da4e6",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/environment-mesh.js",
+        "fixturePath": "source/e137/gayax-web/src/environment-mesh.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 36679,
+        "lines": 1032,
+        "sha256": "13856dd8d00404f6fc654284adf3bb3010e4d6044e2c363628b2b64af6b6c3fe",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/errors.js",
+        "fixturePath": "source/e137/gayax-web/src/errors.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 179,
+        "lines": 8,
+        "sha256": "99760a1ff351a9c4e336757d476eb0135f5ad2829c3a14ced5a55c07ee855af4",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/etc-zone-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/etc-zone-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 7512,
+        "lines": 255,
+        "sha256": "a8c7ad7c2e145015fb7e0ba30ef401c0d8af1291f7cea620ed81283e40c8f9c6",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/game-data.js",
+        "fixturePath": "source/e137/gayax-web/src/game-data.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 8304,
+        "lines": 245,
+        "sha256": "0cfddc1eb390684d70ea68fca0e86fbe159738067743c47b58a70c659f650101",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/gameplay-engine.js",
+        "fixturePath": "source/e137/gayax-web/src/gameplay-engine.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 190518,
+        "lines": 6288,
+        "sha256": "97b4072240720e0e51c07cf1ca421a7b5bf40996c6210bf98968389df74fecc1",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/jump-physics.js",
+        "fixturePath": "source/e137/gayax-web/src/jump-physics.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 7642,
+        "lines": 280,
+        "sha256": "8706c12b0a6cd9e6d8469df266e9d882569b85d4ec3253892d022b3beb7f815f",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/keyframe-format.js",
+        "fixturePath": "source/e137/gayax-web/src/keyframe-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 15506,
+        "lines": 526,
+        "sha256": "44fb95d07261843adf0c12203579374c3e66b31d959ca8bc6f4c37126d53ac0a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/lookcode-presets.js",
+        "fixturePath": "source/e137/gayax-web/src/lookcode-presets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 6342,
+        "lines": 212,
+        "sha256": "d2e43dc6f41be474379cefb5f532e824538402eb0ecb9fb476980df9d15a2cdc",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/magic-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/magic-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 6588,
+        "lines": 210,
+        "sha256": "37403fe7d47d202420c25f1812bf47ba319d7efe4a26a25b9770a1389d2bf490",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/magic-frame-analysis.js",
+        "fixturePath": "source/e137/gayax-web/src/magic-frame-analysis.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 17037,
+        "lines": 574,
+        "sha256": "173188054e13998625309fbb91b729057c248c2abfa2a0fc87b99090b44f114d",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/magic-visual-map.js",
+        "fixturePath": "source/e137/gayax-web/src/magic-visual-map.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4275,
+        "lines": 111,
+        "sha256": "e0f124013e97e8a180e25edafdf6147ac02c8190282d15347bca0b0ea1cbf8c5",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/map-zone-authority.js",
+        "fixturePath": "source/e137/gayax-web/src/map-zone-authority.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 43926,
+        "lines": 1287,
+        "sha256": "78f71fef0f6b82265285c5682dee209ee8049cbd1baac5591f4b740c304c488f",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/mob-ai-exact.js",
+        "fixturePath": "source/e137/gayax-web/src/mob-ai-exact.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 31649,
+        "lines": 1043,
+        "sha256": "0ea562b61f39a7686192d02c0b0b0fa19bd7ea5c0f19a4bda28ccb9dab8bfcf6",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/mob-ai.js",
+        "fixturePath": "source/e137/gayax-web/src/mob-ai.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 21264,
+        "lines": 722,
+        "sha256": "81732b540759440090e77d09c859ca21a6d261003dae0b44423c5dc735585ae9",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/mob-presentation-spacing.js",
+        "fixturePath": "source/e137/gayax-web/src/mob-presentation-spacing.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 20626,
+        "lines": 657,
+        "sha256": "5e68bf67779785dd4579732f2d86367360bacb692aaf1c4fb28afc6bd42e90ec",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/mob-runtime.js",
+        "fixturePath": "source/e137/gayax-web/src/mob-runtime.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 62453,
+        "lines": 2060,
+        "sha256": "92959c76ec01e4baab7d7fa71a2bcf0f3f54f0fa3491226e79b73446b66b9f49",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/model-range-data.js",
+        "fixturePath": "source/e137/gayax-web/src/model-range-data.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2647,
+        "lines": 44,
+        "sha256": "f310521c7695a513dd5109d3aed20022ebbc83899f722a0265d874e479316fdd",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/model-ranges.js",
+        "fixturePath": "source/e137/gayax-web/src/model-ranges.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9152,
+        "lines": 297,
+        "sha256": "79d5537167f38a67750e0e1b5376c32aa45176063d9360065d2947eee3705e71",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/movement.js",
+        "fixturePath": "source/e137/gayax-web/src/movement.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 7365,
+        "lines": 259,
+        "sha256": "0b15a19fd7e7886c00c5673546a4ac90ccfefe87719c05aa79e21fb501d65d41",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/nif-format.js",
+        "fixturePath": "source/e137/gayax-web/src/nif-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 72067,
+        "lines": 2412,
+        "sha256": "0f94e47b34ee887f133a990621e6d6528b800956bb2382185c1b167bfc3290bd",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/npc-appearance.js",
+        "fixturePath": "source/e137/gayax-web/src/npc-appearance.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 17730,
+        "lines": 624,
+        "sha256": "78b3c4fd6ea35fdefd3602b016aff2ef58934397ac792467dd31979cbe6e80f7",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/npc-gameplay.js",
+        "fixturePath": "source/e137/gayax-web/src/npc-gameplay.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 9960,
+        "lines": 330,
+        "sha256": "e631773eacec30655dfc5518d55395b5b8dce68d7a390e303c0a8acd922f0108",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/object-archive.js",
+        "fixturePath": "source/e137/gayax-web/src/object-archive.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 1800,
+        "lines": 62,
+        "sha256": "af87e89926bfda1e80f3b7ff46c5ffefe95d500c5c7d63948743ac8d4c05f298",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/patrol-nodes.js",
+        "fixturePath": "source/e137/gayax-web/src/patrol-nodes.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2089,
+        "lines": 87,
+        "sha256": "869616674c0cf3d71e27b0a8652e2d187d8a92db3245f9e6fd5a721abbe1aba1",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/portal-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/portal-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 3427,
+        "lines": 126,
+        "sha256": "4e3ca41c757ba6be67499fef8aece374c859a614caea4bfcf46707ae077e8569",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/realtime.js",
+        "fixturePath": "source/e137/gayax-web/src/realtime.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 119298,
+        "lines": 3811,
+        "sha256": "0b5be6012ccd55f0808bdae92c2c0d64666d73bb42ed66ce88b46587c2ca3fef",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/reference.js",
+        "fixturePath": "source/e137/gayax-web/src/reference.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 38639,
+        "lines": 1054,
+        "sha256": "f096f717ca978133706515b4a0c616fdc48d5ad1ecf4e30b502a60400f577aa1",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/release-info.js",
+        "fixturePath": "source/e137/gayax-web/src/release-info.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 1154,
+        "lines": 44,
+        "sha256": "fbb6360a88fae53f00cef3ae638778ee7e945d3324d0cd62fe107143877a8e4c",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/scene-collision.js",
+        "fixturePath": "source/e137/gayax-web/src/scene-collision.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 35985,
+        "lines": 1059,
+        "sha256": "8fe24a1e98fed61c283adddf6ca8edf620ec0d5b2a569af644fdb9f635e2394a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/scene-grounding-attribution-qa.js",
+        "fixturePath": "source/e137/gayax-web/src/scene-grounding-attribution-qa.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 67584,
+        "lines": 1855,
+        "sha256": "b72f3672f0b1fcdaaac2c056d9a43d3d10d9c466cf197bbd5a30ae327a6af83d",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/scene-grounding-qa.js",
+        "fixturePath": "source/e137/gayax-web/src/scene-grounding-qa.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 83060,
+        "lines": 2661,
+        "sha256": "cd2c31dfe76cf0f169f88f7dc56959b215f92afb6f2f3d6758bf8078d2057f18",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/server.js",
+        "fixturePath": "source/e137/gayax-web/src/server.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 65960,
+        "lines": 2075,
+        "sha256": "4d8eb355d2107647f6fc6cae18c985bf72fe0118e4ecd10d0d1b64a718c5ff0f",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/spell-evidence-format.js",
+        "fixturePath": "source/e137/gayax-web/src/spell-evidence-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 12836,
+        "lines": 402,
+        "sha256": "bf0f7ada589450c24c61fd3e15694f73c1e9bfa8ccbdf10e862ec98e8cdaaf81",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/terrain-format.js",
+        "fixturePath": "source/e137/gayax-web/src/terrain-format.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2527,
+        "lines": 76,
+        "sha256": "3b2486cc2fa185ad0863e3d4c0e7c8629aa8b38d5327825c7423048f73caa45c",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/terrain-height.js",
+        "fixturePath": "source/e137/gayax-web/src/terrain-height.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 11345,
+        "lines": 400,
+        "sha256": "785ac0eb6f94f63948d64058cc52d4fe7b3e3970c0cde7e5d21a7ef4a051393a",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/terrain-patches.js",
+        "fixturePath": "source/e137/gayax-web/src/terrain-patches.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4641,
+        "lines": 143,
+        "sha256": "670e4f9188afa3d83b101c7adfa1290db673faa8d4108e93296364e8d72533fd",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/terrain.js",
+        "fixturePath": "source/e137/gayax-web/src/terrain.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4581,
+        "lines": 156,
+        "sha256": "f0f80460f0c6e991c14cd322bba0c705b9003917fe320a4a8d4c7abd5580886f",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/tobjects-archive.js",
+        "fixturePath": "source/e137/gayax-web/src/tobjects-archive.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2489,
+        "lines": 79,
+        "sha256": "56af6b9cd45e236f1572276eb3febc5324f28420fcbc4c25669b23aa76cf4a38",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/travel-network.js",
+        "fixturePath": "source/e137/gayax-web/src/travel-network.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 43145,
+        "lines": 1307,
+        "sha256": "fa60c3f3d35d37cc74f38dc7512bc710c9034966f51004e7affbd630147c3521",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/ui-icons.js",
+        "fixturePath": "source/e137/gayax-web/src/ui-icons.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 2810,
+        "lines": 113,
+        "sha256": "cd1c9601d2627f21a629022bdf9807780cccd008b8a70a73ca46e01e8e7e3ab1",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/vegetation-layout.js",
+        "fixturePath": "source/e137/gayax-web/src/vegetation-layout.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 23303,
+        "lines": 724,
+        "sha256": "0410b559c0149a54b1b944b2b1c992e84e6d50061470f18d0bb453045e02b5b0",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/village-prop-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/village-prop-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 4415,
+        "lines": 152,
+        "sha256": "6f79096b054346e910baa09e6a0e2405818f49e2198f11282d10ec8bde0a22c3",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/village-prop-catalog.js",
+        "fixturePath": "source/e137/gayax-web/src/village-prop-catalog.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 5164,
+        "lines": 191,
+        "sha256": "506b2f8ec692c082da308eb0cde9e0eee6c7ac39a1721bf6d50e9b48d476c1a4",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/village-prop-mesh.js",
+        "fixturePath": "source/e137/gayax-web/src/village-prop-mesh.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 15848,
+        "lines": 480,
+        "sha256": "9b2e5b829df7be328916ace8c8f5a0a6cb2a378140aec9452fe8bf849054dffe",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/village-prop-placement.js",
+        "fixturePath": "source/e137/gayax-web/src/village-prop-placement.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 10025,
+        "lines": 359,
+        "sha256": "06fda96dd20e51d06ba320ebbd93944881d9d0ccede5ff4c76b07bfa42f3a5c8",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/water-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/water-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 8761,
+        "lines": 338,
+        "sha256": "65dd1e9c5d29cd23f1df0cb7a54a6589e62d5c29e75ddb4f8c17215b92542869",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/water-placement.js",
+        "fixturePath": "source/e137/gayax-web/src/water-placement.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 16528,
+        "lines": 524,
+        "sha256": "948c75e6fdee374f1a6b4347b912a5b1b8f2cc4eab409b3f98da0cac767899e0",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/water-qa.js",
+        "fixturePath": "source/e137/gayax-web/src/water-qa.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 64767,
+        "lines": 1988,
+        "sha256": "77e4f2925bd15828222294f5d3f109551fd9bd49400c400b887957e3076458ed",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/water-runtime-assets.js",
+        "fixturePath": "source/e137/gayax-web/src/water-runtime-assets.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 46841,
+        "lines": 1597,
+        "sha256": "4d648124bc0e9fd1a51c641be65fb79c89e474c59eb33d6d5ca7ccea9c010259",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/water-runtime-wiring.js",
+        "fixturePath": "source/e137/gayax-web/src/water-runtime-wiring.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 13993,
+        "lines": 448,
+        "sha256": "6aec23bafacb2c727413b8c25f6524558bced20bc12e704bbfc7b4a133ec81e2",
+        "roles": [
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/worlds.js",
+        "fixturePath": "source/e137/gayax-web/src/worlds.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 33415,
+        "lines": 1032,
+        "sha256": "288502ee34d2eac170999119912fb8b82a0570202926bb350325cc479d4adc2a",
+        "roles": [
+          "workspace-source-snapshot",
+          "production-consumer-scan"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+        "fixturePath": "source/e137/gayax-web/test/rf-w020-portal-transaction-alignment.test.js",
+        "originCommit": "14cc7f5d45906be6f2917933a731c793da4af3aa",
+        "bytes": 28620,
+        "lines": 910,
+        "sha256": "2188cd285efd2316b8523035e6f22fecc8f7d6c0563f2aa6dc586b936b492d48",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      }
+    ]
+  },
+  "e140": {
+    "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+    "rendererOriginCommit": "9a8c9191abb68af9907a746afe6a359b5b4eabb1",
+    "sourceFileCount": 9,
+    "sources": [
+      {
+        "logicalPath": "gayax-web/src/client-map.js",
+        "fixturePath": "source/e140/gayax-web/src/client-map.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 14621,
+        "lines": 463,
+        "sha256": "ab8f791e9cd7607e2cfbcf9a2291591b63e63fd975518f8e37e26aa3bcf94cb5",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/map-zone-authority.js",
+        "fixturePath": "source/e140/gayax-web/src/map-zone-authority.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 44004,
+        "lines": 1289,
+        "sha256": "ad00aa2defd8c56b75a6e53fef86b364b88939d37da42db4202a0c29371564b2",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/environment-assets.js",
+        "fixturePath": "source/e140/gayax-web/src/environment-assets.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 31037,
+        "lines": 922,
+        "sha256": "4850bdb172a580bf42eb23463858856d2ec0fb55197aeba3875fc29e70df116b",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/environment-layout.js",
+        "fixturePath": "source/e140/gayax-web/src/environment-layout.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 61707,
+        "lines": 1927,
+        "sha256": "df5e62721e0c6590b2ab83c29b4db315d33f41c61bf39632d7b6a7e61d0da4e6",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/client-detail.js",
+        "fixturePath": "source/e140/gayax-web/src/client-detail.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 9637,
+        "lines": 313,
+        "sha256": "5924aa4c6e0251f5219f445b89f395a0d11c86bd92ceb32c616b62b7034bfd7f",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/src/worlds.js",
+        "fixturePath": "source/e140/gayax-web/src/worlds.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 33415,
+        "lines": 1032,
+        "sha256": "288502ee34d2eac170999119912fb8b82a0570202926bb350325cc479d4adc2a",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/world-renderer.js",
+        "fixturePath": "source/e140/gayax-web/public/world-renderer.js",
+        "originCommit": "9a8c9191abb68af9907a746afe6a359b5b4eabb1",
+        "bytes": 528641,
+        "lines": 16751,
+        "sha256": "6029c04b181c55b25c2ff55d873447cddeea39591bb60e6b510121dae5c9bc04",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/public/zone-map-ux.js",
+        "fixturePath": "source/e140/gayax-web/public/zone-map-ux.js",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 11654,
+        "lines": 393,
+        "sha256": "a6b488b788151274a6930a6f3df958ffe0939736ec44225663f1fd99097f302f",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      },
+      {
+        "logicalPath": "gayax-web/scripts/map-seam-qa.mjs",
+        "fixturePath": "source/e140/gayax-web/scripts/map-seam-qa.mjs",
+        "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+        "bytes": 12756,
+        "lines": 429,
+        "sha256": "1079588b3d88b5b29fa1d3836bd4f2707d51095fa02364c868a63bf01436a3f9",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      }
+    ],
+    "currentWebObservation": {
+      "logicalPath": "gayax-web/output/reverse-e140-499-410-authority-composition-seam-closure/authority-composition-matrix.json#currentWeb",
+      "fixturePath": "observations/e140-current-web-v1.json",
+      "originCommit": "2b4f23c57035ffe3d96376ea16e0258bde7a025e",
+      "derivedWithoutReexecutingHistoricalWebModules": true,
+      "bytes": 62953,
+      "lines": 2086,
+      "sha256": "b74002beca5066251d6a16d4e2193b12c2d7b6b8e1e390c61a476a25c84b52cf"
+    }
+  },
+  "e183": {
+    "originCommit": "bd43aeea42dd7b2623fa223e58b53b2dd3a4922e",
+    "sourceFileCount": 1,
+    "sources": [
+      {
+        "logicalPath": "gayax-web/src/map-zone-authority.js",
+        "fixturePath": "source/e183/gayax-web/src/map-zone-authority.js",
+        "originCommit": "bd43aeea42dd7b2623fa223e58b53b2dd3a4922e",
+        "bytes": 44004,
+        "lines": 1289,
+        "sha256": "ad00aa2defd8c56b75a6e53fef86b364b88939d37da42db4202a0c29371564b2",
+        "roles": [
+          "workspace-source-snapshot"
+        ]
+      }
+    ]
+  }
+}

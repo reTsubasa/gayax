@@ -7,6 +7,29 @@ export const WEB_KEYMAP_EVIDENCE = Object.freeze({
     'A-original-gayax-ini-separate-shortcut-equipment-skill-bag-windows',
 });
 
+export const ORIGINAL_KEY_MODIFIER_MASKS = Object.freeze({
+  Control: 0x01,
+  Alt: 0x02,
+  Win: 0x04,
+  Shift: 0x08,
+  Caps: 0x10,
+});
+
+export const ORIGINAL_SPACE_INPUT_CONTRACT = Object.freeze({
+  key: 'Space',
+  modifier: 0,
+  action: 0x200b,
+  originalName: 'Run',
+  jumpBranch: '0x200b->0x801d->0x0091->jump-initializer',
+  separateJumpBinding: Object.freeze({
+    key: 'V',
+    modifier: 0,
+    action: 0x2028,
+    originalName: 'Jump',
+    jumpBranch: '0x2028->0x8006',
+  }),
+});
+
 export const HOTBAR_SLOT_COUNT = 10;
 export const HOTBAR_KEY_CODES = Object.freeze([
   'Digit1',
@@ -141,6 +164,71 @@ export function isComposingKeyboardEvent(event) {
     || Number(event.which) === 229;
 }
 
+export function keyboardModifierMask(event = {}) {
+  let mask = 0;
+  if (event.ctrlKey === true) mask |= ORIGINAL_KEY_MODIFIER_MASKS.Control;
+  if (event.altKey === true) mask |= ORIGINAL_KEY_MODIFIER_MASKS.Alt;
+  if (event.metaKey === true) mask |= ORIGINAL_KEY_MODIFIER_MASKS.Win;
+  if (event.shiftKey === true) mask |= ORIGINAL_KEY_MODIFIER_MASKS.Shift;
+  if (
+    typeof event.getModifierState === 'function'
+    && event.getModifierState('CapsLock') === true
+  ) {
+    mask |= ORIGINAL_KEY_MODIFIER_MASKS.Caps;
+  }
+  return mask;
+}
+
+export function modifierMaskMatches(expectedMask, actualMask) {
+  const expected = Number(expectedMask) & 0xffff;
+  const actual = Number(actualMask) & 0xffff;
+  if (expected === 0xf000) return true;
+  if (expected === 0) return (actual & 0x0f) === 0;
+  return actual !== 0 && (actual & expected) !== 0;
+}
+
+export function isKeyupActionAllowed(action) {
+  return (Number(action) & 0xf000) === 0x4000;
+}
+
+export function resolveModifierKeyBinding(
+  rows,
+  keyCode,
+  modifierMask,
+  { release = false } = {},
+) {
+  if (!Array.isArray(rows)) return null;
+  const key = Number(keyCode);
+  for (const row of rows) {
+    if (!row || Number(row.key) !== key) continue;
+    if (!modifierMaskMatches(row.modifier, modifierMask)) continue;
+    if (release && !isKeyupActionAllowed(row.action)) return null;
+    return row;
+  }
+  return null;
+}
+
+export function jumpRejectionMessage(payload = {}) {
+  const supplied = typeof payload?.message === 'string'
+    ? payload.message.trim()
+    : '';
+  if (supplied) return supplied;
+  switch (payload?.code) {
+    case 'STALE_JUMP_INPUT':
+      return '跳跃输入已过期，请重试';
+    case 'JUMP_NOT_GROUNDED':
+      return '角色当前不在地面';
+    case 'JUMP_COOLDOWN':
+      return '跳跃尚在冷却';
+    case 'RATE_LIMITED':
+      return '跳跃输入过于频繁';
+    case 'PLAYER_DEAD':
+      return '角色已死亡，请等待复活';
+    default:
+      return '跳跃未能执行';
+  }
+}
+
 export function resolveKeyboardCommand(event, {
   typingTarget = false,
   modalOpen = false,
@@ -150,7 +238,7 @@ export function resolveKeyboardCommand(event, {
   if (!event || typeof event !== 'object' || typingTarget) return null;
   if (composing || isComposingKeyboardEvent(event)) return null;
   if (event.defaultPrevented) return null;
-  if (event.ctrlKey || event.altKey || event.metaKey) return null;
+  if (!modifierMaskMatches(0, keyboardModifierMask(event))) return null;
   const code = String(event.code ?? '');
   if (!code) return null;
   if (modalOpen) return null;

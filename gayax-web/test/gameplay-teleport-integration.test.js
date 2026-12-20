@@ -293,7 +293,7 @@ test('三国新手村建角、非法出生地与友好 NPC 攻击拒绝均端到
     assert.equal(network.data.stats.serverEvidenceEdges, 18);
     assert.equal(network.data.stats.webDerivedEdges, 0);
     assert.equal(network.data.stats.ticketRequiredEdges, 1);
-    assert.equal(network.data.stats.ticketRequiredDirections, 2);
+    assert.equal(network.data.stats.ticketRequiredDirections, 1);
 
     const rules = await request(baseUrl, '/api/gameplay/rules', { token });
     assert.equal(rules.status, 200);
@@ -1008,24 +1008,18 @@ test('跨图传送执行邻接、票券消费与在途锁校验，多跳无计�
     const travelSequence = ['499', '199', '599', '199', '499', '299'];
     let previousArrival = { x: character.x, y: character.y };
     for (const [index, destination] of travelSequence.entries()) {
-      if (index === 2) {
-        const persistedBeforeMissingTicket = app.database.getCharacter(
-          character.id,
-        );
-        const inventoryBeforeMissingTicket = app.database.getInventory(
-          character.id,
-        );
-        assert.equal(persistedBeforeMissingTicket.worldId, '199');
-        assert.equal(ticketRows(app, character.id, 2031).length, 0);
+      if (index === 3) {
+        const persistedBeforeMissingTicket = app.database.getCharacter(character.id);
+        const inventoryBeforeMissingTicket = app.database.getInventory(character.id);
+        assert.equal(persistedBeforeMissingTicket.worldId, '599');
+        assert.equal(ticketRows(app, character.id, 2030).length, 0);
         socket.discard('error');
         socket.discard('travel.arrived');
-        socket.send('world.travel', { worldId: '599' });
+        socket.send('world.travel', { worldId: '199' });
         const missingTicket = await socket.waitFor('error');
         assert.equal(missingTicket.payload.code, 'TRAVEL_TICKET_MISSING');
-        const persistedAfterMissingTicket = app.database.getCharacter(
-          character.id,
-        );
-        assert.equal(persistedAfterMissingTicket.worldId, '199');
+        const persistedAfterMissingTicket = app.database.getCharacter(character.id);
+        assert.equal(persistedAfterMissingTicket.worldId, '599');
         assert.ok(
           Math.abs(
             persistedAfterMissingTicket.x - persistedBeforeMissingTicket.x,
@@ -1042,11 +1036,10 @@ test('跨图传送执行邻接、票券消费与在途锁校验，多跳无计�
         );
         assert.equal(
           activeConnection(app, character.id).runtime.world.id,
-          '199',
+          '599',
         );
         assert.equal(activeConnection(app, character.id).translocate, null);
-        addTickets(app, character.id, [['2031', 2], ['2030', 1]]);
-        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 2);
+        addTickets(app, character.id, [['2030', 1]]);
         assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
       }
 
@@ -1109,11 +1102,11 @@ test('跨图传送执行邻接、票券消费与在途锁校验，多跳无计�
         assert.equal(inFlight.payload.code, 'TRAVEL_IN_FLIGHT');
         assert.equal(nestedAttempted, true);
         assert.equal(activeConnection(app, character.id).translocate, null);
-        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
-        assert.equal(ticketRows(app, character.id, 2030)[0].quantity, 1);
+        assert.equal(ticketRows(app, character.id, 2031).length, 0);
+        assert.equal(ticketRows(app, character.id, 2030).length, 0);
       } else if (index === 3) {
         assert.equal(ticketRows(app, character.id, 2030).length, 0);
-        assert.equal(ticketRows(app, character.id, 2031)[0].quantity, 1);
+        assert.equal(ticketRows(app, character.id, 2031).length, 0);
       }
 
       const persisted = app.database.getCharacter(character.id);
@@ -1190,7 +1183,7 @@ test('从新手村沿相邻传送阵可逐站抵达全部 17 张地图，并在�
     const ready = await socket.ready;
     assert.equal(ready.payload.world.id, village.zoneId);
     assert.equal(ready.payload.travel.node.starterVillage, true);
-    addTickets(app, character.id, [['2031', 1], ['2030', 1]]);
+    addTickets(app, character.id, [['2030', 1]]);
 
     const network = getTravelNetwork();
     const { steps, visited } = buildCoverageTravelSteps(village.zoneId);

@@ -145,7 +145,7 @@ test('缺失或非法 model_num2idx 回退整数 7，空实体回退 15', () => 
   }
 });
 
-test('攻击距离直接使用 raw height 百分比且保持浮点不取整', () => {
+test('攻击距离直接使用 raw height 百分比并按原版三处 f32 store 结算', () => {
   const rawHeight = describeAttackableDistance(
     { model: 1006, height: 200, weaponAttackRange: 0 },
     { model: 1, height: 100 },
@@ -162,9 +162,13 @@ test('攻击距离直接使用 raw height 百分比且保持浮点不取整', ()
   );
   assert.equal(fractional.modelAttackRange, 11);
   assert.equal(fractional.targetStruckRange, 24);
-  assertClose(fractional.attackerPart, 16.94);
-  assertClose(fractional.targetPart, 8.88);
-  assertClose(fractional.rawTotal, 25.82);
+  assert.equal(fractional.attackerPart, Math.fround(16.94));
+  assert.equal(fractional.targetRawPart, Math.fround(8.88));
+  assert.equal(fractional.targetPart, Math.fround(8.88));
+  assert.equal(
+    fractional.rawTotal,
+    Math.fround(Math.fround(16.94) + Math.fround(8.88)),
+  );
   assert.equal(fractional.value, fractional.rawTotal);
   assert.equal(fractional.minFallbackApplied, false);
 });
@@ -177,8 +181,11 @@ test('玩家默认剑与蜈蚣原版样本按完整浮点公式结算', () => {
   assert.equal(playerSword.modelAttackRange, 7);
   assert.equal(playerSword.targetStruckRange, 4);
   assertClose(playerSword.attackerPart, 107);
-  assertClose(playerSword.targetPart, 3.6);
-  assertClose(playerSword.value, 110.6);
+  assert.equal(playerSword.targetPart, Math.fround(3.6));
+  assert.equal(
+    playerSword.value,
+    Math.fround(107 + Math.fround(3.6)),
+  );
   assert.deepEqual(playerSword.fallbackReasons, [
     'ATTACKER_MODEL_LOOKUP_FALLBACK_7',
   ]);
@@ -189,13 +196,14 @@ test('玩家默认剑与蜈蚣原版样本按完整浮点公式结算', () => {
   );
   assert.equal(ant.modelAttackRange, 6);
   assert.equal(ant.targetStruckRange, 7);
-  assertClose(ant.attackerPart, 5.4);
+  assert.equal(ant.attackerPart, Math.fround(5.4));
   assertClose(ant.targetPart, 7);
-  assertClose(ant.value, 12.4);
+  const antDistance = Math.fround(Math.fround(5.4) + 7);
+  assert.equal(ant.value, antDistance);
   assert.equal(getAttackableDistance({ model: 1027, height: 90 }, {
     model: null,
     height: 100,
-  }), 12.4);
+  }), antDistance);
   assert.equal(resolveAttackableDistance, getAttackableDistance);
 });
 

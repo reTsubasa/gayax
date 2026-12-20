@@ -11,6 +11,12 @@ import {
   renderRfW027Markdown,
 } from '../src/scene-grounding-attribution-qa.js';
 
+const ZONE299_E205_PENDING_GROUPS = 2929;
+const ZONE299_E205_SKIPPED_DOOR_GROUPS = 3;
+const ZONE299_E205_NON_MATERIALIZED_GROUPS =
+  ZONE299_E205_PENDING_GROUPS + ZONE299_E205_SKIPPED_DOOR_GROUPS;
+const PRE_E205_RUNTIME_MATERIALIZED_ENTITIES = 14085;
+
 let realReportPromise = null;
 
 function getRealReport() {
@@ -488,15 +494,74 @@ test('RF-W027 真实基线锁定环境、NPC、运行态与巡逻归因计数', 
   });
   const runtimeProbe = report.npcs.runtimeProbe;
   assert.equal(runtimeProbe.sourceGroups, 15075);
-  assert.equal(runtimeProbe.materializedEntities, 14085);
-  assert.equal(runtimeProbe.over10Entities, 1243);
+  assert.equal(
+    runtimeProbe.materializedEntities,
+    PRE_E205_RUNTIME_MATERIALIZED_ENTITIES
+      - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+  );
+  assert.equal(runtimeProbe.over10Entities, 1139);
+  assert.equal(runtimeProbe.over10Groups, 1139);
   assert.equal(runtimeProbe.landResolvedOver10Entities, 0);
-  assert.equal(runtimeProbe.over10ByResolutionReason['radius-zero-table-z'], 996);
-  assert.equal(runtimeProbe.over10ByResolutionReason['sampled-water-table-z'], 247);
+  assert.equal(
+    runtimeProbe.over10ByResolutionReason['radius-zero-preserve-table-z'],
+    25,
+  );
+  assert.equal(runtimeProbe.over10ByResolutionReason['radius-zero-table-z'], 909);
+  assert.equal(runtimeProbe.over10ByResolutionReason['sampled-water-table-z'], 205);
+  assert.equal(
+    runtimeProbe.over10ByResolutionReason['radius-zero-preserve-table-z']
+      + runtimeProbe.over10ByResolutionReason['radius-zero-table-z']
+      + runtimeProbe.over10ByResolutionReason['sampled-water-table-z'],
+    runtimeProbe.over10Entities,
+  );
   assert.deepEqual(runtimeProbe.policyConsistency, {
     sampledLandOver10MustBeZero: true,
     allOver10RetainedTableZ: true,
   });
+  const zone299Runtime = runtimeProbe.byZone['299'];
+  assert.equal(zone299Runtime.sourceGroups, 3865);
+  assert.equal(zone299Runtime.materializedEntities, 536);
+  assert.equal(zone299Runtime.over10Entities, 25);
+  assert.deepEqual(zone299Runtime.entityCountByResolutionReason, {
+    'radius-zero-preserve-table-z': 536,
+  });
+  assert.deepEqual(zone299Runtime.over10ByResolutionReason, {
+    'radius-zero-preserve-table-z': 25,
+  });
+  const zone299Grounding = zone299Runtime.zone299Grounding;
+  assert.ok(zone299Grounding);
+  assert.equal(zone299Grounding.schema, 'gayax.zone299-spawn-grounding-runtime.v1');
+  assert.equal(zone299Grounding.mode, 'manifest-e205-grounded');
+  assert.equal(zone299Grounding.forcedStrictLayout, true);
+  assert.equal(zone299Grounding.manifestProvenanceGroups, 3865);
+  assert.equal(zone299Grounding.validNpcGroups, 3468);
+  assert.equal(zone299Grounding.eligibleNpcGroups, 3465);
+  assert.equal(zone299Grounding.radiusZeroResolvedGroups, 536);
+  assert.equal(zone299Grounding.radiusZeroMaterialized, 536);
+  assert.equal(
+    zone299Grounding.radiusPositivePendingGroups,
+    ZONE299_E205_PENDING_GROUPS,
+  );
+  assert.equal(
+    zone299Grounding.skippedDoorObjectSpawn,
+    ZONE299_E205_SKIPPED_DOOR_GROUPS,
+  );
+  assert.equal(
+    zone299Grounding.radiusZeroResolvedGroups
+      + zone299Grounding.radiusPositivePendingGroups
+      + zone299Grounding.skippedDoorObjectSpawn,
+    zone299Grounding.validNpcGroups,
+  );
+  assert.equal(zone299Grounding.doorObjectSpawnsAudited, 3);
+  assert.equal(zone299Grounding.doorObjectSpawns.length, 3);
+  for (const door of zone299Grounding.doorObjectSpawns) {
+    assert.equal(door.positionWorld.z, 0);
+    assert.equal(door.doorRuntime.eventRuntimeStatus, 'open');
+    assert.equal(door.doorRuntime.collisionRuntimeStatus, 'open');
+    assert.equal(door.doorRuntime.visibilityRuntimeStatus, 'open');
+    assert.equal(door.doorRuntime.webApplyAllowed, false);
+  }
+  assert.equal(zone299Grounding.originalParityClaimed, false);
 
   assert.equal(report.patrols.summary.pathCount, 126);
   assert.equal(report.patrols.summary.nodeCount, 1310);

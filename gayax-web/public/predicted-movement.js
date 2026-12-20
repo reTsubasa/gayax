@@ -1305,6 +1305,7 @@ export function stepPrediction(state, {
   supportRadiusClient = BASE_ONLY_CODE2_SUPPORT_RADIUS_CLIENT,
   supportMode = BASE_ONLY_CODE2_SUPPORT_MODE,
   supportState = null,
+  fallbackGround = null,
 } = {}) {
   if (!state || typeof state !== 'object') return null;
   const now = finiteNumber(timestamp, state.at);
@@ -1354,7 +1355,9 @@ export function stepPrediction(state, {
     y: state.y,
     z: optionalFiniteNumber(z) ?? optionalFiniteNumber(state.z),
     baseHeight: sampledBaseGround,
-    fallbackGround: sampledBaseGround,
+    fallbackGround:
+      sampledBaseGround
+      ?? optionalFiniteNumber(fallbackGround),
     radiusClient: supportRadiusClient,
     mode: supportMode,
     state: supportState,

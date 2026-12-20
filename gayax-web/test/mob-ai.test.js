@@ -433,8 +433,8 @@ test('stepMobAi 在当前目标失效前重选，结果为空时单次调用即�
   assert.equal(doomed.evadeStartedAt, NOW_MS);
 });
 
-test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级怪仍会追击反击', () => {
-  assert.equal(MOB_AI_RULES.lowLevelPassiveThreshold, 20);
+test('默认不设低等级被动门，显式阈值仅保留为兼容覆盖', () => {
+  assert.equal(MOB_AI_RULES.lowLevelPassiveThreshold, 0);
   assert.equal(resolveMobLevel({
     selectedLevel: 20,
     level: { min: 1, max: 3 },
@@ -443,9 +443,13 @@ test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级
   assert.equal(resolveMobLevel({ level: { min: 1, max: 19 } }), 19);
   assert.equal(resolveMobLevel({}), null);
 
+  const legacyPassiveRules = {
+    ...MOB_AI_RULES,
+    lowLevelPassiveThreshold: 20,
+  };
   for (const level of [1, 19]) {
-    const mob = makeMob({
-      id: `mob:passive:${level}`,
+    const activeMob = makeMob({
+      id: `mob:canonical-active:${level}`,
       x: 0,
       y: 0,
       aggroRange: 200,
@@ -453,12 +457,29 @@ test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级
       selectedLevel: level,
     });
     const player = makePlayer({ x: 100, y: 0 });
-    assert.equal(isLowLevelPassiveMob(mob), true);
-    const result = stepMob(mob, { players: [player] });
-    assert.equal(result.state, MOB_AI_STATES.idle);
-    assert.equal(result.targetId, null);
-    assert.equal(result.attackTargetId, null);
-    assert.equal(mob.aggroTargetId, null);
+    assert.equal(isLowLevelPassiveMob(activeMob), false);
+    const activeResult = stepMob(activeMob, { players: [player] });
+    assert.equal(activeResult.state, MOB_AI_STATES.chase);
+    assert.equal(activeResult.targetId, player.id);
+    assert.equal(activeMob.aggroTargetId, player.id);
+
+    const legacyMob = makeMob({
+      id: `mob:legacy-passive:${level}`,
+      x: 0,
+      y: 0,
+      aggroRange: 200,
+      positionType: 'fixed',
+      selectedLevel: level,
+    });
+    assert.equal(isLowLevelPassiveMob(legacyMob, legacyPassiveRules), true);
+    const legacyResult = stepMob(legacyMob, {
+      players: [player],
+      rules: legacyPassiveRules,
+    });
+    assert.equal(legacyResult.state, MOB_AI_STATES.idle);
+    assert.equal(legacyResult.targetId, null);
+    assert.equal(legacyResult.attackTargetId, null);
+    assert.equal(legacyMob.aggroTargetId, null);
   }
 
   const activeMob = makeMob({
@@ -488,8 +509,11 @@ test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级
   });
   const chaserPlayer = makePlayer({ x: 100, y: 0 });
   const beforeHit = stepMob(lowLevelChaser, { players: [chaserPlayer] });
-  assert.equal(beforeHit.targetId, null);
-  assert.equal(lowLevelChaser.aggroTargetId, null);
+  assert.equal(beforeHit.state, MOB_AI_STATES.chase);
+  assert.equal(beforeHit.targetId, chaserPlayer.id);
+  assert.equal(beforeHit.moved, true);
+  assert.equal(lowLevelChaser.x, 2.5);
+  assert.equal(lowLevelChaser.aggroTargetId, chaserPlayer.id);
 
   lowLevelChaser.aggroTargetId = chaserPlayer.id;
   lowLevelChaser.aiState = MOB_AI_STATES.chase;
@@ -497,7 +521,7 @@ test('等级低于 20 不主动索敌，达到 20 恢复主动，受击后低级
   assert.equal(chaseResult.state, MOB_AI_STATES.chase);
   assert.equal(chaseResult.targetId, chaserPlayer.id);
   assert.equal(chaseResult.moved, true);
-  assert.equal(lowLevelChaser.x, 2.5);
+  assert.equal(lowLevelChaser.x, 5);
 
   lowLevelChaser.x = 70;
   const attackResult = stepMob(lowLevelChaser, {

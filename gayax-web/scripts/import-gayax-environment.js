@@ -15,6 +15,10 @@ import {
   buildEnvironmentMeshPackage,
 } from '../src/environment-mesh.js';
 import {
+  ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+  mergeEnvironmentRawNifStateSummaries,
+} from '../public/environment-nif-state.js';
+import {
   createKeyStream,
   decodeGrsResource,
   readGrsFile,
@@ -708,6 +712,24 @@ export function importEnvironment({
   const scatterAssetEntries = assetSummaries.filter(
     (asset) => asset.source.modelUsage?.includes('scatter'),
   );
+  const groupAssetSummaries = assetSummaries.filter(
+    (asset) => asset.role === 'group',
+  );
+  const rawNifStateCensus = {
+    schemaVersion: ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+    groupAssets: {
+      assetCount: groupAssetSummaries.length,
+      ...mergeEnvironmentRawNifStateSummaries(
+        groupAssetSummaries.map((asset) => asset.summary.rawNifState),
+      ),
+    },
+    allAssets: {
+      assetCount: assetSummaries.length,
+      ...mergeEnvironmentRawNifStateSummaries(
+        assetSummaries.map((asset) => asset.summary.rawNifState),
+      ),
+    },
+  };
   const scatterOnlyAssetEntries = assetSummaries.filter(
     (asset) => asset.role === 'scatter',
   );
@@ -780,6 +802,7 @@ export function importEnvironment({
       (total, asset) => total + (asset.summary.materialColoredShapes ?? 0),
       0,
     ),
+    rawNifState: rawNifStateCensus,
     skippedEmptyShapes: assetSummaries.reduce(
       (total, asset) => total + asset.summary.skippedEmptyShapes,
       0,
@@ -811,6 +834,8 @@ export function importEnvironment({
     status: 'ready',
     source: ENVIRONMENT_SOURCE,
     packageFormat: ENVIRONMENT_MESH_PACKAGE_FORMAT,
+    rawNifStateSchema: ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+    rawNifStateCensus,
     category: ENVIRONMENT_MESH_CATEGORY,
     evidence: {
       layoutSource:
@@ -829,6 +854,8 @@ export function importEnvironment({
         'TOB elevation 原始值及 /20 换算值均归档；普通 TOB type2 建筑与 GOB 组合按原客户端安装公式直接使用 elevation/20 作为权威平移，不做加载期地形采样；type4 坡度分支例外仍待闭合。',
       normalizationPolicy:
         '直接渲染的 TOB type2 建筑与 GOB 组合使用 preserve-origin 保留 NIF 源 pivot；散布与植被继续将最低点归零到 Y=0，并在运行时显式锚定地形。',
+      rawNifState:
+        '每个输出 primitive 在 rawNifState 中保留 component-local NIF 块号下的 NiStencilProperty 与 NiZBufferProperty 原字段；group 资产中的 58 个显式 stencil 与 2718 个 ZBuffer 可按 primitive 回读，缺失 stencil 保持 null 不补默认 descriptor。当前 GPU cull/depth/stencil 行为未改变，E182-R01–R04、R07、R08 继续 open。',
       untexturedShapesPolicy:
         '渲染阶段按 NiAVObject 位 0x0001 m_bAppCulled 与 collision/collsion/_col 分支名称过滤可见性，并以 NiMaterialProperty 材质色渲染；位 0 不再被称为碰撞代理，碰撞候选提取在 scene-collision 中单独按 m_ePropagate/nocollision 语义判定。',
       collisionCandidatePolicy:
@@ -913,6 +940,7 @@ export function importEnvironment({
       `散布物另有 ${layout.scatter.outOfBoundsRecords.length} 条 type3 越界记录与 ${layout.scatter.unresolvedReferences.length} 条 type4 模型越表记录（id=${layout.scatter.summary.unresolvedModelIds.join(',')}），均不进入 scatter.layoutsByZone。`,
       `散布物引用的 ${layout.scatter.summary.referencedUniqueModelCount} 个模型中 ${scatterFailureAssets.length} 个 NIF 失败，影响 ${scatterFailedInstances} 条界内实例；失败模型不以占位模型替代，仍保留在布局中供诊断。`,
       '环境 NIF 解析已按原始布局补全 NiDirectionalLight、NiShadeProperty、NiPalette、NiGeomMorpherController 与 NiMorphData，并保持声明块数和块边界严格校验；ge_fire02.NIF 的可见三角形按真实 NiMaterialProperty 材质色恢复。',
+      '环境 primitive 现在逐项保留 raw NIF stencil/ZBuffer；缺失 stencil 不补默认 descriptor，raw 状态当前只用于审计和消费者诊断，不改变 GPU cull/depth/stencil 可见行为，也不构成原版运行态或像素 parity。',
       'NIF 中 42,000+ 个子网格因 NiAVObject 位 0x0001（m_bAppCulled）或 collision/collsion/_col 渲染分支启发式不作为可见建筑几何渲染；这些计数只描述渲染可见性，不参与碰撞门控。',
       '静态碰撞诊断按 E76/E77 提取 m_ePropagate 非 4（含 nocollision→4）的 NIF 三角网格并接入空间候选索引；XZ 凸包投影仍是 C 级诊断模型，尚未接入权威移动碰撞、原版三角网扫掠或垂直平台层。普通 TOB type2 建筑与 GOB 组合使用源 pivot 与权威 elevation，type4 散布仍保留例外边界；GOB 与 TOB 散布物 flags 的低位字节与 bit15 旋转矩阵已按原版函数接入，其余标志位的碰撞/阴影/动画语义仍未解析。',
     ],
@@ -933,6 +961,8 @@ export function importEnvironment({
     status: 'ready',
     source: ENVIRONMENT_SOURCE,
     packageFormat: ENVIRONMENT_MESH_PACKAGE_FORMAT,
+    rawNifStateSchema: ENVIRONMENT_NIF_RAW_STATE_SCHEMA,
+    rawNifStateCensus,
     placementStatus: archive.placementStatus,
     output: 'imports/gayax-environment.json',
     outputBytes: archiveBuffer.length,
@@ -1046,7 +1076,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       + `未决 ${summary.scatterUnresolvedReferences}，可绘制 ${summary.scatterDrawableInstances}）、`
       + `失败模型 ${summary.failedMeshAssets} 个；type10 颜色/效果实体 `
       + `${summary.type10ColorEffectRecords} 条；type6 noconvert 诊断 `
-      + `${summary.type6NoconvertRecords} 条；`
+      + `${summary.type6NoconvertRecords} 条；group raw NIF 状态 `
+      + `${summary.rawNifState.groupAssets.explicitStencilPrimitives} 显式 stencil / `
+      + `${summary.rawNifState.groupAssets.zBufferPrimitives} ZBuffer primitive；`
       + `归档 ${output}（${result.archiveBytes.length} 字节，${result.archiveSha256}）。`,
   );
 }

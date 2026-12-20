@@ -44,8 +44,29 @@ function createItem(overrides = {}) {
     delayByte: 50,
     tier: 40,
     grade: 97,
-    features: [-1, -1, -1, -1, -1, -1, -1, -1],
-    values: [0, 0, 0, 0, 0, 0, 0, 0],
+    ...overrides,
+  };
+}
+
+function createRandomStats(
+  features = [-1, -1, -1, -1, -1, -1, -1, -1],
+  values = [0, 0, 0, 0, 0, 0, 0, 0],
+) {
+  return features.map((keySigned16, index) => ({
+    keySigned16,
+    valueSigned16: values[index] ?? 0,
+  }));
+}
+
+function createSlotRecord({
+  grade = 97,
+  features,
+  values,
+  ...overrides
+} = {}) {
+  return {
+    grade,
+    randomStats: createRandomStats(features, values),
     ...overrides,
   };
 }
@@ -307,8 +328,6 @@ test('craft getter clamps tier and column, quantizes f32, and gates grade 97..11
   const itemBase = createItem({
     tier: 40,
     grade: 97,
-    features: [-0x1592, -0x1591, -0x1590, -1, -1, -1, -1, -1],
-    values: [300, 20, -10, 222, 333, 444, 555, 666],
   });
   const slotRecord = { grade: 103, tier: 70, category: 15, delayByte: 99 };
   assert.deepEqual(
@@ -360,10 +379,13 @@ test('weapon min/max apply craft column 0, signed-16 sentinels, and fallback', (
   const itemBase = createItem({
     tier: 40,
     grade: 97,
+  });
+  const slotRecord = createSlotRecord({
+    grade: 103,
+    tier: 70,
     features: [-0x1592, -0x1591, -0x1590, -1, -1, -1, -1, -1],
     values: [300, 20, -10, 222, 333, 444, 555, 666],
   });
-  const slotRecord = { grade: 103, tier: 70 };
   deepFreeze(itemBase);
   deepFreeze(slotRecord);
   const trace = [];
@@ -402,43 +424,65 @@ test('weapon min/max apply craft column 0, signed-16 sentinels, and fallback', (
     },
   ]);
 
-  const fallback = createItem({
-    features: Array(8).fill(-1),
-  });
+  const fallback = createItem();
+  const fallbackSlotRecord = createSlotRecord({ grade: 103 });
   assert.deepEqual(
     [
-      resolveE120WeaponMin({ baseStat: 40, itemBase: fallback, slotRecord }),
-      resolveE120WeaponMax({ baseStat: 80, itemBase: fallback, slotRecord }),
+      resolveE120WeaponMin({
+        baseStat: 40,
+        itemBase: fallback,
+        slotRecord: fallbackSlotRecord,
+      }),
+      resolveE120WeaponMax({
+        baseStat: 80,
+        itemBase: fallback,
+        slotRecord: fallbackSlotRecord,
+      }),
       resolveE120WeaponMin({ baseStat: 40, itemBase: fallback, slotRecord: null }),
       resolveE120WeaponMax({ baseStat: 80, itemBase: fallback, slotRecord: null }),
     ],
     [42, 84, 40, 80],
   );
 
-  const firstSentinelWins = createItem({
+  const firstSentinelWins = createSlotRecord({
+    grade: 100,
     features: [-0x1591, -0x1591, -1, -1, -1, -1, -1, -1],
     values: [0, 100, 0, 0, 0, 0, 0, 0],
   });
   assert.equal(
     resolveE120WeaponMin({
       baseStat: 40,
-      itemBase: firstSentinelWins,
-      slotRecord: null,
+      itemBase: createItem(),
+      slotRecord: firstSentinelWins,
     }),
     40,
   );
 
-  const signedValueItem = createItem({
+  const signedValueRecord = createSlotRecord({
+    grade: 100,
     features: [-0x1591, -1, -1, -1, -1, -1, -1, -1],
     values: [-0x8000, 0, 0, 0, 0, 0, 0, 0],
   });
   assert.equal(
     resolveE120WeaponMin({
       baseStat: 100,
-      itemBase: signedValueItem,
-      slotRecord: null,
+      itemBase: createItem(),
+      slotRecord: signedValueRecord,
     }),
     -32668,
+  );
+
+  const itemBaseWithMisfiledFeatures = createItem({
+    features: [-0x1591, -1, -1, -1, -1, -1, -1, -1],
+    values: [-0x8000, 0, 0, 0, 0, 0, 0, 0],
+  });
+  assert.equal(
+    resolveE120WeaponMin({
+      baseStat: 100,
+      itemBase: itemBaseWithMisfiledFeatures,
+      slotRecord: createSlotRecord({ grade: 100 }),
+    }),
+    100,
   );
 });
 
@@ -508,7 +552,7 @@ test('PC non-zero craft damage preserves call order, cache intent, and input pur
   const expectedCraft1 = f32(3 * f32(0.611));
   const expectedCraft2 = f32(3 * f32(1.667));
   const expectedCraft3Column = f32(3 * f32(1.019));
-  const fallbackItem = createItem({ features: Array(8).fill(-1) });
+  const fallbackItem = createItem();
   const slotRecord = { grade: 103, tier: 70, category: 15, delayByte: 99 };
   const equipment = {
     0: fallbackItem,
@@ -701,7 +745,7 @@ test('NPC damage matches unarmed, weapon, craft, and category-gate fixtures', ()
   const expectedCraft3 = f32(3 * f32(1.667));
   const unarmed = createNpc();
   const weapon = createItem();
-  const fallback = createItem({ features: Array(8).fill(-1) });
+  const fallback = createItem();
   const slotRecord = { grade: 103, tier: 70, category: 15, delayByte: 99 };
   const weaponNpc = createNpc({ equipment: { 1: weapon } });
   const craftNpc = createNpc({

@@ -1564,9 +1564,18 @@ test('原版传送门模型 URL、选择、加载回退与客户端单位归一�
     portalTextureUrl('es_portal_00.png'),
     '/api/portal-assets/textures/es_portal_00.png',
   );
+  assert.equal(
+    portalModelUrl('portal_1'),
+    '/api/portal-assets/meshes/portal_1.json',
+  );
+  assert.equal(
+    portalTextureUrl('portal_1_00.png'),
+    '/api/portal-assets/textures/portal_1_00.png',
+  );
   assert.throws(() => portalModelUrl('../portal'), /无效/);
   assert.throws(() => portalModelUrl('el_portal'), /无效/);
-  assert.throws(() => portalTextureUrl('portal_1_00.png'), /无效/);
+  assert.throws(() => portalTextureUrl('portal_1_01.png'), /无效/);
+  assert.throws(() => portalTextureUrl('el_portal_00.png'), /无效/);
   assert.throws(() => portalTextureUrl('../es_portal_00.png'), /无效/);
 
   assert.equal(resolvePortalModelId({ exactAnchor: true }), 'es_portal');
@@ -1574,6 +1583,14 @@ test('原版传送门模型 URL、选择、加载回退与客户端单位归一�
   assert.equal(
     resolvePortalModelId({ exactAnchor: false, modelAssetId: 'es_portal' }),
     'es_portal',
+  );
+  assert.equal(
+    resolvePortalModelId({ exactAnchor: false, modelAssetId: 'portal_1' }),
+    'portal_1',
+  );
+  assert.equal(
+    resolvePortalModelId({ exactAnchor: true, modelAssetId: 'el_portal' }),
+    null,
   );
   assert.deepEqual(
     resolvePortalModelRenderState({ exactAnchor: true }, null),
@@ -1593,6 +1610,59 @@ test('原版传送门模型 URL、选择、加载回退与客户端单位归一�
   assert.deepEqual(
     resolvePortalModelRenderState({ exactAnchor: false }, { status: 'ready' }),
     { mode: 'model', modelId: 'ge_portal', reason: null },
+  );
+  assert.deepEqual(
+    resolvePortalModelRenderState(
+      { modelAssetId: 'portal_1' },
+      { status: 'ready' },
+    ),
+    {
+      mode: 'blocked',
+      modelId: 'portal_1',
+      reason: 'PORTAL_1_RUNTIME_BLOCKED_METADATA_ONLY',
+    },
+  );
+  assert.deepEqual(
+    resolvePortalModelRenderState(
+      { modelAssetId: 'portal_1' },
+      {
+        status: 'error',
+        error: { code: 'PORTAL_1_FORGED_RENDERABLE_REJECTED' },
+      },
+    ),
+    {
+      mode: 'blocked',
+      modelId: 'portal_1',
+      reason: 'PORTAL_1_FORGED_RENDERABLE_REJECTED',
+    },
+  );
+  const portal1RenderData = resolvePortalRenderData({
+    portals: [{
+      id: 'gate-zone-299',
+      destinationZoneId: '299',
+      x: 1,
+      y: 2,
+      modelAssetId: 'portal_1',
+      proceduralFallbackVisualSource: null,
+      visible: true,
+      visibleInWorld: true,
+    }],
+  });
+  assert.equal(portal1RenderData.length, 1);
+  assert.equal(portal1RenderData[0].modelAssetId, 'portal_1');
+  assert.equal(
+    portal1RenderData[0].modelPath,
+    '/api/portal-assets/meshes/portal_1.json',
+  );
+  assert.equal(portal1RenderData[0].proceduralFallbackVisualSource, null);
+  assert.equal(portal1RenderData[0].fallbackModelId, null);
+  assert.equal(
+    portal1RenderData[0].animationStatus,
+    'metadata-only-runtime-blocked',
+  );
+  assert.equal(
+    portal1RenderData[0].runtimeVisibilityStatus,
+    'open-runtime-unobserved',
   );
 
   const bounds = {
@@ -1734,6 +1804,22 @@ test('原版传送门模型 URL、选择、加载回退与客户端单位归一�
   assert.match(
     rendererScript,
     /const model = buildActorModelMatrix\(\{[\s\S]*?scale: sceneClientUnitScale,/,
+  );
+  assert.match(
+    rendererScript,
+    /assertPortal1MetadataOnlyPackage\(rawPackage\)/,
+  );
+  assert.match(
+    rendererScript,
+    /RF_W064_PORTAL1_FORGED_RENDERABLE_REASON/,
+  );
+  assert.match(
+    rendererScript,
+    /renderState\.mode === 'blocked'[\s\S]*?stats\.blocked \+= 1[\s\S]*?continue;/,
+  );
+  assert.match(
+    rendererScript,
+    /fallbackPortals\.push\(portal\)/,
   );
 });
 
