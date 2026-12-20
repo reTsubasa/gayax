@@ -28,6 +28,7 @@ import {
   SCHEMA_VERSION,
   SCRIPT_RELATIVE_PATH,
   TEST_RELATIVE_PATH,
+  W067_WITNESS_SUPERSESSION,
   WEB_ANCHOR_SPECS,
   WEB_GAP_FINDING_SPECS,
   WEB_SOURCE_PIN_IDS,
@@ -306,6 +307,18 @@ test('E188 serialization, frozen metadata, 39 pins and direct models stay exact'
   assert.equal(INPUT_PINS.length, 39);
   assert.equal(new Set(INPUT_PINS.map((entry) => entry.id)).size, 39);
   assert.equal(new Set(INPUT_PINS.map((entry) => entry.path)).size, 39);
+  const w067WitnessPin = INPUT_PINS.find((entry) => entry.id === 'w067_witness');
+  assert.equal(w067WitnessPin.path, W067_WITNESS_SUPERSESSION.current.path);
+  assert.equal(w067WitnessPin.bytes, W067_WITNESS_SUPERSESSION.current.bytes);
+  assert.equal(w067WitnessPin.lines, W067_WITNESS_SUPERSESSION.current.lines);
+  assert.equal(w067WitnessPin.sha256, W067_WITNESS_SUPERSESSION.current.sha256);
+  assert.deepEqual(w067WitnessPin.supersession, W067_WITNESS_SUPERSESSION);
+  assert.equal(
+    INPUT_PINS.some((entry) => (
+      entry.path === W067_WITNESS_SUPERSESSION.previous.path
+    )),
+    false,
+  );
   assert.ok(INPUT_PINS.every((entry) => (
     entry.bytes > 0
     && entry.lines > 0
@@ -403,6 +416,10 @@ test('E188 original anchors, contracts and model artifacts stay evidence-gated',
   const evidence = baselineArtifacts.contentDocuments['evidence.json'];
   assert.equal(evidence.inputPins.length, 39);
   assert.ok(evidence.inputPins.every((entry) => entry.matched === true));
+  assert.deepEqual(
+    evidence.inputPins.find((entry) => entry.id === 'w067_witness').supersession,
+    W067_WITNESS_SUPERSESSION,
+  );
   assert.equal(evidence.binaryAnchors.client.spans.length, CLIENT_SPAN_SPECS.length);
   assert.equal(evidence.binaryAnchors.client.calls.length, CLIENT_CALL_SPECS.length);
   assert.equal(
@@ -707,6 +724,17 @@ test('E188 current Web audit pins JSON/binary boundaries, schema and W067 contin
   assert.equal(source.itemCardAndClientActions.w067ReopenContinuityPresent, true);
   assert.equal(source.itemCardAndClientActions.w067RemainingQuantityFeedbackPresent, true);
   assert.equal(source.w067Evidence.reportRelease, 'v0.5.9 / V082-01');
+  assert.equal(source.w067Evidence.witnessPinId, 'w067_witness');
+  assert.deepEqual(source.w067Evidence.witnessPinIdentity, {
+    path: W067_WITNESS_SUPERSESSION.current.path,
+    bytes: W067_WITNESS_SUPERSESSION.current.bytes,
+    lines: W067_WITNESS_SUPERSESSION.current.lines,
+    sha256: W067_WITNESS_SUPERSESSION.current.sha256,
+  });
+  assert.deepEqual(
+    source.w067Evidence.witnessSupersession,
+    W067_WITNESS_SUPERSESSION,
+  );
   assert.deepEqual(source.w067Evidence.reportMentionedWebPins, [
     'web_item_card',
     'web_game_app',
@@ -751,6 +779,11 @@ test('E188 artifact invariants and manifest reject targeted mutations', () => {
     documents['evidence.json'].inputPins[0].sha256 = '0'.repeat(64);
   }, 'E188-A012-evidence-input-pins');
   assertInvariantFailure((documents) => {
+    documents['evidence.json'].inputPins.find(
+      (entry) => entry.id === 'w067_witness',
+    ).supersession.current.sha256 = '0'.repeat(64);
+  }, 'E188-A012-evidence-input-pins');
+  assertInvariantFailure((documents) => {
     documents['evidence.json'].binaryAnchors.client.spans[0].matched = false;
   }, 'E188-A016-evidence-client-spans');
   assertInvariantFailure((documents) => {
@@ -767,6 +800,10 @@ test('E188 artifact invariants and manifest reject targeted mutations', () => {
     documents['w067-current-web-gap-audit.json']
       .summary.supportedInventoryItems = 43;
   }, 'E188-A046-web-source-pins-and-anchors');
+  assertInvariantFailure((documents) => {
+    documents['w067-current-web-gap-audit.json']
+      .w067Evidence.witnessSupersession.previous.sha256 = '0'.repeat(64);
+  }, 'E188-A054-web-w067-evidence');
   assertInvariantFailure((documents) => {
     documents['residuals-and-acceptance.json'].residuals[0].status = 'closed';
   }, 'E188-A056-residuals-fixed-open-set');
@@ -807,6 +844,22 @@ test('E188 artifact invariants and manifest reject targeted mutations', () => {
       error instanceof E188Error
       && error.code === 'manifest-mismatch'
       && error.message.includes('manifest-file-evidence.json')
+    ),
+  );
+  const changedSupersession = structuredClone(manifest);
+  changedSupersession.inputPinSupersessions[0].current.sha256 = '0'.repeat(64);
+  assert.throws(
+    () => verifyManifestDocument(
+      changedSupersession,
+      original,
+      baselineArtifacts.invariants,
+      baselineArtifacts.totals,
+      baselineArtifacts.gates,
+    ),
+    (error) => (
+      error instanceof E188Error
+      && error.code === 'manifest-mismatch'
+      && error.message.includes('manifest-input-pin-supersessions')
     ),
   );
   const changedTotals = structuredClone(manifest);
@@ -905,6 +958,10 @@ test('E188 CLI writes atomically, stays byte-stable and enforces strict modes', 
   );
   assert.equal(manifest.files['manifest.json'], undefined);
   assert.equal(manifest.manifestSelfHashIncluded, false);
+  assert.deepEqual(
+    manifest.inputPinSupersessions,
+    [W067_WITNESS_SUPERSESSION],
+  );
   for (const name of CONTENT_OUTPUT_NAMES) {
     assert.equal(manifest.files[name].sha256, baselineHashes[name].sha256);
     assert.equal(manifest.files[name].bytes, baselineHashes[name].bytes);
@@ -1239,6 +1296,10 @@ test('E188 report, script, test and seven output artifacts close as one bundle',
   assert.match(reportText, /inventory_items/u);
   assert.match(reportText, /13\/13/u);
   assert.match(reportText, /RF-W067/u);
+  assert.match(reportText, /W067-WITNESS-SUPERSESSION-V1/u);
+  assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.current.path));
+  assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.current.sha256));
+  assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.previous.sha256));
   assert.match(reportText, /300b/u);
   assert.match(reportText, /3015/u);
   for (const residual of RESIDUAL_SPECS.map((entry) => entry.id)) {

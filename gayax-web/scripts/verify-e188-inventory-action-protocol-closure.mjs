@@ -23,6 +23,37 @@ export const TEST_RELATIVE_PATH =
 export const REPORT_RELATIVE_PATH =
   'Gayax逆向知识库/06-分析轮次/2026-12-20-175-RR-16-RR-11-E188-背包消耗品使用与装备丢弃穿戴协议闭环.md';
 
+export const W067_WITNESS_SUPERSESSION = Object.freeze({
+  id: 'W067-WITNESS-SUPERSESSION-V1',
+  reason:
+    'RF-W067 browser reruns rewrite the ignored output browser-witness.json, so E188 freezes the verified 13/13 rerun byte-for-byte as an immutable fixture instead of pinning mutable output.',
+  previous: Object.freeze({
+    path:
+      'gayax-web/output/forward-rf-w067-inventory-action-continuity-browser/round-173/browser-witness.json',
+    bytes: 9_869_547,
+    lines: 234_905,
+    sha256:
+      '7e22bcb3c00ae514697d8bb6c02662541bafa3331cbc1a0b7d6789cc888edf91',
+  }),
+  current: Object.freeze({
+    path:
+      'gayax-web/fixtures/rf-w067-witness-round-173-rerun-v1/browser-witness.json',
+    bytes: 9_871_549,
+    lines: 234_949,
+    sha256:
+      '4894c8a616189fbab2d8b1d7d07948af9e21935fee59acdf28e65a0f34ef5bfa',
+  }),
+  preservedSource: Object.freeze({
+    path:
+      'gayax-web/output/forward-rf-w067-inventory-action-continuity-browser/round-173/browser-witness.json',
+    startedAt: '2026-12-20T00:17:47.653Z',
+    finishedAt: '2026-12-20T00:18:34.784Z',
+    status: 'passed',
+    assertionsPassed: 13,
+    assertionsTotal: 13,
+  }),
+});
+
 export const OUTPUT_NAMES = Object.freeze([
   'evidence.json',
   'client-ui-protocol-contract.json',
@@ -133,8 +164,16 @@ export function assertNoSecretPatterns(text, label) {
   }
 }
 
-function pin(id, role, logicalPath, bytes, lines, digest) {
-  return Object.freeze({ id, role, path: logicalPath, bytes, lines, sha256: digest });
+function pin(id, role, logicalPath, bytes, lines, digest, details = {}) {
+  return Object.freeze({
+    id,
+    role,
+    path: logicalPath,
+    bytes,
+    lines,
+    sha256: digest,
+    ...details,
+  });
 }
 
 export const INPUT_PINS = Object.freeze([
@@ -389,10 +428,11 @@ export const INPUT_PINS = Object.freeze([
   pin(
     'w067_witness',
     'frozen-rf-w067-browser-witness',
-    'gayax-web/output/forward-rf-w067-inventory-action-continuity-browser/round-173/browser-witness.json',
-    9_869_547,
-    234_905,
-    '7e22bcb3c00ae514697d8bb6c02662541bafa3331cbc1a0b7d6789cc888edf91',
+    W067_WITNESS_SUPERSESSION.current.path,
+    W067_WITNESS_SUPERSESSION.current.bytes,
+    W067_WITNESS_SUPERSESSION.current.lines,
+    W067_WITNESS_SUPERSESSION.current.sha256,
+    { supersession: W067_WITNESS_SUPERSESSION },
   ),
   pin(
     'w061_report',
@@ -1915,6 +1955,7 @@ export function analyzeCurrentWebSources(buffers) {
     && (index === 0 || entry.index > flowPositions[index - 1].index)
   ));
   const w067Witness = parsePinnedJson(buffers, 'w067_witness');
+  const w067WitnessPin = INPUT_PINS.find((entry) => entry.id === 'w067_witness');
   const w067Report = buffers.get('w067_report').toString('utf8');
   const webPins = WEB_SOURCE_PIN_IDS.map((pinId) => (
     INPUT_PINS.find((entry) => entry.id === pinId)
@@ -2031,6 +2072,14 @@ export function analyzeCurrentWebSources(buffers) {
         reportRelease: w067Report.match(/release:\s*([^\r\n]+)/u)?.[1] ?? null,
         reportMentionedWebPins,
         reportMentionsEveryWebPin,
+        witnessPinId: w067WitnessPin.id,
+        witnessPinIdentity: {
+          path: w067WitnessPin.path,
+          bytes: w067WitnessPin.bytes,
+          lines: w067WitnessPin.lines,
+          sha256: w067WitnessPin.sha256,
+        },
+        witnessSupersession: W067_WITNESS_SUPERSESSION,
         browserSchema: w067Witness.schema,
         workItem: w067Witness.workItem,
         issue: w067Witness.issue,
@@ -3636,6 +3685,7 @@ export function verifyArtifactInvariants({
           entry.lines,
           entry.sha256,
           entry.matched,
+          entry.supersession ?? null,
         ]),
         INPUT_PINS.map((entry) => [
           entry.id,
@@ -3645,6 +3695,7 @@ export function verifyArtifactInvariants({
           entry.lines,
           entry.sha256,
           true,
+          entry.supersession ?? null,
         ]),
       ),
   );
@@ -4639,10 +4690,31 @@ export function verifyArtifactInvariants({
     webAudit?.w067Evidence?.unitTestPinId === 'w067_test'
       && webAudit.w067Evidence.browserScriptPinId === 'w067_browser_script'
       && webAudit.w067Evidence.witnessPinId === 'w067_witness'
+      && sameJson(webAudit.w067Evidence.witnessPinIdentity, {
+        path: W067_WITNESS_SUPERSESSION.current.path,
+        bytes: W067_WITNESS_SUPERSESSION.current.bytes,
+        lines: W067_WITNESS_SUPERSESSION.current.lines,
+        sha256: W067_WITNESS_SUPERSESSION.current.sha256,
+      })
+      && sameJson(
+        webAudit.w067Evidence.witnessSupersession,
+        W067_WITNESS_SUPERSESSION,
+      )
       && webAudit.w067Evidence.w061RegressionReportPinId === 'w061_report'
       && webAudit.w067Evidence.continuityFixesConfirmed?.length === 7
       && webAudit.w067Evidence.nonEquivalenceBoundary.includes('0x8335')
       && webSource?.w067Evidence?.reportRelease === 'v0.5.9 / V082-01'
+      && webSource.w067Evidence.witnessPinId === 'w067_witness'
+      && sameJson(webSource.w067Evidence.witnessPinIdentity, {
+        path: W067_WITNESS_SUPERSESSION.current.path,
+        bytes: W067_WITNESS_SUPERSESSION.current.bytes,
+        lines: W067_WITNESS_SUPERSESSION.current.lines,
+        sha256: W067_WITNESS_SUPERSESSION.current.sha256,
+      })
+      && sameJson(
+        webSource.w067Evidence.witnessSupersession,
+        W067_WITNESS_SUPERSESSION,
+      )
       && webSource.w067Evidence.reportMentionedWebPins?.join(',')
         === 'web_item_card,web_game_app'
       && webSource.w067Evidence.reportMentionsEveryWebPin === false
@@ -4877,6 +4949,7 @@ export function buildManifestDocument({
     selfExcluded: true,
     manifestSelfHashIncluded: false,
     contentFiles: [...CONTENT_OUTPUT_NAMES],
+    inputPinSupersessions: [W067_WITNESS_SUPERSESSION],
     files,
     assertions: invariants.assertions,
     assertionIds: invariants.assertionIds,
@@ -4950,6 +5023,13 @@ export function verifyManifestDocument(
     manifestDocument?.files !== undefined
       && sameJson(Object.keys(manifestDocument.files), CONTENT_OUTPUT_NAMES)
       && manifestDocument.files['manifest.json'] === undefined,
+  );
+  expectManifest(
+    'manifest-input-pin-supersessions',
+    sameJson(
+      manifestDocument?.inputPinSupersessions,
+      [W067_WITNESS_SUPERSESSION],
+    ),
   );
   for (const name of CONTENT_OUTPUT_NAMES) {
     const document = contentDocuments?.[name];
