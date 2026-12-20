@@ -10,6 +10,16 @@ import {
   buildZoneIdentity,
   getZoneAuthorityModel,
 } from './map-zone-authority.js';
+import { createZone299MapSelector } from './zone299-map-selector.js';
+import {
+  ZONE_299_CHUNK_WORLD_UNITS,
+  ZONE_299_MOSAIC_EXPECTED_COUNTS,
+  ZONE_299_NEIGHBOR_OFFSETS,
+  ZONE_299_PARENT_BOUNDS,
+  ZONE_299_PARENT_CHUNK_GRID,
+  ZONE_299_REQUIRED_SOURCE_ZONE_IDS,
+  ZONE_299_SOURCE_ZONE_BOUNDS,
+} from './zone299-map-mosaic.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadataPath = path.join(projectRoot, 'imports', 'gayax-client-map.json');
@@ -19,6 +29,9 @@ export const BASE_MAP_TEXTURE_AUTHORITY_SCHEMA =
   'gayax-base-map-texture-authority-v1';
 export const BASE_MAP_RUNTIME_AUTHORITY_SCHEMA =
   'gayax-base-map-runtime-authority-v1';
+export const ZONE_299_RUNTIME_MOSAIC_SCHEMA =
+  'gayax.zone299.runtime-mosaic.v1';
+export const ZONE_299_RUNTIME_MOSAIC_POLICY = 'e202-chunk-mosaic';
 
 export const GAYAX_CLIENT_MAP = fs.existsSync(metadataPath)
   ? JSON.parse(fs.readFileSync(metadataPath, 'utf8'))
@@ -33,6 +46,449 @@ export const GAYAX_CLIENT_MAP = fs.existsSync(metadataPath)
     };
 
 let cachedCanonicalWorldBaseMaps = null;
+let cachedZone299RuntimeMosaic = null;
+
+function frozenRect(rect) {
+  return Object.freeze({ ...rect });
+}
+
+function normalizeZero(value) {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) {
+    return value;
+  }
+  for (const nested of Object.values(value)) {
+    deepFreeze(nested);
+  }
+  return Object.freeze(value);
+}
+
+function zone299ChunkWorldRect(chunkX, chunkY, width = 1, height = 1) {
+  const minX = (chunkX - 1000) * ZONE_299_CHUNK_WORLD_UNITS;
+  const minY = (chunkY - 1000) * ZONE_299_CHUNK_WORLD_UNITS;
+  return frozenRect({
+    minX,
+    minY,
+    maxX: minX + width * ZONE_299_CHUNK_WORLD_UNITS,
+    maxY: minY + height * ZONE_299_CHUNK_WORLD_UNITS,
+    width: width * ZONE_299_CHUNK_WORLD_UNITS,
+    height: height * ZONE_299_CHUNK_WORLD_UNITS,
+  });
+}
+
+function zone299TargetRects(targetWorldRect, sourceBounds) {
+  const targetZoneLocalRect = frozenRect({
+    minX: targetWorldRect.minX - sourceBounds.minX,
+    minY: targetWorldRect.minY - sourceBounds.minY,
+    maxX: targetWorldRect.maxX - sourceBounds.minX,
+    maxY: targetWorldRect.maxY - sourceBounds.minY,
+    width: targetWorldRect.width,
+    height: targetWorldRect.height,
+  });
+  const targetZoneNormalizedRect = Object.freeze({
+    u0: normalizeZero(targetZoneLocalRect.minX / sourceBounds.width),
+    v0: normalizeZero(targetZoneLocalRect.minY / sourceBounds.height),
+    u1: normalizeZero(targetZoneLocalRect.maxX / sourceBounds.width),
+    v1: normalizeZero(targetZoneLocalRect.maxY / sourceBounds.height),
+  });
+  const targetImagePixelRect = Object.freeze({
+    x0: normalizeZero(targetZoneNormalizedRect.u0 * 1024),
+    y0: normalizeZero(targetZoneNormalizedRect.v0 * 1024),
+    x1: normalizeZero(targetZoneNormalizedRect.u1 * 1024),
+    y1: normalizeZero(targetZoneNormalizedRect.v1 * 1024),
+    width: normalizeZero(
+      (targetZoneLocalRect.width / sourceBounds.width) * 1024,
+    ),
+    height: normalizeZero(
+      (targetZoneLocalRect.height / sourceBounds.height) * 1024,
+    ),
+  });
+  return Object.freeze({
+    targetZoneLocalRect,
+    targetZoneNormalizedRect,
+    targetImagePixelRect,
+  });
+}
+
+function greedyZone299ChunkRectangles(coords) {
+  if (coords.length === 0) return [];
+  const xMin = Math.min(...coords.map((entry) => entry.x));
+  const xMax = Math.max(...coords.map((entry) => entry.x));
+  const yMin = Math.min(...coords.map((entry) => entry.y));
+  const yMax = Math.max(...coords.map((entry) => entry.y));
+  const members = new Set(coords.map((entry) => `${entry.x},${entry.y}`));
+  const visited = new Set();
+  const rectangles = [];
+  for (let y = yMin; y <= yMax; y += 1) {
+    for (let x = xMin; x <= xMax; x += 1) {
+      const startKey = `${x},${y}`;
+      if (!members.has(startKey) || visited.has(startKey)) continue;
+      let width = 1;
+      while (
+        x + width <= xMax
+        && members.has(`${x + width},${y}`)
+        && !visited.has(`${x + width},${y}`)
+      ) {
+        width += 1;
+      }
+      let height = 1;
+      while (y + height <= yMax) {
+        let rowMatches = true;
+        for (let offsetX = 0; offsetX < width; offsetX += 1) {
+          const nextKey = `${x + offsetX},${y + height}`;
+          if (!members.has(nextKey) || visited.has(nextKey)) {
+            rowMatches = false;
+            break;
+          }
+        }
+        if (!rowMatches) break;
+        height += 1;
+      }
+      for (let offsetY = 0; offsetY < height; offsetY += 1) {
+        for (let offsetX = 0; offsetX < width; offsetX += 1) {
+          visited.add(`${x + offsetX},${y + offsetY}`);
+        }
+      }
+      rectangles.push({
+        xMin: x,
+        yMin: y,
+        width,
+        height,
+        cellCount: width * height,
+      });
+    }
+  }
+  return rectangles;
+}
+
+function zone299RuntimeMosaicFailure(error) {
+  return deepFreeze({
+    schema: ZONE_299_RUNTIME_MOSAIC_SCHEMA,
+    status: 'blocked',
+    layerSelectionPolicy: ZONE_299_RUNTIME_MOSAIC_POLICY,
+    error: {
+      code: error?.code ?? 'ZONE299_RUNTIME_MOSAIC_BUILD_FAILED',
+      message: String(error?.message ?? error ?? 'unknown'),
+    },
+    layers: [],
+    cells: [],
+    patches: [],
+    sourceZoneIds: [...ZONE_299_REQUIRED_SOURCE_ZONE_IDS].map(String),
+    occupancyClaim: false,
+    slotResidencyClaimed: false,
+    drawGateClaimed: false,
+    pixelParityClaimed: false,
+  });
+}
+
+function buildZone299RuntimeMosaicUncached() {
+  const selector = createZone299MapSelector();
+  const candidates = selector.buildCandidateMap();
+  const census = selector.getCensus();
+  const layers = ZONE_299_REQUIRED_SOURCE_ZONE_IDS.map((zoneId, layerIndex) => {
+    const id = String(zoneId);
+    const sourceBounds = ZONE_299_SOURCE_ZONE_BOUNDS[id];
+    const map = GAYAX_CLIENT_MAP.maps.find(
+      (candidate) => candidate.id === id,
+    );
+    if (!sourceBounds || !map) {
+      const error = new Error(`Zone 299 拼图缺少源区 ${id} 的底图记录`);
+      error.code = 'ZONE299_RUNTIME_MOSAIC_SOURCE_MISSING';
+      throw error;
+    }
+    const pngAssetUrl = `/api/client-map/assets/base${id}.png`;
+    const ddsAssetUrl = `/api/client-map/assets/base${id}.dds`;
+    return {
+      layerIndex,
+      sourceZoneId: id,
+      rect: frozenRect(sourceBounds),
+      worldRect: frozenRect(sourceBounds),
+      sourceBounds: frozenRect(sourceBounds),
+      assetUrl: pngAssetUrl,
+      pngAssetUrl,
+      ddsAssetUrl,
+      mappingBasis: 'E202-candidate-first-hit-y-down',
+      png: map.basePng?.file
+        ? {
+            bytes: map.basePng.file.bytes,
+            sha256: map.basePng.file.sha256,
+          }
+        : null,
+      dds: map.baseDds?.file
+        ? {
+            bytes: map.baseDds.file.bytes,
+            sha256: map.baseDds.file.sha256,
+          }
+        : null,
+    };
+  });
+  const layerIndexByZone = new Map(
+    layers.map((layer) => [layer.sourceZoneId, layer.layerIndex]),
+  );
+  const cells = candidates.map((candidate, index) => {
+    const resolution = candidate.resolution;
+    const sourceZoneId = resolution === 'empty'
+      ? null
+      : String(candidate.candidateZoneId);
+    const layerIndex = sourceZoneId === null
+      ? -1
+      : layerIndexByZone.get(sourceZoneId);
+    if (sourceZoneId !== null && !Number.isInteger(layerIndex)) {
+      const error = new Error(
+        `Zone 299 拼图单元格 ${index} 指向未归档源区 ${sourceZoneId}`,
+      );
+      error.code = 'ZONE299_RUNTIME_MOSAIC_SOURCE_MISSING';
+      throw error;
+    }
+    const offsetIndex = resolution === 'empty'
+      ? null
+      : (candidate.offsetIndex ?? 0);
+    const offset = offsetIndex === null
+      ? null
+      : ZONE_299_NEIGHBOR_OFFSETS[offsetIndex];
+    if (offsetIndex !== null && !offset) {
+      const error = new Error(
+        `Zone 299 拼图单元格 ${index} 的邻域 offset 越界`,
+      );
+      error.code = 'ZONE299_RUNTIME_MOSAIC_DRIFT';
+      throw error;
+    }
+    if (
+      resolution !== 'empty'
+      && (
+        candidate.targetChunkX !== candidate.chunkX + offset[0]
+        || candidate.targetChunkY !== candidate.chunkY + offset[1]
+      )
+    ) {
+      const error = new Error(
+        `Zone 299 拼图单元格 ${index} 的目标坐标与邻域 offset 不一致`,
+      );
+      error.code = 'ZONE299_RUNTIME_MOSAIC_DRIFT';
+      throw error;
+    }
+    let sourceChunkX = null;
+    let sourceChunkY = null;
+    if (sourceZoneId !== null) {
+      const bounds = ZONE_299_SOURCE_ZONE_BOUNDS[sourceZoneId];
+      const originChunkX =
+        bounds.minX / ZONE_299_CHUNK_WORLD_UNITS + 1000;
+      const originChunkY =
+        bounds.minY / ZONE_299_CHUNK_WORLD_UNITS + 1000;
+      sourceChunkX = candidate.targetChunkX - originChunkX;
+      sourceChunkY = candidate.targetChunkY - originChunkY;
+      if (
+        !Number.isInteger(sourceChunkX)
+        || !Number.isInteger(sourceChunkY)
+        || sourceChunkX < 0
+        || sourceChunkX >= 10
+        || sourceChunkY < 0
+        || sourceChunkY >= 10
+      ) {
+        const error = new Error(
+          `Zone 299 拼图单元格 ${index} 的源区局部块越界`,
+        );
+        error.code = 'ZONE299_RUNTIME_MOSAIC_SOURCE_OUT_OF_BOUNDS';
+        throw error;
+      }
+    }
+    return {
+      index,
+      centerChunk: { x: candidate.chunkX, y: candidate.chunkY },
+      resolution,
+      sourceZoneId,
+      layerIndex,
+      targetChunk: sourceZoneId === null
+        ? null
+        : { x: candidate.targetChunkX, y: candidate.targetChunkY },
+      sourceChunk: sourceZoneId === null
+        ? null
+        : { x: sourceChunkX, y: sourceChunkY },
+      selectorOffsetIndex: offsetIndex,
+      renderOwner: sourceZoneId === null
+        ? 'terrain-fallback'
+        : 'source-zone',
+      terrainFallback: sourceZoneId === null,
+      occupancyClaim: false,
+    };
+  });
+  const counts = {
+    direct: 0,
+    neighbor: 0,
+    empty: 0,
+  };
+  const selectedByZone = {};
+  const neighborByZone = {};
+  for (const cell of cells) {
+    counts[cell.resolution] += 1;
+    if (cell.sourceZoneId === null) continue;
+    selectedByZone[cell.sourceZoneId] =
+      (selectedByZone[cell.sourceZoneId] ?? 0) + 1;
+    if (cell.resolution === 'neighbor') {
+      neighborByZone[cell.sourceZoneId] =
+        (neighborByZone[cell.sourceZoneId] ?? 0) + 1;
+    }
+  }
+  const expected = ZONE_299_MOSAIC_EXPECTED_COUNTS;
+  if (
+    cells.length !== expected.cells
+    || counts.direct !== expected.direct
+    || counts.neighbor !== expected.neighbor
+    || counts.empty !== expected.empty
+    || JSON.stringify(selectedByZone) !== JSON.stringify(expected.selectedByZone)
+    || JSON.stringify(neighborByZone) !== JSON.stringify(expected.neighborByZone)
+  ) {
+    const error = new Error('Zone 299 运行时拼图统计与 E202 冻结值不一致');
+    error.code = 'ZONE299_RUNTIME_MOSAIC_DRIFT';
+    throw error;
+  }
+  const groups = new Map();
+  for (const cell of cells) {
+    if (cell.sourceZoneId === null) continue;
+    const key = `${cell.sourceZoneId}:${cell.selectorOffsetIndex}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        sourceZoneId: cell.sourceZoneId,
+        selectorOffsetIndex: cell.selectorOffsetIndex,
+        coords: [],
+      });
+    }
+    groups.get(key).coords.push(cell.centerChunk);
+  }
+  const orderedGroups = [...groups.values()].sort((left, right) => (
+    Number(left.sourceZoneId) - Number(right.sourceZoneId)
+    || left.selectorOffsetIndex - right.selectorOffsetIndex
+  ));
+  const patches = [];
+  for (const group of orderedGroups) {
+    const [dx, dy] =
+      ZONE_299_NEIGHBOR_OFFSETS[group.selectorOffsetIndex];
+    const sourceBounds = ZONE_299_SOURCE_ZONE_BOUNDS[group.sourceZoneId];
+    for (const rectangle of greedyZone299ChunkRectangles(group.coords)) {
+      const centerChunkRect = frozenRect({
+        xMin: rectangle.xMin,
+        yMin: rectangle.yMin,
+        xMaxExclusive: rectangle.xMin + rectangle.width,
+        yMaxExclusive: rectangle.yMin + rectangle.height,
+        width: rectangle.width,
+        height: rectangle.height,
+      });
+      const targetChunkRect = frozenRect({
+        xMin: rectangle.xMin + dx,
+        yMin: rectangle.yMin + dy,
+        xMaxExclusive: rectangle.xMin + dx + rectangle.width,
+        yMaxExclusive: rectangle.yMin + dy + rectangle.height,
+        width: rectangle.width,
+        height: rectangle.height,
+      });
+      const targetWorldRect = zone299ChunkWorldRect(
+        targetChunkRect.xMin,
+        targetChunkRect.yMin,
+        targetChunkRect.width,
+        targetChunkRect.height,
+      );
+      const rects = zone299TargetRects(targetWorldRect, sourceBounds);
+      patches.push({
+        patchId: `P${String(patches.length + 1).padStart(3, '0')}`,
+        sourceZoneId: group.sourceZoneId,
+        layerIndex: layerIndexByZone.get(group.sourceZoneId),
+        resolution: group.selectorOffsetIndex === 0
+          ? 'direct'
+          : 'neighbor',
+        selectorOffsetIndex: group.selectorOffsetIndex,
+        dx,
+        dy,
+        centerChunkRect,
+        targetChunkRect,
+        targetWorldRect,
+        targetZoneLocalRect: rects.targetZoneLocalRect,
+        targetZoneNormalizedRect: rects.targetZoneNormalizedRect,
+        targetImagePixelRect: rects.targetImagePixelRect,
+        cellCount: rectangle.cellCount,
+        occupiedWorldArea:
+          rectangle.cellCount * ZONE_299_CHUNK_WORLD_UNITS ** 2,
+        occupancyClaim: false,
+      });
+    }
+  }
+  const firstForeign = cells.find(
+    (cell) => (
+      cell.centerChunk.x === 1011
+      && cell.centerChunk.y === 1023
+      && cell.sourceZoneId === '405'
+    ),
+  );
+  if (
+    patches.length !== 71
+    || !firstForeign
+    || firstForeign.selectorOffsetIndex !== 25
+    || firstForeign.sourceChunk?.x !== 0
+    || firstForeign.sourceChunk?.y !== 0
+    || census.foreignHits !== expected.neighborByZone[405]
+  ) {
+    const error = new Error('Zone 299 拼图 patch 或首外来格漂移');
+    error.code = 'ZONE299_RUNTIME_MOSAIC_DRIFT';
+    throw error;
+  }
+  return deepFreeze({
+    schema: ZONE_299_RUNTIME_MOSAIC_SCHEMA,
+    status: 'ready',
+    mode: 'e202-candidate-first-hit-runtime-mosaic',
+    layerSelectionPolicy: ZONE_299_RUNTIME_MOSAIC_POLICY,
+    mappingBasis: 'E202-candidate-first-hit-y-down',
+    parentZoneId: 299,
+    parentBounds: frozenRect(ZONE_299_PARENT_BOUNDS),
+    chunkWorldUnits: ZONE_299_CHUNK_WORLD_UNITS,
+    grid: Object.freeze({
+      xMin: ZONE_299_PARENT_CHUNK_GRID.xMin,
+      yMin: ZONE_299_PARENT_CHUNK_GRID.yMin,
+      xMaxExclusive: ZONE_299_PARENT_CHUNK_GRID.xMaxExclusive,
+      yMaxExclusive: ZONE_299_PARENT_CHUNK_GRID.yMaxExclusive,
+      width: ZONE_299_PARENT_CHUNK_GRID.width,
+      height: ZONE_299_PARENT_CHUNK_GRID.height,
+    }),
+    sourceZoneIds: layers.map((layer) => layer.sourceZoneId),
+    layers,
+    cells,
+    patches,
+    summary: {
+      cellCount: cells.length,
+      renderableCells: counts.direct + counts.neighbor,
+      terrainFallbackCells: counts.empty,
+      resolutionCounts: counts,
+      selectedByZone,
+      neighborByZone,
+      patchCount: patches.length,
+      coveredWorldArea:
+        (counts.direct + counts.neighbor)
+        * ZONE_299_CHUNK_WORLD_UNITS ** 2,
+      terrainFallbackWorldArea:
+        counts.empty * ZONE_299_CHUNK_WORLD_UNITS ** 2,
+      firstForeignCell: {
+        centerChunk: { x: 1011, y: 1023 },
+        selectorOffsetIndex: 25,
+        sourceZoneId: '405',
+        sourceChunk: { x: 0, y: 0 },
+      },
+    },
+    occupancyClaim: false,
+    slotResidencyClaimed: false,
+    drawGateClaimed: false,
+    pixelParityClaimed: false,
+  });
+}
+
+export function getZone299RuntimeMosaic() {
+  if (cachedZone299RuntimeMosaic) return cachedZone299RuntimeMosaic;
+  try {
+    cachedZone299RuntimeMosaic = buildZone299RuntimeMosaicUncached();
+    return cachedZone299RuntimeMosaic;
+  } catch (error) {
+    return zone299RuntimeMosaicFailure(error);
+  }
+}
 
 function canonicalWorldBaseMaps() {
   if (!cachedCanonicalWorldBaseMaps) {
@@ -253,6 +709,7 @@ function buildBaseMapRuntimeAuthority(zoneId, runtime, historicalAuthority) {
     rendererActivated: runtime.rendererActivated,
     layerCount: runtime.layers.length,
     layerSourceZoneIds: runtime.layers.map((layer) => layer.sourceZoneId),
+    layerSelectionPolicy: runtime.layerSelectionPolicy,
     coverage: runtime.coverage ? { ...runtime.coverage } : null,
     compositionPolicy,
     originalParentGroupProof: runtime.composition === 'canonical' ? false : null,
@@ -331,11 +788,15 @@ function buildBaseMapRuntime({
     composition,
     activationState,
     rendererActivated: layers.length > 0,
+    layerSelectionPolicy: zoneId === '299'
+      ? 'exact-atomic-zone-owner'
+      : 'weighted-neighbor-blend',
     mappingBasis:
       layers.find((layer) => layer?.mappingBasis)?.mappingBasis
       ?? rawMappingBasis
       ?? null,
     layers,
+    mosaic: zoneId === '299' ? getZone299RuntimeMosaic() : null,
     coverage: selectedCoverage ? { ...selectedCoverage } : null,
     identity: compactZoneIdentity(authority),
   };

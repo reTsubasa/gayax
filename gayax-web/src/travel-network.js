@@ -13,6 +13,7 @@ import {
   buildZoneIdentity,
   getTravelZoneAuthority,
 } from './map-zone-authority.js';
+import { getZone299TravelAuthority } from './zone299-travel-authority.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const characterInitPath = path.join(projectRoot, 'imports', 'gayax-character-init.json');
@@ -1268,6 +1269,7 @@ export function getTravelNetwork() {
     schemaVersion: 2,
     source: TRAVEL_EVIDENCE_SOURCE,
     authority: getTravelZoneAuthority(),
+    zone299: getZone299TravelAuthority(),
     playableZoneCount: nodes.length,
     ticketRuntimePolicy: TICKET_RUNTIME_POLICY,
     starterVillages: getStarterVillages(),
@@ -1280,6 +1282,7 @@ export function getTravelNetwork() {
       `原 MySQL Portal 表仍只是目的地落点表；实体门坐标、到达点与精确触发时机仍属于 Web 实现，票券放行策略标记为 ${TICKET_RUNTIME_POLICY}。`,
       '49 个客户端 Zone 中只有 17 个活跃服务端 Zone 进入当前可玩世界；29 个旧版拆分地图并入现代大区，420 仅服务端市场，1/107 仅客户端名称占位。',
       'CreateLocID 1/3/5 原位于旧 Zone 101/201/301；坐标经世界坐标投影合并到现代可玩 Zone 199/299/399。',
+      'Zone 299 的 200..204 是五个场景子区而非独立活跃传送节点；12 条边界路由与 8 个 Portal 锚点已接入 zone299 权威合同，门可见性、Event、碰撞与落点运行态仍为 open。',
     ],
   };
 }

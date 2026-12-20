@@ -395,6 +395,9 @@ function mapSummary(zoneId) {
   const world = WORLDS.get(zoneId);
   const groups = GAYAX_SPAWN_GROUPS.filter((group) => group.zoneId === Number(zoneId));
   const runtimeStats = zoneMobRuntimes.get(zoneId).stats;
+  const zone299Grounding = runtimeStats.zone299Grounding
+    ? clone(runtimeStats.zone299Grounding)
+    : null;
   const patrolZone = patrolArchiveSummary.zones.find(
     (entry) => entry.zoneId === Number(zoneId),
   );
@@ -452,6 +455,7 @@ function mapSummary(zoneId) {
     materializedMobs: runtimeStats.materialized,
     materializedNpcRoleEntities: runtimeStats.materializedWithNpcRoles,
     materializedPlainSpawnEntities: runtimeStats.materializedWithoutNpcRoles,
+    ...(zone299Grounding ? { zone299Grounding } : {}),
   };
 }
 

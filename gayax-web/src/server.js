@@ -118,6 +118,10 @@ import {
 } from './worlds.js';
 import { getWaterAssetManifest } from './water-assets.js';
 import { createWaterRuntimeWiring } from './water-runtime-wiring.js';
+import {
+  isZone299SceneManifestMissingError,
+  loadZone299RuntimeScenes,
+} from './zone299-scene-manifest.js';
 import { publicTerrain } from './terrain.js';
 import {
   buildTerrainPatch,
@@ -134,7 +138,37 @@ const MIME_TYPES = new Map([
   ['.ico', 'image/x-icon'],
 ]);
 const WATER_ASSET_ROUTE_PREFIX = '/api/water-assets';
+const DEFAULT_WORLD_SPAWN_LIMIT = 100;
+const MAX_WORLD_SPAWN_LIMIT = 500;
+const FULL_SPAWN_LOAD_WORLD_ID = '299';
+const MAX_FULL_SPAWN_LIMIT = 10_000;
 let defaultWaterRuntimeWiring = null;
+
+function selectWorldSpawnGroups(worldId, spawnLimit) {
+  if (worldId === FULL_SPAWN_LOAD_WORLD_ID) {
+    try {
+      const loaded = loadZone299RuntimeScenes();
+      const groups = loaded.manifest.spawns.groupIndex;
+      const selected = groups.slice(0, spawnLimit);
+      return {
+        groups: selected,
+        provenance: {
+          authority: loaded.runtimeMetadata.authority,
+          manifestPath: loaded.manifestDisplayPath,
+          manifestSha256: loaded.manifestSha256,
+          totalCount: groups.length,
+          returnedCount: selected.length,
+        },
+      };
+    } catch (error) {
+      if (!isZone299SceneManifestMissingError(error)) throw error;
+    }
+  }
+  return {
+    groups: listSpawnGroups(worldId, spawnLimit),
+    provenance: null,
+  };
+}
 
 const CHARACTER_COLORS = new Set([
   '#65d6c4',
@@ -1979,11 +2013,31 @@ export function createApplication(overrides = {}) {
         throw new AppError(404, 'WORLD_NOT_FOUND', '找不到该地图');
       }
       const rawLimit = url.searchParams.get('spawnLimit');
-      const spawnLimit = rawLimit === null ? 100 : Number(rawLimit);
-      if (!Number.isSafeInteger(spawnLimit) || spawnLimit < 1 || spawnLimit > 500) {
-        throw new AppError(400, 'INVALID_SPAWN_LIMIT', '刷怪点数量需为 1-500');
+      const fullSpawnLoad = worldId === FULL_SPAWN_LOAD_WORLD_ID;
+      const maximumSpawnLimit = fullSpawnLoad
+        ? MAX_FULL_SPAWN_LIMIT
+        : MAX_WORLD_SPAWN_LIMIT;
+      const spawnLimit = rawLimit === null
+        ? fullSpawnLoad
+          ? Number.POSITIVE_INFINITY
+          : DEFAULT_WORLD_SPAWN_LIMIT
+        : Number(rawLimit);
+      if (
+        rawLimit !== null
+        && (
+          !Number.isSafeInteger(spawnLimit)
+          || spawnLimit < 1
+          || spawnLimit > maximumSpawnLimit
+        )
+      ) {
+        throw new AppError(
+          400,
+          'INVALID_SPAWN_LIMIT',
+          `刷怪点数量需为 1-${maximumSpawnLimit}`,
+        );
       }
-      const spawns = listSpawnGroups(worldId, spawnLimit).map((group) => ({
+      const spawnSelection = selectWorldSpawnGroups(worldId, spawnLimit);
+      const spawns = spawnSelection.groups.map((group) => ({
         ...group,
         mobs: group.mobs.map((link) => ({
           ...link,
@@ -2003,6 +2057,9 @@ export function createApplication(overrides = {}) {
           node: getTravelNode(worldId),
           neighbors: getTravelNeighbors(worldId),
         },
+        ...(spawnSelection.provenance
+          ? { spawnManifest: spawnSelection.provenance }
+          : {}),
         spawns,
       });
       return;

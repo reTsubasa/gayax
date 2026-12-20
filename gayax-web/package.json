@@ -1,6 +1,6 @@
 {
   "name": "gayax-web",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "private": true,
   "type": "module",
   "description": "Browser-based Gayax recreation built from extracted client resources and server data.",
@@ -30,6 +30,7 @@
     "import:client-map": "node scripts/import-gayax-client-map.js",
     "import:client-terrain": "node scripts/import-gayax-client-terrain.js",
     "import:client-detail": "node scripts/import-gayax-client-detail.js",
+    "import:zone299-scene": "node scripts/import-zone299-scene.js",
     "import:content": "node scripts/import-gayax-content.js",
     "import:patrol-nodes": "node scripts/import-gayax-patrol-nodes.js",
     "import:spell-evidence": "node scripts/import-gayax-spell-evidence.js",

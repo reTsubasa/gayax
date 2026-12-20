@@ -3,6 +3,34 @@ import test from 'node:test';
 
 import { createApplication } from '../src/server.js';
 
+const ZONE299_E205_ACCOUNTING = Object.freeze({
+  totalGroups: 3865,
+  skippedNonNpc: 393,
+  skippedNoMobLink: 4,
+  skippedDoorGroups: 3,
+  radiusZeroResolved: 536,
+  radiusPositivePending: 2929,
+  validNpcGroups: 3468,
+  eligibleNpcGroups: 3465,
+  materializedNpcRoleEntities: 123,
+  materializedPlainEntities: 413,
+});
+const ZONE299_E205_NON_MATERIALIZED_GROUPS =
+  ZONE299_E205_ACCOUNTING.radiusPositivePending
+  + ZONE299_E205_ACCOUNTING.skippedDoorGroups;
+const PRE_E205_MATERIALIZATION_BASELINE = Object.freeze({
+  mapsSpawnableNpcGroups: 15406,
+  mapsWeightedNpcGroups: 15308,
+  mapsMaterializedMobs: 15621,
+  mapsMaterializedPlainSpawnEntities: 15080,
+  monstersWeightedNpcGroups: 15308,
+  monstersMaterializedEntities: 15621,
+});
+
+function sumCounts(counts) {
+  return Object.values(counts).reduce((sum, count) => sum + count, 0);
+}
+
 async function request(baseUrl, path, { method = 'GET', token, body } = {}) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
@@ -86,12 +114,118 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     const zone410 = referenceResponse.data.maps.find((map) => map.id === '410');
     assert.equal(zone410.travelNeighbors.length, 1);
     assert.equal(zone410.travelNeighbors[0].combinedZoneMapping, true);
+    const zone299 = referenceResponse.data.maps.find((map) => map.id === '299');
+    assert.equal(zone299.spawnGroups, ZONE299_E205_ACCOUNTING.totalGroups);
+    assert.equal(
+      zone299.spawnableGroups,
+      ZONE299_E205_ACCOUNTING.radiusZeroResolved,
+    );
+    assert.equal(
+      zone299.weightedNpcGroups,
+      ZONE299_E205_ACCOUNTING.radiusZeroResolved,
+    );
+    assert.equal(
+      zone299.materializedMobs,
+      ZONE299_E205_ACCOUNTING.radiusZeroResolved,
+    );
+    assert.equal(
+      zone299.materializedNpcRoleEntities,
+      ZONE299_E205_ACCOUNTING.materializedNpcRoleEntities,
+    );
+    assert.equal(
+      zone299.materializedPlainSpawnEntities,
+      ZONE299_E205_ACCOUNTING.materializedPlainEntities,
+    );
+    const zone299Grounding = zone299.zone299Grounding;
+    assert.equal(
+      zone299Grounding.schema,
+      'gayax.zone299-spawn-grounding-runtime.v1',
+    );
+    assert.equal(zone299Grounding.mode, 'manifest-e205-grounded');
+    assert.equal(
+      zone299Grounding.source,
+      'server-make-npc-radius-water-terrain-e205-v1',
+    );
+    assert.equal(zone299Grounding.authorityLoaded, true);
+    assert.equal(zone299Grounding.forcedStrictLayout, true);
+    assert.equal(zone299Grounding.manifestProvenanceGroups, 3865);
+    assert.equal(
+      zone299Grounding.validNpcGroups,
+      ZONE299_E205_ACCOUNTING.validNpcGroups,
+    );
+    assert.equal(
+      zone299Grounding.eligibleNpcGroups,
+      ZONE299_E205_ACCOUNTING.eligibleNpcGroups,
+    );
+    assert.equal(
+      zone299.spawnGroups - zone299Grounding.validNpcGroups,
+      ZONE299_E205_ACCOUNTING.skippedNonNpc
+        + ZONE299_E205_ACCOUNTING.skippedNoMobLink,
+    );
+    assert.equal(
+      zone299Grounding.validNpcGroups - zone299Grounding.skippedDoorObjectSpawn,
+      zone299Grounding.eligibleNpcGroups,
+    );
+    assert.equal(
+      zone299Grounding.eligibleNpcGroups,
+      ZONE299_E205_ACCOUNTING.radiusZeroResolved
+        + ZONE299_E205_ACCOUNTING.radiusPositivePending,
+    );
+    assert.equal(
+      zone299Grounding.radiusZeroResolvedGroups,
+      ZONE299_E205_ACCOUNTING.radiusZeroResolved,
+    );
+    assert.equal(zone299Grounding.radiusZeroMaterialized, 536);
+    assert.equal(
+      zone299Grounding.radiusPositivePendingGroups,
+      ZONE299_E205_ACCOUNTING.radiusPositivePending,
+    );
+    assert.equal(
+      sumCounts(zone299Grounding.radiusZeroResolvedBySourceChildZone),
+      536,
+    );
+    assert.equal(
+      sumCounts(zone299Grounding.radiusPositivePendingBySourceChildZone),
+      2929,
+    );
+    assert.equal(
+      zone299Grounding.skippedDoorObjectSpawn,
+      ZONE299_E205_ACCOUNTING.skippedDoorGroups,
+    );
+    assert.deepEqual(
+      [...zone299Grounding.skippedDoorGroupIds].sort((left, right) => left - right),
+      [2993318, 2993357, 2993358],
+    );
+    assert.equal(zone299Grounding.doorObjectSpawnsAudited, 3);
+    assert.equal(zone299Grounding.doorObjectSpawns.length, 3);
+    for (const door of zone299Grounding.doorObjectSpawns) {
+      assert.equal(door.positionWorld.z, 0);
+      assert.equal(door.doorRuntime.eventRuntimeStatus, 'open');
+      assert.equal(door.doorRuntime.collisionRuntimeStatus, 'open');
+      assert.equal(door.doorRuntime.visibilityRuntimeStatus, 'open');
+      assert.equal(door.doorRuntime.webApplyAllowed, false);
+    }
+    assert.equal(zone299Grounding.runtimeOpen.length, 5);
+    assert.equal(zone299Grounding.originalParityClaimed, false);
+    assert.equal(Object.hasOwn(zone199, 'zone299Grounding'), false);
     assert.equal(referenceResponse.data.summary.maps.withServerTerrain, 13);
-    assert.equal(referenceResponse.data.summary.maps.spawnableNpcGroups, 15406);
-    assert.equal(referenceResponse.data.summary.maps.weightedNpcGroups, 15308);
+    assert.equal(
+      referenceResponse.data.summary.maps.spawnableNpcGroups,
+      PRE_E205_MATERIALIZATION_BASELINE.mapsSpawnableNpcGroups
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+    );
+    assert.equal(
+      referenceResponse.data.summary.maps.weightedNpcGroups,
+      PRE_E205_MATERIALIZATION_BASELINE.mapsWeightedNpcGroups
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+    );
     assert.equal(referenceResponse.data.summary.maps.linkMobGroups, 98);
     assert.equal(referenceResponse.data.summary.maps.linkMobEntities, 313);
-    assert.equal(referenceResponse.data.summary.maps.materializedMobs, 15621);
+    assert.equal(
+      referenceResponse.data.summary.maps.materializedMobs,
+      PRE_E205_MATERIALIZATION_BASELINE.mapsMaterializedMobs
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+    );
     assert.equal(referenceResponse.data.summary.maps.materializedNpcRoleEntities, 541);
     assert.equal(referenceResponse.data.summary.maps.patrolNodes, 1829);
     assert.equal(referenceResponse.data.summary.maps.patrolPaths, 229);
@@ -100,14 +234,23 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.equal(referenceResponse.data.summary.maps.patrolUnmatchedPathKeys, 0);
     assert.equal(
       referenceResponse.data.summary.maps.materializedPlainSpawnEntities,
-      15080,
+      PRE_E205_MATERIALIZATION_BASELINE.mapsMaterializedPlainSpawnEntities
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
     );
     assert.equal(referenceResponse.data.summary.monsters.definitions, 4350);
     assert.equal(referenceResponse.data.summary.monsters.npcSayDefinitions, 21);
-    assert.equal(referenceResponse.data.summary.monsters.weightedNpcGroups, 15308);
+    assert.equal(
+      referenceResponse.data.summary.monsters.weightedNpcGroups,
+      PRE_E205_MATERIALIZATION_BASELINE.monstersWeightedNpcGroups
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+    );
     assert.equal(referenceResponse.data.summary.monsters.linkMobGroups, 98);
     assert.equal(referenceResponse.data.summary.monsters.linkMobMembers, 313);
-    assert.equal(referenceResponse.data.summary.monsters.materializedEntities, 15621);
+    assert.equal(
+      referenceResponse.data.summary.monsters.materializedEntities,
+      PRE_E205_MATERIALIZATION_BASELINE.monstersMaterializedEntities
+        - ZONE299_E205_NON_MATERIALIZED_GROUPS,
+    );
     assert.equal(referenceResponse.data.summary.monsters.patrolNodes, 1829);
     assert.equal(referenceResponse.data.summary.monsters.patrolPaths, 229);
     assert.equal(referenceResponse.data.summary.monsters.patrolReferencedSpawnGroups, 190);
@@ -428,6 +571,60 @@ test('内容 API 暴露原版物品/Zone 数据，并按 Item 槽位掩码校验
     assert.match(
       alignedContentResponse.data.clientTerrain.preview.dataUrl,
       /^data:image\/png;base64,/,
+    );
+
+    const zone299ContentResponse = await request(
+      baseUrl,
+      '/api/worlds/299/content',
+      { token },
+    );
+    assert.equal(zone299ContentResponse.status, 200);
+    assert.equal(zone299ContentResponse.data.spawns.length, 3865);
+    assert.equal(zone299ContentResponse.data.spawns[0].id, 2990000);
+    assert.equal(zone299ContentResponse.data.spawns[0].sourceZoneId, 200);
+    assert.equal(
+      zone299ContentResponse.data.spawns[0].mobs[0].mob.name,
+      '毁灭之粘土咒伯',
+    );
+    assert.deepEqual(
+      zone299ContentResponse.data.spawnManifest,
+      {
+        authority: 'gayax.import.zone299-scene.v1',
+        manifestPath: 'imports/gayax-zone299-scene.json',
+        manifestSha256:
+          '5fa74873030e1420da47d1a60f5cdfd095d9ab6d833a32ae7b97ad88feda3cab',
+        totalCount: 3865,
+        returnedCount: 3865,
+      },
+    );
+    assert.equal(
+      zone299ContentResponse.data.spawns.filter(
+        (group) => Number(group.zoneId) === 299,
+      ).length,
+      3865,
+    );
+
+    const zone299ExplicitLimitResponse = await request(
+      baseUrl,
+      '/api/worlds/299/content?spawnLimit=3866',
+      { token },
+    );
+    assert.equal(zone299ExplicitLimitResponse.status, 200);
+    assert.equal(zone299ExplicitLimitResponse.data.spawns.length, 3865);
+    assert.equal(
+      zone299ExplicitLimitResponse.data.spawnManifest.returnedCount,
+      3865,
+    );
+
+    const zone299RejectedLimitResponse = await request(
+      baseUrl,
+      '/api/worlds/299/content?spawnLimit=10001',
+      { token },
+    );
+    assert.equal(zone299RejectedLimitResponse.status, 400);
+    assert.equal(
+      zone299RejectedLimitResponse.data.error.code,
+      'INVALID_SPAWN_LIMIT',
     );
 
     const clientTerrainResponse = await request(baseUrl, '/api/client-terrain', { token });

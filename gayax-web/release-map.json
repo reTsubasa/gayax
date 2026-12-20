@@ -1,8 +1,88 @@
 {
   "schemaVersion": 1,
-  "current": "0.5.10",
+  "current": "0.5.11",
   "versioning": "semver",
   "releases": [
+    {
+      "version": "0.5.11",
+      "date": "2026-12-20",
+      "title": "Zone 299 原版拼图、场景、水体与出生权威增量",
+      "summary": "按原版客户端与服务端证据接入 Zone 299 五子区统一场景清单、960 格原版底图拼图、传送权威、水体变换与出生落地基线；保留 181 个显式地形回退、2929 个未决出生组与全部运行态开放边界，不宣称完整 Zone 299 1:1。",
+      "changes": [
+        {
+          "id": "V084-01",
+          "kind": "feature",
+          "title": "接入 Zone 299 五子区统一场景清单并保持原版高程权威",
+          "scope": ["world-map", "scene-layout", "assets", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-scene-manifest.js",
+            "gayax-web/scripts/import-zone299-scene.js",
+            "gayax-web/src/worlds.js",
+            "gayax-web/src/server.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/zone299-scene-manifest.test.js",
+            "gayax-web/test/zone299-scene-manifest-runtime.test.js",
+            "gayax-web/test/zone299-scene-elevation-render.test.js"
+          ]
+        },
+        {
+          "id": "V084-02",
+          "kind": "bugfix",
+          "title": "以 E202 960 格原版拼图替换 Zone 299 五矩形拼接线",
+          "scope": ["world-map", "renderer", "textures", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-map-selector.js",
+            "gayax-web/src/zone299-map-mosaic.js",
+            "gayax-web/src/client-map.js",
+            "gayax-web/public/world-renderer.js",
+            "gayax-web/test/zone299-map-selector.test.js",
+            "gayax-web/test/zone299-map-mosaic.test.js",
+            "gayax-web/test/zone299-map-mosaic-renderer.test.js"
+          ]
+        },
+        {
+          "id": "V084-03",
+          "kind": "feature",
+          "title": "接入 Zone 299 五子区、8 个 Portal 锚点与 12 条传送路由权威",
+          "scope": ["travel", "portal", "world-map", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-travel-authority.js",
+            "gayax-web/src/travel-network.js",
+            "gayax-web/test/zone299-travel-authority.test.js",
+            "gayax-web/test/travel-network.test.js",
+            "gayax-web/test/gameplay-teleport-integration.test.js"
+          ]
+        },
+        {
+          "id": "V084-04",
+          "kind": "bugfix",
+          "title": "按 E205 落地 536 个出生组并将 2929 个 radius-positive 组保持待定",
+          "scope": ["mobs", "spawn", "api", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-spawn-grounding.js",
+            "gayax-web/src/mob-runtime.js",
+            "gayax-web/src/reference.js",
+            "gayax-web/src/scene-grounding-attribution-qa.js",
+            "gayax-web/test/zone299-spawn-grounding.test.js",
+            "gayax-web/test/zone299-spawn-grounding-runtime.test.js",
+            "gayax-web/test/zone299-mob-runtime-manifest.test.js",
+            "gayax-web/test/content-api.test.js",
+            "gayax-web/test/rf-w027-scene-grounding-attribution.test.js"
+          ]
+        },
+        {
+          "id": "V084-05",
+          "kind": "bugfix",
+          "title": "按 E203 恢复 Zone 299 五个水体 NIF 的原版变换与不裁切几何",
+          "scope": ["world-map", "water", "renderer", "tests"],
+          "refs": [
+            "gayax-web/src/zone299-water-runtime.js",
+            "gayax-web/test/zone299-water-runtime.test.js",
+            "gayax-web/public/world-renderer.js"
+          ]
+        }
+      ]
+    },
     {
       "version": "0.5.10",
       "date": "2026-12-20",

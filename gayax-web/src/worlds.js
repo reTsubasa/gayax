@@ -42,6 +42,11 @@ import {
   getScatterSceneLayout,
   getVegetationSceneLayout,
 } from './environment-assets.js';
+import {
+  ZONE_299_RUNTIME_METADATA_SCHEMA,
+  isZone299SceneManifestMissingError,
+  loadZone299RuntimeScenes,
+} from './zone299-scene-manifest.js';
 import { getWaterAssetManifest } from './water-assets.js';
 import {
   createWaterRuntimeWiring,
@@ -829,9 +834,41 @@ function buildWorld(zone) {
   world.portals = buildPortalGates(world);
   world.props = buildStarterVillageProps(world, { canOccupy });
   world.propSummary = starterVillagePropPlacementSummary(world);
-  world.environmentScene = getEnvironmentSceneLayout(zone.id);
-  world.vegetationScene = getVegetationSceneLayout(zone.id);
-  world.scatterScene = getScatterSceneLayout(zone.id);
+  if (String(zone.id) === '299') {
+    try {
+      const zone299Scenes = loadZone299RuntimeScenes();
+      world.environmentScene = zone299Scenes.environmentScene;
+      world.vegetationScene = zone299Scenes.vegetationScene;
+      world.scatterScene = zone299Scenes.scatterScene;
+      world.zone299SceneManifest = zone299Scenes.runtimeMetadata;
+      world.zone299ManifestFallbackUsed = false;
+    } catch (error) {
+      if (!isZone299SceneManifestMissingError(error)) {
+        throw error;
+      }
+      world.environmentScene = getEnvironmentSceneLayout(zone.id);
+      world.vegetationScene = getVegetationSceneLayout(zone.id);
+      world.scatterScene = getScatterSceneLayout(zone.id);
+      world.zone299SceneManifest = {
+        schema: ZONE_299_RUNTIME_METADATA_SCHEMA,
+        status: 'fallback-missing',
+        authority: 'legacy-environment-assets',
+        fallbackUsed: true,
+        fallbackReason: 'manifest-file-missing',
+        errorCode: error.code,
+        manifestPath:
+          error.details?.displayPath ?? 'imports/gayax-zone299-scene.json',
+        manifestSha256: null,
+        zoneId: 299,
+        counts: null,
+      };
+      world.zone299ManifestFallbackUsed = true;
+    }
+  } else {
+    world.environmentScene = getEnvironmentSceneLayout(zone.id);
+    world.vegetationScene = getVegetationSceneLayout(zone.id);
+    world.scatterScene = getScatterSceneLayout(zone.id);
+  }
   const waterPayload = WATER_RUNTIME_WIRING.buildWorldPayload(world);
   world.waterPlacement = waterPayload.waterPlacement;
   world.waterScene = waterPayload.waterScene;
@@ -901,6 +938,13 @@ export function publicWorld(world) {
     vegetationSceneCount: world.vegetationScene ? 1 : 0,
     scatterScene: world.scatterScene,
     scatterSceneCount: world.scatterScene ? 1 : 0,
+    ...(world.zone299SceneManifest
+      ? {
+          zone299SceneManifest: world.zone299SceneManifest,
+          zone299ManifestFallbackUsed:
+            world.zone299ManifestFallbackUsed === true,
+        }
+      : {}),
     waterPlacement: waterPayload.waterPlacement,
     waterPlacementCount:
       waterPayload.waterPlacement.status === 'not-applicable' ? 0 : 1,
@@ -986,6 +1030,13 @@ export function worldSummary(world) {
           placementStatus: world.scatterScene.placementStatus,
         }
       : null,
+    ...(world.zone299SceneManifest
+      ? {
+          zone299SceneManifest: world.zone299SceneManifest,
+          zone299ManifestFallbackUsed:
+            world.zone299ManifestFallbackUsed === true,
+        }
+      : {}),
     waterPlacement: waterSummary.waterPlacement,
     waterScene: waterSummary.waterScene,
     waterRuntime: waterSummary.waterRuntime,

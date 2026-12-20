@@ -2236,7 +2236,10 @@ test('六区 world.scatterScene 独立暴露散布布局、失败边界与未决
     assert.equal(scene.summary.specialInstanceCount, specials);
     assert.equal(scene.summary.drawableInstanceCount, drawable);
     assert.equal(scene.placementStatus.collisionApplied, false);
-    assert.equal(scene.placementStatus.elevationAuthoritative, false);
+    assert.equal(
+      scene.placementStatus.elevationAuthoritative,
+      zoneId === '299',
+    );
     assert.equal(scene.placementStatus.rotationAuthoritative, true);
     assert.equal(scene.summary.rotationBranchUnresolvedCount, 0);
     assert.equal(

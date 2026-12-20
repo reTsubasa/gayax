@@ -37,10 +37,22 @@ import {
   getTerrainTinfo,
 } from './terrain.js';
 import {
+  isZone299SceneManifestMissingError,
+  loadZone299RuntimeScenes,
+} from './zone299-scene-manifest.js';
+import {
   getTerrainHeightSampler,
   terrainHeightCapability,
 } from './terrain-height.js';
 import { terrainTileIndex } from './terrain-format.js';
+import {
+  ZONE_299_E205_EXPECTED_DOORS,
+  ZONE_299_E205_EXPECTED_GROUPS,
+  ZONE_299_PARENT_BOUNDS,
+  ZONE_299_SPAWN_GROUNDING_SOURCE,
+  ZONE_299_SPAWN_RUNTIME_OPEN,
+  createZone299SpawnGrounding,
+} from './zone299-spawn-grounding.js';
 
 export {
   MOB_PRESENTATION_SPACING_POLICY,
@@ -73,9 +85,55 @@ export const MOB_SPAWN_LAYOUT_MODE_STRICT = 'strict-1to1';
 export const MOB_STRICT_SPAWN_LAYOUT_ENV = 'GAYAX_STRICT_SPAWN_LAYOUT';
 export const MOB_STRICT_SPAWN_LAYOUT_POLICY = 'strict-source-layout-1to1';
 export const MOB_STRICT_SPAWN_LAYOUT_SOURCE = 'server-spawngroup-sample';
+export const MOB_SPAWN_GROUP_SOURCE_ZONE299_MANIFEST =
+  'zone299-unified-scene-manifest';
+export const MOB_SPAWN_GROUP_SOURCE_LEGACY = 'legacy-game-data';
+export const MOB_SPAWN_GROUP_SOURCE_EXPLICIT = 'explicit-options';
+export const MOB_SPAWN_GROUP_FALLBACK_MANIFEST_MISSING =
+  'zone299-manifest-missing';
+export const MOB_ZONE299_SPAWN_GROUNDING_SCHEMA =
+  'gayax.zone299-spawn-grounding-runtime.v1';
+export const MOB_ZONE299_GROUNDING_MODE_MANIFEST = 'manifest-e205-grounded';
+export const MOB_ZONE299_GROUNDING_MODE_LEGACY_FALLBACK =
+  'legacy-fallback-e205-open';
+export const MOB_ZONE299_POST_SPAWN_Z_REASON =
+  'zone299-post-spawn-grounding-open';
 const DETERMINISTIC_MOB_SCALE_RANDOM = () => 0;
 
 const DEFAULT_MAX_CIRCLE_ATTEMPTS = 10000;
+const ZONE_299_DOOR_SPAWN_GROUP_IDS = new Set(
+  Object.values(ZONE_299_E205_EXPECTED_DOORS).map(
+    (entry) => entry.spawnGroupId,
+  ),
+);
+let cachedDefaultZone299SpawnGroundingAuthority = null;
+
+function getDefaultZone299SpawnGroundingAuthority() {
+  cachedDefaultZone299SpawnGroundingAuthority ??=
+    createZone299SpawnGrounding();
+  return cachedDefaultZone299SpawnGroundingAuthority;
+}
+
+function zone299SpawnRuntimeError(code, message, details = {}) {
+  const error = new Error(message);
+  error.name = 'Zone299SpawnRuntimeError';
+  error.code = code;
+  error.details = details;
+  return error;
+}
+
+function isZone299ManifestProvenanceGroup(group) {
+  return (
+    Number(group?.zoneId) === 299
+    && Number.isSafeInteger(group?.sourceZoneId)
+    && Number.isSafeInteger(group?.sourceChildGroupId)
+  );
+}
+
+function incrementChildCount(counts, childZoneId) {
+  const key = String(childZoneId ?? 'unknown');
+  counts[key] = (counts[key] ?? 0) + 1;
+}
 
 function defaultHateAttributeByte() {
   return MOB_HATE_DEFAULT_ATTRIBUTE_BYTE;
@@ -450,6 +508,251 @@ function resolveSpawnZ(resolver, x, y, group) {
   };
 }
 
+function zone299WorldToParentLocal(position) {
+  return {
+    x: position.x - ZONE_299_PARENT_BOUNDS.minX,
+    y: position.y - ZONE_299_PARENT_BOUNDS.minY,
+  };
+}
+
+function createZone299ZResolution(resolution, group) {
+  const finalXY = resolution.finalXY;
+  const position = resolution.position;
+  return {
+    schema: resolution.schema ?? null,
+    source: ZONE_299_SPAWN_GROUNDING_SOURCE,
+    branch: resolution.branch,
+    reason: resolution.branch,
+    groupId: resolution.groupId,
+    resolved: resolution.resolved === true,
+    z: finiteNumber(resolution.z),
+    tableZ: tableSpawnZ(group),
+    roundedRadius: finiteNumber(resolution.roundedRadius),
+    hasHeightmap: resolution.hasHeightmap === true,
+    finalXYWorld: finalXY
+      ? { x: finalXY.x, y: finalXY.y }
+      : null,
+    positionWorld: position
+      ? { x: position.x, y: position.y, z: position.z }
+      : null,
+    terrainZ: finiteNumber(resolution.terrainZ),
+    sampledWater: resolution.tinfo
+      ? Boolean(resolution.tinfo.isWater)
+      : null,
+    terrainSampled: resolution.terrainSampled === true,
+    waterTested: resolution.waterTested === true,
+    x87RoundingStatus: resolution.radiusResolution?.status ?? null,
+    postSpawnGroundingStatus: 'not-tested-open',
+  };
+}
+
+function createZone299GroundingSnapshot(zResolution, spawnKind) {
+  return {
+    schema: zResolution.schema,
+    source: zResolution.source,
+    branch: zResolution.branch,
+    spawnKind,
+    resolved: zResolution.resolved,
+    roundedRadius: zResolution.roundedRadius,
+    hasHeightmap: zResolution.hasHeightmap,
+    finalXYWorld: zResolution.finalXYWorld
+      ? { ...zResolution.finalXYWorld }
+      : null,
+    positionWorld: zResolution.positionWorld
+      ? { ...zResolution.positionWorld }
+      : null,
+    terrainZ: zResolution.terrainZ,
+    sampledWater: zResolution.sampledWater,
+    terrainSampled: zResolution.terrainSampled,
+    waterTested: zResolution.waterTested,
+    x87RoundingStatus: zResolution.x87RoundingStatus,
+  };
+}
+
+function describeZone299PendingGroup(group, resolution) {
+  return Object.freeze({
+    groupId: group.id,
+    sourceZoneId: group.sourceZoneId,
+    sourceChildGroupId: group.sourceChildGroupId,
+    radius: resolution.roundedRadius,
+    storedWorld: Object.freeze({
+      x: group.x,
+      y: group.y,
+      z: group.z,
+    }),
+    storedParentLocal: Object.freeze({
+      x: group.localX,
+      y: group.localY,
+      z: group.z,
+    }),
+    branch: resolution.branch,
+    resolved: false,
+    finalXYWorld: null,
+    position: null,
+    centerMaterialized: false,
+    finalXYProviderMissing: true,
+  });
+}
+
+function auditZone299DoorObjectSpawns(authority) {
+  return Object.keys(ZONE_299_E205_EXPECTED_DOORS).map((objectSpawnIdKey) => {
+    const objectSpawnId = Number(objectSpawnIdKey);
+    const expected = ZONE_299_E205_EXPECTED_DOORS[objectSpawnId];
+    const expectedGroup = ZONE_299_E205_EXPECTED_GROUPS[expected.spawnGroupId];
+    const resolved = authority.resolveObjectSpawnById(objectSpawnId);
+    if (
+      resolved?.kind !== 'door-object-spawn'
+      || resolved?.spawnGroupId !== expected.spawnGroupId
+      || resolved?.objectId !== expected.objectId
+      || resolved?.position?.x !== expectedGroup?.x
+      || resolved?.position?.y !== expectedGroup?.y
+      || resolved?.position?.z !== 0
+      || resolved?.doorRuntime?.eventRuntimeStatus !== 'open'
+      || resolved?.doorRuntime?.collisionRuntimeStatus !== 'open'
+      || resolved?.doorRuntime?.visibilityRuntimeStatus !== 'open'
+      || resolved?.doorRuntime?.webApplyAllowed !== false
+    ) {
+      throw zone299SpawnRuntimeError(
+        'ZONE299_SPAWN_DOOR_AUDIT_FAILED',
+        `Zone 299 ObjectSpawn ${objectSpawnId} 门路径审计失败`,
+        { objectSpawnId },
+      );
+    }
+    return Object.freeze({
+      objectSpawnId,
+      expected,
+      spawnGroupId: resolved.spawnGroupId,
+      objectId: resolved.objectId,
+      kind: resolved.kind,
+      branch: resolved.branch,
+      positionWorld: Object.freeze({ ...resolved.position }),
+      positionClient: resolved.clientPresentation?.position
+        ? Object.freeze({ ...resolved.clientPresentation.position })
+        : null,
+      radiusTested: resolved.radiusTested === true,
+      heightmapTested: resolved.heightmapTested === true,
+      waterTested: resolved.waterTested === true,
+      terrainSampled: resolved.terrainSampled === true,
+      doorRuntime: resolved.doorRuntime
+        ? Object.freeze({ ...resolved.doorRuntime })
+        : null,
+    });
+  });
+}
+
+function createZone299GroundingState({
+  spawnGroups,
+  spawnGroupSource,
+  spawnGroupFallbackReason,
+  zone299SpawnGroundingAuthority,
+  resolveZone299FinalXY,
+}) {
+  const manifestSource =
+    spawnGroupSource === MOB_SPAWN_GROUP_SOURCE_ZONE299_MANIFEST;
+  const manifestProvenanceGroupCount = spawnGroups.filter(
+    isZone299ManifestProvenanceGroup,
+  ).length;
+  const legacyFallback =
+    !manifestSource
+    && spawnGroupSource === MOB_SPAWN_GROUP_SOURCE_LEGACY
+    && spawnGroupFallbackReason === MOB_SPAWN_GROUP_FALLBACK_MANIFEST_MISSING;
+  if (!manifestSource && manifestProvenanceGroupCount === 0 && !legacyFallback) {
+    return null;
+  }
+  if (legacyFallback && manifestProvenanceGroupCount === 0) {
+    return {
+      mode: MOB_ZONE299_GROUNDING_MODE_LEGACY_FALLBACK,
+      source: null,
+      authority: null,
+      resolveFinalXY: null,
+      enforceManifestProvenance: false,
+      forcedStrictLayout: false,
+      pendingGroups: [],
+      stats: {
+        schema: MOB_ZONE299_SPAWN_GROUNDING_SCHEMA,
+        mode: MOB_ZONE299_GROUNDING_MODE_LEGACY_FALLBACK,
+        source: null,
+        selectionSource: spawnGroupSource,
+        fallbackReason: spawnGroupFallbackReason,
+        authorityLoaded: false,
+        authorityBinding: null,
+        finalXYProvider: null,
+        forcedStrictLayout: false,
+        runtimeOpen: [...ZONE_299_SPAWN_RUNTIME_OPEN],
+        originalParityClaimed: false,
+      },
+    };
+  }
+  if (
+    resolveZone299FinalXY !== null
+    && resolveZone299FinalXY !== undefined
+    && typeof resolveZone299FinalXY !== 'function'
+  ) {
+    throw zone299SpawnRuntimeError(
+      'ZONE299_SPAWN_FINAL_XY_PROVIDER_INVALID',
+      'Zone 299 resolveZone299FinalXY 必须是函数',
+    );
+  }
+  const authorityInjected = zone299SpawnGroundingAuthority !== undefined;
+  const authority = authorityInjected
+    ? zone299SpawnGroundingAuthority
+    : getDefaultZone299SpawnGroundingAuthority();
+  if (
+    !authority
+    || typeof authority.resolveNpcSpawn !== 'function'
+    || typeof authority.resolveObjectSpawnById !== 'function'
+  ) {
+    throw zone299SpawnRuntimeError(
+      'ZONE299_SPAWN_AUTHORITY_INVALID',
+      'Zone 299 SpawnGrounding 权威对象无效',
+    );
+  }
+  const doorObjectSpawns = auditZone299DoorObjectSpawns(authority);
+  const stats = {
+    schema: MOB_ZONE299_SPAWN_GROUNDING_SCHEMA,
+    mode: MOB_ZONE299_GROUNDING_MODE_MANIFEST,
+    source: ZONE_299_SPAWN_GROUNDING_SOURCE,
+    selectionSource: spawnGroupSource,
+    fallbackReason: spawnGroupFallbackReason,
+    authorityLoaded: true,
+    authorityBinding: authorityInjected
+      ? 'explicit-injection'
+      : 'default-source-pinned',
+    finalXYProvider: resolveZone299FinalXY
+      ? 'explicit-option-world-xy'
+      : null,
+    forcedStrictLayout: true,
+    manifestProvenanceGroups: manifestProvenanceGroupCount,
+    validNpcGroups: 0,
+    eligibleNpcGroups: 0,
+    radiusZeroResolvedGroups: 0,
+    radiusZeroMaterialized: 0,
+    radiusPositivePendingGroups: 0,
+    radiusPositiveProviderGroups: 0,
+    explicitFinalXYResolvedSpawns: 0,
+    explicitFinalXYMaterialized: 0,
+    skippedDoorObjectSpawn: 0,
+    skippedDoorGroupIds: [],
+    radiusZeroResolvedBySourceChildZone: {},
+    radiusPositivePendingBySourceChildZone: {},
+    radiusPositiveProviderBySourceChildZone: {},
+    doorObjectSpawnsAudited: doorObjectSpawns.length,
+    doorObjectSpawns,
+    runtimeOpen: [...ZONE_299_SPAWN_RUNTIME_OPEN],
+    originalParityClaimed: false,
+  };
+  return {
+    mode: MOB_ZONE299_GROUNDING_MODE_MANIFEST,
+    source: ZONE_299_SPAWN_GROUNDING_SOURCE,
+    authority,
+    resolveFinalXY: resolveZone299FinalXY ?? null,
+    enforceManifestProvenance: manifestSource,
+    forcedStrictLayout: true,
+    pendingGroups: [],
+    stats,
+  };
+}
+
 function selectWeightedCandidate(candidates, totalWeight, random) {
   const roll = Math.min(
     totalWeight,
@@ -476,6 +779,7 @@ function createEntity({
   y,
   z,
   zResolution = null,
+  zone299Grounding = null,
   memberIndex,
   isChief,
   spawnOriginMode,
@@ -510,6 +814,10 @@ function createEntity({
   const sampledWater = typeof resolution.sampledWater === 'boolean'
     ? resolution.sampledWater
     : null;
+  const hasManifestProvenance =
+    Number.isSafeInteger(group.sourceZoneId)
+    && Number.isSafeInteger(group.sourceChildGroupId)
+    && Number.isSafeInteger(group.zoneId);
   const entity = {
     id,
     spawnGroupId: group.id,
@@ -553,7 +861,22 @@ function createEntity({
     homeX: x,
     homeY: y,
     homeZ: resolvedZ,
-    sourceZoneId: group.zoneId ?? null,
+    sourceZoneId: hasManifestProvenance
+      ? group.sourceZoneId
+      : group.zoneId ?? null,
+    ...(hasManifestProvenance
+      ? {
+          spawnZoneId: group.zoneId,
+          sourceChildGroupId: group.sourceChildGroupId,
+          sourcePhysicalIndex: Number.isSafeInteger(group.sourcePhysicalIndex)
+            ? group.sourcePhysicalIndex
+            : null,
+          npcSpawnSourcePhysicalIndex:
+            Number.isSafeInteger(link.sourcePhysicalIndex)
+              ? link.sourcePhysicalIndex
+              : null,
+        }
+      : {}),
     sourceTableX: group.localX,
     sourceTableY: group.localY,
     sourceTableZ: group.z,
@@ -562,6 +885,9 @@ function createEntity({
     terrainZ,
     sampledWater,
     zResolution: resolution,
+    ...(zone299Grounding
+      ? { zone299Grounding: { ...zone299Grounding } }
+      : {}),
     sourceTableRadius: group.radius,
     sourceWorldX: finiteNumber(group.x),
     sourceWorldY: finiteNumber(group.y),
@@ -641,6 +967,12 @@ export class ZoneMobRuntime {
     disabledGroupIds = [],
     strictSpawnLayout = undefined,
     spawnLayoutOptions = {},
+    spawnGroupSource = MOB_SPAWN_GROUP_SOURCE_EXPLICIT,
+    spawnGroupFallbackReason = null,
+    spawnGroupManifestPath = null,
+    spawnGroupManifestSha256 = null,
+    zone299SpawnGroundingAuthority = undefined,
+    resolveZone299FinalXY = null,
     resolveHateAttributeByte = defaultHateAttributeByte,
     resolveHateTargetFlags = defaultHateTargetFlags,
     resolveHateSpawnB50 = defaultHateSpawnB50,
@@ -674,6 +1006,13 @@ export class ZoneMobRuntime {
     ) {
       throw new Error('Mob 仇恨字段解析器必须是函数');
     }
+    const zone299GroundingState = createZone299GroundingState({
+      spawnGroups,
+      spawnGroupSource,
+      spawnGroupFallbackReason,
+      zone299SpawnGroundingAuthority,
+      resolveZone299FinalXY,
+    });
 
     this.bucketSize = bucketSize;
     this.resolveMob = resolveMob;
@@ -689,10 +1028,10 @@ export class ZoneMobRuntime {
     this.resolveHateTargetFlags = resolveHateTargetFlags;
     this.resolveHateSpawnB50 = resolveHateSpawnB50;
     this.resolveAttackerHateBonus = resolveAttackerHateBonus;
-    this.strictSpawnLayout = resolveStrictSpawnLayoutOption(
-      strictSpawnLayout,
-      env,
-    );
+    this.zone299GroundingState = zone299GroundingState;
+    this.strictSpawnLayout = zone299GroundingState?.forcedStrictLayout
+      ? true
+      : resolveStrictSpawnLayoutOption(strictSpawnLayout, env);
     this.spawnLayoutOptions = spawnLayoutOptions ?? {};
     this.presentationLayout = null;
     this.presentationSlots = new Map();
@@ -707,6 +1046,10 @@ export class ZoneMobRuntime {
     );
     this.stats = {
       sourceGroups: spawnGroups.length,
+      spawnGroupSource,
+      spawnGroupFallbackReason,
+      spawnGroupManifestPath,
+      spawnGroupManifestSha256,
       weightedNpcGroups: 0,
       linkMobGroups: 0,
       linkMobMembers: 0,
@@ -723,6 +1066,10 @@ export class ZoneMobRuntime {
       linkMobMaterialization: MOB_LINKMOB_MATERIALIZATION,
       skippedNonNpc: 0,
       skippedNoMobLink: 0,
+      ...(zone299GroundingState?.mode
+        === MOB_ZONE299_GROUNDING_MODE_MANIFEST
+        ? { skippedDoorObjectSpawn: 0 }
+        : {}),
       skippedInvalidCoordinate: 0,
       skippedEvent: 0,
       skippedMissingMob: 0,
@@ -786,6 +1133,9 @@ export class ZoneMobRuntime {
       spawnLayoutMaxOverlapAfter: 0,
       spawnLayoutSlotReuses: 0,
       spawnLayoutUnplacedEntities: 0,
+      ...(zone299GroundingState
+        ? { zone299Grounding: zone299GroundingState.stats }
+        : {}),
     };
 
     for (const group of spawnGroups) {
@@ -831,7 +1181,202 @@ export class ZoneMobRuntime {
     return appearance;
   }
 
+  getZone299PendingGroups() {
+    const state = this.zone299GroundingState;
+    if (!state || state.pendingGroups.length === 0) {
+      return [];
+    }
+    return [...state.pendingGroups];
+  }
+
+  getZone299GroundingDiagnostics() {
+    const state = this.zone299GroundingState;
+    if (!state) {
+      return null;
+    }
+    const stats = state.stats;
+    return {
+      ...stats,
+      ...(Object.hasOwn(stats, 'skippedDoorGroupIds')
+        ? { skippedDoorGroupIds: [...stats.skippedDoorGroupIds] }
+        : {}),
+      ...(Object.hasOwn(stats, 'radiusZeroResolvedBySourceChildZone')
+        ? {
+            radiusZeroResolvedBySourceChildZone: {
+              ...stats.radiusZeroResolvedBySourceChildZone,
+            },
+          }
+        : {}),
+      ...(Object.hasOwn(stats, 'radiusPositivePendingBySourceChildZone')
+        ? {
+            radiusPositivePendingBySourceChildZone: {
+              ...stats.radiusPositivePendingBySourceChildZone,
+            },
+          }
+        : {}),
+      ...(Object.hasOwn(stats, 'radiusPositiveProviderBySourceChildZone')
+        ? {
+            radiusPositiveProviderBySourceChildZone: {
+              ...stats.radiusPositiveProviderBySourceChildZone,
+            },
+          }
+        : {}),
+      ...(Object.hasOwn(stats, 'doorObjectSpawns')
+        ? {
+            doorObjectSpawns: stats.doorObjectSpawns.map((entry) => ({
+              ...entry,
+              expected: { ...entry.expected },
+              positionWorld: { ...entry.positionWorld },
+              positionClient: entry.positionClient
+                ? { ...entry.positionClient }
+                : null,
+              doorRuntime: entry.doorRuntime
+                ? { ...entry.doorRuntime }
+                : null,
+            })),
+          }
+        : {}),
+      ...(Object.hasOwn(stats, 'runtimeOpen')
+        ? { runtimeOpen: [...stats.runtimeOpen] }
+        : {}),
+      pendingGroups: [...state.pendingGroups],
+    };
+  }
+
+  resolveZone299SpawnOrigin(state) {
+    const groundingState = this.zone299GroundingState;
+    const registration = state.zone299Grounding;
+    if (!groundingState?.authority || !registration) {
+      throw zone299SpawnRuntimeError(
+        'ZONE299_SPAWN_GROUNDING_UNAVAILABLE',
+        `Zone 299 SpawnGroup ${state.group.id} 缺少 E205 权威绑定`,
+        { groupId: state.group.id },
+      );
+    }
+    let resolution = null;
+    let spawnKind = null;
+    let originMode = null;
+    if (registration.kind === 'stored-resolution') {
+      resolution = registration.initialResolution;
+      spawnKind = registration.spawnKind ?? 'authority-resolved';
+      originMode = spawnKind === 'radius-zero'
+        ? 'zone299-e205-radius-zero'
+        : 'zone299-e205-authority-resolved';
+    } else {
+      if (typeof groundingState.resolveFinalXY !== 'function') {
+        throw zone299SpawnRuntimeError(
+          'ZONE299_SPAWN_FINAL_XY_PROVIDER_REQUIRED',
+          `Zone 299 SpawnGroup ${state.group.id} 缺少 final XY provider`,
+          { groupId: state.group.id },
+        );
+      }
+      const finalXY = groundingState.resolveFinalXY(state.group);
+      if (finalXY === null || finalXY === undefined) {
+        throw zone299SpawnRuntimeError(
+          'ZONE299_SPAWN_FINAL_XY_MISSING',
+          `Zone 299 SpawnGroup ${state.group.id} final XY provider 返回空值`,
+          { groupId: state.group.id },
+        );
+      }
+      resolution = groundingState.authority.resolveNpcSpawn(state.group, {
+        finalXY,
+        includeCenterDiagnostic: false,
+      });
+      if (
+        resolution?.resolved !== true
+        || finiteNumber(resolution?.z) === null
+        || finiteNumber(resolution?.position?.x) === null
+        || finiteNumber(resolution?.position?.y) === null
+        || finiteNumber(resolution?.position?.z) === null
+      ) {
+        throw zone299SpawnRuntimeError(
+          'ZONE299_SPAWN_FINAL_XY_UNRESOLVED',
+          `Zone 299 SpawnGroup ${state.group.id} final XY 未能解析落点`,
+          {
+            groupId: state.group.id,
+            branch: resolution?.branch ?? null,
+          },
+        );
+      }
+      spawnKind = 'explicit-final-xy';
+      originMode = 'zone299-e205-explicit-final-xy';
+      groundingState.stats.explicitFinalXYResolvedSpawns += 1;
+    }
+    const localPosition = zone299WorldToParentLocal(resolution.position);
+    if (
+      !Number.isFinite(localPosition.x)
+      || !Number.isFinite(localPosition.y)
+    ) {
+      throw zone299SpawnRuntimeError(
+        'ZONE299_SPAWN_LOCAL_POSITION_INVALID',
+        `Zone 299 SpawnGroup ${state.group.id} 局部坐标转换失败`,
+        { groupId: state.group.id },
+      );
+    }
+    const zResolution = createZone299ZResolution(
+      resolution,
+      state.group,
+    );
+    return {
+      x: localPosition.x,
+      y: localPosition.y,
+      zResolution,
+      zone299Grounding: createZone299GroundingSnapshot(
+        zResolution,
+        spawnKind,
+      ),
+      originMode,
+    };
+  }
+
+  recordZone299Materialization(entity, delta) {
+    const stats = this.zone299GroundingState?.stats;
+    const spawnKind = entity?.zone299Grounding?.spawnKind;
+    if (!stats || !spawnKind) {
+      return;
+    }
+    if (spawnKind === 'radius-zero') {
+      stats.radiusZeroMaterialized += delta;
+    } else if (spawnKind === 'explicit-final-xy') {
+      stats.explicitFinalXYMaterialized += delta;
+    }
+  }
+
   resolvePlacementZ(entity, x, y) {
+    if (
+      entity.zone299Grounding?.source === ZONE_299_SPAWN_GROUNDING_SOURCE
+    ) {
+      const grounding = entity.zone299Grounding;
+      const preservedZ = finiteNumber(grounding.positionWorld?.z)
+        ?? finiteNumber(entity.resolvedZ ?? entity.z)
+        ?? 0;
+      return {
+        schema: grounding.schema,
+        source: ZONE_299_SPAWN_GROUNDING_SOURCE,
+        branch: grounding.branch,
+        spawnKind: grounding.spawnKind,
+        reason: MOB_ZONE299_POST_SPAWN_Z_REASON,
+        resolved: true,
+        z: preservedZ,
+        tableZ: finiteNumber(entity.sourceTableZ) ?? 0,
+        roundedRadius: grounding.roundedRadius,
+        hasHeightmap: grounding.hasHeightmap,
+        finalXYWorld: grounding.finalXYWorld
+          ? { ...grounding.finalXYWorld }
+          : null,
+        positionWorld: {
+          x: x + ZONE_299_PARENT_BOUNDS.minX,
+          y: y + ZONE_299_PARENT_BOUNDS.minY,
+          z: preservedZ,
+        },
+        terrainZ: grounding.terrainZ,
+        sampledWater: grounding.sampledWater,
+        terrainSampled: grounding.terrainSampled,
+        waterTested: grounding.waterTested,
+        x87RoundingStatus: grounding.x87RoundingStatus,
+        postSpawnGroundingStatus: 'open',
+      };
+    }
     const state = this.groups.get(entity.spawnGroupId);
     if (!state) {
       return {
@@ -1007,6 +1552,82 @@ export class ZoneMobRuntime {
       }
     }
 
+    const groundingState = this.zone299GroundingState;
+    const manifestGrounded =
+      groundingState?.mode === MOB_ZONE299_GROUNDING_MODE_MANIFEST;
+    const hasManifestProvenance = isZone299ManifestProvenanceGroup(group);
+    if (
+      manifestGrounded
+      && groundingState.enforceManifestProvenance
+      && !hasManifestProvenance
+    ) {
+      throw zone299SpawnRuntimeError(
+        'ZONE299_SPAWN_GROUP_PROVENANCE_MISSING',
+        `Zone 299 清单 SpawnGroup ${group.id} 缺少子区来源字段`,
+        { groupId: group.id ?? null },
+      );
+    }
+    let zone299Registration = null;
+    if (manifestGrounded && hasManifestProvenance) {
+      groundingState.stats.validNpcGroups += 1;
+      if (ZONE_299_DOOR_SPAWN_GROUP_IDS.has(Number(group.id))) {
+        this.stats.skippedDoorObjectSpawn += 1;
+        groundingState.stats.skippedDoorObjectSpawn += 1;
+        groundingState.stats.skippedDoorGroupIds.push(group.id);
+        return;
+      }
+      groundingState.stats.eligibleNpcGroups += 1;
+      if (isLinkMob) {
+        throw zone299SpawnRuntimeError(
+          'ZONE299_SPAWN_LINKMOB_RUNTIME_OPEN',
+          `Zone 299 LinkMob SpawnGroup ${group.id} 的成员落点尚未闭合`,
+          { groupId: group.id },
+        );
+      }
+      const resolution = groundingState.authority.resolveNpcSpawn(group, {
+        includeCenterDiagnostic: false,
+      });
+      if (resolution?.resolved !== true) {
+        if (!groundingState.resolveFinalXY) {
+          const pending = describeZone299PendingGroup(group, resolution);
+          groundingState.pendingGroups.push(pending);
+          groundingState.stats.radiusPositivePendingGroups += 1;
+          incrementChildCount(
+            groundingState.stats.radiusPositivePendingBySourceChildZone,
+            group.sourceZoneId,
+          );
+          return;
+        }
+        groundingState.stats.radiusPositiveProviderGroups += 1;
+        incrementChildCount(
+          groundingState.stats.radiusPositiveProviderBySourceChildZone,
+          group.sourceZoneId,
+        );
+        zone299Registration = {
+          kind: 'explicit-final-xy',
+          initialResolution: null,
+          spawnKind: 'explicit-final-xy',
+        };
+      } else if (resolution.branch === 'radius-zero-preserve-table-z') {
+        groundingState.stats.radiusZeroResolvedGroups += 1;
+        incrementChildCount(
+          groundingState.stats.radiusZeroResolvedBySourceChildZone,
+          group.sourceZoneId,
+        );
+        zone299Registration = {
+          kind: 'stored-resolution',
+          initialResolution: resolution,
+          spawnKind: 'radius-zero',
+        };
+      } else {
+        zone299Registration = {
+          kind: 'stored-resolution',
+          initialResolution: resolution,
+          spawnKind: 'authority-resolved',
+        };
+      }
+    }
+
     const state = {
       group,
       groupId: group.id,
@@ -1021,6 +1642,9 @@ export class ZoneMobRuntime {
       respawnSeconds: Number.isFinite(group.respawnSeconds)
         ? Math.max(0, group.respawnSeconds)
         : 0,
+      ...(zone299Registration
+        ? { zone299Grounding: zone299Registration }
+        : {}),
     };
     this.groups.set(group.id, state);
     this.stats.spawnableGroups += 1;
@@ -1073,6 +1697,7 @@ export class ZoneMobRuntime {
     } else {
       this.stats.materializedWithoutNpcRoles += 1;
     }
+    this.recordZone299Materialization(entity, 1);
     if (state.kind === 'linkmob') {
       this.stats.activeLinkMobEntities += 1;
       if (wasInactive) {
@@ -1155,20 +1780,31 @@ export class ZoneMobRuntime {
         state.totalWeight,
         this.random,
       );
-      const origin = sampleCircle(
-        state.group.localX,
-        state.group.localY,
-        state.group.radius,
-        this.random,
-        this.maxCircleAttempts,
-      );
+      const zone299Spawn = state.zone299Grounding
+        ? this.resolveZone299SpawnOrigin(state)
+        : null;
+      const origin = zone299Spawn
+        ? {
+            x: zone299Spawn.x,
+            y: zone299Spawn.y,
+            mode: zone299Spawn.originMode,
+          }
+        : sampleCircle(
+            state.group.localX,
+            state.group.localY,
+            state.group.radius,
+            this.random,
+            this.maxCircleAttempts,
+          );
       const hasNpcRoles = Object.keys(link.roles ?? {}).length > 0;
-      const zResolution = resolveSpawnZ(
-        this.resolveSpawnZ,
-        origin.x,
-        origin.y,
-        state.group,
-      );
+      const zResolution = zone299Spawn
+        ? zone299Spawn.zResolution
+        : resolveSpawnZ(
+            this.resolveSpawnZ,
+            origin.x,
+            origin.y,
+            state.group,
+          );
       const entity = createEntity({
         group: state.group,
         link,
@@ -1180,9 +1816,14 @@ export class ZoneMobRuntime {
         y: origin.y,
         z: zResolution.z,
         zResolution,
+        zone299Grounding: zone299Spawn?.zone299Grounding ?? null,
         memberIndex: 0,
         isChief: false,
-        spawnOriginMode: origin.mode === 'center' ? 'center' : 'group-circle',
+        spawnOriginMode: zone299Spawn
+          ? origin.mode
+          : origin.mode === 'center'
+            ? 'center'
+            : 'group-circle',
         materialization: MOB_MATERIALIZATION,
         patrolNodes,
         strictSpawnLayout: this.strictSpawnLayout,
@@ -1258,6 +1899,7 @@ export class ZoneMobRuntime {
     } else {
       this.stats.materializedWithoutNpcRoles -= 1;
     }
+    this.recordZone299Materialization(entity, -1);
     if (state.kind === 'linkmob') {
       this.stats.activeLinkMobEntities -= 1;
       if (state.activeIds.size === 0) {
@@ -1950,7 +2592,19 @@ export class ZoneMobRuntime {
 }
 
 export function createZoneMobRuntime(zoneId, options = {}) {
-  const spawnGroups = options.spawnGroups ?? listSpawnGroups(zoneId);
+  const selection = (
+    options.spawnGroups === undefined
+    || options.spawnGroups === null
+  )
+    ? resolveDefaultSpawnGroups(zoneId)
+    : {
+        groups: options.spawnGroups,
+        source: MOB_SPAWN_GROUP_SOURCE_EXPLICIT,
+        fallbackReason: null,
+        manifestPath: null,
+        manifestSha256: null,
+      };
+  const spawnGroups = selection.groups;
   const zoneBounds = getZone(zoneId)?.server?.bounds;
   const resolveSpawnZ = options.resolveSpawnZ === undefined
     ? createZoneSpawnZResolver(zoneId, options.terrain ?? null)
@@ -1968,12 +2622,47 @@ export function createZoneMobRuntime(zoneId, options = {}) {
   return new ZoneMobRuntime({
     ...options,
     spawnGroups,
+    spawnGroupSource: selection.source,
+    spawnGroupFallbackReason: selection.fallbackReason,
+    spawnGroupManifestPath: selection.manifestPath,
+    spawnGroupManifestSha256: selection.manifestSha256,
     resolveSpawnZ,
     spawnLayoutOptions: {
       ...derivedLayoutOptions,
       ...(options.spawnLayoutOptions ?? {}),
     },
   });
+}
+
+function resolveDefaultSpawnGroups(zoneId) {
+  if (String(zoneId) === '299') {
+    try {
+      const loaded = loadZone299RuntimeScenes();
+      return {
+        groups: loaded.manifest.spawns.groupIndex,
+        source: MOB_SPAWN_GROUP_SOURCE_ZONE299_MANIFEST,
+        fallbackReason: null,
+        manifestPath: loaded.manifestDisplayPath,
+        manifestSha256: loaded.manifestSha256,
+      };
+    } catch (error) {
+      if (!isZone299SceneManifestMissingError(error)) throw error;
+      return {
+        groups: listSpawnGroups(zoneId),
+        source: MOB_SPAWN_GROUP_SOURCE_LEGACY,
+        fallbackReason: MOB_SPAWN_GROUP_FALLBACK_MANIFEST_MISSING,
+        manifestPath: error.details?.displayPath ?? null,
+        manifestSha256: null,
+      };
+    }
+  }
+  return {
+    groups: listSpawnGroups(zoneId),
+    source: MOB_SPAWN_GROUP_SOURCE_LEGACY,
+    fallbackReason: null,
+    manifestPath: null,
+    manifestSha256: null,
+  };
 }
 
 export function publicMobEntity(entity) {
@@ -2018,7 +2707,29 @@ export function publicMobEntity(entity) {
     sampledWater: typeof entity.sampledWater === 'boolean'
       ? entity.sampledWater
       : null,
+    ...(entity.zone299Grounding
+      ? {
+          zone299Grounding: {
+            ...entity.zone299Grounding,
+            finalXYWorld: entity.zone299Grounding.finalXYWorld
+              ? { ...entity.zone299Grounding.finalXYWorld }
+              : null,
+            positionWorld: entity.zone299Grounding.positionWorld
+              ? { ...entity.zone299Grounding.positionWorld }
+              : null,
+          },
+        }
+      : {}),
     sourceZoneId: entity.sourceZoneId ?? null,
+    ...(Object.hasOwn(entity, 'spawnZoneId')
+      ? {
+          spawnZoneId: entity.spawnZoneId ?? null,
+          sourceChildGroupId: entity.sourceChildGroupId ?? null,
+          sourcePhysicalIndex: entity.sourcePhysicalIndex ?? null,
+          npcSpawnSourcePhysicalIndex:
+            entity.npcSpawnSourcePhysicalIndex ?? null,
+        }
+      : {}),
     sourceTableX: optionalRound(entity.sourceTableX),
     sourceTableY: optionalRound(entity.sourceTableY),
     sourceTableZ: optionalRound(entity.sourceTableZ),

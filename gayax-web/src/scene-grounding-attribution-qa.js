@@ -53,6 +53,11 @@ export const RF_W027_RUNTIME_SEED_BASE = 0x9e37_79b9;
 export const RF_W027_GAP_THRESHOLD = 3;
 export const RF_W027_NPC_OUTLIER_THRESHOLD = 10;
 export const RF_W027_PATROL_OUTLIER_THRESHOLD = 10;
+const RF_W027_TABLE_Z_RETAINING_REASONS = Object.freeze([
+  'radius-zero-preserve-table-z',
+  'radius-zero-table-z',
+  'sampled-water-table-z',
+]);
 
 export const RF_W027_ORIGINAL_ANCHORS = Object.freeze([
   {
@@ -870,6 +875,9 @@ export function probeNpcRuntimePlacements({
       now: () => RF_W027_RUNTIME_NOW_MS,
       strictSpawnLayout: false,
     });
+    const zone299Grounding = runtime.stats.zone299Grounding
+      ? structuredClone(runtime.stats.zone299Grounding)
+      : null;
     const reasonCounts = new Map();
     const overReasonCounts = new Map();
     const zoneOver10Groups = new Set();
@@ -928,11 +936,10 @@ export function probeNpcRuntimePlacements({
       right.absoluteDelta - left.absoluteDelta
       || compareText(left.entityId, right.entityId)
     ));
-    const groups = listSpawnGroups(zoneId);
     byZone[zoneId] = {
       zoneId,
       seed,
-      sourceGroups: groups.length,
+      sourceGroups: runtime.stats.sourceGroups,
       materializedEntities: runtime.entities.length,
       over10Entities: zoneOver10,
       over10Groups: zoneOver10Groups.size,
@@ -949,11 +956,16 @@ export function probeNpcRuntimePlacements({
       maxAbsoluteDelta: round(zoneMaxAbsoluteDelta),
       maxAbsoluteDeltaEntityId: zoneMaxEntityId,
       topOver10Samples: over10Samples.slice(0, 5),
+      ...(zone299Grounding ? { zone299Grounding } : {}),
     };
-    sourceGroups += groups.length;
+    sourceGroups += runtime.stats.sourceGroups;
     materializedEntities += runtime.entities.length;
   }
 
+  const retainedTableZOver10 = RF_W027_TABLE_Z_RETAINING_REASONS.reduce(
+    (sum, reason) => sum + (aggregateOverReasons.get(reason) ?? 0),
+    0,
+  );
   return {
     mode: 'deterministic-prng-createZoneMobRuntime-relaxed-layout-v1',
     deterministic: true,
@@ -983,10 +995,7 @@ export function probeNpcRuntimePlacements({
     ),
     policyConsistency: {
       sampledLandOver10MustBeZero: landResolvedOver10Entities === 0,
-      allOver10RetainedTableZ:
-        (aggregateOverReasons.get('radius-zero-table-z') ?? 0)
-          + (aggregateOverReasons.get('sampled-water-table-z') ?? 0)
-        === over10Entities,
+      allOver10RetainedTableZ: retainedTableZOver10 === over10Entities,
     },
     boundary:
       'Deterministic Node runtime snapshot using createZoneMobRuntime with '
@@ -1761,6 +1770,10 @@ export function renderRfW027Markdown(report) {
         ['source groups', runtime.sourceGroups],
         ['materialized entities', runtime.materializedEntities],
         ['>10 entities', runtime.over10Entities],
+        [
+          'radius-zero preserve >10',
+          runtime.over10ByResolutionReason['radius-zero-preserve-table-z'] ?? 0,
+        ],
         ['radius-zero >10', runtime.over10ByResolutionReason['radius-zero-table-z'] ?? 0],
         ['water >10', runtime.over10ByResolutionReason['sampled-water-table-z'] ?? 0],
         ['land >10', runtime.over10ByResolutionReason['sampled-land-terrain-z'] ?? 0],

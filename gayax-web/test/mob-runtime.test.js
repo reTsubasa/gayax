@@ -756,6 +756,16 @@ test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () =>
         assert.equal(runtime.stats.linkMobMembers, 153);
         assert.equal(runtime.stats.materializedWithNpcRoles, 138);
       }
+      if (zoneId === '299') {
+        assert.equal(runtime.stats.weightedNpcGroups, 536);
+        assert.equal(runtime.stats.materialized, 536);
+        assert.equal(runtime.stats.materializedWithNpcRoles, 123);
+        assert.equal(runtime.stats.skippedDoorObjectSpawn, 3);
+        assert.equal(
+          runtime.stats.zone299Grounding.radiusPositivePendingGroups,
+          2929,
+        );
+      }
       if (zoneId === '499') {
         assert.equal(runtime.stats.weightedNpcGroups, 4355);
         assert.equal(runtime.stats.linkMobGroups, 40);
@@ -807,15 +817,15 @@ test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () =>
   }
   assert.deepEqual(totals, {
     sourceGroups: 16629,
-    weightedNpcGroups: 15308,
+    weightedNpcGroups: 12376,
     linkMobGroups: 98,
     linkMobMembers: 313,
-    spawnableGroups: 15406,
-    spawnCapacityEntities: 15621,
-    materialized: 15621,
+    spawnableGroups: 12474,
+    spawnCapacityEntities: 12689,
+    materialized: 12689,
     materializedWithNpcRoles: 541,
-    materializedWithoutNpcRoles: 15080,
-    activeWeightedGroups: 15308,
+    materializedWithoutNpcRoles: 12148,
+    activeWeightedGroups: 12376,
     activeLinkMobGroups: 98,
     activeLinkMobEntities: 313,
     skippedNonNpc: 1201,
@@ -826,7 +836,7 @@ test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () =>
     skippedInvalidWeight: 0,
     invalidMobCandidates: 0,
     invalidWeightCandidates: 0,
-    initialSpawns: 15406,
+    initialSpawns: 12474,
     respawns: 0,
     deaths: 0,
     disabledGroups: 0,
@@ -840,7 +850,7 @@ test('真实可玩 Zone 全量应用加权单选与 LinkMob 全量规则', () =>
     ['220', 94],
     ['221', 351],
     ['222', 57],
-    ['299', 3468],
+    ['299', 536],
     ['320', 53],
     ['321', 330],
     ['322', 57],
