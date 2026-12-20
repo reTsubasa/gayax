@@ -17,6 +17,8 @@ const assetRoot = path.resolve(projectRoot, 'imports', 'gayax-client', 'map');
 
 export const BASE_MAP_TEXTURE_AUTHORITY_SCHEMA =
   'gayax-base-map-texture-authority-v1';
+export const BASE_MAP_RUNTIME_AUTHORITY_SCHEMA =
+  'gayax-base-map-runtime-authority-v1';
 
 export const GAYAX_CLIENT_MAP = fs.existsSync(metadataPath)
   ? JSON.parse(fs.readFileSync(metadataPath, 'utf8'))
@@ -227,6 +229,69 @@ function compactZoneIdentity(authority) {
   };
 }
 
+function buildBaseMapRuntimeAuthority(zoneId, runtime, historicalAuthority) {
+  const compositionPolicy = runtime.composition === 'canonical'
+    ? 'web-combined-parent-composition-policy'
+    : runtime.composition === 'standalone'
+      ? 'standalone-runtime-composition-policy'
+      : runtime.composition === 'legacy'
+        ? 'legacy-runtime-composition-policy'
+        : 'no-base-map-policy';
+  const is499 = zoneId === '499';
+  return {
+    schema: BASE_MAP_RUNTIME_AUTHORITY_SCHEMA,
+    workItem: 'RF-W073',
+    authoritativeForRuntime: true,
+    runtimeTruthField: 'baseMapRuntime',
+    legacyHistoricalField: 'baseMapRenderAuthority',
+    zoneId: runtime.identity?.runtimeZoneId ?? zoneId,
+    parentZoneId: runtime.identity?.parentZoneId ?? null,
+    regionZoneId: runtime.identity?.regionZoneId ?? null,
+    sourceField: runtime.sourceField,
+    composition: runtime.composition,
+    activationState: runtime.activationState,
+    rendererActivated: runtime.rendererActivated,
+    layerCount: runtime.layers.length,
+    layerSourceZoneIds: runtime.layers.map((layer) => layer.sourceZoneId),
+    coverage: runtime.coverage ? { ...runtime.coverage } : null,
+    compositionPolicy,
+    originalParentGroupProof: runtime.composition === 'canonical' ? false : null,
+    historicalProvenance: historicalAuthority
+      ? {
+          field: 'baseMapRenderAuthority',
+          rawRendererLayerCount:
+            historicalAuthority.rawRendererLayerCount ?? null,
+          canonicalLayerCount:
+            historicalAuthority.canonicalLayerCount ?? null,
+          rendererActivated:
+            historicalAuthority.rendererActivated ?? null,
+          activationState:
+            historicalAuthority.activationState ?? null,
+          historicalOnly: true,
+        }
+      : null,
+    metadataMigration: is499
+      ? {
+          workItem: 'RF-W073',
+          residualId: 'E140-R03',
+          legacyResidualId: 'RF-W016-U03',
+          status: 'runtime-authority-aligned',
+          historicalFieldsPreserved: true,
+          originalParentGroupProofStillOpen: true,
+        }
+      : null,
+    openResidualIds: is499
+      ? [
+          'E140-R01',
+          'E140-R02',
+          'E140-R05',
+          'E183-R03',
+          'E183-R10',
+        ]
+      : [],
+  };
+}
+
 function buildBaseMapRuntime({
   zoneId,
   rawLayers,
@@ -420,6 +485,8 @@ function buildBaseMapTextureAuthority(zoneId, runtime) {
       preserveBaseMapRenderAuthority: true,
       preservedBaseMapRenderAuthorityField: 'baseMapRenderAuthority',
       runtimeTruthField: 'baseMapRuntime',
+      authoritativeRuntimeField: 'baseMapRuntimeAuthority',
+      migrationWorkItem: 'RF-W073',
       preservedLegacyFields: [
         'baseMapRenderAuthority',
         'canonicalBaseMapLayers',
@@ -428,7 +495,7 @@ function buildBaseMapTextureAuthority(zoneId, runtime) {
       w016References: ['RF-W016-U03', 'RF-W016-U06'],
       note:
         'baseMapRenderAuthority 与 W016 字段保留为历史记录，不作为当前运行态选择真值；'
-        + '当前运行态由 baseMapRuntime 驱动。',
+        + '当前运行态由 baseMapRuntime 与 baseMapRuntimeAuthority 驱动。',
     },
   };
 }
@@ -461,6 +528,11 @@ export function clientMapSummary(zoneId) {
       canonical,
       authority,
     });
+    const baseMapRuntimeAuthority = buildBaseMapRuntimeAuthority(
+      id,
+      baseMapRuntime,
+      canonical?.baseMapRenderAuthority ?? null,
+    );
     return {
       status: 'raw-base-map',
       worldZoneId: worldBaseMap?.worldZoneId ?? id,
@@ -502,6 +574,7 @@ export function clientMapSummary(zoneId) {
       presentation: map.presentation,
       ...(canonical ?? {}),
       baseMapRuntime,
+      baseMapRuntimeAuthority,
       baseMapTextureAuthority: buildBaseMapTextureAuthority(id, baseMapRuntime),
       authority,
     };
@@ -521,6 +594,11 @@ export function clientMapSummary(zoneId) {
       canonical,
       authority,
     });
+    const baseMapRuntimeAuthority = buildBaseMapRuntimeAuthority(
+      id,
+      baseMapRuntime,
+      canonical?.baseMapRenderAuthority ?? null,
+    );
     return {
       status: 'base-map-mosaic',
       worldZoneId: worldBaseMap.worldZoneId,
@@ -554,6 +632,7 @@ export function clientMapSummary(zoneId) {
       },
       ...(canonical ?? {}),
       baseMapRuntime,
+      baseMapRuntimeAuthority,
       baseMapTextureAuthority: buildBaseMapTextureAuthority(id, baseMapRuntime),
       authority,
     };
@@ -569,6 +648,11 @@ export function clientMapSummary(zoneId) {
     canonical: null,
     authority,
   });
+  const baseMapRuntimeAuthority = buildBaseMapRuntimeAuthority(
+    id,
+    baseMapRuntime,
+    null,
+  );
   return {
     status: 'tob-only',
     worldZoneId: null,
@@ -611,6 +695,7 @@ export function clientMapSummary(zoneId) {
       standalone410WorldPreserved: true,
     },
     baseMapRuntime,
+    baseMapRuntimeAuthority,
     baseMapTextureAuthority: buildBaseMapTextureAuthority(id, baseMapRuntime),
     authority,
   };

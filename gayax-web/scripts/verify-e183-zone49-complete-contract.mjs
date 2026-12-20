@@ -6,6 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { decodeGrsResource, readGrsIndex } from './grs.js';
+import {
+  HISTORICAL_MAP_SOURCE_SNAPSHOT,
+  loadHistoricalMapSourceSnapshot,
+} from '../src/historical-map-source-snapshot.js';
 import { parseLegacyFrm, readLegacyTableBuffers } from './legacy-mysql.js';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -427,6 +431,9 @@ export const INPUT_PINS = Object.freeze([
     role: 'current Web zone authority source snapshot',
     evidenceGrade: 'B',
     path: 'gayax-web/src/map-zone-authority.js',
+    snapshotPath:
+      'gayax-web/fixtures/map-source-observation-v1/source/e183/gayax-web/src/map-zone-authority.js',
+    originCommit: HISTORICAL_MAP_SOURCE_SNAPSHOT.originCommits.E183,
     bytes: 44004,
     sha256: 'ad00aa2defd8c56b75a6e53fef86b364b88939d37da42db4202a0c29371564b2',
   },
@@ -780,19 +787,87 @@ function validateRelativePinPath(relativePath) {
   );
 }
 
+function pinIdentity(pin) {
+  return {
+    id: pin.id,
+    role: pin.role,
+    evidenceGrade: pin.evidenceGrade,
+    path: pin.path,
+    bytes: pin.bytes,
+    sha256: pin.sha256,
+  };
+}
+
+function loadSnapshotPinBuffers(rootDirectory, pins) {
+  const snapshotPins = pins.filter((pin) => pin.snapshotPath);
+  if (snapshotPins.length === 0) {
+    return { buffers: new Map(), metadata: null };
+  }
+  let snapshot;
+  try {
+    snapshot = loadHistoricalMapSourceSnapshot({ rootDirectory });
+  } catch (error) {
+    throw new E183Error(
+      'input-pin-mismatch',
+      `${error?.code ?? 'historical-snapshot-error'}: ${error?.message ?? String(error)}`,
+    );
+  }
+  const entries = snapshot.getSources('e183');
+  const buffers = new Map();
+  for (const pin of snapshotPins) {
+    validateRelativePinPath(pin.snapshotPath);
+    const entry = entries.find((candidate) => (
+      candidate.logicalPath === pin.path
+    ));
+    const expectedSnapshotPath = entry
+      ? `${HISTORICAL_MAP_SOURCE_SNAPSHOT.fixtureRelativeRoot}/${entry.fixturePath}`
+      : null;
+    const matched = (
+      entry
+      && pin.snapshotPath === expectedSnapshotPath
+      && pin.originCommit === entry.originCommit
+      && pin.bytes === entry.bytes
+      && pin.sha256 === entry.sha256
+    );
+    if (!matched) {
+      throw new E183Error(
+        'input-pin-mismatch',
+        JSON.stringify({
+          id: pin.id,
+          path: pin.path,
+          snapshotPath: pin.snapshotPath,
+          expectedSnapshotPath,
+          originCommit: pin.originCommit,
+          expectedOriginCommit: entry?.originCommit ?? null,
+          expectedBytes: pin.bytes,
+          snapshotBytes: entry?.bytes ?? null,
+          expectedSha256: pin.sha256,
+          snapshotSha256: entry?.sha256 ?? null,
+        }),
+      );
+    }
+    buffers.set(pin.id, entry.buffer);
+  }
+  return { buffers, metadata: snapshot.manifestMetadata };
+}
+
 export function verifyPinnedFiles(
   rootDirectory = REPO_ROOT,
   pins = INPUT_PINS,
   { readFile = fs.readFileSync } = {},
 ) {
+  const snapshotBuffers = loadSnapshotPinBuffers(rootDirectory, pins);
   const identities = [];
   const mismatches = [];
   for (const pin of pins) {
     validateRelativePinPath(pin.path);
+    if (pin.snapshotPath) validateRelativePinPath(pin.snapshotPath);
     const absolutePath = path.resolve(rootDirectory, ...pin.path.split('/'));
     let buffer;
     try {
-      buffer = readFile(absolutePath);
+      buffer = snapshotBuffers.buffers.has(pin.id)
+        ? snapshotBuffers.buffers.get(pin.id)
+        : readFile(absolutePath);
     } catch (error) {
       mismatches.push({
         id: pin.id,
@@ -827,12 +902,16 @@ export function loadPinnedBufferSet(
   rootDirectory = REPO_ROOT,
   pins = INPUT_PINS,
 ) {
+  const snapshotBuffers = loadSnapshotPinBuffers(rootDirectory, pins);
   const entries = [];
   const byId = {};
   for (const pin of pins) {
     validateRelativePinPath(pin.path);
+    if (pin.snapshotPath) validateRelativePinPath(pin.snapshotPath);
     const absolutePath = path.resolve(rootDirectory, ...pin.path.split('/'));
-    const buffer = fs.readFileSync(absolutePath);
+    const buffer = snapshotBuffers.buffers.has(pin.id)
+      ? snapshotBuffers.buffers.get(pin.id)
+      : fs.readFileSync(absolutePath);
     const actualBytes = buffer.length;
     const actualSha256 = sha256(buffer);
     if (actualBytes !== pin.bytes || actualSha256 !== pin.sha256) {
@@ -863,7 +942,11 @@ export function loadPinnedBufferSet(
     entries.push(entry);
     byId[pin.id] = entry;
   }
-  return { entries, byId };
+  return {
+    entries,
+    byId,
+    historicalSnapshotMetadata: snapshotBuffers.metadata,
+  };
 }
 
 export const PE_TYPE_BITS = Object.freeze(new Map([
@@ -4398,7 +4481,7 @@ export function verifyArtifactInvariants({
       && arrayOf(evidence?.inputPins).every((pin) => pin.matched === true)
       && sameJson(
         evidence?.inputPins,
-        INPUT_PINS.map((pin) => ({ ...pin, matched: true })),
+        INPUT_PINS.map((pin) => ({ ...pinIdentity(pin), matched: true })),
       ),
     'input pin identity drift',
   );

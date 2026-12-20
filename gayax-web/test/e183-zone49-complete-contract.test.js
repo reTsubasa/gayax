@@ -247,7 +247,9 @@ test('E183 serialization, parsing, resolver geometry and frozen metadata stay ex
   const pinnedBuffers = Object.fromEntries(
     INPUT_PINS.map((pin) => [
       pin.id,
-      fs.readFileSync(path.join(repoRoot, ...pin.path.split('/'))),
+      fs.readFileSync(
+        path.join(repoRoot, ...(pin.snapshotPath ?? pin.path).split('/')),
+      ),
     ]),
   );
   const clientRecords = parseClientZonesText(
@@ -993,20 +995,125 @@ test('E183 atomic writer restores the prior directory byte-for-byte on injected 
 
 test('E183 pin drift, invariant mutation and manifest mutation fail closed', () => {
   const pinnedCopyRoot = path.join(temporaryRoot, 'pinned-copy');
-  for (const pin of INPUT_PINS) {
-    const destination = path.join(
+  const fixtureRoot = path.join(
+    repoRoot,
+    'gayax-web',
+    'fixtures',
+    'map-source-observation-v1',
+  );
+  fs.cpSync(
+    fixtureRoot,
+    path.join(
       pinnedCopyRoot,
-      ...pin.path.split('/'),
+      'gayax-web',
+      'fixtures',
+      'map-source-observation-v1',
+    ),
+    { recursive: true },
+  );
+  for (const pin of INPUT_PINS) {
+    const source = path.join(
+      repoRoot,
+      ...(pin.snapshotPath ?? pin.path).split('/'),
     );
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(
-      path.join(repoRoot, ...pin.path.split('/')),
-      destination,
-    );
+    for (const destinationRelative of new Set(
+      [pin.path, pin.snapshotPath].filter(Boolean),
+    )) {
+      const destination = path.join(
+        pinnedCopyRoot,
+        ...destinationRelative.split('/'),
+      );
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.copyFileSync(source, destination);
+    }
   }
   const copiedPins = verifyPinnedFiles(pinnedCopyRoot, INPUT_PINS);
   assert.equal(copiedPins.length, 40);
   assert.ok(copiedPins.every((row) => row.matched === true));
+
+  const snapshotPin = INPUT_PINS.find(
+    (pin) => pin.id === 'source-map-zone-authority',
+  );
+  const copiedSnapshotPath = path.join(
+    pinnedCopyRoot,
+    ...snapshotPin.snapshotPath.split('/'),
+  );
+  const originalSnapshotBuffer = fs.readFileSync(copiedSnapshotPath);
+  const mutatedSnapshotBuffer = Buffer.from(originalSnapshotBuffer);
+  mutatedSnapshotBuffer[0] ^= 0x01;
+  fs.writeFileSync(copiedSnapshotPath, mutatedSnapshotBuffer);
+  assert.throws(
+    () => verifyPinnedFiles(pinnedCopyRoot, INPUT_PINS),
+    (error) => (
+      error instanceof E183Error
+      && error.code === 'input-pin-mismatch'
+      && error.message.includes('historical-snapshot-source-mismatch')
+    ),
+  );
+  assert.throws(
+    () => buildArtifacts({ rootDirectory: pinnedCopyRoot }),
+    (error) => (
+      error instanceof E183Error
+      && error.code === 'input-pin-mismatch'
+      && error.message.includes('historical-snapshot-source-mismatch')
+    ),
+  );
+  fs.writeFileSync(copiedSnapshotPath, originalSnapshotBuffer);
+
+  const copiedIndexPath = path.join(
+    pinnedCopyRoot,
+    'gayax-web',
+    'fixtures',
+    'map-source-observation-v1',
+    'snapshot-index.json',
+  );
+  const originalIndexBuffer = fs.readFileSync(copiedIndexPath);
+  const mutatedIndexBuffer = Buffer.from(originalIndexBuffer);
+  mutatedIndexBuffer[0] ^= 0x01;
+  fs.writeFileSync(copiedIndexPath, mutatedIndexBuffer);
+  assert.throws(
+    () => verifyPinnedFiles(pinnedCopyRoot, INPUT_PINS),
+    (error) => (
+      error instanceof E183Error
+      && error.code === 'input-pin-mismatch'
+      && error.message.includes('historical-snapshot-index-mismatch')
+    ),
+  );
+  fs.writeFileSync(copiedIndexPath, originalIndexBuffer);
+
+  const missingSnapshotRoot = path.join(temporaryRoot, 'missing-snapshot-copy');
+  fs.cpSync(
+    fixtureRoot,
+    path.join(
+      missingSnapshotRoot,
+      'gayax-web',
+      'fixtures',
+      'map-source-observation-v1',
+    ),
+    { recursive: true },
+  );
+  for (const pin of INPUT_PINS) {
+    const destination = path.join(missingSnapshotRoot, ...pin.path.split('/'));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, ...(pin.snapshotPath ?? pin.path).split('/')),
+      destination,
+    );
+  }
+  fs.rmSync(
+    path.join(missingSnapshotRoot, ...snapshotPin.snapshotPath.split('/')),
+  );
+  assert.throws(
+    () => verifyPinnedFiles(missingSnapshotRoot, INPUT_PINS),
+    (error) => (
+      error instanceof E183Error
+      && error.code === 'input-pin-mismatch'
+      && error.message.includes('historical-snapshot-file-set-mismatch')
+      && error.message.includes(
+        'source/e183/gayax-web/src/map-zone-authority.js',
+      )
+    ),
+  );
 
   const mutationPin = INPUT_PINS.find(
     (pin) => pin.id === 'deployment-zone-list-test',

@@ -10,6 +10,7 @@ import { clientMapSummary } from '../src/client-map.js';
 import { clientDetailWorldLayout } from '../src/client-detail.js';
 import { getEnvironmentAssetArchive } from '../src/environment-assets.js';
 import { MODERN_ZONE_COMPOSITIONS } from '../src/environment-layout.js';
+import { loadHistoricalMapSourceSnapshot } from '../src/historical-map-source-snapshot.js';
 import {
   getCanonicalVisualComposition499,
   getPlayerSplitZoneId,
@@ -371,11 +372,26 @@ const SOURCE_SNAPSHOT_PATHS = Object.freeze([
   'gayax-web/public/zone-map-ux.js',
   'gayax-web/scripts/map-seam-qa.mjs',
 ]);
+const historicalSourceSnapshot = (() => {
+  try {
+    return loadHistoricalMapSourceSnapshot({ rootDirectory: repoRoot });
+  } catch (error) {
+    throw new Error(
+      `historical source snapshot failed closed: ${error?.code ?? 'unknown'}: ${error?.message ?? String(error)}`,
+    );
+  }
+})();
+const historicalE140Sources = historicalSourceSnapshot.getSourceMap('e140');
+const historicalCurrentWebObservation =
+  historicalSourceSnapshot.getE140CurrentWebObservation().value;
 const sourceTexts = new Map();
 const sourceSnapshots = [];
 for (const relativePath of SOURCE_SNAPSHOT_PATHS) {
-  const absolutePath = path.join(repoRoot, relativePath);
-  const buffer = fs.readFileSync(absolutePath);
+  const historicalEntry = historicalE140Sources.get(relativePath);
+  if (!historicalEntry) {
+    throw new Error(`historical E140 source missing from snapshot: ${relativePath}`);
+  }
+  const buffer = historicalEntry.buffer;
   const text = buffer.toString('utf8');
   sourceTexts.set(relativePath, text);
   sourceSnapshots.push({
@@ -3180,68 +3196,7 @@ const authorityCompositionMatrixDocument = {
     },
     strings: peStringRows,
   },
-  currentWeb: {
-    sourceSnapshot: 'observed-current-working-tree',
-    claimedGloballyFrozen: false,
-    clientMap499: {
-      rawLayerIds: map499.baseMapLayers.map((layer) => layer.sourceZoneId),
-      canonicalLayerIds: map499.canonicalBaseMapLayers.map((layer) => layer.sourceZoneId),
-      runtime: map499.baseMapRuntime,
-      staleAuthority: map499.baseMapRenderAuthority,
-    },
-    clientMap410: {
-      status: map410.status,
-      runtime: map410.baseMapRuntime,
-      baseDdsUrl: map410.baseDds.assetUrl,
-      basePngUrl: map410.basePng.assetUrl,
-    },
-    clientMap420: map420,
-    renderer499: {
-      selection: runtimeSelection499,
-      layers: runtimeLayers499,
-      maxAtlasLayers: CLIENT_BASE_MAP_ATLAS_MAX_LAYERS,
-      blendWidth: CLIENT_MAP_LAYER_BLEND_WIDTH,
-      assetPattern: CLIENT_BASE_MAP_ASSET_PATTERN.source,
-    },
-    zoneMapSource499: {
-      status: zoneMapSource499.status,
-      layerIds: zoneMapSource499.layers.map((layer) => layer.sourceZoneId),
-      coverageRatio: zoneMapSource499.coverageRatio,
-      coveragePercent: zoneMapSource499.coveragePercent,
-      label: zoneMapSource499.label,
-      mappingBasis: zoneMapSource499.mappingBasis,
-      hasTerrainFallback: zoneMapSource499.hasTerrainFallback,
-      runtime: zoneMapSource499.runtime,
-    },
-    zoneMapSource410: {
-      status: zoneMapSource410.status,
-      layerIds: zoneMapSource410.layers.map((layer) => layer.sourceZoneId),
-      coverageRatio: zoneMapSource410.coverageRatio,
-      label: zoneMapSource410.label,
-      runtime: zoneMapSource410.runtime,
-    },
-    canonicalVisualComposition499: canonicalComposition,
-    modernZoneCompositions: {
-      499: [...MODERN_ZONE_COMPOSITIONS[499]],
-      410: [...MODERN_ZONE_COMPOSITIONS[410]],
-    },
-    worldsPreserved: WORLDS.has('410'),
-    detail499: {
-      layerIds: detail499.layers.map((layer) => layer.sourceZoneId),
-      layerCount: detail499.stats.layerCount,
-      enabledChunkCount: detail499.stats.enabledChunkCount,
-      detailTextureIds: detail499.detailTextureIds,
-      decalKeys: detail499.decalKeys,
-      lightingZoneIds: detail499.lightingZoneIds,
-    },
-    detail410: {
-      layerIds: detail410.layers.map((layer) => layer.sourceZoneId),
-      layerCount: detail410.stats.layerCount,
-      enabledChunkCount: detail410.stats.enabledChunkCount,
-      detailTextureIds: detail410.detailTextureIds,
-    },
-    unresolved: zoneAuthorityModel.unresolved,
-  },
+  currentWeb: historicalCurrentWebObservation,
   decisions,
   residuals: residualCatalog.filter((residual) => (
     ['E140-R01', 'E140-R03', 'E140-R05', 'E140-R07'].includes(residual.id)
@@ -3676,6 +3631,7 @@ const manifestDocument = {
   title: ROUND.title,
   generatedBy: scriptRelativePath,
   script: scriptIdentity,
+  historicalSourceSnapshot: historicalSourceSnapshot.manifestMetadata,
   report: {
     path: reportRelativePath,
     producedOutsideVerifier: true,

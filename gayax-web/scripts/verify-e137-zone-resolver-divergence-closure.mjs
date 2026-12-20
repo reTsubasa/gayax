@@ -18,6 +18,7 @@ import {
 } from '../src/map-zone-authority.js';
 import { getTravelNetwork } from '../src/travel-network.js';
 import { WORLDS } from '../src/worlds.js';
+import { loadHistoricalMapSourceSnapshot } from '../src/historical-map-source-snapshot.js';
 import { readLegacyTableBuffers } from './legacy-mysql.js';
 
 const SCHEMA_VERSION = 1;
@@ -233,11 +234,24 @@ const SOURCE_SNAPSHOT_PATHS = Object.freeze([
   'gayax-web/scripts/verify-rf-w020-portal-transaction.mjs',
   'gayax-web/scripts/audit-zone-authority-drift.mjs',
 ]);
+const historicalSourceSnapshot = (() => {
+  try {
+    return loadHistoricalMapSourceSnapshot({ rootDirectory: repoRoot });
+  } catch (error) {
+    throw new Error(
+      `historical source snapshot failed closed: ${error?.code ?? 'unknown'}: ${error?.message ?? String(error)}`,
+    );
+  }
+})();
+const historicalE137Sources = historicalSourceSnapshot.getSourceMap('e137');
 const sourceTexts = new Map();
 const sourceSnapshots = {};
 for (const relativePath of SOURCE_SNAPSHOT_PATHS) {
-  const absolutePath = path.join(repoRoot, relativePath);
-  const buffer = fs.readFileSync(absolutePath);
+  const historicalEntry = historicalE137Sources.get(relativePath);
+  if (!historicalEntry) {
+    throw new Error(`historical E137 source missing from snapshot: ${relativePath}`);
+  }
+  const buffer = historicalEntry.buffer;
   const text = buffer.toString('utf8');
   sourceTexts.set(relativePath, text);
   sourceSnapshots[relativePath] = {
@@ -2425,14 +2439,18 @@ function walkJavaScriptFiles(directory) {
 }
 
 const productionSourcePaths = [
-  ...walkJavaScriptFiles(path.join(projectRoot, 'src')),
-  ...walkJavaScriptFiles(path.join(projectRoot, 'public')),
-].map((absolutePath) => relativeLogicalPath(absolutePath)).sort();
+  ...historicalSourceSnapshot.index.e137.productionSourcePaths,
+];
 const productionSourceTexts = new Map(
-  productionSourcePaths.map((relativePath) => [
-    relativePath,
-    fs.readFileSync(path.join(repoRoot, relativePath), 'utf8'),
-  ]),
+  productionSourcePaths.map((relativePath) => {
+    const historicalEntry = historicalE137Sources.get(relativePath);
+    if (!historicalEntry) {
+      throw new Error(
+        `historical E137 production source missing from snapshot: ${relativePath}`,
+      );
+    }
+    return [relativePath, historicalEntry.buffer.toString('utf8')];
+  }),
 );
 function collectLiteralOccurrences(filePaths, literal) {
   const escapedLiteral = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -4100,6 +4118,7 @@ const manifestDocument = {
   runtimeClaim: false,
   generatedBy: scriptRelativePath,
   script: scriptIdentity,
+  historicalSourceSnapshot: historicalSourceSnapshot.manifestMetadata,
   inputs: inputArtifacts,
   workspaceInputs: sourceSnapshots,
   outputs: {
