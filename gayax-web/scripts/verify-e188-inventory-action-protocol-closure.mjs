@@ -24,9 +24,10 @@ export const REPORT_RELATIVE_PATH =
   'Gayax逆向知识库/06-分析轮次/2026-12-20-175-RR-16-RR-11-E188-背包消耗品使用与装备丢弃穿戴协议闭环.md';
 
 export const W067_WITNESS_SUPERSESSION = Object.freeze({
-  id: 'W067-WITNESS-SUPERSESSION-V1',
+  id: 'W067-WITNESS-SUPERSESSION-V2',
+  supersedes: 'W067-WITNESS-SUPERSESSION-V1',
   reason:
-    'RF-W067 browser reruns rewrite the ignored output browser-witness.json, so E188 freezes the verified 13/13 rerun byte-for-byte as an immutable fixture instead of pinning mutable output.',
+    'RF-W067 browser reruns rewrite the ignored output browser-witness.json, so E188 freezes the verified 13/13 rerun as a lossless canonical-json-minified fixture under the 5 MiB repository hygiene limit while keeping deterministic reconstruction and identity of the original 9,871,549-byte witness.',
   previous: Object.freeze({
     path:
       'gayax-web/output/forward-rf-w067-inventory-action-continuity-browser/round-173/browser-witness.json',
@@ -38,10 +39,18 @@ export const W067_WITNESS_SUPERSESSION = Object.freeze({
   current: Object.freeze({
     path:
       'gayax-web/fixtures/rf-w067-witness-round-173-rerun-v1/browser-witness.json',
-    bytes: 9_871_549,
-    lines: 234_949,
+    bytes: 4_632_942,
+    lines: 1,
     sha256:
-      '4894c8a616189fbab2d8b1d7d07948af9e21935fee59acdf28e65a0f34ef5bfa',
+      'd79203e05ecf2b1c82395741981aca14cfa644bf06acfa3a1942e96855b85bcc',
+    storageEncoding: 'canonical-json-minified',
+    reconstructsOriginal: Object.freeze({
+      bytes: 9_871_549,
+      lines: 234_949,
+      sha256:
+        '4894c8a616189fbab2d8b1d7d07948af9e21935fee59acdf28e65a0f34ef5bfa',
+      serializer: "JSON.stringify(JSON.parse(content), null, 2) + '\\n'",
+    }),
   }),
   preservedSource: Object.freeze({
     path:
@@ -528,7 +537,55 @@ export function verifyPinnedBuffer(inputPin, buffer) {
       })} got ${JSON.stringify(identity)}`,
     );
   }
+  if (inputPin.id === 'w067_witness') {
+    verifyCanonicalW067WitnessStorage(buffer);
+  }
   return identity;
+}
+
+export function verifyCanonicalW067WitnessStorage(buffer) {
+  let parsed;
+  const text = buffer.toString('utf8');
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new E188Error(
+      'witness-canonical-json-invalid',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const canonicalBuffer = Buffer.from(JSON.stringify(parsed), 'utf8');
+  if (!buffer.equals(canonicalBuffer)) {
+    throw new E188Error(
+      'witness-canonical-minified-mismatch',
+      `expected ${canonicalBuffer.length} canonical bytes`,
+    );
+  }
+  const reconstructed = Buffer.from(
+    `${JSON.stringify(parsed, null, 2)}\n`,
+    'utf8',
+  );
+  const expected = W067_WITNESS_SUPERSESSION.current.reconstructsOriginal;
+  const actual = {
+    bytes: reconstructed.length,
+    lines: countLines(reconstructed),
+    sha256: sha256(reconstructed),
+  };
+  if (
+    actual.bytes !== expected.bytes
+    || actual.lines !== expected.lines
+    || actual.sha256 !== expected.sha256
+  ) {
+    throw new E188Error(
+      'witness-original-reconstruction-mismatch',
+      `expected ${JSON.stringify({
+        bytes: expected.bytes,
+        lines: expected.lines,
+        sha256: expected.sha256,
+      })} got ${JSON.stringify(actual)}`,
+    );
+  }
+  return actual;
 }
 
 export function verifyPinnedFiles(rootDirectory = REPO_ROOT) {

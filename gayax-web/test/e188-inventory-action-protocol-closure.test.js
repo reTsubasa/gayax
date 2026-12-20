@@ -312,6 +312,11 @@ test('E188 serialization, frozen metadata, 39 pins and direct models stay exact'
   assert.equal(w067WitnessPin.bytes, W067_WITNESS_SUPERSESSION.current.bytes);
   assert.equal(w067WitnessPin.lines, W067_WITNESS_SUPERSESSION.current.lines);
   assert.equal(w067WitnessPin.sha256, W067_WITNESS_SUPERSESSION.current.sha256);
+  assert.equal(
+    W067_WITNESS_SUPERSESSION.current.storageEncoding,
+    'canonical-json-minified',
+  );
+  assert.ok(w067WitnessPin.bytes < 5 * 1024 * 1024);
   assert.deepEqual(w067WitnessPin.supersession, W067_WITNESS_SUPERSESSION);
   assert.equal(
     INPUT_PINS.some((entry) => (
@@ -1296,9 +1301,14 @@ test('E188 report, script, test and seven output artifacts close as one bundle',
   assert.match(reportText, /inventory_items/u);
   assert.match(reportText, /13\/13/u);
   assert.match(reportText, /RF-W067/u);
-  assert.match(reportText, /W067-WITNESS-SUPERSESSION-V1/u);
+  assert.match(reportText, /W067-WITNESS-SUPERSESSION-V2/u);
   assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.current.path));
   assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.current.sha256));
+  assert.ok(
+    reportText.includes(
+      W067_WITNESS_SUPERSESSION.current.reconstructsOriginal.sha256,
+    ),
+  );
   assert.ok(reportText.includes(W067_WITNESS_SUPERSESSION.previous.sha256));
   assert.match(reportText, /300b/u);
   assert.match(reportText, /3015/u);
