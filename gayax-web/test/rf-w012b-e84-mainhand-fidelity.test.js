@@ -850,7 +850,7 @@ test('E84 spawn_adjust_damage 默认保留双 [3,0] 缺陷并支持显式修复'
       mode0Offhand.min1a4,
       mode0Offhand.max1a8,
     ],
-    [[[1, 1], [1, 0], [0, 0], [0, 1]], 30, 50, 44, 50],
+    [[[1, 0], [1, 1], [0, 0], [0, 1]], 30, 50, 44, 50],
   );
   const strictMode = resolveE84SpawnAdjustDamage(
     { modeRaw: '2', class: 1 },
@@ -879,7 +879,7 @@ test('E84 spawn_adjust_damage 默认保留双 [3,0] 缺陷并支持显式修复'
       strictClass.min1a4,
       strictClass.max1a8,
     ],
-    [[[1, 1], [1, 0]], 30, 50, 0, 0],
+    [[[1, 0], [1, 1]], 30, 50, 0, 0],
   );
 });
 

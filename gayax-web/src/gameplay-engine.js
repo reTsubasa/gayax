@@ -3131,8 +3131,8 @@ export function resolveE84SpawnAdjustDamage(
   };
   const modeRaw = spawn.modeRaw;
   if (modeRaw === 0) {
-    result.max198 = readDamage(1, 1);
     result.min194 = readDamage(1, 0);
+    result.max198 = readDamage(1, 1);
     result.min194 = applyMinimumFloor(result.max198, result.min194);
     if (spawn.class === 3) {
       result.min1a4 = readDamage(0, 0);

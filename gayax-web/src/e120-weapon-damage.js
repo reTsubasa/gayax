@@ -308,9 +308,10 @@ function weaponDamageCore({
     tables,
     trace,
   });
-  for (let index = 0; index < 8; index += 1) {
-    if (signedInt16(itemBase?.features?.[index] ?? -1) === feature) {
-      const value = signedInt16(itemBase?.values?.[index] ?? 0);
+  const randomStats = (slotRecord?.randomStats ?? []).slice(0, 8);
+  for (const entry of randomStats) {
+    if (signedInt16(entry?.keySigned16 ?? -1) === feature) {
+      const value = signedInt16(entry?.valueSigned16 ?? 0);
       return truncTowardZero(((value + 100 + craft) / 100) * numericBaseStat);
     }
   }
